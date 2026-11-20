@@ -61,6 +61,8 @@ pub struct Output {
     volume: AtomicU32,
     muted: AtomicBool,
     range: parking_lot::Mutex<VolumeRange>,
+    eq: parking_lot::RwLock<Option<Arc<crate::eq::EqSettings>>>,
+    eq_version: std::sync::atomic::AtomicU64,
     volume_ctl: Option<VolumeCtl>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
@@ -79,6 +81,8 @@ pub struct OutputInfo {
     /// Device-level bounds the 0–100 slider is mapped onto.
     pub volume_min: u32,
     pub volume_max: u32,
+    /// An equalizer is set and changes the sound.
+    pub eq_active: bool,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -141,6 +145,8 @@ impl Output {
             volume: AtomicU32::new(100),
             muted: AtomicBool::new(false),
             range: parking_lot::Mutex::new(VolumeRange::default()),
+            eq: parking_lot::RwLock::new(None),
+            eq_version: std::sync::atomic::AtomicU64::new(0),
             volume_ctl: None,
             factory,
             device: None,
@@ -167,6 +173,8 @@ impl Output {
             volume: AtomicU32::new(initial_volume.min(100)),
             muted: AtomicBool::new(false),
             range: parking_lot::Mutex::new(VolumeRange::default()),
+            eq: parking_lot::RwLock::new(None),
+            eq_version: std::sync::atomic::AtomicU64::new(0),
             volume_ctl: Some(volume_ctl),
             factory,
             device,
@@ -188,7 +196,22 @@ impl Output {
             muted: self.muted(),
             volume_min: self.range().min,
             volume_max: self.range().max,
+            eq_active: self.eq().is_some_and(|e| e.is_active()),
         }
+    }
+
+    pub fn eq(&self) -> Option<Arc<crate::eq::EqSettings>> {
+        self.eq.read().clone()
+    }
+
+    /// Bumped on every change, so players know to rebuild their filters.
+    pub fn eq_version(&self) -> u64 {
+        self.eq_version.load(Ordering::Relaxed)
+    }
+
+    pub fn set_eq(&self, eq: Option<crate::eq::EqSettings>) {
+        *self.eq.write() = eq.map(Arc::new);
+        self.eq_version.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn range(&self) -> VolumeRange {

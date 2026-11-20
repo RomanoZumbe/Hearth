@@ -501,7 +501,8 @@ function zpList() {
           h("button", { class: "btn ghost small", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group"),
           h("button", { class: "btn ghost small", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer"),
           multi ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
-          h("button", { class: "btn ghost small", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit")) : null,
+          h("button", { class: "btn ghost small", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit"),
+          h("a", { class: "btn ghost small", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ")) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
     }),
     h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "All zones")),
@@ -774,7 +775,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -1192,6 +1193,502 @@ async function renderRadio(q, token) {
   renderRadioResults(q || "");
 }
 
+// ---------- equalizer ----------
+// Server-side parametric EQ per device, drawn on a canvas over the live spectrum of the song.
+// The biquad maths mirrors src/eq.rs, so the curve shows exactly what the server applies.
+const EQ_MAX_BANDS = 10;
+const EQ_KINDS = [
+  ["peak", "Peak"], ["low_shelf", "Low shelf"], ["high_shelf", "High shelf"],
+  ["high_pass", "Low cut"], ["low_pass", "High cut"],
+];
+const EQ_COLORS = ["#ff6b6b", "#ffa94d", "#ffd43b", "#69db7c", "#38d9a9", "#4dabf7", "#748ffc", "#b197fc", "#f783ac", "#e599f7"];
+const isCut = (k) => k === "low_pass" || k === "high_pass";
+const band = (kind, freq, gain_db = 0, q = kind.endsWith("shelf") ? 0.7 : isCut(kind) ? 0.71 : 1.0) => ({ kind, freq, gain_db, q, enabled: true });
+const EQ_PRESETS = [
+  ["Flat", () => [band("low_shelf", 80), band("peak", 250), band("peak", 1000), band("peak", 4000), band("high_shelf", 10000)]],
+  ["Bass boost", () => [band("low_shelf", 90, 6), band("peak", 250, 1), band("peak", 1000), band("peak", 4000), band("high_shelf", 10000)]],
+  ["Warm", () => [band("low_shelf", 120, 3), band("peak", 400, 1, 0.8), band("peak", 3000, -2, 1.2), band("high_shelf", 9000, -3)]],
+  ["Vocal", () => [band("high_pass", 80), band("peak", 300, -2, 1), band("peak", 2500, 3, 1.2), band("high_shelf", 10000, 1)]],
+  ["Bright", () => [band("low_shelf", 100, -1), band("peak", 3000, 2, 1), band("high_shelf", 8000, 5)]],
+  ["Loudness", () => [band("low_shelf", 70, 6), band("peak", 1000, -1.5, 0.7), band("high_shelf", 10000, 5)]],
+  ["Late night", () => [band("low_shelf", 80, -6), band("peak", 2000, 2, 0.9), band("high_shelf", 10000, -3)]],
+];
+
+function eqCoef(b, rate) {
+  const f = Math.max(1, Math.min(b.freq, rate * 0.49));
+  const w0 = (2 * Math.PI * f) / rate, sin = Math.sin(w0), cos = Math.cos(w0);
+  const alpha = sin / (2 * b.q), A = Math.pow(10, b.gain_db / 40), sa = 2 * Math.sqrt(A) * alpha;
+  let c;
+  switch (b.kind) {
+    case "peak": c = [1 + alpha * A, -2 * cos, 1 - alpha * A, 1 + alpha / A, -2 * cos, 1 - alpha / A]; break;
+    case "low_shelf": c = [A * ((A + 1) - (A - 1) * cos + sa), 2 * A * ((A - 1) - (A + 1) * cos), A * ((A + 1) - (A - 1) * cos - sa),
+      (A + 1) + (A - 1) * cos + sa, -2 * ((A - 1) + (A + 1) * cos), (A + 1) + (A - 1) * cos - sa]; break;
+    case "high_shelf": c = [A * ((A + 1) + (A - 1) * cos + sa), -2 * A * ((A - 1) + (A + 1) * cos), A * ((A + 1) + (A - 1) * cos - sa),
+      (A + 1) - (A - 1) * cos + sa, 2 * ((A - 1) - (A + 1) * cos), (A + 1) - (A - 1) * cos - sa]; break;
+    case "low_pass": c = [(1 - cos) / 2, 1 - cos, (1 - cos) / 2, 1 + alpha, -2 * cos, 1 - alpha]; break;
+    default: c = [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2, 1 + alpha, -2 * cos, 1 - alpha];
+  }
+  return c.map((v, i) => (i === 3 ? v : v / c[3]));
+}
+function eqMagDb(c, f, rate) {
+  const w = (2 * Math.PI * f) / rate;
+  const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = c[0] + c[1] * c1 + c[2] * c2, ni = -(c[1] * s1 + c[2] * s2);
+  const dr = 1 + c[4] * c1 + c[5] * c2, di = -(c[4] * s1 + c[5] * s2);
+  return 10 * Math.log10(Math.max(1e-30, (nr * nr + ni * ni) / Math.max(1e-30, dr * dr + di * di)));
+}
+function eqResponse(eq, f, rate) {
+  let db = 0;
+  for (const b of eq.bands) if (b.enabled) db += eqMagDb(eqCoef(b, rate), f, rate);
+  return db;
+}
+function eqPreamp(eq, rate) {
+  if (!eq.auto_preamp) return eq.preamp_db;
+  let max = 0;
+  for (let i = 0; i < 120; i++) {
+    const f = 20 * Math.pow(1000, i / 119);
+    if (f < rate * 0.49) max = Math.max(max, eqResponse(eq, f, rate));
+  }
+  return eq.preamp_db - max;
+}
+const fmtHz = (f) => (f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`);
+const fmtDb = (d) => `${d > 0 ? "+" : ""}${d.toFixed(1)} dB`;
+
+const EQ = {
+  zoneId: null, outputId: null, eq: null, rate: 48000, sel: 0, saved: true,
+  spec: null, // { edges, centers, target, shown, peaks, peakAt, last, peakDb, rmsDb }
+  ws: null, wsZone: null, raf: 0, canvas: null, drag: null, hover: -1,
+};
+
+function eqDefault() { return { enabled: true, preamp_db: 0, auto_preamp: true, bands: EQ_PRESETS[0][1]() }; }
+
+async function renderEq(arg, token) {
+  const zones = sortedZones();
+  if (!zones.length) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Connect an output first."));
+  let zone = (arg && zones.find((z) => z.outputs.some((o) => o.id === arg))) || currentZone();
+  const output = (arg && zone.outputs.find((o) => o.id === arg)) || zone.outputs.find((o) => o.id === EQ.outputId) || zone.outputs[0];
+  EQ.zoneId = zone.id;
+  EQ.outputId = output.id;
+  const res = await api(`/outputs/${encodeURIComponent(output.id)}/eq`);
+  if (stale(token)) return;
+  EQ.eq = res.eq || eqDefault();
+  EQ.sel = Math.min(EQ.sel, EQ.eq.bands.length - 1);
+  EQ.saved = true;
+  EQ.rate = zone.stream?.sample_rate || EQ.rate;
+  eqConnect(zone.id);
+
+  const canvas = h("canvas", { class: "eq-canvas", tabindex: 0, "aria-label": "Equalizer curve. Drag the points; mouse wheel changes width." });
+  EQ.canvas = canvas;
+  eqWireCanvas(canvas);
+
+  const zoneChips = h("div", { class: "eq-chips", role: "tablist", "aria-label": "Zone" }, zones.map((z) =>
+    h("a", { href: `#/eq/${encodeURIComponent(z.outputs[0].id)}`, class: `eq-chip${z.id === zone.id ? " active" : ""}`, role: "tab" }, zoneIcon(z), h("span", { class: "ellipsis" }, z.name))));
+  const devTabs = zone.outputs.length > 1
+    ? h("div", { class: "eq-devs" }, h("span", { class: "small muted" }, "Speaker:"), zone.outputs.map((o) =>
+      h("a", { href: `#/eq/${encodeURIComponent(o.id)}`, class: `eq-dev${o.id === output.id ? " active" : ""}` }, o.name, o.eq_active ? h("span", { class: "eq-dot" }) : null)),
+    h("button", { class: "btn ghost small", onclick: eqCopyToZone, title: "Use this EQ on every speaker in the zone" }, icon("link"), "Copy to all"))
+    : null;
+
+  const notes = [];
+  if (zone.external) notes.push(`${zone.external} is streamed by the speakers themselves, so Hearth's EQ can't change it. It applies again when Hearth plays.`);
+  if (zone.outputs.length > 1 && zone.outputs.every((o) => o.kind === "upnp")) notes.push("Grouped Sonos speakers get one shared stream, so the EQ of the speaker receiving it applies to all. Use “Copy to all” to be sure.");
+
+  EQ.ui = {
+    power: h("button", { class: "eq-power", onclick: () => eqSet((e) => { e.enabled = !e.enabled; }), title: "Turn the EQ on or off (B)" }),
+    preamp: h("input", { type: "range", min: -24, max: 24, step: 0.5, "aria-label": "Preamp" }),
+    preampVal: h("span", { class: "eq-num" }),
+    auto: h("input", { type: "checkbox" }),
+    status: h("span", { class: "small muted eq-status" }),
+    bands: h("div", { class: "eq-bands" }),
+    meterIn: h("div", { class: "eq-meter-fill" }),
+    meterOut: h("div", { class: "eq-meter-fill" }),
+    clip: h("div", { class: "eq-clip" }, "CLIP"),
+    readout: h("div", { class: "eq-readout small" }),
+    idle: h("div", { class: "eq-idle" }, "Play something in this zone to see its spectrum"),
+  };
+  EQ.ui.preamp.addEventListener("input", () => eqSet((e) => { e.preamp_db = +EQ.ui.preamp.value; }, false));
+  EQ.ui.auto.addEventListener("change", () => eqSet((e) => { e.auto_preamp = EQ.ui.auto.checked; }));
+
+  const np = zone.now_playing;
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Equalizer"), h("span", { class: "spacer" }), EQ.ui.status),
+    zoneChips, devTabs,
+    notes.map((n) => h("div", { class: "eq-note small" }, n)),
+    h("div", { class: "eq-stage" },
+      h("div", { class: "eq-top" },
+        EQ.ui.power,
+        h("div", { class: "eq-np ellipsis" }, np ? [h("strong", {}, np.title), ` · ${np.artist}`] : h("span", { class: "muted" }, "Nothing playing")),
+        EQ.ui.readout),
+      h("div", { class: "eq-plot" }, canvas, EQ.ui.idle,
+        h("div", { class: "eq-meters", title: "Level: in = song, out = after EQ (estimate)" },
+          h("div", { class: "eq-meter" }, EQ.ui.meterIn, h("span", {}, "in")),
+          h("div", { class: "eq-meter" }, EQ.ui.meterOut, h("span", {}, "out")),
+          EQ.ui.clip)),
+      h("div", { class: "eq-legend small muted" },
+        h("span", { class: "lg lg-song" }, "song"), h("span", { class: "lg lg-out" }, "after EQ"), h("span", { class: "lg lg-curve" }, "EQ curve"),
+        h("span", { class: "grow" }), "Drag points · scroll: narrower/wider · double-click: add band")),
+    h("div", { class: "eq-controls" },
+      h("div", { class: "eq-presets" }, EQ_PRESETS.map(([name, make]) =>
+        h("button", { class: "btn ghost small", onclick: () => eqSet((e) => { e.bands = make(); e.enabled = true; EQ.sel = 0; }) }, name))),
+      h("label", { class: "eq-pre" }, h("span", {}, "Preamp"), EQ.ui.preamp, EQ.ui.preampVal),
+      h("label", { class: "eq-auto small" }, EQ.ui.auto, "Auto headroom (prevents clipping)")),
+    EQ.ui.bands,
+  );
+  eqRefreshControls();
+  eqResize();
+  cancelAnimationFrame(EQ.raf);
+  EQ.raf = requestAnimationFrame(eqFrame);
+}
+
+/// Apply a change to the EQ, redraw, and save (debounced, so dragging is smooth and audible).
+function eqSet(fn, rebuild = true) {
+  fn(EQ.eq);
+  EQ.saved = false;
+  if (rebuild) eqRefreshControls(); else eqRefreshTop();
+  eqSave();
+}
+const eqSave = throttle(async () => {
+  const id = EQ.outputId, body = JSON.parse(JSON.stringify(EQ.eq));
+  try {
+    const r = await api(`/outputs/${encodeURIComponent(id)}/eq`, { method: "PUT", body });
+    if (id === EQ.outputId && r.eq) EQ.saved = true;
+  } catch (e) { toast(e.message, true); }
+  eqRefreshTop();
+}, 150);
+
+async function eqCopyToZone() {
+  const z = S.zones.get(EQ.zoneId);
+  if (!z) return;
+  await attempt(() => Promise.all(z.outputs.map((o) => api(`/outputs/${encodeURIComponent(o.id)}/eq`, { method: "PUT", body: EQ.eq }))),
+    `EQ copied to ${z.outputs.length} speakers`);
+}
+
+function eqRefreshTop() {
+  const u = EQ.ui, e = EQ.eq;
+  if (!u) return;
+  u.power.className = `eq-power${e.enabled ? " on" : ""}`;
+  u.power.textContent = e.enabled ? "EQ on" : "Bypassed";
+  u.preamp.value = e.preamp_db;
+  setRangeFill(u.preamp);
+  const eff = eqPreamp(e, EQ.rate);
+  u.preampVal.textContent = e.auto_preamp ? `${fmtDb(e.preamp_db)} (${fmtDb(eff)})` : fmtDb(e.preamp_db);
+  u.auto.checked = e.auto_preamp;
+  u.status.textContent = EQ.saved ? "Saved" : "Saving…";
+}
+
+function eqRefreshControls() {
+  eqRefreshTop();
+  const e = EQ.eq;
+  const cards = e.bands.map((b, i) => {
+    const num = (label, key, min, max, step, fmt) => {
+      const inp = h("input", { type: "number", min, max, step, value: +b[key].toFixed(key === "freq" ? 0 : 2), "aria-label": label });
+      inp.addEventListener("change", () => eqSet((x) => { x.bands[i][key] = Math.min(max, Math.max(min, +inp.value || 0)); }));
+      return h("label", { class: "eq-field" }, h("span", {}, label), inp, fmt ? h("span", { class: "muted small" }, fmt) : null);
+    };
+    const kind = h("select", { "aria-label": "Filter type" }, EQ_KINDS.map(([k, l]) => h("option", { value: k, selected: k === b.kind }, l)));
+    kind.addEventListener("change", () => eqSet((x) => { x.bands[i].kind = kind.value; }));
+    const on = h("input", { type: "checkbox", checked: b.enabled, "aria-label": "Band on" });
+    on.addEventListener("change", () => eqSet((x) => { x.bands[i].enabled = on.checked; }));
+    return h("div", { class: `eq-band${i === EQ.sel ? " sel" : ""}${b.enabled ? "" : " off"}`, style: { "--c": EQ_COLORS[i % EQ_COLORS.length] },
+      onclick: (ev) => { if (ev.target.closest("input, select, button")) return; EQ.sel = i; eqRefreshControls(); } },
+    h("div", { class: "eq-band-head" }, h("span", { class: "eq-badge" }, i + 1), kind, h("span", { class: "grow" }), on,
+      h("button", { class: "icon-btn sm", title: "Remove band", onclick: () => eqSet((x) => { x.bands.splice(i, 1); EQ.sel = Math.max(0, Math.min(EQ.sel, x.bands.length - 1)); }) }, icon("x"))),
+    num("Freq", "freq", 10, 24000, 1, "Hz"),
+    isCut(b.kind) ? null : num("Gain", "gain_db", -24, 24, 0.5, "dB"),
+    num("Width (Q)", "q", 0.1, 18, 0.05));
+  });
+  EQ.ui.bands.replaceChildren(...cards,
+    e.bands.length < EQ_MAX_BANDS ? h("button", { class: "eq-add", onclick: () => eqSet((x) => { x.bands.push(band("peak", 1000)); EQ.sel = x.bands.length - 1; }) }, icon("plus"), "Add band") : null);
+}
+
+// ----- spectrum stream -----
+function eqConnect(zoneId) {
+  if (EQ.ws && EQ.wsZone === zoneId && EQ.ws.readyState <= 1) return;
+  eqDisconnect();
+  EQ.wsZone = zoneId;
+  EQ.spec = null;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${zoneId}/spectrum`);
+  EQ.ws = ws;
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === "init") {
+      const centers = m.edges.slice(0, -1).map((lo, i) => Math.sqrt(lo * m.edges[i + 1]));
+      const n = centers.length;
+      EQ.rate = m.rate;
+      EQ.spec = { edges: m.edges, centers, target: new Float32Array(n).fill(-96), shown: new Float32Array(n).fill(-96), peaks: new Float32Array(n).fill(-96), peakAt: new Float64Array(n), last: 0, peakDb: -96, rmsDb: -96 };
+      eqRefreshTop();
+    } else if (m.type === "frame" && EQ.spec) {
+      EQ.spec.target.set(m.bands);
+      EQ.spec.last = performance.now();
+      EQ.spec.peakDb = m.peak_db;
+      EQ.spec.rmsDb = m.rms_db;
+    }
+  };
+  ws.onclose = () => { if (EQ.ws === ws) { EQ.ws = null; if (route().name === "eq") setTimeout(() => route().name === "eq" && eqConnect(EQ.zoneId), 1500); } };
+}
+function eqDisconnect() {
+  const ws = EQ.ws;
+  EQ.ws = null;
+  if (ws) try { ws.close(); } catch { /* already closed */ }
+}
+function eqLeave() {
+  eqDisconnect();
+  cancelAnimationFrame(EQ.raf);
+  EQ.ui = null;
+}
+
+// ----- canvas geometry -----
+const EQ_F0 = 20, EQ_F1 = 20000, EQ_DB = 18, SPEC_FLOOR = -90;
+function eqGeom() {
+  const c = EQ.canvas, w = c.clientWidth || 800, hgt = c.clientHeight || 320;
+  return { w, h: hgt, l: 40, r: w - 12, t: 12, b: hgt - 24 };
+}
+const eqX = (g, f) => g.l + ((Math.log10(f) - Math.log10(EQ_F0)) / (Math.log10(EQ_F1) - Math.log10(EQ_F0))) * (g.r - g.l);
+const eqF = (g, x) => Math.pow(10, Math.log10(EQ_F0) + ((x - g.l) / (g.r - g.l)) * (Math.log10(EQ_F1) - Math.log10(EQ_F0)));
+const eqY = (g, db) => g.t + ((EQ_DB - db) / (2 * EQ_DB)) * (g.b - g.t);
+const eqDbAt = (g, y) => EQ_DB - ((y - g.t) / (g.b - g.t)) * 2 * EQ_DB;
+const specY = (g, db) => g.b - ((Math.max(SPEC_FLOOR, Math.min(0, db)) - SPEC_FLOOR) / -SPEC_FLOOR) * (g.b - g.t);
+
+function eqResize() {
+  const c = EQ.canvas;
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.width = Math.round((c.clientWidth || 800) * dpr);
+  c.height = Math.round((c.clientHeight || 320) * dpr);
+}
+addEventListener("resize", () => { if (route().name === "eq") eqResize(); });
+
+function eqHandlePos(g, b) {
+  const y = isCut(b.kind) ? eqY(g, 0) : eqY(g, Math.max(-EQ_DB, Math.min(EQ_DB, b.gain_db)));
+  return { x: eqX(g, Math.max(EQ_F0, Math.min(EQ_F1, b.freq))), y };
+}
+function eqHit(g, x, y) {
+  let best = -1, bd = 18 * 18;
+  EQ.eq.bands.forEach((b, i) => {
+    const p = eqHandlePos(g, b), d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+
+function eqWireCanvas(c) {
+  const pos = (ev) => { const r = c.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+  c.addEventListener("pointerdown", (ev) => {
+    const g = eqGeom(), p = pos(ev), i = eqHit(g, p.x, p.y);
+    if (i < 0) return;
+    EQ.sel = i;
+    EQ.drag = { i, id: ev.pointerId };
+    try { c.setPointerCapture(ev.pointerId); } catch { /* jsdom */ }
+    eqRefreshControls();
+    ev.preventDefault();
+  });
+  c.addEventListener("pointermove", (ev) => {
+    const g = eqGeom(), p = pos(ev);
+    if (!EQ.drag) { EQ.hover = eqHit(g, p.x, p.y); c.style.cursor = EQ.hover >= 0 ? "grab" : "crosshair"; return; }
+    const b = EQ.eq.bands[EQ.drag.i];
+    eqSet((e) => {
+      b.freq = Math.round(Math.max(EQ_F0, Math.min(EQ_F1, eqF(g, p.x))));
+      if (!isCut(b.kind)) b.gain_db = Math.round(Math.max(-EQ_DB, Math.min(EQ_DB, eqDbAt(g, p.y))) * 2) / 2;
+    }, false);
+    c.style.cursor = "grabbing";
+  });
+  const end = () => { if (EQ.drag) { EQ.drag = null; eqRefreshControls(); } };
+  c.addEventListener("pointerup", end);
+  c.addEventListener("pointercancel", end);
+  c.addEventListener("dblclick", (ev) => {
+    const g = eqGeom(), p = pos(ev);
+    const i = eqHit(g, p.x, p.y);
+    if (i >= 0) return eqSet((e) => { e.bands[i].enabled = !e.bands[i].enabled; });
+    if (EQ.eq.bands.length >= EQ_MAX_BANDS) return toast(`At most ${EQ_MAX_BANDS} bands`, true);
+    eqSet((e) => {
+      e.bands.push(band("peak", Math.round(eqF(g, p.x)), Math.round(eqDbAt(g, p.y) * 2) / 2));
+      EQ.sel = e.bands.length - 1;
+    });
+  });
+  c.addEventListener("wheel", (ev) => {
+    const g = eqGeom(), p = pos(ev);
+    let i = eqHit(g, p.x, p.y);
+    if (i < 0) i = EQ.sel;
+    const b = EQ.eq.bands[i];
+    if (!b) return;
+    ev.preventDefault();
+    EQ.sel = i;
+    eqSet(() => { b.q = Math.round(Math.max(0.1, Math.min(18, b.q * Math.exp(-ev.deltaY * 0.002))) * 100) / 100; }, false);
+    clearTimeout(eqWireCanvas.t);
+    eqWireCanvas.t = setTimeout(eqRefreshControls, 250);
+  }, { passive: false });
+}
+
+document.addEventListener("keydown", (ev) => {
+  if (route().name !== "eq" || !EQ.eq || ev.target.closest?.("input, select, textarea") || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const b = EQ.eq.bands[EQ.sel];
+  const k = ev.key;
+  if (k === "b" || k === "B") return eqSet((e) => { e.enabled = !e.enabled; });
+  if (!b) return;
+  if (k === "ArrowUp" || k === "ArrowDown") { ev.preventDefault(); if (!isCut(b.kind)) eqSet(() => { b.gain_db = Math.max(-24, Math.min(24, b.gain_db + (k === "ArrowUp" ? 0.5 : -0.5))); }); }
+  else if ((k === "ArrowLeft" || k === "ArrowRight") && !ev.shiftKey) { ev.preventDefault(); eqSet(() => { b.freq = Math.round(Math.max(10, Math.min(24000, b.freq * Math.pow(2, (k === "ArrowRight" ? 1 : -1) / 12)))); }); }
+  else if (k === "Delete" || k === "Backspace") eqSet((e) => { e.bands.splice(EQ.sel, 1); EQ.sel = Math.max(0, Math.min(EQ.sel, e.bands.length - 1)); });
+  else if (k === "Tab" && ev.target === EQ.canvas && EQ.eq.bands.length) { ev.preventDefault(); EQ.sel = (EQ.sel + (ev.shiftKey ? -1 : 1) + EQ.eq.bands.length) % EQ.eq.bands.length; eqRefreshControls(); }
+});
+
+// ----- drawing -----
+function eqColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n, d) => (cs.getPropertyValue(n) || "").trim() || d;
+  return { text3: v("--text-3", "#888"), line: v("--line", "#333"), accent: v("--accent", "#e8743b"), accent2: v("--accent-2", "#4dabf7"), text: v("--text", "#eee"), danger: v("--danger", "#e03131") };
+}
+
+/// Colour with alpha; theme colours are usually hex, anything else is used as is.
+function hexA(c, a) {
+  let m = /^#([0-9a-f]{3})$/i.exec(c);
+  if (m) c = "#" + [...m[1]].map((x) => x + x).join("");
+  m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
+  return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})` : c;
+}
+
+let eqLastT = 0;
+function eqFrame(t) {
+  if (route().name !== "eq" || !EQ.canvas?.isConnected) return eqLeave();
+  EQ.raf = requestAnimationFrame(eqFrame);
+  const dt = Math.min(0.1, (t - (eqLastT || t)) / 1000);
+  eqLastT = t;
+  const sp = EQ.spec;
+  const live = sp && performance.now() - sp.last < 1200;
+  if (sp) {
+    for (let i = 0; i < sp.target.length; i++) {
+      const target = live ? sp.target[i] : -96;
+      sp.shown[i] = target > sp.shown[i] ? sp.shown[i] + (target - sp.shown[i]) * 0.55 : Math.max(target, sp.shown[i] - 48 * dt);
+      if (sp.shown[i] >= sp.peaks[i]) { sp.peaks[i] = sp.shown[i]; sp.peakAt[i] = t; }
+      else if (t - sp.peakAt[i] > 700) sp.peaks[i] = Math.max(-96, sp.peaks[i] - 30 * dt);
+    }
+  }
+  if (EQ.ui) EQ.ui.idle.style.opacity = live ? "0" : "1";
+  eqDraw(live);
+  eqMeters(live);
+}
+
+function eqMeters(live) {
+  const u = EQ.ui, sp = EQ.spec;
+  if (!u) return;
+  const pct = (db) => `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100))}%`;
+  const inDb = live ? sp.peakDb : -96;
+  let boost = 0;
+  if (EQ.eq.enabled && live) {
+    // Estimate the output peak: where the song has energy, how much does the EQ lift it?
+    let worst = -Infinity;
+    sp.centers.forEach((f, i) => { if (sp.shown[i] > sp.peakDb - 18) worst = Math.max(worst, eqResponse(EQ.eq, f, EQ.rate)); });
+    boost = (isFinite(worst) ? worst : 0) + eqPreamp(EQ.eq, EQ.rate);
+  }
+  const outDb = inDb + boost;
+  u.meterIn.style.height = pct(inDb);
+  u.meterOut.style.height = pct(outDb);
+  u.meterOut.classList.toggle("hot", outDb > -1);
+  u.clip.classList.toggle("show", live && outDb > 0);
+  if (live) {
+    let loud = 0;
+    sp.shown.forEach((v, i) => { if (v > sp.shown[loud]) loud = i; });
+    u.readout.textContent = `Loudest: ${fmtHz(sp.centers[loud])}`;
+  } else u.readout.textContent = "";
+}
+
+function eqDraw(live) {
+  const c = EQ.canvas, ctx = c.getContext?.("2d");
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1, g = eqGeom(), col = eqColors(), e = EQ.eq, rate = EQ.rate;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, g.w, g.h);
+  ctx.font = "11px system-ui, sans-serif";
+  // grid
+  ctx.strokeStyle = col.line; ctx.fillStyle = col.text3; ctx.lineWidth = 1;
+  for (const f of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+    const x = Math.round(eqX(g, f)) + 0.5;
+    ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(x, g.t); ctx.lineTo(x, g.b); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.textAlign = "center"; ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, x, g.h - 7);
+  }
+  for (const d of [-18, -12, -6, 0, 6, 12, 18]) {
+    const y = Math.round(eqY(g, d)) + 0.5;
+    ctx.globalAlpha = d === 0 ? 0.9 : 0.4; ctx.beginPath(); ctx.moveTo(g.l, y); ctx.lineTo(g.r, y); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.textAlign = "right"; ctx.fillText(`${d > 0 ? "+" : ""}${d}`, g.l - 6, y + 4);
+  }
+  const N = Math.max(120, Math.round((g.r - g.l) / 3));
+  const freqs = Array.from({ length: N }, (_, i) => eqF(g, g.l + (i / (N - 1)) * (g.r - g.l)));
+  const resp = freqs.map((f) => (e.enabled ? eqResponse(e, f, rate) : 0));
+  const pre = e.enabled ? eqPreamp(e, rate) : 0;
+  // spectrum (song) and after-EQ spectrum, interpolated between band centres
+  const sp = EQ.spec;
+  if (sp) {
+    const specAt = (arr, f) => {
+      const cs = sp.centers;
+      if (f <= cs[0]) return arr[0];
+      if (f >= cs[cs.length - 1]) return arr[cs.length - 1];
+      let i = 1; while (cs[i] < f) i++;
+      const a = Math.log(cs[i - 1]), b = Math.log(cs[i]), u = (Math.log(f) - a) / (b - a);
+      return arr[i - 1] * (1 - u) + arr[i] * u;
+    };
+    const songY = freqs.map((f) => specY(g, specAt(sp.shown, f)));
+    const grad = ctx.createLinearGradient(0, g.t, 0, g.b);
+    grad.addColorStop(0, hexA(col.accent2, 0.67)); grad.addColorStop(1, hexA(col.accent2, 0.03));
+    ctx.beginPath(); ctx.moveTo(g.l, g.b);
+    freqs.forEach((f, i) => ctx.lineTo(eqX(g, f), songY[i]));
+    ctx.lineTo(g.r, g.b); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    // peak-hold dots
+    ctx.fillStyle = col.accent2;
+    sp.centers.forEach((f, i) => { if (sp.peaks[i] > SPEC_FLOOR + 3) ctx.fillRect(eqX(g, f) - 1, specY(g, sp.peaks[i]) - 1, 2, 2); });
+    if (e.enabled && live) {
+      ctx.beginPath();
+      freqs.forEach((f, i) => { const y = specY(g, specAt(sp.shown, f) + resp[i] + pre); i ? ctx.lineTo(eqX(g, f), y) : ctx.moveTo(eqX(g, f), y); });
+      ctx.strokeStyle = col.text; ctx.globalAlpha = 0.75; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+  }
+  // selected band's own curve
+  const selB = e.bands[EQ.sel];
+  if (selB && selB.enabled && e.enabled) {
+    const k = eqCoef(selB, rate);
+    ctx.beginPath();
+    freqs.forEach((f, i) => { const y = eqY(g, Math.max(-EQ_DB - 4, Math.min(EQ_DB + 4, eqMagDb(k, f, rate)))); i ? ctx.lineTo(eqX(g, f), y) : ctx.moveTo(eqX(g, f), y); });
+    ctx.strokeStyle = EQ_COLORS[EQ.sel % EQ_COLORS.length]; ctx.globalAlpha = 0.6; ctx.setLineDash?.([4, 4]); ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.setLineDash?.([]); ctx.globalAlpha = 1;
+  }
+  // total EQ curve with glow and fill to 0 dB
+  const y0 = eqY(g, 0);
+  ctx.beginPath(); ctx.moveTo(g.l, y0);
+  freqs.forEach((f, i) => ctx.lineTo(eqX(g, f), eqY(g, Math.max(-EQ_DB - 6, Math.min(EQ_DB + 6, resp[i])))));
+  ctx.lineTo(g.r, y0); ctx.closePath();
+  ctx.fillStyle = hexA(col.accent, 0.13); ctx.fill();
+  ctx.beginPath();
+  freqs.forEach((f, i) => { const y = eqY(g, Math.max(-EQ_DB - 6, Math.min(EQ_DB + 6, resp[i]))); i ? ctx.lineTo(eqX(g, f), y) : ctx.moveTo(eqX(g, f), y); });
+  ctx.strokeStyle = e.enabled ? col.accent : col.text3; ctx.lineWidth = 3; ctx.shadowColor = col.accent; ctx.shadowBlur = e.enabled ? 12 : 0;
+  ctx.stroke(); ctx.shadowBlur = 0;
+  // handles: pulse with the music in their part of the spectrum
+  e.bands.forEach((b, i) => {
+    const p = eqHandlePos(g, b), color = EQ_COLORS[i % EQ_COLORS.length];
+    let energy = 0;
+    if (sp && live) {
+      let j = 0; while (j < sp.centers.length - 1 && sp.centers[j] < b.freq) j++;
+      energy = Math.max(0, (sp.shown[j] + 60) / 60);
+    }
+    const r = (i === EQ.sel ? 11 : 9) + energy * 5;
+    ctx.globalAlpha = b.enabled && e.enabled ? 1 : 0.35;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2); ctx.fillStyle = hexA(color, 0.2); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+    if (i === EQ.sel || i === EQ.hover) { ctx.lineWidth = 2; ctx.strokeStyle = col.text; ctx.stroke(); }
+    ctx.fillStyle = "#111"; ctx.textAlign = "center"; ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillText(String(i + 1), p.x, p.y + 4);
+    ctx.globalAlpha = 1;
+  });
+  // tooltip for the dragged / selected band
+  const tb = e.bands[EQ.drag ? EQ.drag.i : EQ.hover >= 0 ? EQ.hover : -1];
+  if (tb) {
+    const p = eqHandlePos(g, tb);
+    const label = `${fmtHz(tb.freq)}${isCut(tb.kind) ? "" : " · " + fmtDb(tb.gain_db)} · Q ${tb.q.toFixed(2)}`;
+    ctx.font = "12px system-ui, sans-serif";
+    const w = (ctx.measureText?.(label).width || 120) + 14;
+    const x = Math.min(g.r - w, Math.max(g.l, p.x - w / 2)), y = p.y < g.t + 40 ? p.y + 22 : p.y - 38;
+    ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(x, y, w, 22);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.fillText(label, x + 7, y + 15);
+  }
+}
+
 // ---------- queue ----------
 function renderQueue() {
   const z = currentZone();
@@ -1552,7 +2049,7 @@ function deviceRow(o) {
     await loadOutputs();
   });
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
   const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
   const limited = lo !== 0 || hi !== 100;
   return h("div", { class: `device-row${o.enabled ? "" : " off"}` },

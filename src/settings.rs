@@ -28,6 +28,10 @@ impl Settings {
                  key  TEXT PRIMARY KEY,   -- sorted output ids joined by '+'
                  name TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS output_eq (
+                 id   TEXT PRIMARY KEY,
+                 data TEXT NOT NULL      -- JSON EqSettings
+             );
              CREATE TABLE IF NOT EXISTS zone_icons (
                  key  TEXT PRIMARY KEY,   -- same keys as zone_names
                  icon TEXT NOT NULL
@@ -112,6 +116,24 @@ impl Settings {
                 params![service, serde_json::to_string(cr)?],
             )?,
             None => c.execute("DELETE FROM service_config WHERE service = ?1", [service])?,
+        };
+        Ok(())
+    }
+
+    pub fn output_eq(&self, id: &str) -> Option<crate::eq::EqSettings> {
+        let c = self.conn.lock();
+        let data: String = c.query_row("SELECT data FROM output_eq WHERE id = ?1", [id], |r| r.get(0)).ok()?;
+        serde_json::from_str(&data).ok()
+    }
+
+    pub fn set_output_eq(&self, id: &str, eq: Option<&crate::eq::EqSettings>) -> Result<()> {
+        let c = self.conn.lock();
+        match eq {
+            Some(e) => c.execute(
+                "INSERT INTO output_eq(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+                params![id, serde_json::to_string(e)?],
+            )?,
+            None => c.execute("DELETE FROM output_eq WHERE id = ?1", [id])?,
         };
         Ok(())
     }

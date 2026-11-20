@@ -97,6 +97,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/volume", post(output_volume))
         .route("/api/outputs/{id}/enabled", post(output_enabled))
         .route("/api/outputs/{id}/range", post(output_range))
+        .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
+        .route("/api/zones/{id}/spectrum", get(zone_spectrum))
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
         .route("/api/sonos/separate", post(sonos_separate))
@@ -252,6 +254,71 @@ async fn output_enabled(
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
     Ok(Json(json!(entry)))
+}
+
+async fn output_eq_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
+    Ok(Json(json!({ "eq": out.eq().map(|e| (*e).clone()), "max_bands": crate::eq::MAX_BANDS })))
+}
+
+async fn output_eq_put(State(s): State<AppState>, Path(id): Path<String>, Json(eq): Json<crate::eq::EqSettings>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_eq(&id2, Some(eq)))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_eq_get(State(s), Path(id)).await
+}
+
+async fn output_eq_delete(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_eq(&id2, None))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_eq_get(State(s), Path(id)).await
+}
+
+/// Live spectrum of a zone (WebSocket). Analysis only runs while at least one client listens.
+async fn zone_spectrum(State(s): State<AppState>, Path(id): Path<String>, upgrade: WebSocketUpgrade) -> Response {
+    if s.zones.snapshot(&id).is_none() {
+        return not_found("zone").into_response();
+    }
+    upgrade.on_upgrade(move |socket| spectrum_session(id, socket))
+}
+
+async fn spectrum_session(zone: String, mut socket: WebSocket) {
+    let listener = crate::analyzer::listen(&zone);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
+    let (mut last_seq, mut last_rate) = (0u64, 0u32);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                let Some(f) = listener.analyzer().current() else { continue };
+                if f.seq == last_seq {
+                    continue;
+                }
+                last_seq = f.seq;
+                if f.rate != last_rate {
+                    last_rate = f.rate;
+                    let init = json!({ "type": "init", "rate": f.rate, "edges": crate::analyzer::band_edges(f.rate) });
+                    if socket.send(Message::Text(init.to_string().into())).await.is_err() {
+                        return;
+                    }
+                }
+                let msg = json!({ "type": "frame", "seq": f.seq, "bands": f.bands, "peak_db": f.peak_db, "rms_db": f.rms_db });
+                if socket.send(Message::Text(msg.to_string().into())).await.is_err() {
+                    return;
+                }
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                _ => {}
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]

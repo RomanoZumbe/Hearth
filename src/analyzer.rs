@@ -1,0 +1,282 @@
+//! Live spectrum of what a zone is playing, for the equalizer view.
+//!
+//! The player feeds the zone's source audio (before volume and EQ) while somebody is watching.
+//! Every ~33 ms a windowed FFT is turned into log-spaced bands and queued with the time the
+//! audio will be *heard* (its play-at time). Readers only see frames whose time has come, so
+//! the display follows the music rather than the decoder, which runs `lead_ms` ahead.
+//! Devices with their own buffering (Sonos, MPD) are heard later still; that isn't corrected.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
+use serde::Serialize;
+
+use crate::clock;
+
+const FFT_SIZE: usize = 4096;
+pub const BANDS: usize = 72;
+const MIN_HZ: f64 = 20.0;
+const MAX_HZ: f64 = 20_000.0;
+const FLOOR_DB: f64 = -96.0;
+/// Frames older than this (e.g. after a pause) are dropped instead of being shown late.
+const MAX_QUEUE: usize = 64;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Frame {
+    pub seq: u64,
+    pub rate: u32,
+    /// Level per band in dBFS (rounded), low to high.
+    pub bands: Vec<i16>,
+    /// Peak and RMS of the frame in dBFS.
+    pub peak_db: f32,
+    pub rms_db: f32,
+}
+
+/// Band edges (Hz) for a sample rate; `BANDS + 1` values.
+pub fn band_edges(rate: u32) -> Vec<f64> {
+    let top = MAX_HZ.min(rate as f64 / 2.0);
+    (0..=BANDS).map(|i| MIN_HZ * (top / MIN_HZ).powf(i as f64 / BANDS as f64)).collect()
+}
+
+/// In-place iterative radix-2 FFT (re, im).
+fn fft(re: &mut [f64], im: &mut [f64]) {
+    let n = re.len();
+    let mut j = 0;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let ang = -2.0 * std::f64::consts::PI / len as f64;
+        let (wr, wi) = (ang.cos(), ang.sin());
+        for start in (0..n).step_by(len) {
+            let (mut cr, mut ci) = (1.0, 0.0);
+            for k in 0..len / 2 {
+                let (a, b) = (start + k, start + k + len / 2);
+                let (tr, ti) = (re[b] * cr - im[b] * ci, re[b] * ci + im[b] * cr);
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+                let ncr = cr * wr - ci * wi;
+                ci = cr * wi + ci * wr;
+                cr = ncr;
+            }
+        }
+        len <<= 1;
+    }
+}
+
+struct State {
+    rate: u32,
+    ring: VecDeque<f32>,
+    since_hop: usize,
+    window: Vec<f64>,
+    re: Vec<f64>,
+    im: Vec<f64>,
+}
+
+pub struct ZoneAnalyzer {
+    listeners: AtomicUsize,
+    seq: AtomicU64,
+    state: Mutex<State>,
+    /// (heard-at time, frame) waiting for their moment.
+    pending: Mutex<VecDeque<(i64, Arc<Frame>)>>,
+    latest: Mutex<Option<Arc<Frame>>>,
+}
+
+impl ZoneAnalyzer {
+    fn new() -> Self {
+        let window = (0..FFT_SIZE).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (FFT_SIZE - 1) as f64).cos()).collect();
+        Self {
+            listeners: AtomicUsize::new(0),
+            seq: AtomicU64::new(0),
+            state: Mutex::new(State {
+                rate: 0,
+                ring: VecDeque::with_capacity(FFT_SIZE),
+                since_hop: 0,
+                window,
+                re: vec![0.0; FFT_SIZE],
+                im: vec![0.0; FFT_SIZE],
+            }),
+            pending: Mutex::new(VecDeque::new()),
+            latest: Mutex::new(None),
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.listeners.load(Ordering::Relaxed) > 0
+    }
+
+    /// Feed interleaved source samples that will be heard starting at `play_at`.
+    pub fn feed(&self, samples: &[f32], channels: usize, rate: u32, play_at: i64) {
+        if channels == 0 || samples.is_empty() {
+            return;
+        }
+        let mut st = self.state.lock();
+        if st.rate != rate {
+            st.rate = rate;
+            st.ring.clear();
+            st.since_hop = 0;
+        }
+        let hop = (rate as usize / 30).max(256);
+        for (i, frame) in samples.chunks_exact(channels).enumerate() {
+            let mono = frame.iter().sum::<f32>() / channels as f32;
+            if st.ring.len() == FFT_SIZE {
+                st.ring.pop_front();
+            }
+            st.ring.push_back(mono);
+            st.since_hop += 1;
+            if st.since_hop >= hop && st.ring.len() == FFT_SIZE {
+                st.since_hop = 0;
+                let heard_at = play_at + clock::frames_to_ns(i as u64 + 1, rate);
+                let frame = self.analyze(&mut st);
+                let mut p = self.pending.lock();
+                p.push_back((heard_at, Arc::new(frame)));
+                while p.len() > MAX_QUEUE {
+                    p.pop_front();
+                }
+            }
+        }
+    }
+
+    fn analyze(&self, st: &mut State) -> Frame {
+        let State { rate, ring, window, re, im, .. } = st;
+        let rate = *rate;
+        let (mut peak, mut sum2) = (0f32, 0f64);
+        for (i, s) in ring.iter().enumerate() {
+            peak = peak.max(s.abs());
+            sum2 += (*s as f64).powi(2);
+            re[i] = *s as f64 * window[i];
+            im[i] = 0.0;
+        }
+        fft(re, im);
+        // Amplitude normalised so a full-scale sine reads 0 dBFS (Hann coherent gain 0.5).
+        let norm = 2.0 / (FFT_SIZE as f64 * 0.5);
+        let bin_hz = rate as f64 / FFT_SIZE as f64;
+        let mag = |k: usize| (re[k] * re[k] + im[k] * im[k]).sqrt() * norm;
+        let edges = band_edges(rate);
+        let bands = edges
+            .windows(2)
+            .map(|e| {
+                let (lo, hi) = (e[0] / bin_hz, e[1] / bin_hz);
+                let (a, b) = (lo.floor() as usize, (hi.ceil() as usize).min(FFT_SIZE / 2 - 1));
+                // Narrow bass bands fall between bins: interpolate at the centre instead.
+                let m = if b <= a + 1 {
+                    let c = ((lo + hi) / 2.0).min((FFT_SIZE / 2 - 2) as f64);
+                    let k = c.floor() as usize;
+                    let f = c - k as f64;
+                    mag(k) * (1.0 - f) + mag(k + 1) * f
+                } else {
+                    (a..=b).map(mag).fold(0.0, f64::max)
+                };
+                (20.0 * m.max(1e-9).log10()).max(FLOOR_DB).round() as i16
+            })
+            .collect();
+        let db = |x: f64| (20.0 * x.max(1e-9).log10()).max(FLOOR_DB) as f32;
+        Frame {
+            seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1,
+            rate,
+            bands,
+            peak_db: db(peak as f64),
+            rms_db: db((sum2 / FFT_SIZE as f64).sqrt()),
+        }
+    }
+
+    /// The newest frame whose audio is being heard now.
+    pub fn current(&self) -> Option<Arc<Frame>> {
+        let now = clock::now_ns();
+        let mut p = self.pending.lock();
+        let mut latest = self.latest.lock();
+        while p.front().is_some_and(|(t, _)| *t <= now) {
+            *latest = p.pop_front().map(|(_, f)| f);
+        }
+        latest.clone()
+    }
+
+    /// Stop/seek/pause: forget queued frames so the display doesn't run on.
+    pub fn reset(&self) {
+        self.pending.lock().clear();
+        *self.latest.lock() = None;
+        let mut st = self.state.lock();
+        st.ring.clear();
+        st.since_hop = 0;
+    }
+}
+
+/// Keeps the analyzer running while held (one per watching client).
+pub struct Listener(Arc<ZoneAnalyzer>);
+
+impl Listener {
+    pub fn analyzer(&self) -> &ZoneAnalyzer {
+        &self.0
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.0.listeners.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn registry() -> &'static Mutex<HashMap<String, Arc<ZoneAnalyzer>>> {
+    static R: OnceLock<Mutex<HashMap<String, Arc<ZoneAnalyzer>>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Analyzer for a zone (created on first use).
+pub fn for_zone(zone_id: &str) -> Arc<ZoneAnalyzer> {
+    registry().lock().entry(zone_id.to_string()).or_insert_with(|| Arc::new(ZoneAnalyzer::new())).clone()
+}
+
+pub fn listen(zone_id: &str) -> Listener {
+    let a = for_zone(zone_id);
+    a.listeners.fetch_add(1, Ordering::Relaxed);
+    Listener(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sine_shows_up_in_its_band_at_the_right_level() {
+        let a = ZoneAnalyzer::new();
+        let rate = 48_000u32;
+        let f0 = 1000.0;
+        let samples: Vec<f32> = (0..rate as usize).flat_map(|i| {
+            let v = (0.5 * (2.0 * std::f64::consts::PI * f0 * i as f64 / rate as f64).sin()) as f32;
+            [v, v]
+        }).collect();
+        a.feed(&samples, 2, rate, clock::now_ns() - 10_000_000_000); // already heard
+        let fr = a.current().expect("frame due");
+        let edges = band_edges(rate);
+        let band = edges.windows(2).position(|e| e[0] <= f0 && f0 < e[1]).unwrap();
+        let (max_i, max_v) = fr.bands.iter().enumerate().max_by_key(|(_, v)| **v).unwrap();
+        assert_eq!(max_i, band, "loudest band holds the sine");
+        assert!((*max_v as f64 - 20.0 * 0.5f64.log10()).abs() <= 1.5, "level {max_v} dBFS");
+        assert!(fr.bands[0] < -60 && fr.bands[BANDS - 1] < -60);
+        assert!((fr.peak_db - -6.02).abs() < 0.2);
+    }
+
+    #[test]
+    fn frames_wait_for_their_time() {
+        let a = ZoneAnalyzer::new();
+        let later = clock::now_ns() + 10_000_000_000;
+        a.feed(&vec![0.1f32; 48_000], 1, 48_000, later);
+        assert!(a.current().is_none(), "audio not heard yet");
+        a.reset();
+        assert!(a.pending.lock().is_empty());
+    }
+}

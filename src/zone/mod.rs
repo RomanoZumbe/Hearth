@@ -357,6 +357,25 @@ impl ZoneManager {
         mgr
     }
 
+    /// Set (or with `None`, remove) an output's equalizer. Takes effect within one chunk.
+    pub fn set_eq(&self, output_id: &str, eq: Option<crate::eq::EqSettings>) -> Result<()> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        let eq = match eq {
+            Some(mut e) => {
+                e.validate()?;
+                Some(e)
+            }
+            None => None,
+        };
+        self.settings.set_output_eq(output_id, eq.as_ref())?;
+        output.set_eq(eq);
+        if let Some(z) = self.zone_of_output(output_id) {
+            let _ = self.send(&z, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
+        Ok(())
+    }
+
     /// Set (or with `None`, reset to 0–100) the device volume range of an output.
     pub fn set_volume_range(&self, output_id: &str, range: Option<(u32, u32)>) -> Result<()> {
         let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
@@ -663,8 +682,11 @@ impl ZoneManager {
     }
 }
 
-/// Apply the stored volume range (if any) to a newly registered output.
+/// Apply stored per-output settings (volume range, equalizer) to a newly registered output.
 fn apply_range(settings: &Settings, o: &Output) {
+    if let Some(eq) = settings.output_eq(&o.id) {
+        o.set_eq(Some(eq));
+    }
     if let Some((min, max)) = settings.volume_ranges().get(&o.id).copied() {
         if let Ok(r) = crate::output::VolumeRange::new(min, max) {
             o.set_range(r);

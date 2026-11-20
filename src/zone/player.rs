@@ -22,6 +22,7 @@ struct OpenSink {
     output: Arc<Output>,
     sink: Box<dyn Sink>,
     failed: bool,
+    eq: crate::eq::EqProcessor,
 }
 
 /// Where in the written stream each track starts, so the audible track and position can be
@@ -34,6 +35,7 @@ struct Segment {
 
 pub(super) struct Player {
     zone_id: String,
+    analyzer: Arc<crate::analyzer::ZoneAnalyzer>,
     state: Arc<Mutex<ZoneState>>,
     rx: Receiver<Cmd>,
     events: EventTx,
@@ -63,6 +65,7 @@ impl Player {
         lead_ns: i64,
     ) -> Self {
         Self {
+            analyzer: crate::analyzer::for_zone(&zone_id),
             zone_id,
             state,
             rx,
@@ -139,7 +142,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default() }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -370,6 +373,7 @@ impl Player {
         for s in &mut self.sinks {
             s.sink.flush();
         }
+        self.analyzer.reset();
         self.decoder = None;
         self.decode_index = None;
         self.pending_segment = None;
@@ -640,7 +644,7 @@ impl Player {
             self.written = 0;
             self.stream_start = None;
             self.segments.clear();
-            let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect());
+            let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
             self.state.lock().stream =
                 Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
             self.emit_zone();
@@ -654,13 +658,21 @@ impl Player {
         }
 
         let play_at = self.play_time(self.written).expect("stream started");
+        if self.analyzer.active() {
+            self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
+        }
+        let mut eq_changed = false;
         for s in self.sinks.iter_mut().filter(|s| !s.failed) {
             let gain = s.output.gain();
-            let res = if gain == 1.0 {
+            let was = s.eq.active();
+            s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
+            eq_changed |= was != s.eq.active();
+            let res = if gain == 1.0 && !s.eq.active() {
                 s.sink.write(play_at, &self.pcm)
             } else {
                 self.scaled.clear();
                 self.scaled.extend(self.pcm.iter().map(|x| x * gain));
+                s.eq.process(&mut self.scaled);
                 s.sink.write(play_at, &self.scaled)
             };
             if let Err(e) = res {
@@ -669,6 +681,14 @@ impl Player {
             }
         }
         self.written += (self.pcm.len() / fmt.channels as usize) as u64;
+        if eq_changed {
+            // An equalizer means the samples are altered: no longer bit-perfect.
+            let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
+            if let Some(info) = self.state.lock().stream.as_mut() {
+                info.bit_perfect = bit_perfect;
+            }
+            self.emit_zone();
+        }
         if self.sinks.iter().all(|s| s.failed) {
             tracing::error!("zone {}: no working outputs, stopping", self.zone_id);
             self.stop();

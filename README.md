@@ -120,7 +120,16 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [ ] M6 Chromecast (Cast v2, our own receiver-less HTTP stream)
 - [ ] M7 AirPlay 1 (RAOP) then AirPlay 2
 - [ ] Library: file watching (inotify), playlists, tag-edit overrides, multi-artist, compilations, ReplayGain
-- [ ] DSP: ReplayGain, high-quality resampling (sinc), parametric EQ, per-zone headroom
+- [x] Parametric EQ per output (`src/eq.rs`): up to 10 bands (peak, shelves, low/high cut;
+      RBJ cookbook biquads, f64 state), preamp with automatic headroom, applied in the zone
+      player after volume; marks the stream as not bit-perfect while active. Stored per output.
+      Not applied to speaker-side streaming (TIDAL/Spotify on Sonos).
+- [x] Live spectrum (`src/analyzer.rs`, `/api/zones/{id}/spectrum` WebSocket): 4096-point FFT,
+      72 log bands, ~30 frames/s, released at the audio's play-at time; runs only while watched.
+- [x] EQ view (`#/eq`): drag bands on the curve over the song's live spectrum and the computed
+      after-EQ spectrum, scroll for width, double-click to add, presets, bypass (B), level meters
+      with clip warning, copy EQ to all speakers of a zone.
+- [ ] DSP: ReplayGain, high-quality resampling (sinc)
 - [x] Web client v1 (`web/`, no build step): albums/artists/search/album pages, queue, zones
       (select, group, split, ungroup, transfer, per-output volume), player bar with seek and
       volume, live WebSocket state, keyboard (space, shift+←/→, /), light/dark, phone layout
