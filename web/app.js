@@ -1956,6 +1956,7 @@ function renderNow() {
     control("seek", { position_ms: Math.round(((e.clientX - r.left) / (r.width || 1)) * np.duration_ms) });
   } }, NP.ui.bar);
   const playing = z.state === "playing";
+  root.append(npViewButtons());
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
@@ -1978,6 +1979,37 @@ function renderNow() {
   cancelAnimationFrame(NP.raf);
   NP.raf = requestAnimationFrame(npFrame);
 }
+
+/// Expand (cover the whole window) and browser fullscreen toggles for the now playing view.
+function npViewButtons() {
+  const expanded = document.documentElement.classList.contains("np-expanded");
+  const fs = !!document.fullscreenElement;
+  return h("div", { class: "np-view-btns" },
+    document.fullscreenEnabled ? h("button", { class: "icon-btn np-fs", title: fs ? "Exit full screen" : "Full screen", onclick: npToggleFullscreen }, icon("fullscreen")) : null,
+    h("button", { class: "icon-btn np-expand", title: expanded ? "Restore (Esc)" : "Expand", onclick: () => npSetExpanded(!expanded) }, icon(expanded ? "collapse" : "expand")));
+}
+function npSetExpanded(on) {
+  document.documentElement.classList.toggle("np-expanded", on);
+  if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  const old = NP.ui?.root.querySelector(".np-view-btns");
+  if (old) old.replaceWith(npViewButtons());
+  if (NP.ui) { const c = NP.ui.canvas; c.width = 0; } // re-measure the spectrum canvas
+}
+async function npToggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else { npSetExpanded(true); await document.documentElement.requestFullscreen(); }
+  } catch { toast("Full screen isn't available here", true); }
+}
+document.addEventListener("fullscreenchange", () => {
+  const old = NP.ui?.root.querySelector(".np-view-btns");
+  if (old) old.replaceWith(npViewButtons());
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !modalClose && document.documentElement.classList.contains("np-expanded") && !document.fullscreenElement) npSetExpanded(false);
+  if ((e.key === "f" || e.key === "F") && route().name === "now" && !e.target.closest?.("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) npSetExpanded(!document.documentElement.classList.contains("np-expanded"));
+});
+addEventListener("hashchange", () => { if (route().name !== "now") npSetExpanded(false); });
 
 /// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
 function npOnZoneChange() {
@@ -2507,8 +2539,19 @@ async function rescan() {
   renderStats();
 }
 
+function setNavCollapsed(on) {
+  document.documentElement.classList.toggle("nav-collapsed", on);
+  store.set("hearth.nav", on ? "collapsed" : "open");
+  const b = $("#nav-toggle");
+  b.title = on ? "Expand sidebar" : "Collapse sidebar";
+  b.setAttribute("aria-label", b.title);
+  b.setAttribute("aria-expanded", String(!on));
+}
+
 function wire() {
   $("#rescan").addEventListener("click", rescan);
+  setNavCollapsed(document.documentElement.classList.contains("nav-collapsed"));
+  $("#nav-toggle").addEventListener("click", () => setNavCollapsed(!document.documentElement.classList.contains("nav-collapsed")));
   const search = $("#search");
   let t;
   search.addEventListener("input", () => {

@@ -132,6 +132,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [x] Now playing view (`#/now`, from the player bar): large cover with a glow that follows the
       bass, blurred artist picture (or cover) as a slowly drifting background, accent colour
       taken from the cover, live spectrum bars with the zone's EQ curve, progress and controls.
+- [x] Collapsible sidebar (icon rail, remembered per browser); now playing view can expand to
+      the whole window (button or F, Esc to restore) and go browser full screen.
 - [x] Detail panels: album (cover click: large art, folder, files, formats, bitrate, ReplayGain,
       artwork source, and MusicBrainz/Wikipedia info), track (ⓘ icon: path, audio properties,
       all tags), artist (picture click: enlarged picture, Info and News tabs: Wikipedia

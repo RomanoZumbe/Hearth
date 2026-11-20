@@ -665,3 +665,40 @@ a.np-album:hover { color: #fff; text-decoration: underline; }
   .np-spectrum { width: calc(100% + 36px); margin: 14px -18px 0; }
   .np-view { padding-left: 18px; padding-right: 18px; }
 }
+
+/* ---------- collapsible sidebar ---------- */
+.brand { position: relative; }
+.nav-toggle { margin-left: auto; color: var(--text-3); }
+.app { transition: grid-template-columns .2s ease; }
+html.nav-collapsed { --sidebar: 64px; }
+html.nav-collapsed .sidebar { padding: 18px 8px; align-items: center; }
+html.nav-collapsed .brand { flex-direction: column; gap: 12px; padding: 0; }
+html.nav-collapsed .brand > span { display: none; }
+html.nav-collapsed .nav-toggle { margin: 0; transform: scaleX(-1); }
+html.nav-collapsed .nav { width: 100%; align-items: center; }
+html.nav-collapsed .nav a { justify-content: center; width: 44px; padding: 10px 0; }
+html.nav-collapsed .nav a span { display: none; }
+html.nav-collapsed .sidebar-foot { padding: 0; align-items: center; }
+html.nav-collapsed #lib-stats, html.nav-collapsed #rescan { display: none; }
+html.nav-collapsed .conn { font-size: 0; }
+html.nav-collapsed .conn::before { margin: 0; width: 9px; height: 9px; }
+@media (max-width: 760px) {
+  .nav-toggle { display: none; }
+  html.nav-collapsed { --sidebar: 0; }
+  html.nav-collapsed .nav a span { display: inline; }
+  html.nav-collapsed .nav a { width: auto; flex-direction: column; }
+}
+
+/* ---------- now playing: expand / full screen ---------- */
+.np-view-btns { position: absolute; top: 14px; right: 16px; z-index: 3; display: flex; gap: 4px; }
+.np-view-btns .icon-btn { color: #fff; background: rgba(0,0,0,.25); backdrop-filter: blur(6px); }
+.np-view-btns .icon-btn:hover { background: rgba(0,0,0,.45); }
+html.np-expanded .np-view { position: fixed; inset: 0; z-index: 55; margin: 0; min-height: 0; padding: 48px clamp(24px, 5vw, 80px) 0; }
+html.np-expanded .np-spectrum { width: calc(100% + 2 * clamp(24px, 5vw, 80px)); margin-left: calc(-1 * clamp(24px, 5vw, 80px)); margin-right: calc(-1 * clamp(24px, 5vw, 80px)); height: clamp(140px, 24vh, 260px); }
+html.np-expanded .np-main { grid-template-columns: minmax(240px, min(62vh, 640px)) minmax(0, 1fr); gap: clamp(32px, 5vw, 90px); }
+html.np-expanded .np-title { font-size: clamp(32px, 5.5vw, 76px); }
+@media (max-width: 760px) {
+  html.np-expanded .np-view { padding: 52px 18px 0; overflow-y: auto; }
+  html.np-expanded .np-main { grid-template-columns: 1fr; }
+  html.np-expanded .np-spectrum { width: calc(100% + 36px); margin: 14px -18px 0; }
+}
