@@ -34,13 +34,15 @@ pub struct Decoder {
 enum Inner {
     Codec { format: Box<dyn FormatReader>, decoder: Box<dyn AudioDecoder>, track_id: u32 },
     /// Live PCM from a capture source (see [`crate::capture`]).
-    Pcm { rx: Receiver<Vec<f32>>, format: Format },
+    Pcm { rx: Receiver<Vec<f32>>, format: Format, started: bool },
 }
 
 // ---------- HTTP (internet radio) sources ----------
 
 /// No data from a live stream for this long ends playback with an error.
 const STALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a live input may take to deliver its first audio (e.g. a capture permission prompt).
+const FIRST_AUDIO_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Reads from a background network thread, so a stalled server can't block the player forever.
 struct ChannelReader {
@@ -269,16 +271,19 @@ impl Decoder {
     /// Open a live input (a device's system audio).
     pub fn open_capture(id: &str) -> Result<Self> {
         let (rx, format) = crate::capture::open(id)?;
-        Ok(Self { inner: Inner::Pcm { rx, format }, buf: Vec::new(), live_title: None })
+        Ok(Self { inner: Inner::Pcm { rx, format, started: false }, buf: Vec::new(), live_title: None })
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.
     pub fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
         let (format, decoder, track_id) = match &mut self.inner {
             Inner::Codec { format, decoder, track_id } => (format, decoder, *track_id),
-            Inner::Pcm { rx, format } => {
-                return match rx.recv_timeout(STALL_TIMEOUT) {
+            Inner::Pcm { rx, format, started } => {
+                // The first audio can take a while: a phone may need the user to allow capture.
+                let wait = if *started { STALL_TIMEOUT } else { FIRST_AUDIO_TIMEOUT };
+                return match rx.recv_timeout(wait) {
                     Ok(chunk) => {
+                        *started = true;
                         self.buf = chunk;
                         Ok(Some(Chunk { format: *format, samples: &self.buf }))
                     }

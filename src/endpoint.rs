@@ -125,8 +125,16 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
         OutputKind::Endpoint,
         Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)),
     );
-    tracing::info!("endpoint connected: {} ({}) from {peer}{}", hello.name, hello.id, if hello.capture { ", offers system audio" } else { "" });
-    zones.add_output(output);
+    tracing::info!(
+        "endpoint connected: {} ({}) from {peer}{}{}",
+        hello.name,
+        hello.id,
+        if hello.capture { ", offers system audio" } else { "" },
+        if hello.playback { "" } else { ", capture only" }
+    );
+    if hello.playback {
+        zones.add_output(output);
+    }
     let capture_id = format!("ep:{}", url_safe(&hello.id));
     let capture = hello.capture.then(|| {
         let src = Source::new(

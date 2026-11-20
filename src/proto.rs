@@ -45,6 +45,14 @@ pub struct Hello {
     /// The endpoint offers its system audio as a live input (started with `--capture`).
     #[serde(default)]
     pub capture: bool,
+    /// The endpoint plays audio (appears as an output). `false` for capture-only clients,
+    /// e.g. a phone that only shares its audio.
+    #[serde(default = "yes")]
+    pub playback: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]

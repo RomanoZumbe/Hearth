@@ -26,8 +26,26 @@ class EndpointClient(
     private val id: String,
     private val name: String,
     private val player: SyncedPlayer,
+    /** Appear as an output (phone as speaker). */
+    private val playback: Boolean,
+    /** Offer the phone's audio as a live input. */
+    private val capture: Boolean,
     private val onStatus: (String) -> Unit,
+    /** The server wants the phone's audio (rate, channels) / no longer wants it. */
+    private val onCaptureStart: (Int, Int) -> Unit = { _, _ -> },
+    private val onCaptureStop: () -> Unit = {},
 ) {
+    @Volatile private var out: OutputStream? = null
+    private val sendLock = Any()
+
+    /** Send captured audio (interleaved 16-bit) to the server; dropped while disconnected. */
+    fun sendCapture(samples: ShortArray, count: Int) {
+        val o = out ?: return
+        val b = le(count * 2)
+        for (i in 0 until count) b.putShort(samples[i])
+        runCatching { synchronized(sendLock) { writeFrame(o, 11, b.array()) } }
+    }
+
     @Volatile private var running = false
     @Volatile private var socket: Socket? = null
     private var worker: Thread? = null
@@ -72,13 +90,14 @@ class EndpointClient(
         s.connect(InetSocketAddress(host, port), 5000)
         s.soTimeout = 15_000
         socket = s
-        val out = BufferedOutputStream(s.getOutputStream())
-        val lock = Any()
-        fun send(type: Int, payload: ByteArray) = synchronized(lock) { writeFrame(out, type, payload) }
+        val bout = BufferedOutputStream(s.getOutputStream())
+        out = bout
+        fun send(type: Int, payload: ByteArray) = synchronized(sendLock) { writeFrame(bout, type, payload) }
 
         val hello = JSONObject()
             .put("protocol", 1).put("id", id).put("name", name)
-            .put("version", BuildConfigVersion).put("max_rate", MAX_RATE).put("capture", false)
+            .put("version", BuildConfigVersion).put("max_rate", MAX_RATE)
+            .put("capture", capture).put("playback", playback)
         send(1, hello.toString().toByteArray())
 
         // Time requests: a quick burst at the start, then once a second (also the keepalive).
@@ -127,13 +146,17 @@ class EndpointClient(
                     }
                     7 -> player.flush()
                     8 -> {} // ping
-                    else -> {} // capture messages etc. (later)
+                    9 -> if (capture) onCaptureStart(p.int, p.short.toInt() and 0xffff) // CaptureStart
+                    10 -> onCaptureStop() // CaptureStop
+                    else -> {}
                 }
             }
         } finally {
+            out = null
             runCatching { s.close() }
             pinger.interrupt()
             socket = null
+            onCaptureStop() // the server forgets the capture with the connection
         }
     }
 
@@ -142,7 +165,7 @@ class EndpointClient(
         private const val MAX_FRAME = 16 shl 20
         /** Ask the server to resample anything above this: plenty for a phone, light on Wi-Fi. */
         const val MAX_RATE = 48_000
-        private const val BuildConfigVersion = "android-0.2"
+        private const val BuildConfigVersion = "android-0.3"
 
         private fun le(n: Int): ByteBuffer = ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN)
 

@@ -94,7 +94,9 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       cross-machine and acoustic (loopback) sync measurement, systemd unit
 - [x] Android app (`android/`, standalone Gradle project): web UI in a WebView, media controls for
       the selected zone (notification, lock screen, volume keys), phone as a synced speaker
-      (Kotlin endpoint). Server: `HEARTH-DISCOVER 2` (JSON with the web port), endpoints'
+      (Kotlin endpoint), phone audio as a live input (playback capture, consent per session).
+      Server: `HEARTH-DISCOVER 2` (JSON with the web port), Hello `playback: false` for
+      capture-only endpoints, live inputs get 60 s for their first audio, endpoints'
       `max_rate` is honoured by resampling on the server.
 - [ ] M4 Squeezebox (slimproto server; squeezelite works as an endpoint)
 - [x] M5 UPnP/DLNA renderers incl. Sonos: SSDP discovery every 30 s (expire after 100 s), room names,

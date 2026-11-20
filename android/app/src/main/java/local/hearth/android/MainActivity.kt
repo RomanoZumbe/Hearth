@@ -28,6 +28,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import android.media.projection.MediaProjectionManager
+import java.lang.ref.WeakReference
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.C
@@ -48,6 +51,43 @@ class MainActivity : ComponentActivity() {
     private var web: WebView? = null
     private var controller: ListenableFuture<MediaController>? = null
 
+    /** Android's "start recording or casting?" prompt for sharing the phone's audio. */
+    private val captureConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == RESULT_OK && data != null) EndpointService.captureGranted(this, r.resultCode, data)
+    }
+
+    private fun launchCaptureConsent() {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        // Audio sharing needs the whole device, not a single app: ask for that directly (Android 14+).
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        captureConsent.launch(intent)
+    }
+
+    private val recordPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Prefs.setCaptureEnabled(this, granted)
+        EndpointService.sync(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = WeakReference(this)
+    }
+
+    override fun onPause() {
+        if (visible?.get() === this) visible = null
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         root = FrameLayout(this).apply { setBackgroundColor(BG) }
@@ -66,6 +106,7 @@ class MainActivity : ComponentActivity() {
         })
         val server = Prefs.server(this)
         if (server == null) showSetup() else showWeb(server)
+        if (intent?.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
     }
 
     override fun onStart() {
@@ -73,7 +114,7 @@ class MainActivity : ComponentActivity() {
         // Binding a controller starts the media service, so the system controls appear.
         if (Prefs.server(this) != null) bindMediaService()
         // Speaker mode survives app restarts; make sure its service runs.
-        if (Prefs.server(this) != null && Prefs.endpointEnabled(this)) EndpointService.setEnabled(this, true)
+        EndpointService.ensureRunning(this)
     }
 
     /**
@@ -180,6 +221,20 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun deviceName(): String = EndpointService.deviceName(this@MainActivity)
+
+        /** Offer the phone's audio as a live input (needs the microphone permission for capture). */
+        @JavascriptInterface
+        fun captureEnabled(): Boolean = Prefs.captureEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun setCapture(on: Boolean) = runOnUiThread {
+            if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+            } else {
+                Prefs.setCaptureEnabled(this@MainActivity, on)
+                EndpointService.sync(this@MainActivity)
+            }
+        }
     }
 
     // ---------- setup and errors ----------
@@ -257,10 +312,7 @@ class MainActivity : ComponentActivity() {
                     Prefs.setServer(this, url)
                     Prefs.setEndpointPort(this, endpointPort)
                     // A running speaker connection belongs to the old server: restart it.
-                    if (changed && Prefs.endpointEnabled(this)) {
-                        EndpointService.setEnabled(this, false)
-                        EndpointService.setEnabled(this, true)
-                    }
+                    if (changed) EndpointService.sync(this)
                     bindMediaService()
                     showWeb(url)
                 }
@@ -281,6 +333,16 @@ class MainActivity : ComponentActivity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val ACTION_REQUEST_CAPTURE = "local.hearth.android.REQUEST_CAPTURE"
+        @Volatile private var visible: WeakReference<MainActivity>? = null
+
+        /** Show the capture prompt now if the app is on screen; false otherwise. */
+        fun requestCaptureConsent(): Boolean {
+            val a = visible?.get() ?: return false
+            a.runOnUiThread { a.launchCaptureConsent() }
+            return true
+        }
+
         private val BG = Color.parseColor("#16130F")
         private val FG = Color.parseColor("#EDE6DC")
         private val MUTED = Color.parseColor("#A89F93")

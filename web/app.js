@@ -2230,6 +2230,8 @@ function settingsApp() {
     sw.checked = call("speakerEnabled", false);
   };
   sw.addEventListener("change", () => { app.setSpeaker(sw.checked); setTimeout(paint, 300); });
+  const share = h("input", { type: "checkbox", checked: call("captureEnabled", false), "aria-label": "Share this phone's audio with Hearth" });
+  share.addEventListener("change", () => { app.setCapture(share.checked); setTimeout(() => { share.checked = call("captureEnabled", false); }, 1500); });
   paint();
   // Keep the status fresh while this tab is open.
   const timer = setInterval(() => { if (!sw.isConnected) return clearInterval(timer); paint(); }, 1500);
@@ -2245,6 +2247,12 @@ function settingsApp() {
           h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
             "The phone shows up as a zone and plays in sync with your other Hearth endpoints. A notification shows while it is available. Over Bluetooth, sync is approximate.")),
         h("label", { class: "switch" }, sw, h("span", { class: "track" }))) : null,
+      typeof app.setCapture === "function" ? h("div", { class: "device-row" },
+        h("div", { class: "grow" },
+          h("div", { style: { fontWeight: 600 } }, "Share this phone's audio"),
+          h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+            `What this phone plays (music and video apps) appears under Radio → Live inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
+        h("label", { class: "switch" }, share, h("span", { class: "track" }))) : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?"))))));

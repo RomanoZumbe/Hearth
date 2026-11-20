@@ -27,6 +27,12 @@ object Prefs {
     fun endpointPort(ctx: Context) = of(ctx).getInt("endpoint_port", 9331)
     fun setEndpointPort(ctx: Context, port: Int) = of(ctx).edit().putInt("endpoint_port", port).apply()
 
+    /** Offer the phone's audio as a live input in Hearth. */
+    fun captureEnabled(ctx: Context) = of(ctx).getBoolean("capture_enabled", false)
+    fun setCaptureEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("capture_enabled", on).apply()
+    /** Test hook (emulator): also capture Hearth's own playback. Never set by the app itself. */
+    @Volatile var captureIncludeSelf = false
+
     fun zone(ctx: Context): String? = of(ctx).getString(KEY_ZONE, null)
 
     fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()

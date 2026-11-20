@@ -247,6 +247,7 @@ fn main() -> Result<()> {
         version: env!("CARGO_PKG_VERSION").into(),
         max_rate: local::max_rate(&args.device),
         capture: args.capture,
+        playback: true,
     };
     loop {
         match resolve(&args.server).and_then(|addr| session(addr, &hello, &args.device)) {

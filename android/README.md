@@ -17,7 +17,15 @@ interface and adds what a website can't do on Android:
 - Volume keys: for a zone played elsewhere they change that zone's volume (always while the app
   is open; in the background if the phone supports remote volume); for the phone's own zone
   they change the phone's volume.
-- Planned: streaming the phone's own audio to Hearth (Android 10+ playback capture).
+- **Share the phone's audio** (App tab → "Share this phone's audio"): what music and video apps
+  play shows up in Hearth under Radio → Live inputs as "<phone> system audio". When a zone
+  plays it, the server asks the phone (HEP `CaptureStart`); the app shows Android's capture
+  prompt (directly if open, otherwise via a notification), records with playback capture
+  (Hearth's own playback excluded, so no feedback) and sends 16-bit PCM back (`CaptureData`).
+  Recording and the capture session end when the zone stops. Works with the speaker switch off
+  too (then the phone isn't listed as an output). The phone's own volume doesn't affect the
+  shared level, so it can be turned down. Needs the microphone permission (Android requires it
+  for playback capture).
 
 The app is self-contained in this folder. It talks to the server only over the existing HTTP
 API, the WebSocket event stream and UDP discovery (`HEARTH-DISCOVER 2`, answered with JSON
@@ -51,6 +59,9 @@ Hearth's Settings get an **App** tab inside the app to change the server later.
   don't route them to remote media sessions); with the app open they always work.
 - **Bluetooth headphones** add latency Android only partly reports, so sync with other rooms
   is approximate there; the phone speaker and wired headphones keep tight sync.
+- **Sharing phone audio**: Android asks for permission every time a zone starts playing it;
+  apps can refuse to be recorded (many DRM video apps do); calls are never captured; expect a
+  delay of about a second plus the target's own buffering.
 - When the selected zone is stopped and the app is closed, Android removes the controls; open
   the app again to bring them back.
 - Plain HTTP on the local network (`network_security_config.xml` allows it), no login, like
