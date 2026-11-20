@@ -1,0 +1,18 @@
+name = "Green Terminal"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#050B07"
+bg-raised  = "#0A140D"
+bg-sunk    = "#020503"
+bg-hover   = "#102318"
+line       = "#1D4930"
+text       = "#B7F7C8"
+text-2     = "#78D99A"
+text-3     = "#43865A"
+accent     = "#39FF78"
+accent-2   = "#A0FFB8"
+accent-ink = "#020503"
+danger     = "#FF5C67"
+ok         = "#39FF78"

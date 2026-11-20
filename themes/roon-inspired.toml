@@ -1,0 +1,18 @@
+name = "Roon Inspired"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#171717"
+bg-raised  = "#202020"
+bg-sunk    = "#101010"
+bg-hover   = "#303030"
+line       = "#3B3B3B"
+text       = "#F0F0EC"
+text-2     = "#C2C2BC"
+text-3     = "#858580"
+accent     = "#D69A52"
+accent-2   = "#E7C28A"
+accent-ink = "#101010"
+danger     = "#D97968"
+ok         = "#91B89A"

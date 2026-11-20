@@ -1,0 +1,18 @@
+name = "Orange Terminal"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#100905"
+bg-raised  = "#1C1008"
+bg-sunk    = "#080502"
+bg-hover   = "#2B190B"
+line       = "#59351A"
+text       = "#FFE0B8"
+text-2     = "#EFB978"
+text-3     = "#A97845"
+accent     = "#FF9A2E"
+accent-2   = "#FFD08A"
+accent-ink = "#080502"
+danger     = "#FF654F"
+ok         = "#B7D879"

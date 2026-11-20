@@ -1,0 +1,18 @@
+name = "Cassette Futurism"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#202522"
+bg-raised  = "#2B332F"
+bg-sunk    = "#151A18"
+bg-hover   = "#39443E"
+line       = "#536158"
+text       = "#E6DFC9"
+text-2     = "#C5BFA9"
+text-3     = "#8D9687"
+accent     = "#D8874B"
+accent-2   = "#78AAA0"
+accent-ink = "#151A18"
+danger     = "#D66F5D"
+ok         = "#A6B875"

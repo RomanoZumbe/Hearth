@@ -129,6 +129,11 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [x] Artwork: covers from the Cover Art Archive and artist pictures from Wikimedia Commons
       (via MusicBrainz/Wikidata), stored in the database. Local art wins; exact-match only;
       wrong images can be removed. Compilations without album-artist tags are merged.
+- [x] Zone panel in the player bar: every zone with volume, mute and per-speaker volume; group
+      editor (add zones, split speakers off), transfer, ungroup, name + icon editor. Zone icons
+      (20 bundled, stored like custom names, groups inherit a speaker's icon) shown in the player,
+      panel, queue, Zones page and Settings. Settings in tabs (Appearance, Zones, Devices, Sonos,
+      Streaming; tab kept in the URL).
 - [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 18 bundled
 - [x] Custom zone names, saved per set of speakers
 - [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client

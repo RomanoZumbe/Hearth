@@ -118,15 +118,47 @@ pub enum Cmd {
     Shutdown,
 }
 
-/// Custom zone names, keyed by the (sorted) set of output ids, persisted in settings.
+/// Custom zone names and icons, keyed by the (sorted) set of output ids, persisted in settings.
 pub struct Names {
     map: parking_lot::RwLock<std::collections::HashMap<String, String>>,
+    icons: parking_lot::RwLock<std::collections::HashMap<String, String>>,
     settings: Arc<Settings>,
+}
+
+/// Icon ids are names from the web client's icon set.
+pub fn valid_icon(icon: &str) -> bool {
+    !icon.is_empty() && icon.len() <= 32 && icon.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 impl Names {
     fn new(settings: Arc<Settings>) -> Arc<Self> {
-        Arc::new(Self { map: parking_lot::RwLock::new(settings.zone_names()), settings })
+        Arc::new(Self {
+            map: parking_lot::RwLock::new(settings.zone_names()),
+            icons: parking_lot::RwLock::new(settings.zone_icons()),
+            settings,
+        })
+    }
+
+    /// The zone's own icon; a group without one uses the first member speaker's icon.
+    pub fn icon(&self, outputs: &[Arc<Output>]) -> Option<String> {
+        let icons = self.icons.read();
+        icons.get(&Self::key(outputs)).or_else(|| outputs.iter().find_map(|o| icons.get(&o.id))).cloned()
+    }
+
+    /// Whether the icon is set for exactly this set of outputs (not inherited).
+    pub fn has_own_icon(&self, outputs: &[Arc<Output>]) -> bool {
+        self.icons.read().contains_key(&Self::key(outputs))
+    }
+
+    fn set_icon(&self, outputs: &[Arc<Output>], icon: Option<&str>) -> Result<()> {
+        let key = Self::key(outputs);
+        self.settings.set_zone_icon(&key, icon)?;
+        let mut m = self.icons.write();
+        match icon {
+            Some(i) => m.insert(key, i.to_string()),
+            None => m.remove(&key),
+        };
+        Ok(())
     }
 
     pub fn key(outputs: &[Arc<Output>]) -> String {
@@ -206,6 +238,10 @@ pub struct ZoneSnapshot {
     pub streaming: bool,
     /// The user gave this zone a name of its own.
     pub custom_name: bool,
+    /// Icon id from the client's icon set (own, or inherited from a member speaker).
+    pub icon: Option<String>,
+    /// The icon was set for exactly this zone.
+    pub custom_icon: bool,
     /// All outputs share one clock domain (see [`crate::output::sync_domain`]).
     pub in_sync: bool,
 }
@@ -236,6 +272,8 @@ impl ZoneState {
             live_title: self.live_title.clone(),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
+            icon: self.names.icon(&self.outputs),
+            custom_icon: self.names.has_own_icon(&self.outputs),
             outputs: self.outputs.iter().map(|o| o.info()).collect(),
             state: self.play_state,
             queue: self.queue.clone(),
@@ -571,6 +609,28 @@ impl ZoneManager {
         }
         self.names.set(&outputs, Some(name))?;
         // Group names may be built from single-output names, so refresh every zone.
+        let ids: Vec<String> = self.zones.lock().keys().cloned().collect();
+        for id in ids {
+            let _ = self.send(&id, Cmd::Refresh);
+        }
+        self.wait_snapshot(zone)
+    }
+
+    /// Set a zone's icon (stored for its exact set of outputs). `None` resets it.
+    pub fn set_icon(&self, zone: &str, icon: Option<&str>) -> Result<ZoneSnapshot> {
+        if let Some(i) = icon {
+            if !valid_icon(i) {
+                bail!("invalid icon name");
+            }
+        }
+        let outputs = {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            let o = z.state.lock().outputs.clone();
+            o
+        };
+        self.names.set_icon(&outputs, icon)?;
+        // Groups may inherit a speaker's icon, so refresh every zone.
         let ids: Vec<String> = self.zones.lock().keys().cloned().collect();
         for id in ids {
             let _ = self.send(&id, Cmd::Refresh);

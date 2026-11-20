@@ -164,7 +164,7 @@ const isLinkedArtist = (svc, id) => S.linked.artists.some((a) => a.service === s
 async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
   const r = route().name;
-  if (r === "settings") renderSettings();
+  if (r === "settings" && ["devices", "sonos", ""].includes(route().arg)) renderSettings();
   else if (r === "zones") renderZones();
 }
 
@@ -274,6 +274,7 @@ function scheduleZoneRender() {
   requestAnimationFrame(() => {
     zoneRenderQueued = false;
     renderPlayer();
+    renderZonePanel();
     rerenderIfZoneDependent();
   });
 }
@@ -281,6 +282,7 @@ function rerenderIfZoneDependent() {
   const r = route().name;
   if (r === "zones") renderZones();
   else if (r === "queue") renderQueue();
+  else if (r === "settings" && route().arg === "zones") renderSettings();
   else if (r === "album") markPlayingTracks();
 }
 
@@ -393,95 +395,217 @@ function popover(anchor, build) {
   const root = $("#popover-root");
   const backdrop = h("div", { class: "backdrop", onclick: closePopover });
   const pop = h("div", { class: "popover", role: "dialog" });
-  build(pop);
   root.append(backdrop, pop);
+  build(pop);
+  placePopover(pop, anchor);
+  if (!pop.contains(document.activeElement)) pop.querySelector("button, input")?.focus();
+}
+function placePopover(pop, anchor) {
   const r = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  let left = Math.min(Math.max(12, r.right - pw), innerWidth - pw - 12);
+  const left = Math.min(Math.max(12, r.right - pw), innerWidth - pw - 12);
   let top = r.top - ph - 8;
   if (top < 12) top = Math.min(r.bottom + 8, innerHeight - ph - 12);
   pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
-  pop.querySelector("button, input")?.focus();
+  pop.style.top = `${Math.max(12, top)}px`;
 }
-function closePopover() { $("#popover-root").replaceChildren(); }
+function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopover(); });
 
-function zonePicker(anchor) {
+// ---------- zone icons ----------
+const ZONE_ICONS = [
+  ["speaker", "Speaker"], ["sofa", "Living room"], ["tv", "TV"], ["kitchen", "Kitchen"], ["dining", "Dining"],
+  ["bed", "Bedroom"], ["bath", "Bathroom"], ["office", "Office"], ["laptop", "Computer"], ["headphones", "Headphones"],
+  ["kids", "Kids' room"], ["garden", "Garden"], ["patio", "Terrace"], ["garage", "Garage"], ["cellar", "Basement"],
+  ["gym", "Gym"], ["music", "Music room"], ["party", "Bar"], ["book", "Library"], ["home", "Whole home"],
+];
+const ZONE_ICON_IDS = new Set(ZONE_ICONS.map(([id]) => id));
+const zoneIconId = (z) => (z?.icon && ZONE_ICON_IDS.has(z.icon) ? z.icon : "speaker");
+const zoneIcon = (z) => h("svg", { class: "zone-icon" }, h("use", { href: `#z-${zoneIconId(z)}` }));
+
+// ---------- zone panel (player bar): select, volume, group, transfer, edit ----------
+// One popover with several modes, so everything about zones is reachable from the player.
+let ZP = null; // { pop, anchor, mode: "list"|"group"|"transfer"|"edit", zoneId, expanded: Set }
+
+function openZonePanel(anchor, mode = "list", zoneId = null) {
   popover(anchor, (pop) => {
-    pop.append(h("div", { class: "ph" }, "Play to"));
-    for (const z of sortedZones()) {
-      pop.append(h("button", {
-        class: `pi${z.id === S.zoneId ? " sel" : ""}`,
-        onclick: () => { selectZone(z.id); closePopover(); },
+    pop.classList.add("zone-panel");
+    ZP = { pop, anchor, mode, zoneId: zoneId || S.zoneId, expanded: new Set() };
+    renderZonePanel(true);
+  });
+}
+function zpMode(mode, zoneId) {
+  if (!ZP) return;
+  ZP.mode = mode;
+  if (zoneId) ZP.zoneId = zoneId;
+  renderZonePanel(true);
+}
+const panelZones = () => [...S.zones.values()].sort((a, b) => a.name.localeCompare(b.name));
+const zoneMuted = (z) => z.outputs.length > 0 && z.outputs.every((o) => o.muted);
+async function toggleZoneMute(z) {
+  const muted = !zoneMuted(z);
+  await attempt(() => Promise.all(z.outputs.map((o) => post(`/outputs/${encodeURIComponent(o.id)}/volume`, { muted }))));
+}
+
+/// Re-render the panel; live updates only touch the list view and never interrupt a drag.
+function renderZonePanel(force = false) {
+  if (!ZP || !ZP.pop.isConnected) { ZP = null; return; }
+  if (!force && (ZP.mode !== "list" || ZP.pop.querySelector('input[type="range"]:active'))) return;
+  const zone = S.zones.get(ZP.zoneId);
+  if (ZP.mode !== "list" && !zone) ZP.mode = "list";
+  const body = { list: zpList, group: zpGroup, transfer: zpTransfer, edit: zpEdit }[ZP.mode](zone);
+  const scroll = ZP.pop.scrollTop;
+  ZP.pop.replaceChildren(...[body].flat(Infinity).filter(Boolean));
+  ZP.pop.scrollTop = scroll;
+  placePopover(ZP.pop, ZP.anchor);
+}
+
+function zpHead(title, back = true) {
+  return h("div", { class: "zp-head" },
+    back ? h("button", { class: "icon-btn sm", title: "Back", onclick: () => zpMode("list") }, h("svg", { class: "flip" }, h("use", { href: "#i-chevron" }))) : null,
+    h("div", { class: "ph grow" }, title));
+}
+
+function zpList() {
+  const zones = panelZones();
+  if (!zones.length) return [zpHead("Zones", false), h("div", { class: "pi muted" }, "No zones available")];
+  return [
+    zpHead("Zones", false),
+    zones.map((z) => {
+      const sel = z.id === S.zoneId;
+      const np = z.now_playing;
+      const multi = z.outputs.length > 1;
+      const open = ZP.expanded.has(z.id);
+      const slider = h("input", { type: "range", min: 0, max: 100, value: zoneVolume(z), "aria-label": `${z.name} volume` });
+      setRangeFill(slider);
+      slider.addEventListener("input", () => { setRangeFill(slider); setZoneVolume(z.id, +slider.value); if (sel) P.volDragging = Date.now(); });
+      return h("div", { class: `zp-zone${sel ? " sel" : ""}` },
+        h("button", { class: "zp-main", onclick: () => { selectZone(z.id); renderZonePanel(true); } },
+          zoneIcon(z),
+          h("div", { class: "grow" },
+            h("div", { class: "ellipsis zp-name" }, z.name, multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
+            h("div", { class: "small muted ellipsis" },
+              np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle")),
+          sel ? h("span", { class: "zp-sel" }, icon("check")) : null),
+        h("div", { class: "zp-vol" },
+          h("button", { class: "icon-btn sm", title: zoneMuted(z) ? "Unmute" : "Mute", onclick: () => toggleZoneMute(z) }, icon(zoneMuted(z) || zoneVolume(z) === 0 ? "mute" : "volume")),
+          slider,
+          h("span", { class: "zp-num" }, `${zoneVolume(z)}`),
+          multi
+            ? h("button", { class: `icon-btn sm${open ? " on" : ""}`, title: open ? "Hide speakers" : "Volume per speaker",
+              onclick: () => { open ? ZP.expanded.delete(z.id) : ZP.expanded.add(z.id); renderZonePanel(true); } },
+            h("svg", { class: open ? "flip" : "" }, h("use", { href: "#i-chevron" })))
+            : h("span", { class: "zp-spacer" })),
+        open ? h("div", { class: "zp-outputs" }, z.outputs.map((o) => outputRow(o, z))) : null,
+        sel ? h("div", { class: "zp-actions" },
+          h("button", { class: "btn ghost small", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group"),
+          h("button", { class: "btn ghost small", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer"),
+          multi ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+          h("button", { class: "btn ghost small", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit")) : null,
+        z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
+    }),
+    h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "All zones")),
+  ];
+}
+
+/// Group editor: this zone's speakers (uncheck to split off) plus other zones (check to join).
+function zpGroup(zone) {
+  const others = panelZones().filter((z) => z.id !== zone.id);
+  const mine = zone.outputs.map((o) => ({ o, cb: h("input", { type: "checkbox", checked: true }) }));
+  const join = others.map((z) => ({ z, cb: h("input", { type: "checkbox" }) }));
+  const keepOne = () => {
+    const left = mine.filter((m) => m.cb.checked).length + join.filter((j) => j.cb.checked).length;
+    for (const m of mine) m.cb.disabled = m.cb.checked && left <= 1;
+  };
+  for (const x of [...mine, ...join]) x.cb.addEventListener("change", keepOne);
+  keepOne();
+  const apply = async () => {
+    const add = join.filter((j) => j.cb.checked).map((j) => j.z.id);
+    const drop = mine.filter((m) => !m.cb.checked).map((m) => m.o.id);
+    if (!add.length && !drop.length) return zpMode("list");
+    await attempt(async () => {
+      if (add.length) await post(`/zones/${zone.id}/group`, { zones: add });
+      for (const id of drop) await post(`/zones/${zone.id}/split`, { output: id });
+    }, add.length && drop.length ? "Group updated" : add.length ? "Grouped" : "Split off");
+    zpMode("list");
+  };
+  return [
+    zpHead(`Group · ${zone.name}`),
+    h("div", { class: "zp-sub" }, "In this zone"),
+    mine.map(({ o, cb }) => h("label", { class: "pi" }, cb, h("span", { class: "grow ellipsis" }, o.name), h("span", { class: "small muted" }, KIND_LABEL[o.kind] || o.kind))),
+    others.length ? h("div", { class: "zp-sub" }, "Add zones") : null,
+    join.map(({ z, cb }) => h("label", { class: "pi" }, cb, zoneIcon(z), h("span", { class: "grow ellipsis" }, z.name),
+      z.state === "playing" ? h("span", { class: "badge" }, "will stop") : null)),
+    h("div", { class: "small muted", style: { padding: "6px 10px 0" } }, "Speakers that keep time separately (e.g. Sonos and a sound card) can play together but may drift apart."),
+    h("div", { class: "pfoot" },
+      h("button", { class: "btn ghost small", onclick: () => zpMode("list") }, "Cancel"),
+      h("button", { class: "btn primary small", onclick: apply }, "Apply")),
+  ];
+}
+
+function zpTransfer(zone) {
+  const targets = panelZones().filter((z) => z.id !== zone.id);
+  return [
+    zpHead(`Move queue · ${zone.name}`),
+    h("div", { class: "small muted", style: { padding: "0 10px 6px" } }, "The queue and position continue in the zone you pick; this zone stops."),
+    targets.map((z) => h("button", {
+      class: "pi",
+      onclick: async () => {
+        const ok = await attempt(() => post(`/zones/${zone.id}/transfer`, { to: z.id }), `Moved to ${z.name}`);
+        if (ok !== undefined) selectZone(z.id);
+        zpMode("list");
       },
-      icon("speaker"),
-      h("div", { class: "grow" },
-        h("div", { class: "ellipsis" }, z.name),
-        h("div", { class: "small muted ellipsis" }, z.now_playing ? `${z.state === "playing" ? "▶ " : ""}${z.now_playing.title}` : "Idle"))));
-    }
-    pop.append(h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "Manage zones")));
-  });
+    }, zoneIcon(z), h("div", { class: "grow" }, h("div", { class: "ellipsis" }, z.name),
+      h("div", { class: "small muted ellipsis" }, z.now_playing ? `Replaces: ${z.now_playing.title}` : "Idle")), icon("move"))),
+  ];
 }
 
-function groupPicker(anchor, zone) {
-  const others = sortedZones().filter((z) => z.id !== zone.id);
-  popover(anchor, (pop) => {
-    pop.append(h("div", { class: "ph" }, `Group with ${zone.name}`));
-    if (!others.length) pop.append(h("div", { class: "pi muted" }, "No other zones"));
-    const boxes = others.map((z) => {
-      const cb = h("input", { type: "checkbox", value: z.id });
-      pop.append(h("label", { class: "pi" }, cb, h("span", { class: "grow ellipsis" }, z.name),
-        z.state === "playing" ? h("span", { class: "badge" }, "will stop") : null));
-      return cb;
-    });
-    pop.append(h("div", { class: "pfoot" },
-      h("button", { class: "btn ghost small", onclick: closePopover }, "Cancel"),
-      h("button", {
-        class: "btn primary small",
-        onclick: async () => {
-          const zones = boxes.filter((b) => b.checked).map((b) => b.value);
-          closePopover();
-          if (zones.length) await attempt(() => post(`/zones/${zone.id}/group`, { zones }), "Grouped");
-        },
-      }, "Group")));
-  });
+/// Name + icon editor; also used on the Zones page and in Settings.
+function zoneEditor(zone, done) {
+  let picked = zone.custom_icon ? zoneIconId(zone) : null;
+  const input = h("input", { class: "rename-input", value: zone.custom_name ? zone.name : "", placeholder: zone.default_name, maxlength: 80, "aria-label": "Zone name" });
+  const grid = h("div", { class: "icon-grid", role: "radiogroup", "aria-label": "Zone icon" });
+  const paint = () => {
+    for (const b of grid.children) b.setAttribute("aria-checked", String(b.dataset.icon === (picked || zoneIconId(zone))));
+  };
+  for (const [id, label] of ZONE_ICONS) {
+    grid.append(h("button", { type: "button", class: "icon-choice", role: "radio", title: label, "aria-label": label, "data-icon": id,
+      onclick: () => { picked = id; paint(); } }, h("svg", {}, h("use", { href: `#z-${id}` }))));
+  }
+  paint();
+  const save = async (reset) => {
+    const name = reset ? "" : input.value.trim();
+    const icon = reset ? null : picked;
+    await attempt(async () => {
+      if (reset || name !== (zone.custom_name ? zone.name : "")) await post(`/zones/${zone.id}/name`, { name });
+      if (reset ? zone.custom_icon : icon !== (zone.custom_icon ? zone.icon : null)) await post(`/zones/${zone.id}/icon`, { icon });
+    }, reset ? "Name and icon reset" : "Zone saved");
+    done();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(false); });
+  setTimeout(() => input.focus(), 0);
+  return [
+    h("label", { class: "zp-sub", for: "" }, "Name"),
+    h("div", { style: { padding: "0 10px" } }, input),
+    h("div", { class: "small muted", style: { padding: "6px 10px 0" } },
+      zone.outputs.length > 1 ? "Saved for this exact group of speakers." : "Also used when this speaker is part of an unnamed group."),
+    h("div", { class: "zp-sub" }, "Icon"),
+    grid,
+    h("div", { class: "pfoot" },
+      zone.custom_name || zone.custom_icon ? h("button", { class: "btn ghost small", onclick: () => save(true) }, "Reset") : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "btn ghost small", onclick: done }, "Cancel"),
+      h("button", { class: "btn primary small", onclick: () => save(false) }, "Save")),
+  ];
 }
-
-function renamePicker(anchor, zone) {
-  popover(anchor, (pop) => {
-    const input = h("input", { class: "rename-input", value: zone.custom_name ? zone.name : "", placeholder: zone.default_name, maxlength: 80, "aria-label": "Zone name" });
-    const save = async (name) => {
-      closePopover();
-      await attempt(() => post(`/zones/${zone.id}/name`, { name }), name ? `Renamed to ${name}` : "Name reset");
-    };
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(input.value.trim()); });
-    pop.append(
-      h("div", { class: "ph" }, "Zone name"),
-      h("div", { style: { padding: "4px 10px 2px" } }, input),
-      h("div", { class: "small muted", style: { padding: "6px 10px 0" } },
-        zone.outputs.length > 1 ? "Saved for this exact group of speakers." : "Also used when this speaker is part of an unnamed group."),
-      h("div", { class: "pfoot" },
-        zone.custom_name ? h("button", { class: "btn ghost small", onclick: () => save("") }, "Reset") : null,
-        h("button", { class: "btn ghost small", onclick: closePopover }, "Cancel"),
-        h("button", { class: "btn primary small", onclick: () => save(input.value.trim()) }, "Save")));
-    setTimeout(() => input.select(), 0);
-  });
+function zpEdit(zone) {
+  return [zpHead(`Edit · ${zone.name}`), zoneEditor(zone, () => zpMode("list"))];
 }
-
-function transferPicker(anchor, zone) {
+/// Stand-alone editor popover (Zones page, Settings).
+function editZonePopover(anchor, zone) {
   popover(anchor, (pop) => {
-    pop.append(h("div", { class: "ph" }, "Move queue to"));
-    for (const z of sortedZones().filter((z) => z.id !== zone.id)) {
-      pop.append(h("button", {
-        class: "pi",
-        onclick: async () => {
-          closePopover();
-          await attempt(() => post(`/zones/${zone.id}/transfer`, { to: z.id }), `Moved to ${z.name}`);
-          selectZone(z.id);
-        },
-      }, icon("move"), h("span", { class: "grow ellipsis" }, z.name)));
-    }
+    pop.classList.add("zone-panel");
+    pop.append(h("div", { class: "ph" }, `Edit · ${zone.name}`), ...zoneEditor(zone, closePopover));
   });
 }
 
@@ -548,8 +672,8 @@ function buildPlayer() {
     if (z?.now_playing) control("seek", { position_ms: Math.round((+P.seek.value / 1000) * z.now_playing.duration_ms) });
   });
   P.fmt = h("span", { class: "fmt" });
-  P.zoneBtn = h("button", { class: "zone-btn", onclick: (e) => zonePicker(e.currentTarget) },
-    icon("speaker"), h("span", { class: "zn" }), icon("chevron"));
+  P.zoneBtn = h("button", { class: "zone-btn", title: "Zones: select, volume, group, transfer", onclick: (e) => openZonePanel(e.currentTarget) },
+    zoneIcon(null), h("span", { class: "zn" }), icon("chevron"));
   P.volIcon = h("button", { class: "icon-btn sm", title: "Volume per output" }, icon("volume"));
   P.volIcon.addEventListener("click", (e) => { const z = currentZone(); if (z) volumePopover(e.currentTarget, z); });
   P.vol = h("input", { type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
@@ -572,6 +696,7 @@ function renderPlayer() {
   const z = currentZone();
   const np = z?.now_playing;
   P.zoneBtn.querySelector(".zn").textContent = z ? z.name : "No zones";
+  P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   if (np && np.album_id) P.art.addEventListener("click", () => (location.hash = `#/album/${np.album_id}`));
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
@@ -1072,7 +1197,7 @@ function renderQueue() {
   const z = currentZone();
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
-    h("h1", {}, "Queue"), h("span", { class: "muted" }, z.name), h("span", { class: "spacer" }),
+    h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), z.name), h("span", { class: "spacer" }),
     z.queue.length ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   if (!z.queue.length) return show(head, h("div", { class: "empty" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
@@ -1101,9 +1226,10 @@ function renderZones() {
     const np = z.now_playing;
     return h("div", { class: `zone-card${z.id === S.zoneId ? " selected" : ""}` },
       h("header", {},
+        zoneIcon(z),
         h("h3", { title: z.custom_name ? `Custom name (default: ${z.default_name})` : "" }, z.name),
         h("span", { class: `badge${z.state === "playing" ? " playing" : ""}` }, z.state),
-        h("button", { class: "icon-btn sm", title: "Rename zone", onclick: (e) => renamePicker(e.currentTarget, z) }, icon("pencil"))),
+        h("button", { class: "icon-btn sm", title: "Edit name and icon", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"))),
       h("div", { class: "zone-np" },
         np ? art(np.album_id, np.album) : h("div", { class: "art" }),
         h("div", { style: { minWidth: 0 } },
@@ -1118,9 +1244,9 @@ function renderZones() {
         z.id === S.zoneId
           ? h("span", { class: "btn small", style: { background: "var(--accent-soft)", color: "var(--accent)", cursor: "default" } }, "Selected")
           : h("button", { class: "btn small", onclick: () => selectZone(z.id) }, "Select"),
-        h("button", { class: "btn ghost small", disabled: zones.length < 2, onclick: (e) => groupPicker(e.currentTarget, z) }, icon("link"), "Group"),
+        h("button", { class: "btn ghost small", disabled: zones.length < 2 && z.outputs.length < 2, onclick: (e) => openZonePanel(e.currentTarget, "group", z.id) }, icon("link"), "Group"),
         z.outputs.length > 1 ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
-        z.queue.length && zones.length > 1 ? h("button", { class: "btn ghost small", onclick: (e) => transferPicker(e.currentTarget, z) }, icon("move"), "Transfer") : null));
+        z.queue.length && zones.length > 1 ? h("button", { class: "btn ghost small", onclick: (e) => openZonePanel(e.currentTarget, "transfer", z.id) }, icon("move"), "Transfer") : null));
   });
   // Re-rendering while a slider is being dragged would drop the drag; skip until released.
   if (view().querySelector('input[type="range"]:active')) return;
@@ -1130,7 +1256,7 @@ function renderZones() {
 function hiddenNote() {
   const n = S.outputs.filter((o) => !o.enabled).length;
   if (!n) return null;
-  return h("div", { class: "hidden-note" }, `${n} hidden device${n === 1 ? "" : "s"} · `, h("a", { href: "#/settings" }, "Manage"));
+  return h("div", { class: "hidden-note" }, `${n} hidden device${n === 1 ? "" : "s"} · `, h("a", { href: "#/settings/devices" }, "Manage"));
 }
 
 // ---------- settings ----------
@@ -1142,8 +1268,62 @@ const DEVICE_GROUPS = [
   ["null", "Virtual outputs", "Silent test outputs."],
 ];
 
+const SETTINGS_TABS = [
+  ["appearance", "Appearance"],
+  ["zones", "Zones"],
+  ["devices", "Devices"],
+  ["sonos", "Sonos"],
+  ["streaming", "Streaming"],
+];
+
 function renderSettings() {
   if (route().name !== "settings") return;
+  const outs = S.outputs;
+  const hasSonos = outs.some((o) => o.kind === "upnp");
+  const tabs = SETTINGS_TABS.filter(([id]) => id !== "sonos" || hasSonos);
+  const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
+  const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
+    h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
+  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, sonos: settingsSonos, streaming: settingsStreaming }[tab]();
+  show(h("div", { class: "view-head" }, h("h1", {}, "Settings")), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+}
+
+function settingsAppearance() {
+  const box = h("div", { class: "settings-group", id: "themes" });
+  loadThemes(box);
+  return box;
+}
+
+function settingsStreaming() {
+  const box = h("div", { class: "settings-group", id: "services" });
+  renderServicesSettings(box);
+  return box;
+}
+
+function settingsSonos() {
+  const box = h("div", { class: "settings-group", id: "sonos-pairs" });
+  loadHousehold(box);
+  return box;
+}
+
+function settingsZones() {
+  const zones = [...S.zones.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [
+    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
+      "Give zones a name and an icon. A name or icon set for a group is kept for that exact set of speakers; a speaker's own icon is used for groups that don't have one."),
+    zones.length
+      ? h("div", { class: "device-list" }, zones.map((z) => h("div", { class: "device-row" },
+        h("div", { class: "zone-row-icon" }, zoneIcon(z)),
+        h("div", { class: "grow", style: { minWidth: 0 } },
+          h("div", { class: "ellipsis", style: { fontWeight: 600 } }, z.name),
+          h("div", { class: "small muted ellipsis" },
+            [z.custom_name ? `Default: ${z.default_name}` : null, z.outputs.length > 1 ? `${z.outputs.length} speakers` : (KIND_LABEL[z.outputs[0]?.kind] || "")].filter(Boolean).join(" · "))),
+        h("button", { class: "btn ghost small", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"), "Edit"))))
+      : h("div", { class: "empty" }, "No zones yet."),
+  ];
+}
+
+function settingsDevices() {
   const outs = S.outputs;
   const groups = DEVICE_GROUPS.map(([kind, title, help]) => {
     const list = outs.filter((o) => o.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
@@ -1154,23 +1334,13 @@ function renderSettings() {
       h("div", { class: "device-list" }, list.map(deviceRow)));
   });
   const shown = outs.filter((o) => o.enabled).length;
-  const themesBox = h("div", { class: "settings-group", id: "themes" });
-  loadThemes(themesBox);
-  const servicesBox = h("div", { class: "settings-group", id: "services" });
-  renderServicesSettings(servicesBox);
-  const pairsBox = outs.some((o) => o.kind === "upnp") ? h("div", { class: "settings-group", id: "sonos-pairs" }) : null;
-  if (pairsBox) loadHousehold(pairsBox);
-  show(
-    h("div", { class: "view-head" }, h("h1", {}, "Settings")),
-    themesBox,
-    servicesBox,
-    h("div", { class: "view-head", style: { marginTop: "8px" } }, h("h2", { style: { margin: 0, fontSize: "20px" } }, "Audio devices"),
+  return [
+    h("div", { class: "view-head", style: { marginBottom: "10px" } },
       h("span", { class: "muted" }, `${shown} shown · ${outs.length - shown} hidden`)),
-    h("p", { class: "muted", style: { marginTop: "-8px", maxWidth: "640px" } },
+    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
       "Hidden devices don't appear as zones anywhere and Hearth leaves them alone: sound cards aren't opened and network speakers get no commands. The choice is saved on the server, so it applies to every client."),
     outs.length ? groups : h("div", { class: "empty" }, "No devices found yet."),
-    pairsBox,
-  );
+  ];
 }
 
 // ---------- streaming service settings ----------

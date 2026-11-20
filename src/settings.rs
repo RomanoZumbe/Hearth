@@ -27,6 +27,10 @@ impl Settings {
              CREATE TABLE IF NOT EXISTS zone_names (
                  key  TEXT PRIMARY KEY,   -- sorted output ids joined by '+'
                  name TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS zone_icons (
+                 key  TEXT PRIMARY KEY,   -- same keys as zone_names
+                 icon TEXT NOT NULL
              );",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -63,6 +67,27 @@ impl Settings {
                 params![key, n],
             )?,
             None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    pub fn zone_icons(&self) -> std::collections::HashMap<String, String> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT key, icon FROM zone_icons") else { return Default::default() };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Set (or with `None`, clear) the icon for a set of outputs.
+    pub fn set_zone_icon(&self, key: &str, icon: Option<&str>) -> Result<()> {
+        let c = self.conn.lock();
+        match icon {
+            Some(i) => c.execute(
+                "INSERT INTO zone_icons(key, icon) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET icon = excluded.icon",
+                params![key, i],
+            )?,
+            None => c.execute("DELETE FROM zone_icons WHERE key = ?1", [key])?,
         };
         Ok(())
     }
@@ -111,6 +136,19 @@ mod tests {
         let d = s.disabled_outputs();
         assert_eq!(d.len(), 1);
         assert!(d.contains("local:alsa:hw:CARD=2,DEV=7"));
+    }
+
+    #[test]
+    fn zone_icons_roundtrip() {
+        let s = Settings::in_memory();
+        s.set_zone_icon("a", Some("sofa")).unwrap();
+        s.set_zone_icon("a+b", Some("kitchen")).unwrap();
+        s.set_zone_icon("a+b", None).unwrap();
+        let m = s.zone_icons();
+        assert_eq!(m.get("a").map(String::as_str), Some("sofa"));
+        assert!(!m.contains_key("a+b"));
+        assert!(crate::zone::valid_icon("bed-double"));
+        assert!(!crate::zone::valid_icon("../x") && !crate::zone::valid_icon(""));
     }
 
     #[test]

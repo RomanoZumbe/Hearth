@@ -126,6 +126,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/split", post(zone_split))
         .route("/api/zones/{id}/transfer", post(zone_transfer))
         .route("/api/zones/{id}/name", post(zone_rename))
+        .route("/api/zones/{id}/icon", post(zone_icon))
         .route("/api/ws", get(ws))
         .route("/stream/{file}", get(stream))
         .with_state(state)
@@ -714,6 +715,21 @@ struct RenameBody {
 async fn zone_rename(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
     let zones = s.zones.clone();
     Ok(Json(json!(blocking(move || zones.rename(&id, &b.name)).await?)))
+}
+
+#[derive(Deserialize)]
+struct IconBody {
+    /// Icon id from the client's icon set; null or empty restores the default.
+    icon: Option<String>,
+}
+
+async fn zone_icon(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<IconBody>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let icon = b.icon.filter(|i| !i.is_empty());
+    if icon.as_deref().is_some_and(|i| !crate::zone::valid_icon(i)) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid icon name".into()));
+    }
+    Ok(Json(json!(blocking(move || zones.set_icon(&id, icon.as_deref())).await?)))
 }
 
 #[derive(Deserialize)]
