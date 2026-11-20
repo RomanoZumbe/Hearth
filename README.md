@@ -57,6 +57,13 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 | GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
 | GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
 | GET | `/api/themes` | themes from the themes folder |
+| GET / POST / DELETE | `/api/services`, `/api/services/{tidal\|spotify}` | status; `{client_id, client_secret, country}` (validated; secret never returned) |
+| GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
+| GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
+| POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: Sonos zones only |
+| GET | `/api/radio/search?q=` | Radio Browser directory |
+| GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
+| POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
 | GET | `/api/search?q=` | |
 | GET | `/api/outputs` | all devices incl. hidden ones (`enabled`, `zone_id`) |
@@ -112,5 +119,13 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       wrong images can be removed. Compilations without album-artist tags are merged.
 - [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 18 bundled
 - [x] Custom zone names, saved per set of speakers
+- [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
+      credentials: unified search, artist and album pages, link albums and artists into the
+      collection (badged). Playback on Sonos zones via the speakers' own linked accounts
+      (queue URIs follow the conventions documented by the SoCo project), with Hearth
+      mirroring and controlling it. Neither service offers full streams to self-built apps, so
+      Hearth's own outputs can't play them.
+- [x] Internet radio (Radio Browser): search, favourites, ICY song titles; plays through
+      Hearth on every zone, including synced groups (plain HTTP streams; HLS not supported)
 - [ ] Web client next: drag-to-reorder queue, artist images, playlists, settings page (music
       folders, outputs), PWA install

@@ -1,14 +1,20 @@
 //! File decoding to interleaved f32 PCM.
 
 use std::fs::File;
+use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
+use parking_lot::Mutex;
+
+use anyhow::{anyhow, bail, Context, Result};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
@@ -23,6 +29,183 @@ pub struct Decoder {
     decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     buf: Vec<f32>,
+    /// Live streams: current title from ICY metadata ("Artist - Title").
+    pub live_title: Option<Arc<Mutex<Option<String>>>>,
+}
+
+// ---------- HTTP (internet radio) sources ----------
+
+/// No data from a live stream for this long ends playback with an error.
+const STALL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Reads from a background network thread, so a stalled server can't block the player forever.
+struct ChannelReader {
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.pos >= self.buf.len() {
+            match self.rx.recv_timeout(STALL_TIMEOUT) {
+                Ok(chunk) => {
+                    self.buf = chunk;
+                    self.pos = 0;
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(0), // stream ended
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "radio stream stalled"))
+                }
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.pos);
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+/// Strips Shoutcast/Icecast in-band metadata, keeping the latest `StreamTitle`.
+struct IcyReader<R: Read> {
+    inner: R,
+    metaint: usize,
+    until_meta: usize,
+    title: Arc<Mutex<Option<String>>>,
+}
+
+pub fn parse_stream_title(meta: &str) -> Option<String> {
+    let start = meta.find("StreamTitle='")? + "StreamTitle='".len();
+    let rest = &meta[start..];
+    let end = rest.find("';").unwrap_or_else(|| rest.trim_end_matches('\0').trim_end_matches('\'').len());
+    let t = rest[..end].trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+impl<R: Read> Read for IcyReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.until_meta == 0 {
+            let mut len = [0u8; 1];
+            if self.inner.read(&mut len)? == 0 {
+                return Ok(0); // stream ended at a metadata boundary
+            }
+            let n = len[0] as usize * 16;
+            if n > 0 {
+                let mut meta = vec![0u8; n];
+                self.inner.read_exact(&mut meta)?;
+                let text = String::from_utf8_lossy(&meta);
+                if let Some(t) = parse_stream_title(&text) {
+                    *self.title.lock() = Some(t);
+                }
+            }
+            self.until_meta = self.metaint;
+        }
+        let want = out.len().min(self.until_meta);
+        let n = self.inner.read(&mut out[..want])?;
+        self.until_meta -= n;
+        Ok(n)
+    }
+}
+
+fn stream_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_recv_response(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// First stream URL in a .pls or .m3u playlist.
+pub fn playlist_target(body: &str) -> Option<String> {
+    for line in body.lines().map(str::trim) {
+        let candidate = match line.split_once('=') {
+            Some((k, v)) if k.to_lowercase().starts_with("file") => v.trim(),
+            _ => line,
+        };
+        if candidate.starts_with("http://") || candidate.starts_with("https://") {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+/// Open a live HTTP audio stream: returns the reader, a format hint and the ICY title slot.
+fn open_http(url: &str, depth: u32) -> Result<(Box<dyn Read + Send + Sync>, Option<&'static str>, Arc<Mutex<Option<String>>>)> {
+    if url.to_lowercase().split('?').next().unwrap_or("").ends_with(".m3u8") {
+        bail!("HLS streams (.m3u8) aren't supported");
+    }
+    let res = stream_agent()
+        .get(url)
+        .header("Icy-MetaData", "1")
+        .header("User-Agent", crate::services::user_agent())
+        .call()
+        .with_context(|| format!("connecting to {url}"))?;
+    if !res.status().is_success() {
+        bail!("radio stream answered HTTP {}", res.status());
+    }
+    let ctype = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let metaint: usize = res.headers().get("icy-metaint").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let lower = url.to_lowercase();
+    let is_playlist = ctype.contains("scpls") || ctype.contains("mpegurl") || ctype.contains("pls")
+        || lower.ends_with(".pls") || lower.ends_with(".m3u");
+    if is_playlist {
+        if depth > 2 {
+            bail!("too many nested playlists");
+        }
+        let mut res = res;
+        let body = res.body_mut().with_config().limit(64 * 1024).read_to_string()?;
+        let target = playlist_target(&body).ok_or_else(|| anyhow!("playlist contains no stream URL"))?;
+        return open_http(&target, depth + 1);
+    }
+    if ctype.contains("mpegurl") || ctype == "application/vnd.apple.mpegurl" {
+        bail!("HLS streams aren't supported");
+    }
+    let hint = match ctype.as_str() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" => Some("mp3"),
+        "audio/aac" | "audio/aacp" | "audio/x-aac" | "audio/x-aacp" => Some("aac"),
+        "audio/ogg" | "application/ogg" | "audio/opus" => Some("ogg"),
+        "audio/flac" | "audio/x-flac" => Some("flac"),
+        _ => None,
+    };
+
+    // Network thread: reads ahead into a bounded channel (backpressure via TCP).
+    let (tx, rx) = bounded::<Vec<u8>>(64);
+    let mut body = res.into_body().into_reader();
+    std::thread::Builder::new().name("radio-net".into()).spawn(move || {
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            match body.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break; // decoder dropped: stop downloading
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!("radio stream read: {e}");
+                    break;
+                }
+            }
+        }
+    })?;
+    let title = Arc::new(Mutex::new(None));
+    let reader = ChannelReader { rx, buf: Vec::new(), pos: 0 };
+    let src: Box<dyn Read + Send + Sync> = if metaint > 0 {
+        Box::new(IcyReader { inner: reader, metaint, until_meta: metaint, title: title.clone() })
+    } else {
+        Box::new(reader)
+    };
+    Ok((src, hint, title))
 }
 
 /// A chunk of decoded audio.
@@ -52,7 +235,31 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported codec")?;
         let track_id = track.id;
-        Ok(Self { format, decoder, track_id, buf: Vec::new() })
+        Ok(Self { format, decoder, track_id, buf: Vec::new(), live_title: None })
+    }
+
+    /// Open an internet radio stream.
+    pub fn open_url(url: &str) -> Result<Self> {
+        let (src, hint_ext, title) = open_http(url, 0)?;
+        let mss = MediaSourceStream::new(Box::new(ReadOnlySource::new(src)), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = hint_ext {
+            hint.with_extension(ext);
+        }
+        let format = symphonia::default::get_probe()
+            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+            .context("unsupported stream format")?;
+        let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio in stream"))?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| anyhow!("missing audio codec parameters"))?;
+        let decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .context("unsupported stream codec")?;
+        let track_id = track.id;
+        Ok(Self { format, decoder, track_id, buf: Vec::new(), live_title: Some(title) })
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.
@@ -97,5 +304,35 @@ impl Decoder {
         self.decoder.reset();
         let tb = self.format.tracks().iter().find(|t| t.id == self.track_id).and_then(|t| t.time_base);
         Ok(tb.map(|tb| tb.calc_time_saturating(seeked.actual_ts).as_secs_f64()).unwrap_or(secs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icy_title_and_playlists() {
+        assert_eq!(parse_stream_title("StreamTitle='Muse - New Born';StreamUrl='';").as_deref(), Some("Muse - New Born"));
+        assert_eq!(parse_stream_title("StreamTitle='';"), None);
+        assert_eq!(playlist_target("[playlist]\nNumberOfEntries=1\nFile1=http://s/stream\n").as_deref(), Some("http://s/stream"));
+        assert_eq!(playlist_target("#EXTM3U\n#EXTINF:-1,X\nhttps://s/a.mp3\n").as_deref(), Some("https://s/a.mp3"));
+    }
+
+    #[test]
+    fn icy_reader_strips_metadata() {
+        // 4 audio bytes, metadata block (1*16 bytes), 4 audio bytes
+        let mut raw = b"abcd".to_vec();
+        raw.push(1);
+        let mut meta = b"StreamTitle='X';".to_vec();
+        meta.resize(16, 0);
+        raw.extend(meta);
+        raw.extend(b"efgh");
+        let title = Arc::new(Mutex::new(None));
+        let mut r = IcyReader { inner: &raw[..], metaint: 4, until_meta: 4, title: title.clone() };
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).unwrap();
+        assert_eq!(out, b"abcdefgh");
+        assert_eq!(title.lock().as_deref(), Some("X"));
     }
 }

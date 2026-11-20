@@ -54,7 +54,7 @@ async fn main() -> Result<()> {
     let outputs = output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs);
     tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
     let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
-    let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings);
+    let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     if cfg.endpoint_port != 0 {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone())?;
     }
@@ -66,7 +66,8 @@ async fn main() -> Result<()> {
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
+    let services = hearth::services::Services::new(settings.clone());
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
     api::start_scan(&state);
 
     let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));

@@ -45,6 +45,30 @@ CREATE TABLE IF NOT EXISTS tracks (
     embedded_art INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_id);
+-- Streaming albums/artists the user added to the collection (links, not copies).
+CREATE TABLE IF NOT EXISTS linked_albums (
+    service    TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    data       TEXT NOT NULL,         -- JSON (services::SAlbum)
+    title      TEXT NOT NULL COLLATE NOCASE,
+    artist     TEXT NOT NULL COLLATE NOCASE,
+    added_at   INTEGER NOT NULL,
+    PRIMARY KEY (service, service_id)
+);
+CREATE TABLE IF NOT EXISTS linked_artists (
+    service    TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    data       TEXT NOT NULL,         -- JSON (services::SArtist)
+    name       TEXT NOT NULL COLLATE NOCASE,
+    added_at   INTEGER NOT NULL,
+    PRIMARY KEY (service, service_id)
+);
+CREATE TABLE IF NOT EXISTS radio_stations (
+    uuid     TEXT PRIMARY KEY,
+    data     TEXT NOT NULL,           -- JSON (services::radio::Station)
+    name     TEXT NOT NULL COLLATE NOCASE,
+    added_at INTEGER NOT NULL
+);
 -- Artwork fetched from online sources. Keyed by normalized names so it survives rescans.
 CREATE TABLE IF NOT EXISTS remote_art (
     kind       TEXT NOT NULL,          -- 'album' | 'artist'
@@ -354,6 +378,82 @@ impl Library {
         )
         .optional()?
         .unwrap_or(false))
+    }
+
+    // ---------- linked streaming items & radio favourites ----------
+
+    pub fn link_album(&self, a: &crate::services::SAlbum) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO linked_albums(service, service_id, data, title, artist, added_at) VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(service, service_id) DO UPDATE SET data=excluded.data, title=excluded.title, artist=excluded.artist",
+            params![a.service, a.id, serde_json::to_string(a)?, a.title, a.artist, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn unlink_album(&self, service: &str, id: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM linked_albums WHERE service = ?1 AND service_id = ?2", params![service, id])? > 0)
+    }
+
+    pub fn linked_albums(&self) -> Result<Vec<crate::services::SAlbum>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT data FROM linked_albums ORDER BY artist, title")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).filter_map(|d| serde_json::from_str(&d).ok()).collect())
+    }
+
+    pub fn is_album_linked(&self, service: &str, id: &str) -> Result<bool> {
+        let c = self.conn.lock();
+        Ok(c.query_row("SELECT 1 FROM linked_albums WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    pub fn link_artist(&self, a: &crate::services::SArtist) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO linked_artists(service, service_id, data, name, added_at) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(service, service_id) DO UPDATE SET data=excluded.data, name=excluded.name",
+            params![a.service, a.id, serde_json::to_string(a)?, a.name, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn unlink_artist(&self, service: &str, id: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM linked_artists WHERE service = ?1 AND service_id = ?2", params![service, id])? > 0)
+    }
+
+    pub fn linked_artists(&self) -> Result<Vec<crate::services::SArtist>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT data FROM linked_artists ORDER BY name")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).filter_map(|d| serde_json::from_str(&d).ok()).collect())
+    }
+
+    pub fn is_artist_linked(&self, service: &str, id: &str) -> Result<bool> {
+        let c = self.conn.lock();
+        Ok(c.query_row("SELECT 1 FROM linked_artists WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    pub fn save_station(&self, s: &crate::services::radio::Station) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO radio_stations(uuid, data, name, added_at) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(uuid) DO UPDATE SET data=excluded.data, name=excluded.name",
+            params![s.uuid, serde_json::to_string(s)?, s.name, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_station(&self, uuid: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM radio_stations WHERE uuid = ?1", [uuid])? > 0)
+    }
+
+    pub fn stations(&self) -> Result<Vec<crate::services::radio::Station>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT data FROM radio_stations ORDER BY name")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).filter_map(|d| serde_json::from_str(&d).ok()).collect())
     }
 
     /// Downloaded picture of an artist.

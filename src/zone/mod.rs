@@ -28,6 +28,29 @@ pub struct QueueItem {
     pub duration_ms: i64,
     #[serde(skip)]
     pub path: PathBuf,
+    /// Artwork URL for items not from the local library (streaming covers, station logos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+    /// "radio", "tidal", "spotify"; absent for local files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Live HTTP stream (internet radio) instead of a file.
+    #[serde(skip)]
+    pub stream_url: Option<String>,
+}
+
+impl QueueItem {
+    pub fn is_live(&self) -> bool {
+        self.stream_url.is_some()
+    }
+}
+
+/// The zone is playing something the speaker streams itself (TIDAL/Spotify on Sonos).
+#[derive(Clone)]
+pub struct External {
+    /// e.g. "TIDAL via Sonos"
+    pub label: String,
+    pub coordinator: Arc<crate::upnp::Controller>,
 }
 
 impl From<Track> for QueueItem {
@@ -40,6 +63,9 @@ impl From<Track> for QueueItem {
             album_id: t.album_id,
             duration_ms: t.duration_ms,
             path: t.path,
+            art_url: None,
+            source: None,
+            stream_url: None,
         }
     }
 }
@@ -87,6 +113,8 @@ pub enum Cmd {
     SetOutputs(Vec<Arc<Output>>),
     /// Re-broadcast the zone state (e.g. after a volume change).
     Refresh,
+    /// Hand playback to the speakers' own music-service integration (see `play_streaming`).
+    PlayExternal { label: String, items: Vec<QueueItem>, start: usize, coordinator: Arc<crate::upnp::Controller>, ctl: crate::upnp::Ctl },
     Shutdown,
 }
 
@@ -141,6 +169,9 @@ impl Names {
 }
 
 pub struct ZoneState {
+    pub external: Option<External>,
+    /// Current song title reported by a live stream.
+    pub live_title: Option<String>,
     pub names: Arc<Names>,
     pub outputs: Vec<Arc<Output>>,
     pub queue: Vec<QueueItem>,
@@ -167,6 +198,12 @@ pub struct ZoneSnapshot {
     pub stream: Option<StreamInfo>,
     /// Generated name, shown as the placeholder when renaming (and used when reset).
     pub default_name: String,
+    /// Speaker-side playback (e.g. "TIDAL via Sonos"); Hearth only controls it.
+    pub external: Option<String>,
+    /// Song title from a live radio stream.
+    pub live_title: Option<String>,
+    /// Every output is a Sonos speaker, so TIDAL/Spotify can play here.
+    pub streaming: bool,
     /// The user gave this zone a name of its own.
     pub custom_name: bool,
     /// All outputs share one clock domain (see [`crate::output::sync_domain`]).
@@ -176,6 +213,8 @@ pub struct ZoneSnapshot {
 impl ZoneState {
     fn new(outputs: Vec<Arc<Output>>, names: Arc<Names>) -> Self {
         Self {
+            external: None,
+            live_title: None,
             names,
             outputs,
             queue: Vec::new(),
@@ -193,6 +232,9 @@ impl ZoneState {
             id: id.to_string(),
             name: self.names.name(&self.outputs),
             default_name: self.names.default_name(&self.outputs),
+            external: self.external.as_ref().map(|e| e.label.clone()),
+            live_title: self.live_title.clone(),
+            streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
             outputs: self.outputs.iter().map(|o| o.info()).collect(),
             state: self.play_state,
@@ -483,6 +525,37 @@ impl ZoneManager {
     fn wait_snapshot(&self, zone: &str) -> Result<ZoneSnapshot> {
         std::thread::sleep(std::time::Duration::from_millis(50));
         self.snapshot(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))
+    }
+
+    /// Play a TIDAL/Spotify album or track on the zone's Sonos speakers, which stream it with
+    /// the account linked in the Sonos app. Only zones made entirely of Sonos speakers qualify.
+    pub fn play_streaming(&self, zone: &str, service: &str, kind: &str, id: &str, title: &str, items: Vec<QueueItem>, start: usize) -> Result<()> {
+        let outputs = {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            let o = z.state.lock().outputs.clone();
+            o
+        };
+        let name = match service {
+            "tidal" => "TIDAL",
+            "spotify" => "Spotify",
+            _ => bail!("unknown service {service}"),
+        };
+        let Some((coord, followers)) = crate::output::upnp::sonos_group(&outputs) else {
+            bail!("{name} can only play on Sonos speakers (they stream it with the account linked in the Sonos app); pick a Sonos zone");
+        };
+        // A single track plays alone; an album starts at `start`.
+        let (enqueue_uri, metadata) =
+            crate::upnp::service_enqueue(service, kind, id, title).ok_or_else(|| anyhow!("unsupported {name} item"))?;
+        let start_track = if kind == "album" { start as u32 + 1 } else { 1 };
+        let ctl = crate::upnp::Ctl::PlayQueue {
+            enqueue_uri,
+            metadata,
+            start_track,
+            followers: followers.iter().map(|f| f.renderer.clone()).collect(),
+        };
+        let label = format!("{name} via Sonos");
+        self.send(zone, Cmd::PlayExternal { label, items, start: if kind == "album" { start } else { 0 }, coordinator: coord, ctl })
     }
 
     /// Give a zone a custom name (stored for its exact set of outputs). Empty resets it.

@@ -342,6 +342,16 @@ pub enum Ctl {
     PlayGroup { url: String, title: String, followers: Vec<Renderer> },
     /// Sonos: leave whatever group this player is in.
     Standalone,
+    /// Sonos: play a music-service item (TIDAL, Spotify) from the speaker's own queue, using
+    /// the account linked in the Sonos app. `metadata` holds alternatives tried in order
+    /// (e.g. regional Spotify service numbers).
+    PlayQueue { enqueue_uri: String, metadata: Vec<String>, start_track: u32, followers: Vec<Renderer> },
+    /// Transport action on the speaker's own playback: "Play", "Pause", "Next", "Previous".
+    Transport(&'static str),
+    /// Seek within the current track of the speaker's own playback.
+    SeekTo { secs: u64 },
+    /// Jump to a track of the speaker's queue (1-based) and play.
+    JumpTo { track: u32 },
     Stop,
     Volume { volume: u32, muted: bool },
 }
@@ -399,6 +409,20 @@ fn run(r: &Renderer, cmd: Ctl) {
                 .map(|_| tracing::info!("{}: playing {url}", r.name))
         }
         Ctl::PlayGroup { url, title, followers } => play_group(r, &url, &title, &followers),
+        Ctl::PlayQueue { enqueue_uri, metadata, start_track, followers } => {
+            play_queue(r, &enqueue_uri, &metadata, start_track, &followers)
+        }
+        Ctl::Transport(action) => {
+            let args: &[(&str, &str)] = if action == "Play" { &[("InstanceID", "0"), ("Speed", "1")] } else { &[("InstanceID", "0")] };
+            soap(&r.av_transport, action, args).map(|_| ())
+        }
+        Ctl::SeekTo { secs } => {
+            let t = format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
+            soap(&r.av_transport, "Seek", &[("InstanceID", "0"), ("Unit", "REL_TIME"), ("Target", &t)]).map(|_| ())
+        }
+        Ctl::JumpTo { track } => soap(&r.av_transport, "Seek", &[("InstanceID", "0"), ("Unit", "TRACK_NR"), ("Target", &track.to_string())])
+            .and_then(|_| soap(&r.av_transport, "Play", &[("InstanceID", "0"), ("Speed", "1")]))
+            .map(|_| ()),
         Ctl::Standalone => soap(&r.av_transport, "BecomeCoordinatorOfStandaloneGroup", &[("InstanceID", "0")])
             .map(|_| tracing::info!("{}: now standalone", r.name)),
         Ctl::Stop => soap(&r.av_transport, "Stop", &[("InstanceID", "0")]).map(|_| ()),
@@ -420,9 +444,9 @@ fn run(r: &Renderer, cmd: Ctl) {
     }
 }
 
-fn play_group(r: &Renderer, url: &str, title: &str, followers: &[Renderer]) -> Result<()> {
-    // Release speakers grouped with this one (in the Sonos app) that aren't part of the zone;
-    // otherwise they'd play along.
+/// Release speakers grouped with this one (in the Sonos app) that aren't part of the zone;
+/// otherwise they'd play along.
+fn release_strays(r: &Renderer, followers: &[Renderer]) {
     if let Some(topo) = &r.topology {
         match zone_state(topo) {
             Ok(members) => {
@@ -440,8 +464,9 @@ fn play_group(r: &Renderer, url: &str, title: &str, followers: &[Renderer]) -> R
             Err(e) => tracing::debug!("{}: zone state unavailable: {e:#}", r.name),
         }
     }
-    let meta = didl(title, url);
-    soap(&r.av_transport, "SetAVTransportURI", &[("InstanceID", "0"), ("CurrentURI", url), ("CurrentURIMetaData", &meta)])?;
+}
+
+fn join_followers(r: &Renderer, followers: &[Renderer]) {
     let join = format!("x-rincon:{}", r.udn);
     for f in followers {
         match soap(&f.av_transport, "SetAVTransportURI", &[("InstanceID", "0"), ("CurrentURI", &join), ("CurrentURIMetaData", "")]) {
@@ -449,6 +474,131 @@ fn play_group(r: &Renderer, url: &str, title: &str, followers: &[Renderer]) -> R
             Err(e) => tracing::warn!("{}: joining {}: {e:#}", f.name, r.name),
         }
     }
+}
+
+fn play_queue(r: &Renderer, enqueue_uri: &str, metadata: &[String], start_track: u32, followers: &[Renderer]) -> Result<()> {
+    release_strays(r, followers);
+    soap(&r.av_transport, "RemoveAllTracksFromQueue", &[("InstanceID", "0")])?;
+    let mut last_err = None;
+    let mut added = false;
+    for meta in metadata {
+        match soap(
+            &r.av_transport,
+            "AddURIToQueue",
+            &[("InstanceID", "0"), ("EnqueuedURI", enqueue_uri), ("EnqueuedURIMetaData", meta), ("DesiredFirstTrackNumberEnqueued", "0"), ("EnqueueAsNext", "0")],
+        ) {
+            Ok(_) => {
+                added = true;
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    if !added {
+        let e = last_err.unwrap_or_else(|| anyhow!("nothing to enqueue"));
+        bail!("the speaker couldn't add this item (is the service linked in the Sonos app?): {e:#}");
+    }
+    let queue = format!("x-rincon-queue:{}#0", r.udn);
+    soap(&r.av_transport, "SetAVTransportURI", &[("InstanceID", "0"), ("CurrentURI", &queue), ("CurrentURIMetaData", "")])?;
+    join_followers(r, followers);
+    if start_track > 1 {
+        soap(&r.av_transport, "Seek", &[("InstanceID", "0"), ("Unit", "TRACK_NR"), ("Target", &start_track.to_string())])?;
+    }
+    soap(&r.av_transport, "Play", &[("InstanceID", "0"), ("Speed", "1")])?;
+    tracing::info!("{}: playing {enqueue_uri} from its own queue ({} speaker(s))", r.name, followers.len() + 1);
+    Ok(())
+}
+
+/// What the speaker reports about its own playback.
+#[derive(Debug, Clone, Default)]
+pub struct PositionInfo {
+    pub track: u32,
+    pub duration_ms: u64,
+    pub position_ms: u64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub art: Option<String>,
+    /// PLAYING, PAUSED_PLAYBACK, STOPPED, TRANSITIONING
+    pub transport: String,
+    /// Current transport URI (the speaker's queue while it plays a service item).
+    pub media_uri: String,
+}
+
+fn hms_ms(s: &str) -> u64 {
+    let parts: Vec<u64> = s.split(':').map(|p| p.split('.').next().unwrap_or("0").parse().unwrap_or(0)).collect();
+    match parts.as_slice() {
+        [h, m, s] => (h * 3600 + m * 60 + s) * 1000,
+        [m, s] => (m * 60 + s) * 1000,
+        _ => 0,
+    }
+}
+
+pub fn parse_track_meta(didl: &str, origin_url: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let Ok(doc) = roxmltree::Document::parse(didl) else { return (None, None, None, None) };
+    let text = |name: &str| {
+        doc.descendants().find(|n| n.has_tag_name(name)).and_then(|n| n.text()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    };
+    let art = text("albumArtURI").map(|a| if a.starts_with('/') { format!("{origin_url}{a}") } else { a });
+    (text("title"), text("creator"), text("album"), art)
+}
+
+impl Controller {
+    /// Poll the speaker's own playback state (blocking SOAP; a few ms on a LAN).
+    pub fn position(&self) -> Result<PositionInfo> {
+        let av = &self.renderer.av_transport;
+        let pos = soap(av, "GetPositionInfo", &[("InstanceID", "0")])?;
+        let tr = soap(av, "GetTransportInfo", &[("InstanceID", "0")])?;
+        let media = soap(av, "GetMediaInfo", &[("InstanceID", "0")])?;
+        let origin = origin(&av.control_url).unwrap_or("").to_string();
+        let meta = response_value(&pos, "TrackMetaData").unwrap_or_default();
+        let (title, artist, album, art) = parse_track_meta(&meta, &origin);
+        Ok(PositionInfo {
+            track: response_value(&pos, "Track").and_then(|t| t.parse().ok()).unwrap_or(0),
+            duration_ms: response_value(&pos, "TrackDuration").map(|d| hms_ms(&d)).unwrap_or(0),
+            position_ms: response_value(&pos, "RelTime").map(|d| hms_ms(&d)).unwrap_or(0),
+            title,
+            artist,
+            album,
+            art,
+            transport: response_value(&tr, "CurrentTransportState").unwrap_or_default(),
+            media_uri: response_value(&media, "CurrentURI").unwrap_or_default(),
+        })
+    }
+}
+
+/// Sonos music-service enqueue spec for a TIDAL/Spotify album or track (see SoCo's
+/// "share link" plugin for the URI conventions). Returns (enqueue URI, metadata variants).
+pub fn service_enqueue(service: &str, kind: &str, id: &str, title: &str) -> Option<(String, Vec<String>)> {
+    // (item id prefix, enqueue prefix, upnp class)
+    let (key, prefix, class) = match kind {
+        "album" => ("00040000", "x-rincon-cpcontainer:1004206c", "object.container.album.musicAlbum"),
+        "track" => ("00032020", "", "object.item.audioItem.musicTrack"),
+        _ => return None,
+    };
+    let (encoded, service_numbers): (String, &[u32]) = match service {
+        "tidal" => (format!("{kind}%2f{id}"), &[44551]),
+        // Spotify's Sonos service number differs by region; try the common ones in order.
+        "spotify" => (format!("spotify%3a{kind}%3a{id}"), &[2311, 3079]),
+        _ => return None,
+    };
+    let metas = service_numbers
+        .iter()
+        .map(|sn| {
+            format!(
+                r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="{key}{encoded}" parentID="-1" restricted="true"><dc:title>{}</dc:title><upnp:class>{class}</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON{sn}_X_#Svc{sn}-0-Token</desc></item></DIDL-Lite>"#,
+                xml_escape(title)
+            )
+        })
+        .collect();
+    Some((format!("{prefix}{encoded}"), metas))
+}
+
+fn play_group(r: &Renderer, url: &str, title: &str, followers: &[Renderer]) -> Result<()> {
+    release_strays(r, followers);
+    let meta = didl(title, url);
+    soap(&r.av_transport, "SetAVTransportURI", &[("InstanceID", "0"), ("CurrentURI", url), ("CurrentURIMetaData", &meta)])?;
+    join_followers(r, followers);
     soap(&r.av_transport, "Play", &[("InstanceID", "0"), ("Speed", "1")])?;
     tracing::info!("{}: playing {url} as coordinator of {} speaker(s)", r.name, followers.len() + 1);
     Ok(())
@@ -843,6 +993,28 @@ mod tests {
             sonos_av_transport(&b.location).unwrap().control_url,
             "http://10.0.0.3:1400/MediaRenderer/AVTransport/Control"
         );
+    }
+
+    #[test]
+    fn service_enqueue_specs() {
+        let (uri, metas) = service_enqueue("tidal", "album", "123", "Abraxas").unwrap();
+        assert_eq!(uri, "x-rincon-cpcontainer:1004206calbum%2f123");
+        assert_eq!(metas.len(), 1);
+        assert!(metas[0].contains(r#"item id="00040000album%2f123""#) && metas[0].contains("SA_RINCON44551_X_#Svc44551-0-Token"));
+        let (uri, metas) = service_enqueue("spotify", "track", "abc", "A & B").unwrap();
+        assert_eq!(uri, "spotify%3atrack%3aabc");
+        assert_eq!(metas.len(), 2);
+        assert!(metas[0].contains("Svc2311") && metas[1].contains("Svc3079") && metas[0].contains("A &amp; B"));
+        assert!(service_enqueue("deezer", "album", "1", "x").is_none());
+    }
+
+    #[test]
+    fn parses_track_metadata() {
+        let didl = r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item><dc:title>New Born</dc:title><dc:creator>Muse</dc:creator><upnp:album>Origin of Symmetry</upnp:album><upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI></item></DIDL-Lite>"#;
+        let (t, a, al, art) = parse_track_meta(didl, "http://10.0.0.2:1400");
+        assert_eq!((t.as_deref(), a.as_deref(), al.as_deref()), (Some("New Born"), Some("Muse"), Some("Origin of Symmetry")));
+        assert_eq!(art.as_deref(), Some("http://10.0.0.2:1400/getaa?s=1&u=x"));
+        assert_eq!(hms_ms("0:03:20"), 200_000);
     }
 
     #[test]

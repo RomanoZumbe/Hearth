@@ -11,6 +11,7 @@ pub mod library;
 pub mod metadata;
 pub mod output;
 pub mod proto;
+pub mod services;
 pub mod settings;
 pub mod stream;
 pub mod themes;

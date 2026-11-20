@@ -20,6 +20,10 @@ impl Settings {
                  id      TEXT PRIMARY KEY,
                  enabled INTEGER NOT NULL DEFAULT 1
              );
+             CREATE TABLE IF NOT EXISTS service_config (
+                 service TEXT PRIMARY KEY,
+                 data    TEXT NOT NULL      -- JSON credentials
+             );
              CREATE TABLE IF NOT EXISTS zone_names (
                  key  TEXT PRIMARY KEY,   -- sorted output ids joined by '+'
                  name TEXT NOT NULL
@@ -59,6 +63,26 @@ impl Settings {
                 params![key, n],
             )?,
             None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    pub fn service_credentials(&self, service: &str) -> Option<crate::services::Credentials> {
+        let c = self.conn.lock();
+        let data: Option<String> =
+            c.query_row("SELECT data FROM service_config WHERE service = ?1", [service], |r| r.get(0)).ok();
+        data.and_then(|d| serde_json::from_str(&d).ok())
+    }
+
+    pub fn set_service_credentials(&self, service: &str, creds: Option<&crate::services::Credentials>) -> Result<()> {
+        let c = self.conn.lock();
+        match creds {
+            Some(cr) => c.execute(
+                "INSERT INTO service_config(service, data) VALUES (?1, ?2)
+                 ON CONFLICT(service) DO UPDATE SET data = excluded.data",
+                params![service, serde_json::to_string(cr)?],
+            )?,
+            None => c.execute("DELETE FROM service_config WHERE service = ?1", [service])?,
         };
         Ok(())
     }

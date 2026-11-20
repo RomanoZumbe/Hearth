@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use parking_lot::Mutex;
 
-use super::{Cmd, PlayState, QueueItem, Repeat, StreamInfo, ZoneState};
+use super::{Cmd, External, PlayState, QueueItem, Repeat, StreamInfo, ZoneState};
 use crate::audio::{Decoder, Format};
 use crate::clock;
 use crate::events::{Event, EventTx};
@@ -86,8 +86,16 @@ impl Player {
     pub(super) fn run(mut self) {
         let outputs = self.state.lock().outputs.clone();
         self.open_sinks(outputs);
+        let mut last_poll = Instant::now();
         loop {
-            let playing = self.state.lock().play_state == PlayState::Playing;
+            let (playing, external) = {
+                let st = self.state.lock();
+                (st.play_state == PlayState::Playing && st.external.is_none(), st.external.is_some())
+            };
+            if external && last_poll.elapsed() >= Duration::from_millis(1500) {
+                last_poll = Instant::now();
+                self.poll_external();
+            }
             if playing {
                 while let Ok(cmd) = self.rx.try_recv() {
                     if !self.handle(cmd) {
@@ -139,8 +147,30 @@ impl Player {
 
     /// Returns false when the player should exit.
     fn handle(&mut self, cmd: Cmd) -> bool {
+        let ext = self.state.lock().external.clone();
+        if let Some(ext) = ext {
+            if let Some(cmd) = self.handle_external(cmd, &ext) {
+                // Anything else ends speaker-side playback; Hearth takes over.
+                self.end_external(false);
+                return self.handle(cmd);
+            }
+            self.emit_zone();
+            return true;
+        }
         match cmd {
             Cmd::Shutdown => return false,
+            Cmd::PlayExternal { label, items, start, coordinator, ctl } => {
+                self.stop();
+                {
+                    let mut st = self.state.lock();
+                    st.queue = items;
+                    st.index = if st.queue.is_empty() { None } else { Some(start.min(st.queue.len() - 1)) };
+                    st.position_ms = 0;
+                    st.play_state = PlayState::Playing;
+                    st.external = Some(External { label, coordinator: coordinator.clone() });
+                }
+                coordinator.send(ctl);
+            }
             Cmd::SetQueue { items, start, position_ms, play } => {
                 let start = start.min(items.len().saturating_sub(1));
                 self.state.lock().queue = items;
@@ -238,11 +268,13 @@ impl Player {
                 }
             }
             Cmd::Seek(ms) => {
-                let (index, state) = {
+                let (index, state, live) = {
                     let st = self.state.lock();
-                    (st.index, st.play_state)
+                    (st.index, st.play_state, st.index.and_then(|i| st.queue.get(i)).is_some_and(|q| q.is_live()))
                 };
-                if let Some(i) = index {
+                if live {
+                    // live streams can't seek
+                } else if let Some(i) = index {
                     if state == PlayState::Playing {
                         self.start_at(i, ms as f64 / 1000.0);
                     } else {
@@ -345,6 +377,120 @@ impl Player {
         self.segments.clear();
         self.stream_start = None;
         self.written = 0;
+        self.state.lock().live_title = None;
+    }
+
+    /// Commands while the speakers play from their own queue. Returns the command back if it
+    /// should end external playback and be handled normally.
+    fn handle_external(&mut self, cmd: Cmd, ext: &External) -> Option<Cmd> {
+        use crate::upnp::Ctl;
+        match cmd {
+            Cmd::Play => {
+                ext.coordinator.send(Ctl::Transport("Play"));
+                self.state.lock().play_state = PlayState::Playing;
+            }
+            Cmd::Pause => {
+                ext.coordinator.send(Ctl::Transport("Pause"));
+                self.state.lock().play_state = PlayState::Paused;
+            }
+            Cmd::PlayPause => {
+                let playing = self.state.lock().play_state == PlayState::Playing;
+                return self.handle_external(if playing { Cmd::Pause } else { Cmd::Play }, ext);
+            }
+            Cmd::Next => ext.coordinator.send(Ctl::Transport("Next")),
+            Cmd::Previous => ext.coordinator.send(Ctl::Transport("Previous")),
+            Cmd::Jump(i) => ext.coordinator.send(Ctl::JumpTo { track: i as u32 + 1 }),
+            Cmd::Seek(ms) => {
+                ext.coordinator.send(Ctl::SeekTo { secs: ms / 1000 });
+                self.state.lock().position_ms = ms;
+            }
+            Cmd::Stop => self.end_external(true),
+            Cmd::Refresh | Cmd::SetRepeat(_) | Cmd::SetShuffle(_) => {}
+            // A new service item replaces the current one without a detour through Hearth.
+            Cmd::PlayExternal { .. } => {
+                self.state.lock().external = None;
+                return Some(cmd);
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn end_external(&mut self, stop_speaker: bool) {
+        let ext = self.state.lock().external.take();
+        if let (Some(e), true) = (ext, stop_speaker) {
+            e.coordinator.send(crate::upnp::Ctl::Transport("Stop"));
+        }
+        let mut st = self.state.lock();
+        st.play_state = PlayState::Stopped;
+        st.position_ms = 0;
+        st.queue.clear();
+        st.index = None;
+    }
+
+    /// Mirror the speaker's own playback into the zone state.
+    fn poll_external(&mut self) {
+        let Some(ext) = self.state.lock().external.clone() else { return };
+        let info = match ext.coordinator.position() {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::debug!("zone {}: polling speaker failed: {e:#}", self.zone_id);
+                return;
+            }
+        };
+        if !info.media_uri.is_empty() && !info.media_uri.starts_with("x-rincon-queue:") {
+            // Someone started something else on the speaker (Sonos app, TV input, ...).
+            tracing::info!("zone {}: speaker switched to other content; leaving {}", self.zone_id, ext.label);
+            self.state.lock().external = None;
+            self.end_external(false);
+            self.emit_zone();
+            return;
+        }
+        let (changed, position_ms) = {
+            let mut st = self.state.lock();
+            let before = (st.index, st.play_state);
+            st.play_state = match info.transport.as_str() {
+                "PLAYING" | "TRANSITIONING" => PlayState::Playing,
+                "PAUSED_PLAYBACK" => PlayState::Paused,
+                _ => PlayState::Stopped,
+            };
+            if info.track > 0 {
+                let i = info.track as usize - 1;
+                // The speaker's queue can be longer than what we know (e.g. a single track
+                // expanded by the service): show what the speaker reports.
+                if i >= st.queue.len() {
+                    let source = st.queue.last().and_then(|q| q.source.clone());
+                    st.queue.push(QueueItem {
+                        track_id: 0,
+                        title: info.title.clone().unwrap_or_default(),
+                        artist: info.artist.clone().unwrap_or_default(),
+                        album: info.album.clone().unwrap_or_default(),
+                        album_id: 0,
+                        duration_ms: info.duration_ms as i64,
+                        path: Default::default(),
+                        art_url: info.art.clone(),
+                        source,
+                        stream_url: None,
+                    });
+                }
+                st.index = Some(i.min(st.queue.len() - 1));
+                if let Some(q) = st.index.and_then(|i| st.queue.get_mut(i)) {
+                    if q.duration_ms == 0 {
+                        q.duration_ms = info.duration_ms as i64;
+                    }
+                    if q.art_url.is_none() {
+                        q.art_url = info.art.clone();
+                    }
+                }
+            }
+            st.position_ms = info.position_ms;
+            ((st.index, st.play_state) != before, st.position_ms)
+        };
+        if changed {
+            self.emit_zone();
+        } else {
+            let _ = self.events.send(Event::Position { zone_id: self.zone_id.clone(), position_ms });
+        }
     }
 
     fn stop_keep_index(&mut self) {
@@ -376,6 +522,19 @@ impl Player {
 
     fn open_decoder(&mut self, i: usize, secs: f64) -> bool {
         let Some(item) = self.state.lock().queue.get(i).cloned() else { return false };
+        if let Some(url) = &item.stream_url {
+            return match Decoder::open_url(url) {
+                Ok(d) => {
+                    self.decoder = Some(d);
+                    self.pending_segment = Some(0.0);
+                    true
+                }
+                Err(e) => {
+                    tracing::error!("cannot play stream {url}: {e:#}");
+                    false
+                }
+            };
+        }
         match Decoder::open(&item.path) {
             Ok(mut d) => {
                 let base = if secs > 0.0 {
@@ -449,6 +608,12 @@ impl Player {
                     self.pcm.clear();
                     self.pcm.extend_from_slice(chunk.samples);
                     self.pcm_format = Some(chunk.format);
+                    // Live streams: pick up song changes from ICY metadata.
+                    let title = decoder.live_title.as_ref().and_then(|t| t.lock().clone());
+                    if title.is_some() && title != self.state.lock().live_title {
+                        self.state.lock().live_title = title;
+                        self.emit_zone();
+                    }
                 }
                 Ok(None) => return self.on_track_end(),
                 Err(e) => {

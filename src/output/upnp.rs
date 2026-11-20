@@ -26,6 +26,23 @@ fn controller(o: &Output) -> Option<Arc<Controller>> {
     o.device.clone()?.downcast::<Controller>().ok()
 }
 
+/// If every output is a Sonos speaker: the coordinator to play on and the followers that
+/// join it (same choice as [`open_zone`]).
+pub fn sonos_group(outputs: &[Arc<Output>]) -> Option<(Arc<Controller>, Vec<Arc<Controller>>)> {
+    let ctls: Vec<Arc<Controller>> = outputs.iter().filter_map(|o| controller(o).filter(|c| c.renderer.is_sonos)).collect();
+    if ctls.is_empty() || ctls.len() != outputs.len() {
+        return None;
+    }
+    let coord = ctls
+        .iter()
+        .find(|c| ctls.iter().any(|o| o.renderer.udn != c.renderer.udn && o.renderer.coordinator.as_deref() == Some(&c.renderer.udn)))
+        .or_else(|| ctls.iter().find(|c| !c.renderer.is_soundbar))
+        .unwrap_or(&ctls[0])
+        .clone();
+    let followers = ctls.into_iter().filter(|c| c.renderer.udn != coord.renderer.udn).collect();
+    Some((coord, followers))
+}
+
 pub fn is_sonos(o: &Output) -> bool {
     controller(o).is_some_and(|c| c.renderer.is_sonos)
 }

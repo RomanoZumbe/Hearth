@@ -67,6 +67,20 @@ function attachImage(box, kind, id, bust = "") {
   box.append(img);
 }
 const art = (albumId, title, extraClass = "") => artBox("album", albumId, title, extraClass);
+/** Artwork from an external URL (streaming covers, station logos) with the same fallback. */
+function urlArt(url, title, extraClass = "") {
+  const box = artBox("url", null, title, extraClass);
+  if (url) {
+    const img = h("img", { alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", src: url });
+    img.addEventListener("error", () => img.remove());
+    img.addEventListener("load", () => box.querySelector(".initials")?.remove());
+    box.append(img);
+  }
+  return box;
+}
+const srcBadge = (svc) => h("span", { class: "src-badge", title: `From ${SERVICE_NAME[svc] || svc} (not stored locally)` }, SERVICE_NAME[svc] || svc);
+/** Artwork for a queue/now-playing item, local or not. */
+const itemArt = (q) => (q.art_url ? urlArt(q.art_url, q.album || q.title) : art(q.album_id || null, q.album || q.title));
 const artistArt = (artistId, name, extraClass = "") => artBox("artist", artistId, name, `round ${extraClass}`);
 const artMissing = new Set();
 
@@ -131,7 +145,21 @@ const S = {
   stats: null,
   scanning: false,
   outputs: [],      // all devices incl. hidden ones (settings)
+  services: [],     // streaming service status (TIDAL, Spotify)
+  linked: { albums: [], artists: [] },
 };
+const SERVICE_NAME = { tidal: "TIDAL", spotify: "Spotify", radio: "Radio" };
+
+async function loadServices() {
+  try { S.services = await api("/services"); } catch { /* offline */ }
+}
+async function loadLinked() {
+  try { S.linked = await api("/library/linked"); } catch { /* offline */ }
+  return S.linked;
+}
+const configuredServices = () => S.services.filter((s) => s.configured).map((s) => s.service);
+const isLinkedAlbum = (svc, id) => S.linked.albums.some((a) => a.service === svc && a.id === id);
+const isLinkedArtist = (svc, id) => S.linked.artists.some((a) => a.service === svc && a.id === id);
 
 async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
@@ -180,6 +208,8 @@ function connect() {
     S.zones.clear();
     loadStats();
     loadOutputs();
+    loadServices();
+    loadLinked();
   };
   ws.onmessage = (ev) => {
     let m;
@@ -287,6 +317,35 @@ function queue(body, msg) {
   if (z) attempt(() => post(`/zones/${z.id}/queue`, body), msg?.replace("%z", z.name));
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
+function playService(service, kind, id, start = 0) {
+  const z = needZone();
+  if (!z) return;
+  if (!z.streaming) {
+    toast(`${SERVICE_NAME[service]} plays on Sonos speakers. Pick a Sonos zone in the player bar.`, true);
+    return;
+  }
+  attempt(() => post(`/zones/${z.id}/play_service`, { service, kind, id, start }), `Playing on ${z.name} via Sonos`);
+}
+function playStation(st) {
+  const z = needZone();
+  if (z) attempt(() => post(`/zones/${z.id}/radio`, st), `Tuning in on ${z.name}`);
+}
+async function toggleLinkAlbum(svc, id, title) {
+  if (isLinkedAlbum(svc, id)) {
+    await attempt(() => api(`/library/linked/albums/${svc}/${encodeURIComponent(id)}`, { method: "DELETE" }), `Removed ${title} from your library`);
+  } else {
+    await attempt(() => post("/library/linked/albums", { service: svc, id }), `Added ${title} to your library`);
+  }
+  await loadLinked();
+}
+async function toggleLinkArtist(svc, id, name) {
+  if (isLinkedArtist(svc, id)) {
+    await attempt(() => api(`/library/linked/artists/${svc}/${encodeURIComponent(id)}`, { method: "DELETE" }), `Removed ${name} from your library`);
+  } else {
+    await attempt(() => post("/library/linked/artists", { service: svc, id }), `Added ${name} to your library`);
+  }
+  await loadLinked();
+}
 const playNext = (body) => queue({ ...body, mode: "next" }, "Playing next in %z");
 const addToQueue = (body) => queue({ ...body, mode: "append" }, "Added to queue in %z");
 
@@ -489,11 +548,14 @@ function renderPlayer() {
   const z = currentZone();
   const np = z?.now_playing;
   P.zoneBtn.querySelector(".zn").textContent = z ? z.name : "No zones";
-  P.art.replaceWith((P.art = np ? art(np.album_id, np.album) : h("div", { class: "art" })));
-  if (np) P.art.addEventListener("click", () => (location.hash = `#/album/${np.album_id}`));
+  P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
+  if (np && np.album_id) P.art.addEventListener("click", () => (location.hash = `#/album/${np.album_id}`));
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
-  if (np) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album));
+  const live = np && np.source === "radio";
+  if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
+  else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album));
+  else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
   const playing = z?.state === "playing";
   P.play.replaceChildren(icon(playing ? "pause" : "play"));
   P.play.disabled = !z || !z.queue.length;
@@ -501,9 +563,14 @@ function renderPlayer() {
   P.shuffle.classList.toggle("on", !!z?.shuffle);
   P.repeat.classList.toggle("on", z?.repeat && z.repeat !== "off");
   P.repeatOne.textContent = z?.repeat === "one" ? "1" : "";
-  P.seek.disabled = !np;
-  P.dur.textContent = np ? fmtTime(np.duration_ms) : "0:00";
-  if (z?.stream) {
+  P.seek.disabled = !np || live || !np.duration_ms;
+  P.dur.textContent = live ? "LIVE" : np ? fmtTime(np.duration_ms) : "0:00";
+  P.shuffle.disabled = P.repeat.disabled = !!z?.external || live;
+  if (z?.external) {
+    P.fmt.textContent = z.external;
+    P.fmt.className = "fmt";
+    P.fmt.title = "The speakers stream this themselves; Hearth controls playback";
+  } else if (z?.stream) {
     const s = z.stream;
     P.fmt.textContent = `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`;
     P.fmt.className = `fmt${s.bit_perfect ? " bp" : ""}`;
@@ -525,6 +592,13 @@ function tick() {
   const np = z?.now_playing;
   if (!np || P.seeking) {
     if (!np) { P.cur.textContent = "0:00"; P.seek.value = 0; setRangeFill(P.seek); }
+    return;
+  }
+  if (!np.duration_ms) {
+    // live stream: show how long we've been listening
+    P.cur.textContent = fmtTime(livePosition(z));
+    P.seek.value = 0;
+    setRangeFill(P.seek);
     return;
   }
   const pos = Math.min(livePosition(z), np.duration_ms);
@@ -551,7 +625,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, queue: renderQueue, zones: renderZones, settings: renderSettings };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -572,6 +646,7 @@ async function getAlbums(force) {
 }
 
 function albumCard(a) {
+  if (a.service) return streamingAlbumCard(a);
   const card = h("div", { class: "card", tabindex: 0, role: "link", onclick: () => (location.hash = `#/album/${a.id}`),
     onkeydown: (e) => { if (e.key === "Enter") location.hash = `#/album/${a.id}`; } });
   const cover = art(a.id, a.title);
@@ -580,9 +655,31 @@ function albumCard(a) {
   return card;
 }
 
+function streamingAlbumCard(a) {
+  const href = `#/album/${a.service}:${encodeURIComponent(a.id)}`;
+  const card = h("div", { class: "card", tabindex: 0, role: "link", onclick: () => (location.hash = href),
+    onkeydown: (e) => { if (e.key === "Enter") location.hash = href; } });
+  const cover = urlArt(a.cover, a.title);
+  const linked = isLinkedAlbum(a.service, a.id);
+  const add = h("button", { class: `add-fab${linked ? " on" : ""}`, title: linked ? "In your library (click to remove)" : "Add to library",
+    onclick: async (e) => {
+      e.stopPropagation();
+      await toggleLinkAlbum(a.service, a.id, a.title);
+      const on = isLinkedAlbum(a.service, a.id);
+      add.classList.toggle("on", on);
+      add.replaceChildren(icon(on ? "check" : "plus"));
+    } }, icon(linked ? "check" : "plus"));
+  cover.append(srcBadge(a.service), add,
+    h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playService(a.service, "album", a.id); } }, icon("play")));
+  card.append(cover, h("div", { class: "t ellipsis", title: a.title }, a.title),
+    h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
+  return card;
+}
+
 async function renderAlbums(_arg, token) {
-  const albums = await getAlbums(true);
+  const [local, linked] = await Promise.all([getAlbums(true), loadLinked()]);
   if (stale(token)) return;
+  const albums = [...local, ...linked.albums];
   if (!albums.length) {
     return show(h("div", { class: "empty" }, h("h2", {}, "Your library is empty"),
       "Add folders to music_dirs in hearth.toml, then rescan.",
@@ -599,7 +696,7 @@ async function renderAlbums(_arg, token) {
     const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
     if (by === "title") list.sort((a, b) => cmp(a.title, b.title));
     else if (by === "year") list.sort((a, b) => (b.year || 0) - (a.year || 0) || cmp(a.artist, b.artist));
-    else if (by === "recent") list.sort((a, b) => b.id - a.id);
+    else if (by === "recent") list.sort((a, b) => (a.service ? 1e12 : b.id) - (b.service ? 1e12 : a.id));
     else list.sort((a, b) => cmp(a.artist, b.artist) || (a.year || 0) - (b.year || 0) || cmp(a.title, b.title));
     grid.replaceChildren(...list.map(albumCard));
   };
@@ -609,7 +706,51 @@ async function renderAlbums(_arg, token) {
 }
 
 // ---------- album ----------
+async function renderStreamingAlbum(svc, id, token) {
+  const { album, tracks, linked } = await api(`/services/${svc}/albums/${encodeURIComponent(id)}`);
+  if (stale(token)) return;
+  const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
+  const multiDisc = new Set(tracks.map((t) => t.disc_no || 1)).size > 1;
+  const tbody = h("tbody");
+  let lastDisc = null;
+  tracks.forEach((t, i) => {
+    if (multiDisc && (t.disc_no || 1) !== lastDisc) {
+      lastDisc = t.disc_no || 1;
+      tbody.append(h("tr", { class: "disc-row" }, h("td", { colspan: 3 }, `Disc ${lastDisc}`)));
+    }
+    tbody.append(h("tr", { tabindex: 0, onclick: () => playService(svc, "album", album.id, i), onkeydown: (e) => { if (e.key === "Enter") playService(svc, "album", album.id, i); } },
+      h("td", { class: "num" }, t.track_no ?? i + 1),
+      h("td", {}, h("div", { class: "title" }, t.title), t.artist !== album.artist ? h("div", { class: "sub" }, t.artist) : null),
+      h("td", { class: "dur" }, fmtTime(t.duration_ms))));
+  });
+  const linkBtn = h("button", { class: "btn" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add to library");
+  linkBtn.addEventListener("click", async () => {
+    await toggleLinkAlbum(svc, album.id, album.title);
+    const on = isLinkedAlbum(svc, album.id);
+    linkBtn.replaceChildren(icon(on ? "check" : "plus"), on ? "In your library" : "Add to library");
+  });
+  const z = currentZone();
+  show(
+    h("div", { class: "album-head" },
+      (() => { const c = urlArt(album.cover, album.title); c.append(srcBadge(svc)); return c; })(),
+      h("div", { class: "album-meta" },
+        h("div", { class: "kicker" }, `${album.kind || "Album"}`, h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
+        h("h1", {}, album.title),
+        h("div", { class: "by" }, album.artist_id ? h("a", { href: `#/artist/${svc}:${encodeURIComponent(album.artist_id)}` }, album.artist) : album.artist),
+        h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, totalMs ? fmtLong(totalMs) : null, `streams from ${SERVICE_NAME[svc]}`].filter(Boolean).join(" · ")),
+        h("div", { class: "actions" },
+          h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
+          linkBtn),
+        z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
+          `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null)),
+    h("table", { class: "tracks" }, tbody));
+}
+
 async function renderAlbum(id, token) {
+  if (id.includes(":")) {
+    const [svc, ...rest] = id.split(":");
+    return renderStreamingAlbum(svc, rest.join(":"), token);
+  }
   const { album, tracks, online_art } = await api(`/albums/${encodeURIComponent(id)}`);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
@@ -672,14 +813,23 @@ function markPlayingTracks() {
 
 // ---------- artists ----------
 async function renderArtists(_arg, token) {
-  const artists = await api("/artists");
+  const [local, linked] = await Promise.all([api("/artists"), loadLinked()]);
   if (stale(token)) return;
+  const artists = [...local, ...linked.artists.map((a) => ({ ...a, linkedService: a.service }))]
+    .sort((x, y) => x.name.replace(/^the\s+/i, "").localeCompare(y.name.replace(/^the\s+/i, ""), undefined, { sensitivity: "base" }));
   const list = h("div", { class: "artist-list" });
   let letter = null;
   for (const a of artists) {
     const first = [...a.name.replace(/^the\s+/i, "")][0]?.toUpperCase() || "#";
     const l = /\p{L}/u.test(first) ? first : "#";
     if (l !== letter) { letter = l; list.append(h("div", { class: "letter" }, l)); }
+    if (a.linkedService) {
+      list.append(h("a", { class: "artist-item", href: `#/artist/${a.service}:${encodeURIComponent(a.id)}` },
+        urlArt(a.image, a.name, "round"),
+        h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
+          h("div", { class: "small muted" }, h("span", { class: "src-pill", style: { marginLeft: 0 } }, SERVICE_NAME[a.service])))));
+      continue;
+    }
     list.append(h("a", { class: "artist-item", href: `#/artist/${a.id}` },
       artistArt(a.id, a.name),
       h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
@@ -689,7 +839,37 @@ async function renderArtists(_arg, token) {
     artists.length ? list : h("div", { class: "empty" }, "No artists yet."));
 }
 
+async function renderStreamingArtist(svc, id, token) {
+  const [{ artist, albums, linked }] = await Promise.all([api(`/services/${svc}/artists/${encodeURIComponent(id)}`), loadLinked()]);
+  if (stale(token)) return;
+  const linkBtn = h("button", { class: "btn" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add artist to library");
+  linkBtn.addEventListener("click", async () => {
+    await toggleLinkArtist(svc, artist.id, artist.name);
+    const on = isLinkedArtist(svc, artist.id);
+    linkBtn.replaceChildren(icon(on ? "check" : "plus"), on ? "In your library" : "Add artist to library");
+  });
+  const groups = [["album", "Albums"], ["ep", "EPs"], ["single", "Singles"], ["compilation", "Compilations"]];
+  const sections = groups.map(([kind, label]) => {
+    const list = albums.filter((a) => (a.kind || "album") === kind);
+    return list.length ? [h("div", { class: "section-title" }, label), h("div", { class: "grid" }, list.map(albumCard))] : null;
+  });
+  show(
+    h("div", { class: "artist-hero" },
+      urlArt(artist.image, artist.name, "round"),
+      h("div", { style: { minWidth: 0 } },
+        h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist", h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
+        h("h1", {}, artist.name),
+        h("div", { class: "muted" }, `${albums.length} releases on ${SERVICE_NAME[svc]}`),
+        h("div", { class: "actions", style: { marginTop: "14px" } }, linkBtn))),
+    sections,
+    albums.length ? null : h("div", { class: "empty" }, "No releases available in your country."));
+}
+
 async function renderArtist(id, token) {
+  if (id.includes(":")) {
+    const [svc, ...rest] = id.split(":");
+    return renderStreamingArtist(svc, rest.join(":"), token);
+  }
   const albums = await api(`/albums?artist_id=${encodeURIComponent(id)}`);
   if (stale(token)) return;
   if (!albums.length) return show(h("div", { class: "empty" }, h("h2", {}, "Artist not found")));
@@ -753,8 +933,109 @@ async function renderSearch(q, token) {
           h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
         h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
   }
+  // Streaming services and radio load in parallel and fill in below the library results.
+  for (const svc of configuredServices()) nodes.push(streamingSection(svc, q, token));
+  nodes.push(radioSection(q, token));
   show(...nodes);
   for (const a of view().querySelectorAll(".tracks .num .art")) Object.assign(a.style, { width: "36px" });
+}
+
+function streamingSection(svc, q, token) {
+  const box = h("div", { class: "stream-results" },
+    h("div", { class: "section-title" }, SERVICE_NAME[svc]), h("div", { class: "loading" }, `Searching ${SERVICE_NAME[svc]}…`));
+  api(`/services/${svc}/search?q=${encodeURIComponent(q)}`).then((res) => {
+    if (stale(token)) return;
+    const parts = [h("div", { class: "section-title" }, SERVICE_NAME[svc])];
+    if (!res.albums.length && !res.artists.length && !res.tracks.length) parts.push(h("div", { class: "loading" }, "No matches."));
+    if (res.artists.length) {
+      parts.push(h("div", { class: "artist-list", style: { marginBottom: "16px" } }, res.artists.map((a) =>
+        h("a", { class: "artist-item", href: `#/artist/${svc}:${encodeURIComponent(a.id)}` }, urlArt(a.image, a.name, "round"),
+          h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
+            h("div", { class: "small muted" }, h("span", { class: "src-pill", style: { marginLeft: 0 } }, SERVICE_NAME[svc])))))));
+    }
+    if (res.albums.length) parts.push(h("div", { class: "grid", style: { marginBottom: "16px" } }, res.albums.map(albumCard)));
+    if (res.tracks.length) {
+      parts.push(h("table", { class: "tracks" }, h("tbody", {}, res.tracks.map((t) =>
+        h("tr", { onclick: () => playService(svc, "track", t.id) },
+          h("td", { class: "num" }, (() => { const c = urlArt(t.cover, t.album); c.style.width = "36px"; return c; })()),
+          h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
+            h("div", { class: "sub" }, t.artist, " · ", t.album_id ? h("a", { href: `#/album/${svc}:${encodeURIComponent(t.album_id)}`, onclick: (e) => e.stopPropagation() }, t.album) : t.album)),
+          h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
+    }
+    box.replaceChildren(...parts);
+  }).catch((e) => {
+    if (!stale(token)) box.replaceChildren(h("div", { class: "section-title" }, SERVICE_NAME[svc]), h("div", { class: "loading" }, e.message));
+  });
+  return box;
+}
+
+function radioSection(q, token) {
+  const box = h("div", {});
+  api(`/radio/search?q=${encodeURIComponent(q)}`).then((stations) => {
+    if (stale(token) || !stations.length) return;
+    box.replaceChildren(h("div", { class: "section-title" }, "Radio stations"), stationList(stations.slice(0, 6)),
+      stations.length > 6 ? h("a", { href: `#/radio/${encodeURIComponent(q)}`, class: "small", style: { color: "var(--accent)" } }, `All ${stations.length} stations`) : null);
+  }).catch(() => {});
+  return box;
+}
+
+// ---------- radio ----------
+let favStations = [];
+async function loadFavStations() {
+  try { favStations = await api("/radio/stations"); } catch { favStations = []; }
+  return favStations;
+}
+
+function stationList(stations) {
+  return h("ul", { class: "station-list" }, stations.map((st) => {
+    const fav = favStations.some((f) => f.uuid === st.uuid);
+    const heart = h("button", { class: `icon-btn sm${fav ? " fav-on" : ""}`, title: fav ? "Remove from favourites" : "Add to favourites" }, icon(fav ? "heart-fill" : "heart"));
+    heart.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const on = favStations.some((f) => f.uuid === st.uuid);
+      if (on) await attempt(() => api(`/radio/stations/${encodeURIComponent(st.uuid)}`, { method: "DELETE" }), `Removed ${st.name}`);
+      else await attempt(() => post("/radio/stations", st), `Saved ${st.name}`);
+      await loadFavStations();
+      const now = favStations.some((f) => f.uuid === st.uuid);
+      heart.classList.toggle("fav-on", now);
+      heart.replaceChildren(icon(now ? "heart-fill" : "heart"));
+    });
+    const meta = [st.country, st.codec, st.bitrate ? `${st.bitrate} kbps` : null, st.tags?.split(",").slice(0, 3).join(", ")].filter(Boolean).join(" · ");
+    return h("li", { tabindex: 0, onclick: () => playStation(st), onkeydown: (e) => { if (e.key === "Enter") playStation(st); } },
+      urlArt(st.favicon, st.name),
+      h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, st.name), h("div", { class: "sm ellipsis" }, meta)),
+      heart,
+      h("button", { class: "icon-btn sm", title: "Play", onclick: (e) => { e.stopPropagation(); playStation(st); } }, icon("play")));
+  }));
+}
+
+async function renderRadio(q, token) {
+  const input = h("input", { class: "rename-input", type: "search", placeholder: "Search stations by name", value: q || "", style: { maxWidth: "420px" } });
+  let t;
+  input.addEventListener("input", () => {
+    clearTimeout(t);
+    t = setTimeout(() => history.replaceState(null, "", `#/radio/${encodeURIComponent(input.value.trim())}`) || renderRadioResults(input.value.trim()), 300);
+  });
+  const results = h("div", {});
+  const renderRadioResults = async (query) => {
+    results.replaceChildren(h("div", { class: "loading" }, "Searching…"));
+    try {
+      const stations = await api(`/radio/search?q=${encodeURIComponent(query)}`);
+      results.replaceChildren(h("div", { class: "section-title" }, query ? `Stations matching “${query}”` : "Popular stations"),
+        stations.length ? stationList(stations) : h("div", { class: "loading" }, "No stations found."));
+    } catch (e) {
+      results.replaceChildren(h("div", { class: "loading" }, e.message));
+    }
+  };
+  await loadFavStations();
+  if (stale(token)) return;
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Radio")),
+    h("p", { class: "muted", style: { marginTop: "-8px" } }, "Internet radio plays through Hearth itself, so it works on every zone, including grouped and synced ones. Directory: radio-browser.info."),
+    input,
+    favStations.length ? [h("div", { class: "section-title" }, "Favourites"), stationList(favStations)] : null,
+    results);
+  renderRadioResults(q || "");
 }
 
 // ---------- queue ----------
@@ -771,13 +1052,15 @@ function renderQueue() {
     const cls = i === z.index ? "current" : z.index != null && i < z.index ? "played" : "";
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
       onkeydown: (e) => { if (e.key === "Enter") control("jump", { index: i }); } },
-    art(q.album_id, q.album),
-    h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title), h("div", { class: "qs ellipsis" }, `${q.artist} · ${q.album}`)),
-    h("span", { class: "qd" }, fmtTime(q.duration_ms)),
-    h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
+    itemArt(q),
+    h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, q.source && q.source !== "radio" ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
+      h("div", { class: "qs ellipsis" }, q.source === "radio" ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
+    h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
+    z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
   const scrollTop = view().scrollTop;
-  show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } }, `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
+  show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
+    z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
   view().scrollTop = scrollTop;
 }
 
@@ -843,11 +1126,14 @@ function renderSettings() {
   const shown = outs.filter((o) => o.enabled).length;
   const themesBox = h("div", { class: "settings-group", id: "themes" });
   loadThemes(themesBox);
+  const servicesBox = h("div", { class: "settings-group", id: "services" });
+  renderServicesSettings(servicesBox);
   const pairsBox = outs.some((o) => o.kind === "upnp") ? h("div", { class: "settings-group", id: "sonos-pairs" }) : null;
   if (pairsBox) loadHousehold(pairsBox);
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Settings")),
     themesBox,
+    servicesBox,
     h("div", { class: "view-head", style: { marginTop: "8px" } }, h("h2", { style: { margin: 0, fontSize: "20px" } }, "Audio devices"),
       h("span", { class: "muted" }, `${shown} shown · ${outs.length - shown} hidden`)),
     h("p", { class: "muted", style: { marginTop: "-8px", maxWidth: "640px" } },
@@ -855,6 +1141,50 @@ function renderSettings() {
     outs.length ? groups : h("div", { class: "empty" }, "No devices found yet."),
     pairsBox,
   );
+}
+
+// ---------- streaming service settings ----------
+const SERVICE_HELP = {
+  tidal: ["developer.tidal.com", "https://developer.tidal.com/dashboard", "Create an app in the TIDAL developer dashboard and copy its Client ID and Client Secret."],
+  spotify: ["developer.spotify.com", "https://developer.spotify.com/dashboard", "Create an app in the Spotify developer dashboard (Web API) and copy its Client ID and Client Secret. The app owner needs Premium."],
+};
+
+async function renderServicesSettings(box) {
+  await loadServices();
+  const region = (navigator.language || "").split("-")[1]?.toUpperCase() || "US";
+  const cards = S.services.map((s) => {
+    const [host, url, help] = SERVICE_HELP[s.service];
+    const id = h("input", { placeholder: "Client ID", value: "", autocomplete: "off", "aria-label": `${s.name} client ID` });
+    const secret = h("input", { type: "password", placeholder: s.configured ? "Client secret (unchanged)" : "Client secret", autocomplete: "new-password", "aria-label": `${s.name} client secret` });
+    const country = h("input", { value: s.country || region, maxlength: 2, style: { width: "70px", textTransform: "uppercase" }, "aria-label": `${s.name} country` });
+    const save = h("button", { class: "btn primary small" }, s.configured ? "Update" : "Connect");
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      save.textContent = "Checking…";
+      const ok = await attempt(() => post(`/services/${s.service}`, { client_id: id.value, client_secret: secret.value, country: country.value }), `${s.name} connected`);
+      save.disabled = false;
+      if (ok) renderServicesSettings(box);
+      else save.textContent = s.configured ? "Update" : "Connect";
+    });
+    const remove = s.configured ? h("button", { class: "btn ghost small", onclick: async () => {
+      if (!window.confirm(`Disconnect ${s.name}? Linked albums and artists stay in your library but can't be opened until you reconnect.`)) return;
+      await attempt(() => api(`/services/${s.service}`, { method: "DELETE" }), `${s.name} disconnected`);
+      renderServicesSettings(box);
+    } }, "Disconnect") : null;
+    return h("div", { class: "service-card" },
+      h("h3", {}, s.name, s.configured ? h("span", { class: "badge playing" }, "connected") : h("span", { class: "badge" }, "not set up")),
+      s.configured ? h("div", { class: "small muted" }, `App ${s.client_id_hint} · catalog country ${s.country}`) : null,
+      h("div", { class: "small muted" }, help, " ", h("a", { href: url, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--accent)" } }, host)),
+      h("label", {}, "Client ID", id),
+      h("label", {}, "Client secret", secret),
+      h("label", {}, "Country (catalog region)", country),
+      h("div", { class: "actions" }, save, remove));
+  });
+  box.replaceChildren(
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "Streaming services"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
+      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. Playback happens on Sonos speakers, which stream with the account linked in the Sonos app (Settings → Services in the Sonos app). Hearth's own outputs can't play these services: neither offers full-length streams to self-built apps."),
+    h("div", { class: "service-cards" }, cards));
 }
 
 // ---------- themes ----------

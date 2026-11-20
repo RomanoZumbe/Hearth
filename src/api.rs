@@ -20,6 +20,7 @@ use crate::zone::{Cmd, QueueItem, Repeat, ZoneManager};
 pub struct AppState {
     pub lib: Arc<Library>,
     pub themes_dir: std::path::PathBuf,
+    pub services: Arc<crate::services::Services>,
     pub hub: Arc<crate::stream::StreamHub>,
     pub upnp: Option<Arc<crate::upnp::Handle>>,
     pub zones: Arc<ZoneManager>,
@@ -98,6 +99,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
         .route("/api/sonos/separate", post(sonos_separate))
+        .route("/api/services", get(services_status))
+        .route("/api/services/{svc}", post(service_configure).delete(service_remove))
+        .route("/api/services/{svc}/search", get(service_search))
+        .route("/api/services/{svc}/albums/{id}", get(service_album))
+        .route("/api/services/{svc}/artists/{id}", get(service_artist))
+        .route("/api/library/linked", get(linked_list))
+        .route("/api/library/linked/albums", post(link_album))
+        .route("/api/library/linked/albums/{svc}/{id}", axum::routing::delete(unlink_album))
+        .route("/api/library/linked/artists", post(link_artist))
+        .route("/api/library/linked/artists/{svc}/{id}", axum::routing::delete(unlink_artist))
+        .route("/api/radio/search", get(radio_search))
+        .route("/api/radio/stations", get(radio_stations).post(radio_save))
+        .route("/api/radio/stations/{uuid}", axum::routing::delete(radio_remove))
+        .route("/api/zones/{id}/play_service", post(zone_play_service))
+        .route("/api/zones/{id}/radio", post(zone_radio))
         .route("/api/zones", get(zones))
         .route("/api/zones/{id}", get(zone))
         .route("/api/zones/{id}/queue", post(zone_queue).delete(zone_clear))
@@ -297,6 +313,195 @@ async fn sonos_separate(State(s): State<AppState>, Json(b): Json<SeparateBody>) 
     let h = upnp_handle(&s)?;
     blocking(move || h.separate_pair(&b.output)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- streaming services ----------
+
+fn service_of(svc: &str) -> Result<crate::services::Service, ApiError> {
+    crate::services::Service::parse(svc).ok_or_else(|| not_found("streaming service"))
+}
+
+async fn services_status(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.services.status())))
+}
+
+async fn service_configure(
+    State(s): State<AppState>,
+    Path(svc): Path<String>,
+    Json(creds): Json<crate::services::Credentials>,
+) -> ApiResult<Value> {
+    let service = service_of(&svc)?;
+    let services = s.services.clone();
+    blocking(move || services.configure(service, creds)).await?;
+    Ok(Json(json!(s.services.status().into_iter().find(|x| x.service == service))))
+}
+
+async fn service_remove(State(s): State<AppState>, Path(svc): Path<String>) -> Result<StatusCode, ApiError> {
+    let service = service_of(&svc)?;
+    s.services.remove(service)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn service_search(State(s): State<AppState>, Path(svc): Path<String>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    let provider = s.services.get(service_of(&svc)?)?;
+    let text = q.q.unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok(Json(json!(crate::services::SearchResult::default())));
+    }
+    Ok(Json(json!(blocking(move || provider.search(&text)).await?)))
+}
+
+async fn service_album(State(s): State<AppState>, Path((svc, id)): Path<(String, String)>) -> ApiResult<Value> {
+    let provider = s.services.get(service_of(&svc)?)?;
+    let id2 = id.clone();
+    let (album, tracks) = blocking(move || provider.album(&id2)).await?;
+    let linked = s.lib.is_album_linked(&svc, &id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks, "linked": linked })))
+}
+
+async fn service_artist(State(s): State<AppState>, Path((svc, id)): Path<(String, String)>) -> ApiResult<Value> {
+    let provider = s.services.get(service_of(&svc)?)?;
+    let id2 = id.clone();
+    let (artist, albums) = blocking(move || provider.artist(&id2)).await?;
+    let linked = s.lib.is_artist_linked(&svc, &id)?;
+    let linked_albums: Vec<String> =
+        s.lib.linked_albums()?.into_iter().filter(|a| a.service == svc).map(|a| a.id).collect();
+    Ok(Json(json!({ "artist": artist, "albums": albums, "linked": linked, "linked_albums": linked_albums })))
+}
+
+async fn linked_list(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!({ "albums": s.lib.linked_albums()?, "artists": s.lib.linked_artists()? })))
+}
+
+#[derive(Deserialize)]
+struct LinkBody {
+    service: String,
+    id: String,
+}
+
+async fn link_album(State(s): State<AppState>, Json(b): Json<LinkBody>) -> ApiResult<Value> {
+    let provider = s.services.get(service_of(&b.service)?)?;
+    let id = b.id.clone();
+    let (album, _) = blocking(move || provider.album(&id)).await?;
+    s.lib.link_album(&album)?;
+    Ok(Json(json!(album)))
+}
+
+async fn unlink_album(State(s): State<AppState>, Path((svc, id)): Path<(String, String)>) -> Result<StatusCode, ApiError> {
+    if s.lib.unlink_album(&svc, &id)? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("linked album")) }
+}
+
+async fn link_artist(State(s): State<AppState>, Json(b): Json<LinkBody>) -> ApiResult<Value> {
+    let provider = s.services.get(service_of(&b.service)?)?;
+    let id = b.id.clone();
+    let (artist, _) = blocking(move || provider.artist(&id)).await?;
+    s.lib.link_artist(&artist)?;
+    Ok(Json(json!(artist)))
+}
+
+async fn unlink_artist(State(s): State<AppState>, Path((svc, id)): Path<(String, String)>) -> Result<StatusCode, ApiError> {
+    if s.lib.unlink_artist(&svc, &id)? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("linked artist")) }
+}
+
+#[derive(Deserialize)]
+struct PlayServiceBody {
+    service: String,
+    /// "album" or "track"
+    kind: String,
+    id: String,
+    /// For albums: index of the track to start with.
+    #[serde(default)]
+    start: usize,
+}
+
+async fn zone_play_service(
+    State(s): State<AppState>,
+    Path(zone): Path<String>,
+    Json(b): Json<PlayServiceBody>,
+) -> Result<StatusCode, ApiError> {
+    let service = service_of(&b.service)?;
+    let provider = s.services.get(service)?;
+    let zones = s.zones.clone();
+    let svc = b.service.clone();
+    blocking(move || {
+        // Fetch the tracks so the zone can show a queue and now-playing info.
+        let (title, items) = if b.kind == "album" {
+            let (album, tracks) = provider.album(&b.id)?;
+            (album.title.clone(), tracks.into_iter().map(|t| streaming_item(&svc, t)).collect())
+        } else {
+            (String::new(), Vec::new())
+        };
+        zones.play_streaming(&zone, &svc, &b.kind, &b.id, &title, items, b.start)
+    })
+    .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
+    QueueItem {
+        track_id: 0,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        album_id: 0,
+        duration_ms: t.duration_ms as i64,
+        path: Default::default(),
+        art_url: t.cover,
+        source: Some(service.to_string()),
+        stream_url: None,
+    }
+}
+
+// ---------- internet radio ----------
+
+async fn radio_search(Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    let text = q.q.unwrap_or_default();
+    Ok(Json(json!(blocking(move || crate::services::radio::search(&text)).await?)))
+}
+
+async fn radio_stations(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.stations()?)))
+}
+
+async fn radio_save(State(s): State<AppState>, Json(st): Json<crate::services::radio::Station>) -> Result<StatusCode, ApiError> {
+    if st.uuid.trim().is_empty() || !(st.url.starts_with("http://") || st.url.starts_with("https://")) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "station needs an id and an http(s) stream URL".into()));
+    }
+    s.lib.save_station(&st)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn radio_remove(State(s): State<AppState>, Path(uuid): Path<String>) -> Result<StatusCode, ApiError> {
+    if s.lib.remove_station(&uuid)? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("station")) }
+}
+
+async fn zone_radio(
+    State(s): State<AppState>,
+    Path(zone): Path<String>,
+    Json(st): Json<crate::services::radio::Station>,
+) -> Result<StatusCode, ApiError> {
+    if !(st.url.starts_with("http://") || st.url.starts_with("https://")) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid stream URL".into()));
+    }
+    let detail = [st.country.clone(), st.codec.clone(), st.bitrate.map(|b| format!("{b} kbps"))]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let item = QueueItem {
+        track_id: 0,
+        title: st.name.clone(),
+        artist: if detail.is_empty() { "Internet radio".into() } else { detail },
+        album: "Internet radio".into(),
+        album_id: 0,
+        duration_ms: 0,
+        path: Default::default(),
+        art_url: st.favicon.clone(),
+        source: Some("radio".into()),
+        stream_url: Some(st.url.clone()),
+    };
+    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn zones(State(s): State<AppState>) -> ApiResult<Value> {
