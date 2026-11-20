@@ -2,6 +2,7 @@
 //! stream to it that the zone's player writes PCM into.
 
 pub mod local;
+pub mod mpd;
 pub mod net;
 pub mod null;
 pub mod upnp;
@@ -39,6 +40,7 @@ pub enum OutputKind {
     Local,
     Endpoint,
     Upnp,
+    Mpd,
     Null,
 }
 

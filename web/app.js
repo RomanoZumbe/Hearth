@@ -468,7 +468,7 @@ function volumePopover(anchor, zone) {
   });
 }
 
-const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", upnp: "UPnP / DLNA", null: "Virtual" };
+const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", upnp: "UPnP / DLNA", mpd: "MPD", null: "Virtual" };
 function kindLabel(o) {
   const k = KIND_LABEL[o.kind] || o.kind;
   return o.model ? `${o.model} · ${k}` : k;
@@ -1107,6 +1107,7 @@ function hiddenNote() {
 // ---------- settings ----------
 const DEVICE_GROUPS = [
   ["upnp", "Network players", "UPnP / DLNA renderers and Sonos speakers found on your network."],
+  ["mpd", "MPD players", "Music Player Daemon on HiFiBerry OS, Volumio, moOde and similar players."],
   ["endpoint", "Hearth endpoints", "Machines running hearth-endpoint. These stay sample-synced with each other."],
   ["local", "Sound cards", "Outputs of this server. hw: devices bypass the system mixer for bit-perfect playback."],
   ["null", "Virtual outputs", "Silent test outputs."],

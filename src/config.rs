@@ -35,6 +35,12 @@ pub struct Config {
     /// Discover UPnP/DLNA renderers (Sonos, network streamers, AV receivers) on the LAN.
     #[serde(default = "default_true")]
     pub upnp: bool,
+    /// Discover MPD players (HiFiBerry OS, Volumio, moOde, ...) via mDNS.
+    #[serde(default = "default_true")]
+    pub mpd: bool,
+    /// MPD players to add without mDNS: "host", "host:port" or "password@host:port".
+    #[serde(default)]
+    pub mpd_hosts: Vec<String>,
     /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]

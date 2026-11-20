@@ -59,10 +59,11 @@ async fn main() -> Result<()> {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone())?;
     }
     let hub = Arc::new(StreamHub::default());
-    let upnp = cfg.upnp.then(|| {
-        let port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
-        upnp::start(zones.clone(), hub.clone(), port)
-    });
+    let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
+    let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port));
+    if cfg.mpd || !cfg.mpd_hosts.is_empty() {
+        hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
+    }
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }

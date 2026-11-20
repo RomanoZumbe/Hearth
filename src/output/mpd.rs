@@ -1,0 +1,99 @@
+//! Sink for MPD players: PCM goes out as a live 24-bit WAV stream that MPD fetches over HTTP.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use super::Sink;
+use crate::audio::Format;
+use crate::clock::{self, RefClock};
+use crate::dsp::{map_channels, to_s24le};
+use crate::mpd::{MpdCtl, MpdPlayer};
+use crate::stream::Session;
+
+/// MPD's decoder/output buffering plus the ALSA buffer, played out after the stream ends.
+const PLAYER_LATENCY_NS: i64 = 1_500_000_000;
+const OUT_CHANNELS: u16 = 2;
+const BITS: u16 = 24;
+
+pub struct MpdSink {
+    player: Arc<MpdPlayer>,
+    clock: RefClock,
+    src: Option<Format>,
+    session: Option<Arc<Session>>,
+    mapped: Vec<f32>,
+    bytes: Vec<u8>,
+    end_at: i64,
+}
+
+impl MpdSink {
+    pub fn new(player: Arc<MpdPlayer>) -> Self {
+        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0 }
+    }
+
+    fn end_session(&mut self) {
+        if let Some(s) = self.session.take() {
+            self.player.hub.remove(&s.id);
+        }
+    }
+}
+
+impl Sink for MpdSink {
+    fn configure(&mut self, fmt: Format) -> Result<()> {
+        if self.src != Some(fmt) {
+            self.drain();
+            self.src = Some(fmt);
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
+        let src = self.src.expect("configured");
+        if self.session.is_none() {
+            // MPD and the DAC negotiate the rate themselves; send the source rate unchanged.
+            let session = self.player.hub.create(src.rate, OUT_CHANNELS, BITS);
+            self.player.send(MpdCtl::Play { url: format!("{}/stream/{}.wav", self.player.base_url, session.id) });
+            self.session = Some(session);
+        }
+        let mut data = samples;
+        if src.channels != OUT_CHANNELS {
+            map_channels(data, src.channels as usize, OUT_CHANNELS as usize, &mut self.mapped);
+            data = &self.mapped;
+        }
+        self.bytes.clear();
+        to_s24le(data, &mut self.bytes);
+        if let Some(s) = &self.session {
+            s.push(&self.bytes);
+        }
+        self.end_at = play_at + clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
+        Ok(())
+    }
+
+    fn flush(&mut self) {
+        if self.session.is_some() {
+            self.end_session();
+            self.player.send(MpdCtl::Stop);
+        }
+        self.end_at = 0;
+    }
+
+    fn drain(&mut self) {
+        if self.session.is_some() {
+            self.end_session();
+            if self.end_at != 0 {
+                clock::sleep_until(&self.clock, self.end_at + PLAYER_LATENCY_NS);
+            }
+        }
+        self.end_at = 0;
+    }
+
+    fn bit_perfect(&self) -> bool {
+        self.src.is_some_and(|s| s.channels == OUT_CHANNELS)
+    }
+}
+
+impl Drop for MpdSink {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}

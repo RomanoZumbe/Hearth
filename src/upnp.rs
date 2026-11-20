@@ -611,7 +611,7 @@ fn get_volume(r: &Renderer) -> Option<u32> {
 }
 
 /// Local address this host uses to reach `ip` (what we put in stream URLs).
-fn local_ip_for(ip: IpAddr) -> Option<IpAddr> {
+pub(crate) fn local_ip_for(ip: IpAddr) -> Option<IpAddr> {
     let sock = UdpSocket::bind(if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).ok()?;
     sock.connect(SocketAddr::new(ip, 1900)).ok()?;
     sock.local_addr().ok().map(|a| a.ip())

@@ -103,6 +103,10 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [x] Sonos stereo pairs: create/separate from Settings (DeviceProperties CreateStereoPair /
       SeparateStereoPair); Sonos layout re-read every scan, so bonded speakers disappear and
       separated ones come back; multiple Sonos households supported.
+- [x] MPD players (HiFiBerry OS, Volumio, moOde, ...): found via mDNS `_mpd._tcp` or listed in
+      `mpd_hosts`; Hearth adds its live 24-bit WAV stream with `addid`/`playid` and removes only
+      its own queue entry again; volume via `setvol`. Probed every 30 s, removed after two misses.
+      Not sample-synced with other outputs.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [ ] M6 Chromecast (Cast v2, our own receiver-less HTTP stream)

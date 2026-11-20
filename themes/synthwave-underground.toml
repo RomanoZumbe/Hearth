@@ -1,0 +1,18 @@
+name = "Synthwave Underground"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#130B20"
+bg-raised  = "#1D1030"
+bg-sunk    = "#0A0612"
+bg-hover   = "#302044"
+line       = "#49305F"
+text       = "#F0DFFF"
+text-2     = "#CBB5E3"
+text-3     = "#8975A5"
+accent     = "#FF6B35"
+accent-2   = "#B967FF"
+accent-ink = "#0A0612"
+danger     = "#FF477E"
+ok         = "#A8FF60"

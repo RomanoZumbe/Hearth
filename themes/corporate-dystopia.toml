@@ -1,0 +1,18 @@
+name = "Corporate Dystopia"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#101716"
+bg-raised  = "#18211F"
+bg-sunk    = "#090E0D"
+bg-hover   = "#26332E"
+line       = "#3A5148"
+text       = "#D1DED5"
+text-2     = "#A8B9AE"
+text-3     = "#71847A"
+accent     = "#D5A34A"
+accent-2   = "#67D6C1"
+accent-ink = "#090E0D"
+danger     = "#D86B62"
+ok         = "#A3D977"

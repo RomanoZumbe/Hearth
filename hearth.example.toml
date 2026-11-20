@@ -19,5 +19,11 @@ themes_dir = "themes"
 local_outputs = true
 # all_alsa_devices = true   # also list plughw/front/surround aliases
 
+# Network players: UPnP/DLNA renderers and Sonos (SSDP), MPD players (mDNS _mpd._tcp).
+upnp = true
+mpd = true
+# MPD players that don't announce themselves: "host", "host:port" or "password@host:port".
+# mpd_hosts = ["192.168.1.50"]
+
 # Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
 null_outputs = 0

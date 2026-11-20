@@ -1,0 +1,18 @@
+name = "Neon Tokyo"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#080B16"
+bg-raised  = "#0D1224"
+bg-sunk    = "#050710"
+bg-hover   = "#18253B"
+line       = "#293B54"
+text       = "#D5E7FF"
+text-2     = "#A9BEDD"
+text-3     = "#687D9E"
+accent     = "#FF3CAC"
+accent-2   = "#00E5FF"
+accent-ink = "#050710"
+danger     = "#FF5277"
+ok         = "#5CFFB0"

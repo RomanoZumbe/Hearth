@@ -9,6 +9,7 @@ pub mod endpoint;
 pub mod events;
 pub mod library;
 pub mod metadata;
+pub mod mpd;
 pub mod output;
 pub mod proto;
 pub mod services;
