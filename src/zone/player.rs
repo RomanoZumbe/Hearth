@@ -878,7 +878,9 @@ impl Player {
         }
 
         let play_at = self.play_time(self.written).expect("stream started");
-        if self.analyzer.active() {
+        // Analyse while someone watches; zones running far ahead (network speakers) always,
+        // or the display would stay empty until audio decoded after opening it is heard.
+        if self.analyzer.active() || self.ahead_ns() > AHEAD_NS {
             self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
         }
         let mut eq_changed = false;

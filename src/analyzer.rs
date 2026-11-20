@@ -20,8 +20,11 @@ pub const BANDS: usize = 72;
 const MIN_HZ: f64 = 20.0;
 const MAX_HZ: f64 = 20_000.0;
 const FLOOR_DB: f64 = -96.0;
-/// Frames older than this (e.g. after a pause) are dropped instead of being shown late.
-const MAX_QUEUE: usize = 64;
+/// Upper bound on frames waiting for their play time: ~30 per second, so this covers the
+/// deepest write-ahead (network speakers, up to 60 s) with room to spare. Frames are small
+/// (~200 bytes). Frames whose time has passed are dropped as they come due (`current`), and
+/// pause/seek clear the queue (`reset`).
+const MAX_QUEUE: usize = 4096;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Frame {

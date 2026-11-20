@@ -68,6 +68,18 @@ r = await api(`/api/outputs/${enc}/eq`, "DELETE");
 check("DELETE resets", r.status === 200 && r.body.eq === null, r.body);
 
 ws.close();
+
+// A library album on this network-speaker zone is decoded seconds ahead (network buffer);
+// the spectrum must still arrive at play time, also when the view is opened mid-playback.
+const album = (await api("/api/albums")).body.find((a) => a.title === "Long Tones");
+await api(`/api/zones/${zone.id}/queue`, "POST", { album_id: album.id, mode: "replace" });
+await sleep(3000);
+const ahead = [];
+const ws2 = new WebSocket(`${B.replace(/^http/, "ws")}/api/zones/${zone.id}/spectrum`);
+ws2.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.type !== "init") ahead.push(Date.now()); };
+await sleep(2500);
+ws2.close();
+check("spectrum flows for audio decoded ahead (network speaker)", ahead.length > 40, ahead.length);
 await api(`/api/zones/${zone.id}/control`, "POST", { action: "stop" });
 console.log(JSON.stringify({ ok, fail }));
 process.exit(0);
