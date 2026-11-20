@@ -71,6 +71,7 @@ impl Library {
     pub fn delete_playlist(&self, id: i64) -> Result<()> {
         let c = self.conn.lock();
         c.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id])?;
+        Library::forget_playlist_tags(&c, id)?;
         c.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
         Ok(())
     }

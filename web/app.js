@@ -279,6 +279,12 @@ function onEvent(m) {
     case "art_updated":
       onArtUpdated(m.kind, m.id);
       break;
+    case "tags_changed":
+      // Genres arrived from MusicBrainz: refresh the tag lists, but don't disturb other pages.
+      tagsCache = null;
+      clearTimeout(onEvent.tagTimer);
+      onEvent.tagTimer = setTimeout(() => { if (route().name === "tags") render(); }, 1500);
+      break;
     case "scan_started":
       S.scanning = true;
       renderStats();
@@ -809,10 +815,10 @@ async function render() {
   const r = route();
   const token = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) {
-    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists");
+    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -947,6 +953,10 @@ async function renderAlbum(id, token) {
   const multiDisc = new Set(tracks.map((t) => t.disc_no || 1)).size > 1;
   const variousArtists = tracks.some((t) => t.artist !== album.artist);
 
+  let albumTagList = [];
+  const refreshTags = () => api(`/tags/of/album/${album.id}`).then((r) => { albumTagList = r.tags; fillTrackTags(r, albumTagList); }).catch(() => {});
+  const albumTags = tagLine("album", album.id, (r) => { albumTagList = r.tags; if (r.tracks) fillTrackTags(r, albumTagList); else refreshTags(); });
+
   const tbody = h("tbody");
   let lastDisc = null;
   tracks.forEach((t, i) => {
@@ -957,9 +967,10 @@ async function renderAlbum(id, token) {
     tbody.append(h("tr", { "data-track": t.id, tabindex: 0, onclick: () => playAlbum(album.id, i),
       onkeydown: (e) => { if (e.key === "Enter") playAlbum(album.id, i); } },
     h("td", { class: "num" }, t.track_no ?? i + 1),
-    h("td", {}, h("div", { class: "title" }, t.title), variousArtists ? h("div", { class: "sub" }, t.artist) : null),
+    h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), variousArtists ? h("div", { class: "sub" }, t.artist) : null),
     h("td", { class: "row-actions" },
       favButton("track", t.id),
+      trackTagButton(t, () => refreshTags()),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
@@ -975,6 +986,7 @@ async function renderAlbum(id, token) {
         h("h1", {}, album.title),
         h("div", { class: "by" }, h("a", { href: `#/artist/${album.artist_id}` }, album.artist)),
         h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, fmtLong(totalMs), ...codecs, ...rates].filter(Boolean).join(" · ")),
+        albumTags,
         h("div", { class: "actions" },
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
@@ -1110,12 +1122,15 @@ async function renderSearch(q, token) {
     input.focus();
     return show(h("div", { class: "empty" }, h("h2", {}, "Search your library"), "Type to find artists, albums and tracks."));
   }
-  const res = await api(`/search?q=${encodeURIComponent(q)}&limit=50`);
+  const [res, allTags] = await Promise.all([api(`/search?q=${encodeURIComponent(q)}&limit=50`), getTags(true).catch(() => [])]);
   if (stale(token)) return;
+  const ql = q.toLowerCase();
+  const tagHits = allTags.filter((t) => t.name.toLowerCase().includes(ql)).slice(0, 30);
   const nodes = [h("div", { class: "view-head" }, h("h1", {}, `“${q}”`))];
-  if (!res.artists.length && !res.albums.length && !res.tracks.length) {
+  if (!res.artists.length && !res.albums.length && !res.tracks.length && !tagHits.length) {
     nodes.push(h("div", { class: "empty" }, "No matches."));
   }
+  if (tagHits.length) nodes.push(h("div", { class: "section-title" }, "Tags"), h("div", { class: "tag-line" }, groupedChips(tagHits, (t) => tagChip(t, { count: tagCount(t) }))));
   if (res.artists.length) {
     nodes.push(h("div", { class: "section-title" }, "Artists"),
       h("div", { class: "artist-list" }, res.artists.map((a) => h("a", { class: "artist-item", href: `#/artist/${a.id}` }, artistArt(a.id, a.name),
@@ -2247,9 +2262,10 @@ async function renderPlaylists(_arg, token) {
 function trackRow(t, i, onPlay, opts = {}) {
   return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
     h("td", { class: "num" }, opts.number ?? (t.track_no ?? i + 1)),
-    h("td", {}, h("div", { class: "title" }, t.title), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
+    h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
     h("td", { class: "row-actions" },
       favButton("track", t.id),
+      opts.noTagButton || opts.extra ? null : trackTagButton(t),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       ...(opts.extra ? opts.extra(t, i) : [])),
@@ -2263,9 +2279,11 @@ async function renderPlaylist(id, token) {
   const { playlist: p, tracks } = r;
   await loadFavs();
   const reload = () => renderPlaylist(id, ++renderToken);
+  const refreshPlTags = () => api(`/tags/of/playlist/${p.id}`).then(fillTrackTags).catch(() => {});
   const body = tracks.map((t, i) => trackRow(t, i, () => queue({ playlist_id: p.id, mode: "replace", start: i }), {
     number: i + 1, showAlbum: true,
-    extra: () => [
+    extra: (tr) => [
+      trackTagButton(tr, () => refreshPlTags()),
       h("button", { class: "icon-btn sm", title: "Move up", disabled: i === 0, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i - 1 })); reload(); } }, h("svg", { class: "flip" }, h("use", { href: "#i-chevron" }))),
       h("button", { class: "icon-btn sm", title: "Move down", disabled: i === tracks.length - 1, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i + 1 })); reload(); } }, icon("chevron")),
       h("button", { class: "icon-btn sm", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
@@ -2278,6 +2296,7 @@ async function renderPlaylist(id, token) {
         h("div", { class: "kicker" }, "Playlist"),
         h("h1", {}, p.name),
         h("div", { class: "facts" }, `${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`),
+        tagLine("playlist", p.id, (r) => r.tracks && fillTrackTags(r)),
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !tracks.length, onclick: () => queue({ playlist_id: p.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !tracks.length, onclick: () => playNext({ playlist_id: p.id }) }, icon("next-up"), "Play next"),
@@ -2292,6 +2311,317 @@ async function renderPlaylist(id, token) {
           } }, icon("x"), "Delete")))),
     tracks.length ? h("table", { class: "tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
   markPlayingTracks();
+}
+
+// ---------- tags ----------
+const TAG_COLORS = ["#d9534f", "#e07a2f", "#d4a72c", "#5cb85c", "#2fa59a", "#3b8fd9", "#6f61d9", "#b05cc7", "#d9578f", "#8a8f98"];
+let tagsCache = null, catsCache = null;
+async function getTags(force) {
+  if (!tagsCache || !catsCache || force) [tagsCache, catsCache] = await Promise.all([api("/tags"), api("/tags/categories")]);
+  return tagsCache;
+}
+const tagCount = (t) => t.albums + t.tracks + t.playlists;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const catOf = (t) => catsCache?.find((c) => c.id === t.category_id);
+const tagColor = (t) => t.color || catOf(t)?.color || null;
+const catName = (id) => catsCache?.find((c) => c.id === id)?.name || "";
+/// Tags grouped by category, in category order: [[category, tags], ...].
+function byCategory(tags) {
+  const cats = catsCache || [];
+  const groups = cats.map((c) => [c, tags.filter((t) => t.category_id === c.id)]).filter(([, l]) => l.length);
+  const orphans = tags.filter((t) => !cats.some((c) => c.id === t.category_id));
+  if (orphans.length) groups.push([{ id: 0, name: "Other" }, orphans]);
+  return groups;
+}
+
+/// A tag pill: links to the tag's page, or (with onRemove) shows a remove button.
+function tagChip(t, opts = {}) {
+  const removable = !!opts.onRemove;
+  const color = tagColor(t);
+  const el = h(removable ? "span" : "a", {
+    class: `tchip${t.auto ? " auto" : ""}${opts.small ? " sm" : ""}`,
+    href: removable ? null : `#/tag/${t.id}`,
+    title: `${catName(t.category_id) ? catName(t.category_id) + ": " : ""}${t.name}${t.auto ? " (from the genre)" : ""}`,
+    onclick: (e) => e.stopPropagation(),
+  },
+  h("span", { class: "dot", style: { background: color || "var(--text-3)" } }),
+  h("span", { class: "ellipsis" }, t.name),
+  opts.count != null ? h("span", { class: "n" }, opts.count) : null,
+  removable ? h("button", { class: "x", title: t.auto ? `Remove ${t.name} here (the genre itself stays)` : `Remove ${t.name}`,
+    onclick: (e) => { e.stopPropagation(); opts.onRemove(t); } }, icon("x")) : null);
+  if (color) el.style.setProperty("--tc", color);
+  return el;
+}
+
+/// Chips grouped under small category labels.
+function groupedChips(tags, chip = (t) => tagChip(t)) {
+  return byCategory(tags).map(([c, list]) => h("span", { class: "tag-group" }, h("span", { class: "tg-label" }, c.name), list.map(chip)));
+}
+
+function categorySelect(selected) {
+  const sel = h("select", { class: "select small", "aria-label": "Category" },
+    (catsCache || []).map((c) => h("option", { value: c.id, selected: c.id === selected }, c.name)));
+  return sel;
+}
+
+/// Popover to add/remove tags on an album, track or playlist; existing tags are suggested,
+/// a new name creates the tag in the chosen category. `onChange` gets the item's tags.
+function tagEditor(anchor, kind, id, onChange) {
+  popover(anchor, async (pop) => {
+    pop.classList.add("tag-pop");
+    const current = h("div", { class: "tchips" }, h("span", { class: "muted small" }, "Loading…"));
+    const input = h("input", { class: "rename-input", placeholder: "Add or create a tag…", maxlength: 60, "aria-label": "Add a tag" });
+    const sugg = h("div", { class: "tag-sugg" });
+    const catBox = h("span");
+    pop.append(h("div", { class: "ph" }, "Tags"), current, h("div", { class: "pfoot" }, input, catBox), sugg);
+    let mine = [];
+    let cat = null;
+    const all = () => tagsCache || [];
+    const chosenCat = () => +(catBox.firstChild?.value || 0);
+    const suggest = () => {
+      const raw = input.value.trim(), q = raw.toLowerCase();
+      const have = new Set(mine.map((t) => t.id));
+      const list = all().filter((t) => !have.has(t.id) && (!q || t.name.toLowerCase().includes(q)))
+        .sort((a, b) => (q && b.name.toLowerCase().startsWith(q)) - (q && a.name.toLowerCase().startsWith(q)) || tagCount(b) - tagCount(a)).slice(0, 8);
+      const exact = all().some((t) => t.name.toLowerCase() === q && t.category_id === chosenCat());
+      sugg.replaceChildren(...[
+        ...list.map((t) => h("button", { class: "pi", onclick: () => add({ id: t.id }) },
+          h("span", { class: "dot", style: { background: tagColor(t) || "var(--text-3)" } }), h("span", { class: "grow ellipsis" }, t.name),
+          h("span", { class: "small muted" }, catName(t.category_id)))),
+        raw && !exact ? h("button", { class: "pi", onclick: () => add({ name: raw, category_id: chosenCat() }) }, icon("plus"),
+          h("span", { class: "grow ellipsis" }, `Create “${raw}” in ${catName(chosenCat())}`)) : null,
+        !list.length && !raw ? h("div", { class: "pi muted small" }, all().length ? "All tags are on here" : "Type a name to create the first tag") : null,
+      ].filter(Boolean));
+    };
+    const paint = (r) => {
+      mine = r.tags;
+      current.replaceChildren(...(mine.length ? groupedChips(mine, (t) => tagChip(t, { onRemove: remove })) : [h("span", { class: "muted small" }, "No tags yet")]));
+      suggest();
+      placePopover(pop, anchor);
+    };
+    const changed = async (r) => {
+      if (!r) return;
+      input.value = "";
+      await getTags(true).catch(() => {});
+      paint(r);
+      onChange?.(r);
+      input.focus();
+    };
+    const add = async (body) => {
+      if (body.category_id) store.set("hearth.tagCat", body.category_id);
+      changed(await attempt(() => post(`/tags/of/${kind}/${id}`, body)));
+    };
+    const remove = async (t) => changed(await attempt(() => api(`/tags/of/${kind}/${id}/${t.id}`, { method: "DELETE" })));
+    input.addEventListener("input", suggest);
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !input.value.trim()) return;
+      const q = input.value.trim().toLowerCase();
+      const ex = all().find((t) => t.name.toLowerCase() === q && t.category_id === chosenCat()) || all().find((t) => t.name.toLowerCase() === q);
+      add(ex ? { id: ex.id } : { name: input.value.trim(), category_id: chosenCat() });
+    });
+    const [r] = await Promise.all([api(`/tags/of/${kind}/${id}`), getTags()]);
+    const remembered = +store.get("hearth.tagCat", 0);
+    cat = catsCache.find((c) => c.id === remembered) || catsCache.find((c) => c.kind === "other") || catsCache[0];
+    const sel = categorySelect(cat?.id);
+    sel.title = "Category for new tags";
+    sel.addEventListener("change", () => { store.set("hearth.tagCat", +sel.value); suggest(); });
+    catBox.replaceChildren(sel);
+    paint(r);
+    input.focus();
+  });
+}
+
+/// The tag line under an album or playlist title: chips grouped by category, and a button.
+function tagLine(kind, id, onChange) {
+  const box = h("div", { class: "tag-line" });
+  const fill = (r) => {
+    box.replaceChildren(...groupedChips(r.tags),
+      h("button", { class: "tchip add", title: "Add or remove tags", onclick: (e) => tagEditor(e.currentTarget, kind, id, (nr) => { fill(nr); onChange?.(nr); }) },
+        icon("tag"), r.tags.length ? "Edit" : "Add tags"));
+  };
+  fill({ tags: [] });
+  Promise.all([api(`/tags/of/${kind}/${id}`), getTags()]).then(([r]) => { fill(r); onChange?.(r); }).catch(() => {});
+  return box;
+}
+
+/// Show each track's tags in its row (skipping ones the album/playlist already shows).
+function fillTrackTags(r, skip = []) {
+  const hide = new Set(skip.map((t) => t.id));
+  for (const row of view().querySelectorAll("tr[data-track]")) {
+    const slot = row.querySelector(".ttags");
+    if (!slot) continue;
+    const tags = (r.tracks?.[row.dataset.track] || []).filter((t) => !hide.has(t.id));
+    slot.replaceChildren(...tags.map((t) => tagChip(t, { small: true })));
+  }
+}
+
+function trackTagButton(t, onChange) {
+  return h("button", { class: "icon-btn sm", title: "Tags", onclick: (e) => { e.stopPropagation(); tagEditor(e.currentTarget, "track", t.id, onChange); } }, icon("tag"));
+}
+
+async function renderTags(_arg, token) {
+  const all = await getTags(true);
+  if (stale(token)) return;
+  let f = store.get("hearth.tagFilter", "all");
+  if (f !== "all" && !catsCache.some((c) => String(c.id) === String(f))) f = "all";
+  let s = store.get("hearth.tagSort", "name");
+  const body = h("div");
+  const seg = (opts, val, set) => h("div", { class: "seg", role: "group" }, opts.map(([v, l]) =>
+    h("button", { class: String(v) === String(val()) ? "on" : "", "aria-pressed": String(String(v) === String(val())), onclick: (e) => { set(v); for (const b of e.currentTarget.parentNode.children) b.classList.toggle("on", b === e.currentTarget); draw(); } }, l)));
+  const sorted = (list) => list.sort((a, b) => s === "count" ? tagCount(b) - tagCount(a) || a.name.localeCompare(b.name) : a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const draw = () => {
+    store.set("hearth.tagFilter", f); store.set("hearth.tagSort", s);
+    const list = all.filter((t) => f === "all" || String(t.category_id) === String(f));
+    if (!list.length) return body.replaceChildren(h("p", { class: "muted" }, f === "all" ? "No tags yet. Genres appear here after a scan or once they're looked up; add your own on any album, track or playlist." : "No tags in this category yet."));
+    body.replaceChildren(...byCategory(list).map(([c, l]) => h("section", { class: "tag-section" },
+      f === "all" ? h("div", { class: "section-title" }, c.name, h("span", { class: "muted small", style: { marginLeft: "8px", fontWeight: 400 } }, `${l.length}`)) : null,
+      h("div", { class: "tag-cloud" }, sorted(l).map((t) => tagChip(t, { count: tagCount(t) }))))));
+  };
+  const newBtn = h("button", { class: "btn small", onclick: async () => {
+    const name = window.prompt("New tag");
+    if (!name?.trim()) return;
+    const r = await attempt(() => post("/tags", { name: name.trim(), category_id: f === "all" ? undefined : +f }));
+    if (r) location.hash = `#/tag/${r.id}`;
+  } }, icon("plus"), "New tag");
+  draw();
+  show(h("div", { class: "view-head" }, h("h1", {}, "Tags"), h("span", { class: "muted" }, `${all.length}`), h("span", { class: "spacer" }),
+    h("a", { class: "btn ghost small", href: "#/settings/tags" }, "Manage"), newBtn),
+  h("div", { class: "tag-tools" },
+    seg([["all", "All"], ...catsCache.map((c) => [c.id, c.name])], () => f, (v) => (f = v)),
+    seg([["name", "A–Z"], ["count", "Most used"]], () => s, (v) => (s = v))),
+  body);
+}
+
+async function renderTag(id, token) {
+  const [r] = await Promise.all([api(`/tags/${encodeURIComponent(id)}`).catch(() => null), getTags().catch(() => null)]);
+  if (stale(token)) return;
+  if (!r) return show(h("div", { class: "empty" }, h("h2", {}, "Tag not found"), h("a", { href: "#/tags" }, "All tags")));
+  await loadFavs();
+  const { tag: t, albums, tracks, playlists } = r;
+  const ids = tracks.map((x) => x.id);
+  const hero = h("div", { class: "art pl-hero tag-hero" }, icon("tag"));
+  if (tagColor(t)) hero.style.setProperty("--tc", tagColor(t));
+  const reload = () => renderTag(id, ++renderToken);
+  show(
+    h("div", { class: "album-head" }, hero,
+      h("div", { class: "album-meta" },
+        h("div", { class: "kicker" }, catName(t.category_id) || "Tag"),
+        h("h1", {}, t.name),
+        h("div", { class: "facts" }, [plural(t.albums, "album"), plural(t.tracks, "track"), t.playlists ? plural(t.playlists, "playlist") : null, t.genre ? "from genres" : null].filter(Boolean).join(" · ")),
+        h("div", { class: "actions" },
+          h("button", { class: "btn primary", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "replace" }) }, icon("play"), "Play"),
+          h("button", { class: "btn", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "append" }) }, icon("plus"), "Add to queue"),
+          h("button", { class: "btn ghost", onclick: (e) => tagSettingsPopover(e.currentTarget, t, reload) }, icon("pencil"), "Edit")))),
+    albums.length ? [h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, albums.map(albumCard))] : null,
+    playlists.length ? [h("div", { class: "section-title" }, "Playlists"), h("div", { class: "pl-grid" }, playlists.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
+      h("div", { class: "pl-icon" }, icon("list")), h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),
+        h("div", { class: "small muted" }, plural(p.track_count, "track"))))))] : null,
+    tracks.length ? [h("div", { class: "section-title" }, "Tracks"), h("table", { class: "tracks" }, h("tbody", {}, tracks.map((x, i) =>
+      trackRow(x, i, () => queue({ track_ids: ids, mode: "replace", start: i }), { showAlbum: true, number: i + 1, extra: (tr) => [trackTagButton(tr, reload)] }))))] : null,
+    !albums.length && !tracks.length && !playlists.length ? h("div", { class: "empty" }, "Nothing carries this tag yet.") : null,
+  );
+  markPlayingTracks();
+}
+
+function swatchRow(current, onPick) {
+  return h("div", { class: "swatches" },
+    h("button", { class: `sw none${current ? "" : " on"}`, title: "No colour", onclick: () => onPick(null) }),
+    TAG_COLORS.map((c) => h("button", { class: `sw${current === c ? " on" : ""}`, title: c, style: { background: c }, onclick: () => onPick(c) })));
+}
+
+/// Rename / colour / category / merge / delete a tag (tag page and Settings).
+function tagSettingsPopover(anchor, t, done) {
+  popover(anchor, async (pop) => {
+    pop.classList.add("tag-pop");
+    await getTags();
+    const name = h("input", { class: "rename-input", value: t.name, maxlength: 60, "aria-label": "Tag name" });
+    const save = async (body, msg) => { const r = await attempt(() => api(`/tags/${t.id}`, { method: "PATCH", body }), msg); if (r) { Object.assign(t, r); tagsCache = null; done?.(r); } return r; };
+    const cat = categorySelect(t.category_id);
+    cat.addEventListener("change", async () => { if (await save({ category_id: +cat.value }, `Moved to ${catName(+cat.value)}`)) closePopover(); else cat.value = t.category_id; });
+    const others = tagsCache.filter((x) => x.id !== t.id);
+    const into = h("select", { class: "select", "aria-label": "Merge into" }, h("option", { value: "" }, "Merge into…"),
+      others.map((x) => h("option", { value: x.id }, `${x.name} (${catName(x.category_id)})`)));
+    into.addEventListener("change", async () => {
+      const target = others.find((x) => x.id === +into.value);
+      if (!target || !window.confirm(`Merge “${t.name}” into “${target.name}”? Everything tagged “${t.name}” gets “${target.name}”, and “${t.name}” is removed.`)) { into.value = ""; return; }
+      closePopover();
+      if (await attempt(() => post(`/tags/${t.id}/merge`, { into: target.id }), `Merged into ${target.name}`)) {
+        tagsCache = null;
+        if (route().name === "tag") location.hash = `#/tag/${target.id}`; else done?.();
+      }
+    });
+    const rename = async () => { const v = name.value.trim(); if (v && v !== t.name && await save({ name: v }, "Renamed")) closePopover(); };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(); });
+    pop.append(h("div", { class: "ph" }, "Name"), h("div", { class: "pfoot", style: { borderTop: 0 } }, name, h("button", { class: "btn primary small", onclick: rename }, "Rename")),
+      h("div", { class: "ph" }, "Category"), h("div", { style: { padding: "2px 10px 6px" } }, cat),
+      h("div", { class: "ph" }, "Colour"), swatchRow(t.color, async (c) => { if (await save({ color: c })) closePopover(); }),
+      h("div", { class: "ph" }, "Merge"), h("div", { style: { padding: "2px 10px 6px" } }, into),
+      h("div", { class: "pfoot" }, h("span", { class: "small muted grow" }, t.genre ? "Filled from genres; changes stick after rescans." : ""),
+        h("button", { class: "btn ghost small danger", onclick: async () => {
+          if (!window.confirm(`Delete the tag “${t.name}” everywhere?${t.genre ? " The genre itself stays in your files, but Hearth won't turn it into a tag again unless you create it." : ""}`)) return;
+          closePopover();
+          if (await attempt(() => api(`/tags/${t.id}`, { method: "DELETE" }).then(() => true), "Tag deleted")) { tagsCache = null; if (route().name === "tag") location.hash = "#/tags"; else done?.(); }
+        } }, icon("x"), "Delete")));
+    placePopover(pop, anchor);
+    name.focus();
+  });
+}
+
+function categorySettingsPopover(anchor, c, done) {
+  popover(anchor, (pop) => {
+    pop.classList.add("tag-pop");
+    const name = h("input", { class: "rename-input", value: c.name, maxlength: 60, "aria-label": "Category name" });
+    const save = async (body, msg) => { const r = await attempt(() => api(`/tags/categories/${c.id}`, { method: "PATCH", body }), msg); if (r) { closePopover(); catsCache = null; done?.(); } };
+    const rename = () => { const v = name.value.trim(); if (v && v !== c.name) save({ name: v }, "Renamed"); };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(); });
+    pop.append(h("div", { class: "ph" }, "Name"), h("div", { class: "pfoot", style: { borderTop: 0 } }, name, h("button", { class: "btn primary small", onclick: rename }, "Rename")),
+      h("div", { class: "ph" }, "Colour (for its tags without their own)"), swatchRow(c.color, (col) => save({ color: col })),
+      h("div", { class: "pfoot" }, h("span", { class: "small muted grow" }, c.kind ? "Built in: can be renamed, not deleted." : ""),
+        c.kind ? null : h("button", { class: "btn ghost small danger", onclick: async () => {
+          if (!window.confirm(`Delete the category “${c.name}”? Its ${plural(c.tags, "tag")} move to Other.`)) return;
+          closePopover();
+          if (await attempt(() => api(`/tags/categories/${c.id}`, { method: "DELETE" }).then(() => true), "Category deleted")) { catsCache = null; tagsCache = null; done?.(); }
+        } }, icon("x"), "Delete")));
+    placePopover(pop, anchor);
+    name.focus();
+  });
+}
+
+function settingsTags() {
+  const box = h("div", { class: "settings-group" }, h("div", { class: "loading" }, "Loading…"));
+  const fill = async () => {
+    const all = await getTags(true);
+    const newRow = (placeholder, onCreate) => {
+      const input = h("input", { class: "rename-input", placeholder, maxlength: 60, "aria-label": placeholder });
+      const go = async () => { const v = input.value.trim(); if (v && await onCreate(v)) fill(); };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      return [input, go];
+    };
+    const [catInput, catGo] = newRow("New category, e.g. Mood", (v) => attempt(() => post("/tags/categories", { name: v }), `Created ${v}`));
+    const [tagInput, tagGo] = newRow("New tag name", (v) => attempt(() => post("/tags", { name: v, category_id: +tagCat.value }), `Created ${v}`));
+    const tagCat = categorySelect(+store.get("hearth.tagCat", 0) || catsCache.find((c) => c.kind === "other")?.id);
+    tagCat.addEventListener("change", () => store.set("hearth.tagCat", +tagCat.value));
+    box.replaceChildren(
+      h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
+        "Tags are shared across the library and sorted into categories. Genres from your files, or looked up on MusicBrainz when the files have none, fill the Genre category on their own; renaming, moving, merging or deleting them sticks. Removing a genre tag from one album or track only affects that item."),
+      h("div", { class: "section-title" }, "Categories"),
+      h("div", { class: "tag-admin" }, catsCache.map((c) => h("div", { class: "tag-admin-row" },
+        h("span", { class: "cat-name" }, h("span", { class: "dot", style: { background: c.color || "var(--text-3)" } }), c.name),
+        h("span", { class: "small muted grow" }, [c.kind ? "built in" : null, plural(c.tags, "tag")].filter(Boolean).join(" · ")),
+        h("button", { class: "btn ghost small", onclick: (e) => categorySettingsPopover(e.currentTarget, c, fill) }, icon("pencil"), "Edit")))),
+      h("div", { class: "tag-new" }, catInput, h("button", { class: "btn small", onclick: catGo }, icon("plus"), "Add category")),
+      h("div", { class: "section-title" }, "Tags"),
+      h("div", { class: "tag-new" }, tagInput, tagCat, h("button", { class: "btn primary small", onclick: tagGo }, icon("plus"), "Create")),
+      ...(all.length ? byCategory(all).map(([c, list]) => h("div", { class: "tag-admin" },
+        h("div", { class: "tg-label", style: { margin: "12px 0 4px" } }, c.name),
+        list.map((t) => h("div", { class: "tag-admin-row" },
+          tagChip(t),
+          h("span", { class: "small muted grow" }, [t.genre ? "from genres" : null, plural(t.albums, "album"), plural(t.tracks, "track"), t.playlists ? plural(t.playlists, "playlist") : null].filter(Boolean).join(" · ")),
+          h("button", { class: "btn ghost small", onclick: (e) => tagSettingsPopover(e.currentTarget, t, fill) }, icon("pencil"), "Edit")))))
+        : [h("p", { class: "muted" }, "No tags yet.")]));
+  };
+  fill().catch((e) => box.replaceChildren(e.message));
+  return box;
 }
 
 // ---------- playback settings ----------
@@ -2530,6 +2860,7 @@ const SETTINGS_TABS = [
   ["zones", "Zones"],
   ["playback", "Playback"],
   ["alarms", "Alarms"],
+  ["tags", "Tags"],
   ["devices", "Devices"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
@@ -2544,7 +2875,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
+  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
   const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
 }

@@ -62,6 +62,10 @@ pub struct Config {
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
     pub online_artwork: bool,
+    /// Look up genres on MusicBrainz for albums whose files have none (sends album artist and
+    /// title); they become tags in the Genre category.
+    #[serde(default = "default_true")]
+    pub online_genres: bool,
     /// Require this key for the API, the web interface and endpoints (empty/absent: open).
     #[serde(default)]
     pub access_key: Option<String>,

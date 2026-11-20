@@ -12,6 +12,7 @@ pub mod clock;
 pub mod config;
 pub mod dsp;
 pub mod flac;
+pub mod genres;
 pub mod endpoint;
 pub mod eq;
 pub mod events;

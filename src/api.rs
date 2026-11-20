@@ -154,6 +154,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/playlists/{id}/tracks", post(playlist_add))
         .route("/api/playlists/{id}/tracks/{index}", axum::routing::delete(playlist_remove))
         .route("/api/playlists/{id}/move", post(playlist_move))
+        .route("/api/tags", get(tags_list).post(tag_create))
+        .route("/api/tags/categories", get(categories_list).post(category_create))
+        .route("/api/tags/categories/{id}", axum::routing::patch(category_update).delete(category_delete))
+        .route("/api/tags/{id}", get(tag_get).patch(tag_update).delete(tag_delete))
+        .route("/api/tags/{id}/merge", post(tag_merge))
+        .route("/api/tags/of/{kind}/{id}", get(item_tags).post(item_tag_add))
+        .route("/api/tags/of/{kind}/{id}/{tag}", axum::routing::delete(item_tag_remove))
         .route("/api/favorites", get(favorites).post(favorite_add))
         .route("/api/favorites/{kind}/{id}", axum::routing::delete(favorite_remove))
         .route("/api/artists/{id}/appearances", get(artist_appearances))
@@ -462,6 +469,90 @@ async fn favorite_add(State(s): State<AppState>, Json(b): Json<FavoriteBody>) ->
 async fn favorite_remove(State(s): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<StatusCode, ApiError> {
     s.lib.set_favorite(&kind, id, false).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- tags ----------
+
+async fn tags_list(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.tags()?)))
+}
+
+#[derive(Deserialize)]
+struct TagBody {
+    name: Option<String>,
+    category_id: Option<i64>,
+    position: Option<i64>,
+    /// "#rrggbb", or null to clear (PATCH).
+    #[serde(default, deserialize_with = "double_option")]
+    color: Option<Option<String>>,
+}
+
+fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(Option::<String>::deserialize(d)?))
+}
+
+async fn tag_create(State(s): State<AppState>, Json(b): Json<TagBody>) -> ApiResult<Value> {
+    let id = s.lib.create_tag(b.name.as_deref().unwrap_or(""), b.category_id, b.color.flatten().as_deref())?;
+    Ok(Json(json!(s.lib.tag(id)?)))
+}
+
+async fn categories_list(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.tag_categories()?)))
+}
+
+async fn category_create(State(s): State<AppState>, Json(b): Json<TagBody>) -> ApiResult<Value> {
+    let id = s.lib.create_category(b.name.as_deref().unwrap_or(""), b.color.flatten().as_deref())?;
+    Ok(Json(json!(s.lib.tag_categories()?.into_iter().find(|c| c.id == id))))
+}
+
+async fn category_update(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<TagBody>) -> ApiResult<Value> {
+    let color = b.color.as_ref().map(|c| c.as_deref());
+    s.lib.update_category(id, b.name.as_deref(), color, b.position)?;
+    Ok(Json(json!(s.lib.tag_categories()?.into_iter().find(|c| c.id == id))))
+}
+
+async fn category_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    s.lib.delete_category(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn tag_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.tag_items(id)?.ok_or_else(|| not_found("tag"))?)))
+}
+
+async fn tag_update(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<TagBody>) -> ApiResult<Value> {
+    let color = b.color.as_ref().map(|c| c.as_deref());
+    s.lib.update_tag(id, b.name.as_deref(), color, b.category_id)?;
+    Ok(Json(json!(s.lib.tag(id)?)))
+}
+
+async fn tag_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    s.lib.delete_tag(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MergeBody {
+    into: i64,
+}
+
+async fn tag_merge(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<MergeBody>) -> ApiResult<Value> {
+    s.lib.merge_tags(id, b.into)?;
+    Ok(Json(json!(s.lib.tag(b.into)?)))
+}
+
+async fn item_tags(State(s): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.item_tags(&kind, id)?)))
+}
+
+async fn item_tag_add(State(s): State<AppState>, Path((kind, id)): Path<(String, i64)>, Json(b): Json<crate::library::tags::TagRef>) -> ApiResult<Value> {
+    s.lib.tag_item(&kind, id, &b)?;
+    Ok(Json(json!(s.lib.item_tags(&kind, id)?)))
+}
+
+async fn item_tag_remove(State(s): State<AppState>, Path((kind, id, tag)): Path<(String, i64, i64)>) -> ApiResult<Value> {
+    s.lib.untag_item(&kind, id, tag)?;
+    Ok(Json(json!(s.lib.item_tags(&kind, id)?)))
 }
 
 async fn artist_appearances(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -985,6 +1076,8 @@ struct QueueBody {
     track_ids: Vec<i64>,
     album_id: Option<i64>,
     playlist_id: Option<i64>,
+    /// Every track carrying this tag.
+    tag_id: Option<i64>,
     #[serde(default)]
     mode: QueueMode,
     /// For `replace`: index within the resolved list to start from.
@@ -999,6 +1092,9 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): 
     }
     if let Some(pl) = b.playlist_id {
         tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
+    }
+    if let Some(tag) = b.tag_id {
+        tracks.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?);
     }
     tracks.extend(s.lib.tracks_by_ids(&b.track_ids)?);
     if tracks.is_empty() {

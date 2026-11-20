@@ -1,6 +1,7 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
 mod collections;
+pub mod tags;
 mod details;
 mod scan;
 
@@ -256,6 +257,7 @@ impl Library {
     pub fn open(db: &Path, music_dirs: Vec<PathBuf>) -> Result<Self> {
         let conn = Connection::open(db)?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // Columns added later; "duplicate column" errors on existing databases are expected.
         for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {
@@ -271,6 +273,9 @@ impl Library {
             conn.execute("UPDATE tracks SET mtime = 0", [])?;
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '2')", [])?;
         }
+        // Schema v3: genres as tags; v4: tag categories. Also (re)creates the tag views.
+        tags::migrate(&conn, version)?;
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '4')", [])?;
         Ok(Self { conn: Mutex::new(conn), music_dirs })
     }
 

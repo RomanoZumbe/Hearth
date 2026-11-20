@@ -78,6 +78,9 @@ async fn main() -> Result<()> {
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }
+    if cfg.online_genres {
+        hearth::genres::start(lib.clone(), events.clone());
+    }
     if cfg.capture {
         hearth::capture::register_local(&cfg.name);
     }

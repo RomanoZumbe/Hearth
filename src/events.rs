@@ -15,6 +15,8 @@ pub enum Event {
     ScanFinished { added: u64, updated: u64, removed: u64, total: u64 },
     /// New artwork available: `kind` is "album" or "artist".
     ArtUpdated { kind: String, id: i64 },
+    /// Tags changed in the background (genres looked up online).
+    TagsChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

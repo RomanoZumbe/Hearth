@@ -102,7 +102,9 @@ impl Client {
     }
 
     pub(crate) fn mb(&mut self, path_and_query: &str) -> Result<Value> {
-        let url = format!("https://musicbrainz.org/ws/2/{path_and_query}");
+        static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let base = BASE.get_or_init(|| std::env::var("HEARTH_MB_API").unwrap_or_else(|_| "https://musicbrainz.org/ws/2".into()));
+        let url = format!("{base}/{path_and_query}");
         for attempt in 0..4 {
             {
                 let mut last = LAST_MB.lock();

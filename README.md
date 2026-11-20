@@ -152,6 +152,17 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       favourites, multi-artist tracks (";", " / ", feat.) with "Appears on" pages
 - [x] Playback: ReplayGain (off/track/album/auto, preamp, peak-limited), sleep timer (time or
       end of track, fade-out), alarms (album/playlist/radio/input, weekdays, fade-in, volume)
+- [x] Tags (`src/library/tags.rs`): one central list on albums, tracks and playlists (stored by
+      natural key, survive rescans), sorted into categories (built-in Genre and Other, plus
+      your own such as Mood or Occasion; names unique per category, colours per tag or
+      category). Genres fill the Genre category automatically: from the files (split on ";"
+      and "/", case-insensitive) or, for albums whose files have none, from MusicBrainz
+      (`src/genres.rs`: release-group genres by votes, else the artist's; `online_genres`).
+      Albums carry their tracks' genres. Renaming, moving, merging and deleting a genre tag is
+      remembered through aliases, so rescans and lookups respect it; removing a genre tag from
+      one item records an exclusion. Tags view (sections and filters per category), tag pages
+      (play a tag), Settings → Tags (categories and tags), tag editor on every
+      album/track/playlist.
 - [ ] Library: tag-edit overrides
 - [x] Parametric EQ per output (`src/eq.rs`): up to 10 bands (peak, shelves, low/high cut;
       RBJ cookbook biquads, f64 state), preamp with automatic headroom, applied in the zone

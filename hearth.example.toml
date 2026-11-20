@@ -19,6 +19,9 @@ online_artwork = true
 # artist names when a panel is opened) and the artist News tab (adds a Google News search).
 online_info = true
 artist_news = true
+# Genres for albums whose files have none, from MusicBrainz (sends album artist and title, about
+# one request per second in the background). They become tags in the Genre category.
+online_genres = true
 # metadata_contact = "you@example.com"   # optional, recommended by MusicBrainz
 themes_dir = "themes"
 # The library is watched for changes (inotify); network shares (NFS/SMB) don't report changes,

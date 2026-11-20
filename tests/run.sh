@@ -39,7 +39,7 @@ server() {
     # Defaults (safe, silent) for every key the suite doesn't set itself.
     for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
         "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
-        "capture = false" "online_artwork = false" "online_info = false" "endpoint_port = 0"; do
+        "capture = false" "online_artwork = false" "online_info = false" "online_genres = false" "endpoint_port = 0"; do
         grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
@@ -155,6 +155,26 @@ suite_library()  {
     server "$lib" "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "rescan_minutes = 0"
     run python3 tests/api/library.py "$d" "$WORK/mpd-fake.json"
 }
+suite_tags()     {
+    lib="tagtest-$$"; d="$WORK/music/$lib"
+    mkdir -p "$d/mixed" "$d/calm"
+    t() { f=$1; shift; ffmpeg -loglevel error -y -f lavfi -i sine=frequency=600:duration=3 -metadata artist=Tagger "$@" "$d/$f"; }
+    t mixed/01.flac -metadata title="Mixed 1" -metadata album=Mixed -metadata track=1 -metadata genre="Rock; Pop"
+    t mixed/02.flac -metadata title="Mixed 2" -metadata album=Mixed -metadata track=2 -metadata genre=Jazz
+    t calm/01.flac -metadata title="Calm 1" -metadata album=Calm -metadata track=1 -metadata genre=ambient
+    t calm/02.flac -metadata title="Calm 2" -metadata album=Calm -metadata track=2 -metadata genre=Ambient
+    mkdir -p "$d/quiet" "$d/obscure" "$d/unknown"
+    t quiet/01.flac -metadata title="Quiet 1" -metadata album=Quiet -metadata track=1
+    t quiet/02.flac -metadata title="Quiet 2" -metadata album=Quiet -metadata track=2
+    t obscure/01.flac -metadata title="Obscure 1" -metadata album=Obscure -metadata track=1
+    t unknown/01.flac -metadata title="Unknown 1" -metadata album=Unknown -metadata track=1
+    : > "$WORK/mb-fake.log"
+    fake python3 tests/fakes/fake_mb.py 18600 "$WORK/mb-fake.log"
+    export HEARTH_MB_API=http://127.0.0.1:18600
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "online_genres = true"
+    run python3 tests/api/tags.py "$d" "$WORK/mb-fake.log"
+}
+suite_tagsgui()  { server basic "null_outputs = 1"; run node tests/ui/tags.mjs web; }
 suite_librarygui() { server basic "null_outputs = 1"; run node tests/ui/library.mjs web; }
 suite_timers()   { fake $MPD_FAKE; server basic "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/timers.py "$WORK/mpd-fake.json"; }
 suite_timersgui() { server basic "null_outputs = 2"; run node tests/ui/timers.mjs web; }
@@ -169,7 +189,7 @@ suite_cast()     {
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes zones layout range rangeapi persist auth login library librarygui timers timersgui calibrate cast flac mpd eqapi eq capture services pair"
+ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui librarygui timers timersgui calibrate cast flac mpd eqapi eq capture services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

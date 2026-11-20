@@ -298,6 +298,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
                 let aid = artist_id(&tx, &name)?;
                 tx.execute("INSERT OR IGNORE INTO track_artists(track_id, artist_id) VALUES (?1, ?2)", params![track_id, aid])?;
             }
+            super::tags::set_track_genres(&tx, track_id, meta.genre.as_deref())?;
             if existing.is_some() {
                 stats.updated += 1;
             } else {
@@ -325,6 +326,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
            AND id NOT IN (SELECT DISTINCT artist_id FROM track_artists)",
         [],
     )?;
+    super::tags::sync_genre_tags(&tx)?;
     stats.total = tx.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as u64;
     tx.commit()?;
     progress(examined);
