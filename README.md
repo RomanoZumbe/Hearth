@@ -129,6 +129,9 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [x] Artwork: covers from the Cover Art Archive and artist pictures from Wikimedia Commons
       (via MusicBrainz/Wikidata), stored in the database. Local art wins; exact-match only;
       wrong images can be removed. Compilations without album-artist tags are merged.
+- [x] Device volume ranges (Settings → Devices): sliders stay 0–100 everywhere, 1–100 map onto
+      the device's min..max (0 is always silent). Stored per output; a device above the new
+      maximum is turned down at once; device-reported levels are mapped back.
 - [x] Zone panel in the player bar: every zone with volume, mute and per-speaker volume; group
       editor (add zones, split speakers off), transfer, ungroup, name + icon editor. Zone icons
       (20 bundled, stored like custom names, groups inherit a speaker's icon) shown in the player,

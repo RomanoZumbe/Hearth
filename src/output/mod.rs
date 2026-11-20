@@ -57,8 +57,10 @@ pub struct Output {
     pub model: Option<String>,
     /// Whether the output follows Hearth's reference clock (sample-synced in groups).
     pub synced: bool,
+    /// Volume as shown to the user (0–100), see [`VolumeRange`].
     volume: AtomicU32,
     muted: AtomicBool,
+    range: parking_lot::Mutex<VolumeRange>,
     volume_ctl: Option<VolumeCtl>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
@@ -74,6 +76,58 @@ pub struct OutputInfo {
     pub synced: bool,
     pub volume: u32,
     pub muted: bool,
+    /// Device-level bounds the 0–100 slider is mapped onto.
+    pub volume_min: u32,
+    pub volume_max: u32,
+}
+
+/// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
+/// evenly onto `min..=max` device volume, so sensitive devices get the whole slider for the
+/// part of their range that matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeRange {
+    pub min: u32,
+    pub max: u32,
+}
+
+impl Default for VolumeRange {
+    fn default() -> Self {
+        Self { min: 0, max: 100 }
+    }
+}
+
+impl VolumeRange {
+    pub fn new(min: u32, max: u32) -> anyhow::Result<Self> {
+        if min >= max || max > 100 {
+            anyhow::bail!("volume range must satisfy 0 ≤ min < max ≤ 100");
+        }
+        Ok(Self { min, max })
+    }
+
+    pub fn is_full(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// User volume (0–100) → device volume.
+    pub fn to_device(&self, v: u32) -> u32 {
+        let v = v.min(100);
+        if v == 0 {
+            return 0;
+        }
+        self.min + (v * (self.max - self.min) + 50) / 100
+    }
+
+    /// Device volume → user volume (0–100). Levels outside the range clamp to 1 / 100.
+    pub fn from_device(&self, d: u32) -> u32 {
+        if d == 0 {
+            return 0;
+        }
+        if d <= self.min {
+            return 1;
+        }
+        let span = self.max - self.min;
+        (((d - self.min) * 100 + span / 2) / span).clamp(1, 100)
+    }
 }
 
 impl Output {
@@ -86,6 +140,7 @@ impl Output {
             synced: true,
             volume: AtomicU32::new(100),
             muted: AtomicBool::new(false),
+            range: parking_lot::Mutex::new(VolumeRange::default()),
             volume_ctl: None,
             factory,
             device: None,
@@ -111,6 +166,7 @@ impl Output {
             synced: false,
             volume: AtomicU32::new(initial_volume.min(100)),
             muted: AtomicBool::new(false),
+            range: parking_lot::Mutex::new(VolumeRange::default()),
             volume_ctl: Some(volume_ctl),
             factory,
             device,
@@ -130,7 +186,37 @@ impl Output {
             synced: self.synced,
             volume: self.volume(),
             muted: self.muted(),
+            volume_min: self.range().min,
+            volume_max: self.range().max,
         }
+    }
+
+    pub fn range(&self) -> VolumeRange {
+        *self.range.lock()
+    }
+
+    /// Change the device range. The device keeps its current level (the slider position moves
+    /// instead), unless that level is outside the new range: then it's pulled to the nearest
+    /// bound.
+    pub fn set_range(&self, range: VolumeRange) {
+        let device = {
+            let mut r = self.range.lock();
+            let device = r.to_device(self.volume());
+            *r = range;
+            device
+        };
+        let clamped = if device == 0 { 0 } else { device.clamp(range.min.max(1), range.max) };
+        self.volume.store(range.from_device(clamped), Ordering::Relaxed);
+        if clamped != device {
+            if let Some(ctl) = &self.volume_ctl {
+                ctl(clamped, self.muted());
+            }
+        }
+    }
+
+    /// Volume the device itself is set to (after mapping through the range).
+    pub fn device_volume(&self) -> u32 {
+        self.range().to_device(self.volume())
     }
 
     pub fn volume(&self) -> u32 {
@@ -139,7 +225,7 @@ impl Output {
     pub fn set_volume(&self, v: u32) {
         self.volume.store(v.min(100), Ordering::Relaxed);
         if let Some(ctl) = &self.volume_ctl {
-            ctl(self.volume(), self.muted());
+            ctl(self.device_volume(), self.muted());
         }
     }
     pub fn muted(&self) -> bool {
@@ -148,13 +234,13 @@ impl Output {
     pub fn set_muted(&self, m: bool) {
         self.muted.store(m, Ordering::Relaxed);
         if let Some(ctl) = &self.volume_ctl {
-            ctl(self.volume(), self.muted());
+            ctl(self.device_volume(), self.muted());
         }
     }
 
     /// Record a volume reported by the device itself (no command sent back).
     pub fn note_device_volume(&self, v: u32) {
-        self.volume.store(v.min(100), Ordering::Relaxed);
+        self.volume.store(self.range().from_device(v.min(100)), Ordering::Relaxed);
     }
 
     /// Linear gain for software volume. Uses a 60 dB range curve so the slider feels even.
@@ -165,7 +251,7 @@ impl Output {
         if self.muted() {
             return 0.0;
         }
-        let v = self.volume();
+        let v = self.device_volume();
         if v >= 100 {
             1.0
         } else if v == 0 {
@@ -205,4 +291,42 @@ pub fn discover(local: bool, all_alsa: bool, null_count: u32) -> Vec<Arc<Output>
         outs.push(null::output(i));
     }
     outs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_range_mapping() {
+        let r = VolumeRange::new(20, 40).unwrap();
+        assert_eq!((r.to_device(0), r.to_device(1), r.to_device(50), r.to_device(100)), (0, 20, 30, 40));
+        assert_eq!((r.from_device(0), r.from_device(10), r.from_device(30), r.from_device(40), r.from_device(90)), (0, 1, 50, 100, 100));
+        for v in 1..=100 {
+            let back = r.from_device(r.to_device(v));
+            assert!((back as i32 - v as i32).abs() <= 3, "{v} -> {back}");
+        }
+        let full = VolumeRange::default();
+        for v in 0..=100 {
+            assert_eq!(full.to_device(v), v);
+            assert_eq!(full.from_device(v), v);
+        }
+        assert!(VolumeRange::new(40, 40).is_err() && VolumeRange::new(10, 101).is_err());
+    }
+
+    #[test]
+    fn set_range_keeps_device_level_and_clamps() {
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let s2 = sent.clone();
+        let o = Output::new_device("x".into(), "X".into(), OutputKind::Upnp, None, 30, Box::new(move |v, _| s2.lock().push(v)),
+            Box::new(|| anyhow::bail!("no sink")), None);
+        o.set_range(VolumeRange::new(20, 40).unwrap());
+        assert_eq!((o.volume(), o.device_volume()), (50, 30));
+        assert!(sent.lock().is_empty(), "level inside the range: nothing sent");
+        o.set_volume(100);
+        assert_eq!(*sent.lock().last().unwrap(), 40);
+        o.set_range(VolumeRange::new(0, 25).unwrap());
+        assert_eq!(*sent.lock().last().unwrap(), 25, "pulled down to the new max");
+        assert_eq!(o.volume(), 100);
+    }
 }

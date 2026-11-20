@@ -336,6 +336,9 @@ impl ZoneManager {
     /// `lead_ms`: delay between decoding and playback; must cover network and device latency.
     pub fn new(outputs: Vec<Arc<Output>>, events: EventTx, lead_ms: u64, settings: Arc<Settings>) -> Arc<Self> {
         let disabled = settings.disabled_outputs();
+        for o in &outputs {
+            apply_range(&settings, o);
+        }
         let mgr = Arc::new(Self {
             outputs: Mutex::new(outputs.clone()),
             disabled: Mutex::new(disabled),
@@ -352,6 +355,22 @@ impl ZoneManager {
             }
         }
         mgr
+    }
+
+    /// Set (or with `None`, reset to 0–100) the device volume range of an output.
+    pub fn set_volume_range(&self, output_id: &str, range: Option<(u32, u32)>) -> Result<()> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        let r = match range {
+            Some((min, max)) => crate::output::VolumeRange::new(min, max)?,
+            None => crate::output::VolumeRange::default(),
+        };
+        self.settings.set_volume_range(output_id, (!r.is_full()).then_some((r.min, r.max)))?;
+        output.set_range(r);
+        if let Some(z) = self.zone_of_output(output_id) {
+            let _ = self.send(&z, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
+        Ok(())
     }
 
     pub fn is_enabled(&self, output_id: &str) -> bool {
@@ -438,6 +457,7 @@ impl ZoneManager {
     /// Returns the new zone id, or `None` if the user has hidden this output.
     pub fn add_output(&self, output: Arc<Output>) -> Option<String> {
         self.remove_output(&output.id);
+        apply_range(&self.settings, &output);
         self.outputs.lock().push(output.clone());
         let _ = self.events.send(Event::OutputsChanged);
         if self.is_enabled(&output.id) {
@@ -640,5 +660,14 @@ impl ZoneManager {
 
     pub fn shutdown(&self) {
         self.zones.lock().clear();
+    }
+}
+
+/// Apply the stored volume range (if any) to a newly registered output.
+fn apply_range(settings: &Settings, o: &Output) {
+    if let Some((min, max)) = settings.volume_ranges().get(&o.id).copied() {
+        if let Ok(r) = crate::output::VolumeRange::new(min, max) {
+            o.set_range(r);
+        }
     }
 }

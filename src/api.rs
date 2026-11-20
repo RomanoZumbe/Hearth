@@ -96,6 +96,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs", get(outputs))
         .route("/api/outputs/{id}/volume", post(output_volume))
         .route("/api/outputs/{id}/enabled", post(output_enabled))
+        .route("/api/outputs/{id}/range", post(output_range))
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
         .route("/api/sonos/separate", post(sonos_separate))
@@ -249,6 +250,29 @@ async fn output_enabled(
     tokio::task::spawn_blocking(move || zones.set_enabled(&id2, b.enabled))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
+    Ok(Json(json!(entry)))
+}
+
+#[derive(Deserialize)]
+struct RangeBody {
+    /// Both null resets to the full 0–100 range.
+    min: Option<u32>,
+    max: Option<u32>,
+}
+
+async fn output_range(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RangeBody>) -> ApiResult<Value> {
+    let range = match (b.min, b.max) {
+        (Some(min), Some(max)) => Some((min, max)),
+        (None, None) => None,
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "give both min and max, or neither".into())),
+    };
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_volume_range(&id2, range))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
     Ok(Json(json!(entry)))
 }

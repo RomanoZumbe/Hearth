@@ -33,6 +33,10 @@ impl Settings {
                  icon TEXT NOT NULL
              );",
         )?;
+        // Columns added after the first release; "duplicate column" errors are expected.
+        for col in ["vol_min INTEGER", "vol_max INTEGER"] {
+            let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -112,6 +116,29 @@ impl Settings {
         Ok(())
     }
 
+    /// Volume ranges set for outputs: id → (min, max).
+    pub fn volume_ranges(&self) -> std::collections::HashMap<String, (u32, u32)> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT id, vol_min, vol_max FROM output_settings WHERE vol_min IS NOT NULL AND vol_max IS NOT NULL")
+        else {
+            return Default::default();
+        };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, u32>(1)?, r.get::<_, u32>(2)?))))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Set (or with `None`, clear) an output's volume range.
+    pub fn set_volume_range(&self, id: &str, range: Option<(u32, u32)>) -> Result<()> {
+        let (min, max) = range.map(|(a, b)| (Some(a), Some(b))).unwrap_or((None, None));
+        self.conn.lock().execute(
+            "INSERT INTO output_settings(id, vol_min, vol_max) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET vol_min = excluded.vol_min, vol_max = excluded.vol_max",
+            params![id, min, max],
+        )?;
+        Ok(())
+    }
+
     pub fn set_output_enabled(&self, id: &str, enabled: bool) -> Result<()> {
         self.conn.lock().execute(
             "INSERT INTO output_settings(id, enabled) VALUES (?1, ?2)
@@ -136,6 +163,19 @@ mod tests {
         let d = s.disabled_outputs();
         assert_eq!(d.len(), 1);
         assert!(d.contains("local:alsa:hw:CARD=2,DEV=7"));
+    }
+
+    #[test]
+    fn volume_ranges_roundtrip() {
+        let s = Settings::in_memory();
+        s.set_output_enabled("a", false).unwrap();
+        s.set_volume_range("a", Some((10, 35))).unwrap();
+        s.set_volume_range("b", Some((0, 50))).unwrap();
+        s.set_volume_range("b", None).unwrap();
+        let r = s.volume_ranges();
+        assert_eq!(r.get("a"), Some(&(10, 35)));
+        assert!(!r.contains_key("b"));
+        assert!(s.disabled_outputs().contains("a"), "range update keeps the enabled flag");
     }
 
     #[test]

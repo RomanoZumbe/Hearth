@@ -1553,10 +1553,58 @@ function deviceRow(o) {
   });
   const zone = o.zone_id && S.zones.get(o.zone_id);
   const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
+  const limited = lo !== 0 || hi !== 100;
   return h("div", { class: `device-row${o.enabled ? "" : " off"}` },
     icon("speaker"),
     h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
+    h("button", { class: `btn ghost small range-btn${limited ? " on" : ""}`, title: "Volume range", onclick: (e) => rangePopover(e.currentTarget, o) },
+      icon("volume"), limited ? `${lo}–${hi}` : "Full range"),
     h("label", { class: "switch" }, input, h("span", { class: "track" })));
+}
+
+/// Device volume range: the 0–100 slider everywhere else is mapped onto [min, max].
+function rangePopover(anchor, o) {
+  popover(anchor, (pop) => {
+    pop.classList.add("range-pop");
+    let lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
+    const minIn = h("input", { type: "range", min: 0, max: 100, value: lo, "aria-label": "Lowest device volume" });
+    const maxIn = h("input", { type: "range", min: 0, max: 100, value: hi, "aria-label": "Highest device volume" });
+    const minVal = h("span", { class: "range-val" }), maxVal = h("span", { class: "range-val" });
+    const band = h("div", { class: "range-band" });
+    const map = h("div", { class: "small muted range-map" });
+    const paint = () => {
+      minIn.value = lo; maxIn.value = hi;
+      setRangeFill(minIn); setRangeFill(maxIn);
+      minVal.textContent = lo; maxVal.textContent = hi;
+      band.style.setProperty("--lo", `${lo}%`);
+      band.style.setProperty("--hi", `${hi}%`);
+      map.textContent = `Slider 1 → device ${lo + Math.round((hi - lo) / 100)} · slider 50 → device ${lo + Math.round((hi - lo) / 2)} · slider 100 → device ${hi}`;
+    };
+    minIn.addEventListener("input", () => { lo = Math.min(+minIn.value, 99); if (hi <= lo) hi = lo + 1; paint(); });
+    maxIn.addEventListener("input", () => { hi = Math.max(+maxIn.value, 1); if (lo >= hi) lo = hi - 1; paint(); });
+    const save = async (full) => {
+      const body = full ? { min: null, max: null } : { min: lo, max: hi };
+      closePopover();
+      await attempt(() => post(`/outputs/${encodeURIComponent(o.id)}/range`, body), full ? `${o.name}: full volume range` : `${o.name}: volume ${lo}–${hi}`);
+      await loadOutputs();
+    };
+    pop.append(
+      h("div", { class: "ph" }, `Volume range · ${o.name}`),
+      h("p", { class: "small muted", style: { margin: "2px 10px 10px" } },
+        "For devices that are too loud or too quiet in parts of their range. Volume sliders everywhere still go from 0 to 100 and use this range: 0 is always silent, 100 is the highest level set here."),
+      h("div", { class: "range-track" }, band),
+      h("label", { class: "range-row" }, h("span", {}, "Lowest"), minIn, minVal),
+      h("label", { class: "range-row" }, h("span", {}, "Highest"), maxIn, maxVal),
+      map,
+      h("p", { class: "small muted", style: { margin: "8px 10px 0" } }, "If the device is currently louder than the new highest level, it is turned down right away."),
+      h("div", { class: "pfoot" },
+        h("button", { class: "btn ghost small", onclick: () => save(true) }, "Full range"),
+        h("span", { class: "grow" }),
+        h("button", { class: "btn ghost small", onclick: closePopover }, "Cancel"),
+        h("button", { class: "btn primary small", onclick: () => save(false) }, "Save")));
+    paint();
+  });
 }
 
 // ---------- global wiring ----------

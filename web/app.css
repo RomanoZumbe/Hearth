@@ -484,3 +484,15 @@ svg.flip { transform: rotate(180deg); }
   .zp-vol { padding-left: 4px; }
   .zp-outputs, .zp-actions, .zp-warn { padding-left: 6px; }
 }
+
+/* ---------- device volume range ---------- */
+.range-btn { gap: 6px; white-space: nowrap; color: var(--text-2); }
+.range-btn svg { width: 15px; height: 15px; }
+.range-btn.on { color: var(--accent); }
+.popover.range-pop { width: min(360px, calc(100vw - 24px)); }
+.range-track { position: relative; height: 8px; margin: 4px 10px 12px; border-radius: 999px; background: var(--line); }
+.range-band { position: absolute; top: 0; bottom: 0; left: var(--lo); right: calc(100% - var(--hi)); border-radius: 999px; background: var(--accent); }
+.range-row { display: grid; grid-template-columns: 64px 1fr 32px; align-items: center; gap: 10px; padding: 4px 10px; font-size: 13px; }
+.range-val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.range-map { padding: 6px 10px 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .range-btn { padding-inline: 8px; } }
