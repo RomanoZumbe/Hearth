@@ -174,6 +174,13 @@ suite_tags()     {
     server "$lib" "null_outputs = 1" "rescan_minutes = 0" "online_genres = true"
     run python3 tests/api/tags.py "$d" "$WORK/mb-fake.log"
 }
+suite_netbuffer() {
+    fake python3 tests/fakes/fake_renderer.py "$WORK/renderer.json"
+    server long 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'
+    run python3 tests/api/netbuffer.py "$WORK/renderer.json" "${NETBUFFER_SECS:-8}"
+}
+suite_query()    { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; run python3 tests/api/query.py; }
+suite_searchgui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; run node tests/ui/search.mjs web; }
 suite_tagsgui()  { server basic "null_outputs = 1"; run node tests/ui/tags.mjs web; }
 suite_librarygui() { server basic "null_outputs = 1"; run node tests/ui/library.mjs web; }
 suite_timers()   { fake $MPD_FAKE; server basic "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/timers.py "$WORK/mpd-fake.json"; }
@@ -189,7 +196,7 @@ suite_cast()     {
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui librarygui timers timersgui calibrate cast flac mpd eqapi eq capture services pair"
+ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer flac mpd eqapi eq capture services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

@@ -788,3 +788,25 @@ a.tchip:hover { border-color: var(--tc); }
 .cat-name .dot { width: 10px; height: 10px; border-radius: 50%; }
 .select.small { padding: 6px 8px; font-size: 13px; max-width: 130px; }
 .tag-new .select { flex: none; }
+/* advanced search */
+.qb { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 0 0 14px; display: grid; gap: 8px; background: var(--bg-sunk); max-width: 860px; }
+.qb-head { color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.qb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.qb-row .select.small { max-width: 190px; }
+.qb-val { width: auto; flex: 1; min-width: 120px; padding: 6px 9px; }
+.qb-range { display: inline-flex; align-items: center; gap: 4px; flex: 1; min-width: 160px; }
+.qb-range .qb-val { min-width: 60px; }
+.qb-not { font: inherit; font-size: 12px; padding: 5px 9px; border-radius: 999px; border: 1px dashed var(--line); background: none; color: var(--text-3); cursor: pointer; }
+.qb-not.on { border-style: solid; border-color: var(--danger); color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.qb-foot { display: flex; gap: 8px; }
+.qb-note a { color: var(--accent); }
+.query-error { border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--line)); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 8px; justify-items: start; max-width: 760px; }
+.query-error mark { background: color-mix(in srgb, var(--danger) 35%, transparent); color: inherit; border-radius: 2px; }
+.popover.help-pop { width: min(560px, calc(100vw - 24px)); }
+.help-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.help-table td { padding: 5px 10px; vertical-align: top; }
+.help-table code { white-space: nowrap; }
+.btn.on { color: var(--accent); border-color: var(--accent); }
+.view-head h1.q-title { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: clamp(17px, 2.4vw, 24px); font-weight: 600; overflow-wrap: anywhere; flex-basis: 100%; }
+.qb-row > .icon-btn { margin-left: auto; }
+.qb-row .qb-val, .qb-row .qb-range { flex: 1 1 140px; }

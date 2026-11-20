@@ -57,6 +57,7 @@ async fn main() -> Result<()> {
     if let Some(rg) = settings.kv("replaygain").and_then(|j| serde_json::from_str(&j).ok()) {
         hearth::replaygain::set(rg);
     }
+    hearth::zone::player::set_network_buffer_ms(cfg.network_buffer_ms);
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
     let access_key: Option<Arc<str>> = cfg.access_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(Arc::from);

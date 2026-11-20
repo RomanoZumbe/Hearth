@@ -18,6 +18,23 @@ use crate::output::{Output, Sink};
 /// How far ahead of its play time audio may be sent to sinks, beyond the lead time.
 const AHEAD_NS: i64 = 500_000_000;
 
+/// Write-ahead for zones made only of network speakers that buffer on their own (UPnP/Sonos,
+/// MPD, Cast): they then hold this much audio and ride out Wi-Fi stalls (`network_buffer_ms`).
+static DEVICE_AHEAD_NS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8_000_000_000);
+
+pub fn set_network_buffer_ms(ms: u64) {
+    DEVICE_AHEAD_NS.store((ms.min(60_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A fade, timed by the audio's play time (not by when it is decoded, which can be well ahead).
+#[derive(Clone, Copy)]
+struct Fade {
+    /// Play time (ns) where the fade starts.
+    start: i64,
+    dur: i64,
+    out: bool,
+}
+
 struct OpenSink {
     output: Arc<Output>,
     sink: Box<dyn Sink>,
@@ -55,8 +72,12 @@ pub(super) struct Player {
     scaled: Vec<f32>,
     /// ReplayGain factor for the decoder's current track (1.0 = unchanged).
     rg_gain: f32,
-    /// Running fade: (start, duration, fading out).
-    fade: Option<(Instant, Duration, bool)>,
+    fade: Option<Fade>,
+    /// After a fade-out: pause at this clock time, once the faded audio has been heard.
+    pause_at: Option<i64>,
+    /// End of the queue reached far ahead of play time: drain (and stop) once the clock gets
+    /// here, handling commands meanwhile.
+    drain_at: Option<i64>,
     last_emit: Instant,
 }
 
@@ -88,6 +109,8 @@ impl Player {
             scaled: Vec::new(),
             rg_gain: 1.0,
             fade: None,
+            pause_at: None,
+            drain_at: None,
             last_emit: Instant::now(),
         }
     }
@@ -130,6 +153,7 @@ impl Player {
 
     fn pause_now(&mut self) {
         self.fade = None;
+        self.pause_at = None;
         if self.state.lock().play_state == PlayState::Playing {
             self.update_position();
             let pos = self.state.lock().position_ms;
@@ -245,7 +269,13 @@ impl Player {
             }
             Cmd::Pause => self.pause_now(),
             Cmd::Fade { out, ms } => {
-                self.fade = Some((Instant::now(), Duration::from_millis(ms.max(1)), out));
+                // Audio up to the write position is already with the outputs: the fade starts
+                // with the next audio decoded (at once for Hearth's outputs, after the device
+                // buffer for network speakers).
+                let now = clock::now_ns();
+                let start = self.play_time(self.written).unwrap_or(now + self.lead_ns).max(now);
+                self.fade = Some(Fade { start, dur: ms.max(1) as i64 * 1_000_000, out });
+                self.pause_at = None;
             }
             Cmd::PlayPause => {
                 let next = if self.state.lock().play_state == PlayState::Playing { Cmd::Pause } else { Cmd::Play };
@@ -393,6 +423,8 @@ impl Player {
         self.segments.clear();
         self.stream_start = None;
         self.written = 0;
+        self.pause_at = None;
+        self.drain_at = None;
         self.state.lock().live_title = None;
     }
 
@@ -622,10 +654,58 @@ impl Player {
     }
 
     /// Decode (if needed) and write one chunk to all sinks, pacing against the clock.
+    /// How far ahead of play time audio may be written: far for network speakers only.
+    fn ahead_ns(&self) -> i64 {
+        let devices_only = !self.sinks.is_empty() && self.sinks.iter().filter(|s| !s.failed).all(|s| !s.output.synced);
+        if devices_only {
+            DEVICE_AHEAD_NS.load(std::sync::atomic::Ordering::Relaxed)
+        } else {
+            AHEAD_NS
+        }
+    }
+
+    /// Extra time (ns) until audio with a given play time is heard: the slowest output's delay.
+    fn output_delay_ns(&self) -> i64 {
+        self.sinks
+            .iter()
+            .filter(|s| !s.failed)
+            .map(|s| if s.output.synced { s.output.latency_ms().max(0) } else { s.output.latency_ms().max(2000) })
+            .max()
+            .unwrap_or(0)
+            * 1_000_000
+    }
+
     fn step(&mut self) {
-        // Pace: don't run further ahead than lead + AHEAD.
+        // The queue ended ahead of play time: wait (commands still work), then drain and stop.
+        if let Some(t) = self.drain_at {
+            let cur = self.decode_index.unwrap_or(0);
+            if self.next_index(cur).is_some() {
+                // Tracks were added meanwhile: carry on gaplessly.
+                self.drain_at = None;
+                self.on_track_end();
+            } else if clock::now_ns() >= t {
+                self.drain_at = None;
+                self.finish_queue();
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+                self.update_position();
+            }
+            return;
+        }
+        // A fade-out has been written completely: wait until it has been heard, then pause.
+        if let Some(t) = self.pause_at {
+            if clock::now_ns() >= t {
+                self.pause_now();
+                self.emit_zone();
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+                self.update_position();
+            }
+            return;
+        }
+        // Pace: don't run further ahead than lead + the zone's write-ahead.
         if let Some(t) = self.play_time(self.written) {
-            if t - clock::now_ns() > self.lead_ns + AHEAD_NS {
+            if t - clock::now_ns() > self.lead_ns + self.ahead_ns() {
                 std::thread::sleep(Duration::from_millis(5));
                 self.update_position();
                 return;
@@ -633,6 +713,8 @@ impl Player {
         }
 
         if self.pcm_format.is_none() {
+            let fade_at = self.play_time(self.written).unwrap_or_else(|| clock::now_ns() + self.lead_ns);
+            let delay = self.output_delay_ns();
             let Some(decoder) = self.decoder.as_mut() else {
                 self.stop();
                 self.emit_zone();
@@ -646,16 +728,17 @@ impl Player {
                         let g = self.rg_gain;
                         self.pcm.iter_mut().for_each(|s| *s *= g);
                     }
-                    if let Some((start, dur, out)) = self.fade {
-                        let t = (start.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.0);
+                    if let Some(f) = self.fade {
+                        let at = fade_at;
+                        let t = ((at - f.start) as f64 / f.dur as f64).clamp(0.0, 1.0) as f32;
                         // Equal-power-ish curve: quiet parts change slowly.
-                        let g = if out { (1.0 - t).powi(2) } else { t * t };
+                        let g = if f.out { (1.0 - t).powi(2) } else { t * t };
                         self.pcm.iter_mut().for_each(|s| *s *= g);
                         if t >= 1.0 {
                             self.fade = None;
-                            if out {
-                                self.pause_now();
-                                self.emit_zone();
+                            if f.out {
+                                // Silent from here: stop writing and pause once it's been heard.
+                                self.pause_at = Some(at + delay);
                                 return;
                             }
                         }
@@ -675,7 +758,17 @@ impl Player {
                 }
             }
         }
-        let fmt = self.pcm_format.take().expect("chunk present");
+        let fmt = self.pcm_format.expect("chunk present");
+        if self.format.is_some() && self.format != Some(fmt) {
+            // A format change drains the outputs (blocking): only do that once the old format
+            // is nearly played out, so commands keep working with a deep network buffer.
+            if self.play_time(self.written).is_some_and(|t| t - clock::now_ns() > self.lead_ns + AHEAD_NS) {
+                std::thread::sleep(Duration::from_millis(10));
+                self.update_position();
+                return;
+            }
+        }
+        self.pcm_format = None;
 
         if self.format != Some(fmt) {
             // Format change: let the old format play out, then reconfigure (not gapless).
@@ -758,7 +851,19 @@ impl Player {
             }
             next = if n + 1 < self.state.lock().queue.len() { Some(n + 1) } else { None };
         }
-        // End of queue: let buffered audio finish.
+        // End of queue. Far ahead of play time (network buffer): wait without blocking first.
+        if let Some(t) = self.play_time(self.written) {
+            let wait_until = t - self.lead_ns - AHEAD_NS;
+            if wait_until > clock::now_ns() {
+                self.drain_at = Some(wait_until);
+                return;
+            }
+        }
+        self.finish_queue();
+    }
+
+    /// Let buffered audio finish, then stop.
+    fn finish_queue(&mut self) {
         for s in &mut self.sinks {
             s.sink.drain();
         }

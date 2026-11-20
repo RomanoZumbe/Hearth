@@ -139,6 +139,11 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       zones. Zones containing the source device are refused (feedback). Latency is about
       `lead_ms` plus the output's own buffer (~2–3 s on Sonos). `HEARTH_CAPTURE_CMD` replaces
       the capture command (raw s16le 48 kHz stereo on stdout), e.g. to record a specific sink.
+- [x] Network buffer: zones of self-buffering speakers only (UPnP/Sonos, MPD, Cast) are decoded
+      up to `network_buffer_ms` (8 s) ahead, so the speaker's own buffer rides out Wi-Fi
+      stalls instead of stuttering; pause/skip still act at once (the stream is replaced).
+      Fades follow the audio's play time, and a sleep-timer fade-out pauses only after it has
+      been heard. Tested with a fake renderer that models a device buffer and simulated stalls.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS
@@ -163,6 +168,14 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       one item records an exclusion. Tags view (sections and filters per category), tag pages
       (play a tag), Settings → Tags (categories and tags), tag editor on every
       album/track/playlist.
+- [x] Advanced search (`src/library/query.rs`, `/api/query`): words plus fields (title, artist,
+      album, path, tag, every tag category by name, year, format, rate, bits, duration,
+      playlist, is:fav/hires/lossless/lossy/tagged/untagged), comparisons and ranges
+      (`year:1970..1979`, `rate:>48k`, `duration:>8m`), `AND`/`OR`/`NOT`/`-`, parentheses,
+      quotes, `*` wildcards and `~` (contains) for tags. Compiled to parameterized SQL; errors
+      are reported with their position. Search page: filter builder that edits the query
+      (flat all/any lists of conditions with NOT), Play all / Add to queue for the whole
+      result (`query` in the queue API), matching playlists (by tag or name).
 - [ ] Library: tag-edit overrides
 - [x] Parametric EQ per output (`src/eq.rs`): up to 10 bands (peak, shelves, low/high cut;
       RBJ cookbook biquads, f64 state), preamp with automatic headroom, applied in the zone

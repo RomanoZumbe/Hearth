@@ -42,9 +42,13 @@ check("MPD pulls WAV stream", st, fake()["streams"][-1:] )
 if st:
     check("24-bit stereo wav, audio/wav", st["fmt"][1:] == [24, 2] and st["ctype"] == "audio/wav", st)
     check("stream has signal", st.get("peak", 0) > 1000, st.get("peak"))
-    b1 = st["bytes"]; time.sleep(2); b2 = fake()["streams"][-1]["bytes"]
+    # First a burst that fills the device's buffer (network_buffer_ms), then real time.
+    time.sleep(2.5)
+    b1 = fake()["streams"][-1]["bytes"]
+    check("sent ahead to fill the device buffer", b1 / (st["fmt"][0] * 6) > 6, b1 / (st["fmt"][0] * 6))
+    time.sleep(2); b2 = fake()["streams"][-1]["bytes"]
     rate = (b2 - b1) / 2 / (st["fmt"][0] * 6)
-    check("paced at ~real time", 0.7 < rate < 1.5, rate)
+    check("then paced at ~real time", 0.7 < rate < 1.5, rate)
 url1 = fake()["streams"][-1]["url"]
 t3 = time.time(); api(f"/api/zones/{zid}/control", {"action": "seek", "position_ms": 20000})
 check("seek: new stream", wait(lambda: evs("playid", t3) and fake()["streams"][-1]["url"] != url1))

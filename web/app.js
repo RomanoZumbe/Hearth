@@ -1115,45 +1115,234 @@ async function renderArtist(id, token) {
 }
 
 // ---------- search ----------
+// ---------- search (with advanced query builder) ----------
+const QF_TEXT = [["", "Any text"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["path", "File path"], ["playlist", "In playlist"]];
+const QF_NUM = [["year", "Year"], ["rate", "Sample rate"], ["bits", "Bit depth"], ["duration", "Duration"]];
+const QF_ENUM = { format: ["Format", ["flac", "alac", "aac", "mp3", "ogg", "opus", "wav", "aiff", "wavpack", "ape"]], is: ["Is", ["fav", "hires", "lossless", "lossy", "tagged", "untagged"]] };
+const QF_ALIAS = { t: "title", name: "title", song: "title", a: "artist", by: "artist", al: "album", tags: "tag", y: "year", date: "year", codec: "format", type: "format",
+  samplerate: "rate", sr: "rate", khz: "rate", bitdepth: "bits", depth: "bits", length: "duration", len: "duration", time: "duration", has: "is", pl: "playlist", file: "path", folder: "path" };
+const QF_NUM_HINT = { year: "1999", rate: "96k", bits: "24", duration: "5m" };
+const normField = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/// Field kinds for the builder: text, tag (with category id), number, enum.
+function qfKind(field) {
+  if (QF_TEXT.some(([f]) => f === field)) return "text";
+  if (QF_NUM.some(([f]) => f === field)) return "num";
+  if (QF_ENUM[field]) return "enum";
+  return "tag";
+}
+function qfFields() {
+  return [...QF_TEXT, ["tag", "Tag (any category)"], ...(catsCache || []).map((c) => [normField(c.name), `Tag: ${c.name}`]), ...QF_NUM,
+    ...Object.entries(QF_ENUM).map(([f, [l]]) => [f, l])];
+}
+const qfOps = (kind) => kind === "num" ? [["eq", "="], ["gt", ">"], ["ge", "≥"], ["lt", "<"], ["le", "≤"], ["range", "between"]]
+  : kind === "text" ? [["contains", "contains"], ["eq", "is exactly"]]
+  : kind === "tag" ? [["eq", "is"], ["contains", "contains"]] : [["eq", "is"]];
+
+/// Quote a value for the query text when needed.
+const qQuote = (v) => (/[\s()"]/.test(v) || v === "" || /^(AND|OR|NOT)$/.test(v) || /^[-!]/.test(v)) ? `"${v.replace(/["\\]/g, "\\$&")}"` : v;
+
+/// One builder row → query text.
+function rowText(r) {
+  const kind = qfKind(r.field);
+  let v = r.value.trim();
+  if (!v && !(r.op === "range" && (r.value2 || "").trim())) return "";
+  let s;
+  if (kind === "num") {
+    const sym = { eq: "", gt: ">", ge: ">=", lt: "<", le: "<=" }[r.op];
+    s = r.op === "range" ? `${r.field}:${v}..${(r.value2 || "").trim()}` : `${r.field}:${sym}${qQuote(v)}`;
+  } else if (kind === "tag") {
+    s = `${r.field}:${qQuote(r.op === "contains" ? "~" + v : v)}`;
+  } else if (kind === "enum") {
+    s = `${r.field}:${v}`;
+  } else if (r.field === "") {
+    s = r.op === "eq" ? qQuote(v) : (/\s/.test(v) ? qQuote(v) : (/^(AND|OR|NOT)$/.test(v) || /^[-!(]/.test(v) ? qQuote(v) : v));
+  } else {
+    s = `${r.field}:${r.op === "eq" ? "=" : ""}${qQuote(v)}`;
+  }
+  return (r.not ? "-" : "") + s;
+}
+const builderText = (b) => b.rows.map(rowText).filter(Boolean).join(b.any ? " OR " : " ");
+
+/// Query AST (from the server) → builder rows, if it's a flat list of (negated) conditions.
+function astToBuilder(ast) {
+  if (!ast) return { any: false, rows: [] };
+  const cond = (n, not) => {
+    const c = n.cond;
+    let field = QF_ALIAS[c.field] || c.field;
+    if (qfKind(field) === "tag" && field !== "tag") {
+      const cat = (catsCache || []).find((k) => normField(k.name) === normField(field));
+      if (!cat) return null;
+      field = normField(cat.name);
+    }
+    const kind = qfKind(field);
+    let op = c.op, value = c.value, value2 = "";
+    if (kind === "tag") { op = value.startsWith("~") ? "contains" : "eq"; value = value.replace(/^~/, ""); }
+    else if (kind === "num") { if (op === "contains") op = "eq"; if (op === "range") [value, value2] = value.split(".."); }
+    else if (kind === "enum") op = "eq";
+    return { field, op, value, value2, not };
+  };
+  const item = (n) => n.cond ? cond(n, false) : n.not?.cond ? cond(n.not, true) : null;
+  const list = ast.and || ast.or || [ast];
+  const rows = list.map(item);
+  if (rows.some((r) => !r)) return null;
+  return { any: !!ast.or, rows };
+}
+
+function queryBuilder(q, ast, onChange) {
+  const box = h("div", { class: "qb" });
+  let b = q ? astToBuilder(ast) : { any: false, rows: [] };
+  if (!b) {
+    box.append(h("div", { class: "small muted qb-note" }, "This search uses nested groups; edit it in the search box above. ", h("a", { href: "#", onclick: (e) => { e.preventDefault(); onChange(""); } }, "Start over")));
+    return box;
+  }
+  if (!b.rows.length) b.rows.push({ field: "", op: "contains", value: "", value2: "", not: false });
+  const commit = () => onChange(builderText(b));
+  const tagList = h("datalist", { id: "qb-tags" });
+  const fillTags = (field) => {
+    const cat = (catsCache || []).find((c) => normField(c.name) === field);
+    tagList.replaceChildren(...(tagsCache || []).filter((t) => field === "tag" || t.category_id === cat?.id).map((t) => h("option", { value: t.name })));
+  };
+  const rowEl = (r, i) => {
+    const kind = qfKind(r.field);
+    const field = h("select", { class: "select small", "aria-label": "Field" }, qfFields().map(([f, l]) => h("option", { value: f, selected: f === r.field }, l)));
+    field.addEventListener("change", () => {
+      r.field = field.value;
+      const k = qfKind(r.field);
+      r.op = qfOps(k)[0][0];
+      if (k === "enum") r.value = QF_ENUM[r.field][1][0];
+      else if (k !== kind) r.value = "";
+      if (r.value) commit(); else paint();
+    });
+    const op = h("select", { class: "select small", "aria-label": "Comparison" }, qfOps(kind).map(([o, l]) => h("option", { value: o, selected: o === r.op }, l)));
+    op.addEventListener("change", () => { r.op = op.value; if (r.value) commit(); else paint(); });
+    const not = h("button", { class: `qb-not${r.not ? " on" : ""}`, title: "Exclude matches (NOT)", "aria-pressed": String(r.not), onclick: () => { r.not = !r.not; if (r.value) commit(); else paint(); } }, "not");
+    let value;
+    if (kind === "enum") {
+      value = h("select", { class: "select small", "aria-label": "Value" }, QF_ENUM[r.field][1].map((v) => h("option", { value: v, selected: v === r.value }, v)));
+      value.addEventListener("change", () => { r.value = value.value; commit(); });
+    } else {
+      const input = (key, ph) => {
+        const el = h("input", { class: "rename-input qb-val", value: r[key] || "", placeholder: ph, "aria-label": "Value", list: kind === "tag" ? "qb-tags" : null });
+        el.addEventListener("focus", () => kind === "tag" && fillTags(r.field));
+        el.addEventListener("change", () => { r[key] = el.value; commit(); });
+        el.addEventListener("keydown", (e) => { if (e.key === "Enter") { r[key] = el.value; commit(); } });
+        return el;
+      };
+      const ph = kind === "num" ? QF_NUM_HINT[r.field] : kind === "tag" ? "tag name" : "text";
+      value = r.op === "range" ? h("span", { class: "qb-range" }, input("value", ph), "–", input("value2", ph)) : input("value", ph);
+    }
+    const remove = h("button", { class: "icon-btn sm", title: "Remove condition", onclick: () => { b.rows.splice(i, 1); commit(); } }, icon("x"));
+    return h("div", { class: "qb-row" }, not, field, op, value, remove);
+  };
+  const paint = () => {
+    const mode = h("select", { class: "select small", "aria-label": "Match" }, h("option", { value: "all", selected: !b.any }, "all"), h("option", { value: "any", selected: b.any }, "any"));
+    mode.addEventListener("change", () => { b.any = mode.value === "any"; commit(); });
+    box.replaceChildren(
+      h("div", { class: "qb-head small" }, "Match ", mode, " of these conditions"),
+      ...b.rows.map(rowEl),
+      h("div", { class: "qb-foot" },
+        h("button", { class: "btn ghost small", onclick: () => { b.rows.push({ field: "tag", op: "eq", value: "", value2: "", not: false }); paint(); box.querySelector(".qb-row:last-of-type .qb-val")?.focus(); } }, icon("plus"), "Add condition"),
+        h("button", { class: "btn ghost small", onclick: (e) => searchHelp(e.currentTarget) }, "Syntax help")),
+      tagList);
+  };
+  paint();
+  return box;
+}
+
+function searchHelp(anchor) {
+  popover(anchor, (pop) => {
+    pop.classList.add("help-pop");
+    const ex = [
+      ["pink floyd", "words in title, artist or album"],
+      ['artist:"miles davis"', "a field; quotes for spaces"],
+      ["genre:jazz mood:calm", "tags by category (tag: for any)"],
+      ["genre:rock OR genre:metal", "either (AND is implied)"],
+      ["-mood:sad   NOT is:fav", "exclude"],
+      ["(genre:jazz OR genre:soul) year:1960..1969", "groups and ranges"],
+      ["rate:>48k  bits:24  is:hires", "audio quality"],
+      ["duration:>8m  format:flac", "length, format"],
+      ["tag:*jazz*  mood:~cal", "wildcards, contains"],
+      ["playlist:evening  is:fav  is:untagged", "playlists, favourites, untagged"],
+    ];
+    pop.append(h("div", { class: "ph" }, "Search syntax"),
+      h("table", { class: "help-table" }, h("tbody", {}, ex.map(([c, d]) => h("tr", {}, h("td", {}, h("code", {}, c)), h("td", { class: "muted" }, d))))),
+      h("div", { class: "small muted", style: { padding: "6px 10px" } }, "Fields: title, artist, album, tag, every tag category, year, format, rate, bits, duration, is, playlist, path. OR and NOT must be written in capitals."));
+    placePopover(pop, anchor);
+  });
+}
+
 async function renderSearch(q, token) {
   const input = $("#search");
   if (q && input.value !== q) input.value = q;
+  const setQuery = (text) => {
+    input.value = text;
+    location.hash = text ? `#/search/${encodeURIComponent(text)}` : "#/search";
+  };
+  await getTags().catch(() => {});
+  const filtersOpen = () => store.get("hearth.searchFilters", false);
+  const advanced = q && /[:()"]|(^|\s)(-|!)\S|\b(AND|OR|NOT)\b/.test(q);
+  const head = (sub) => h("div", { class: "view-head" }, h("h1", { class: advanced ? "q-title" : null }, q ? (advanced ? q : `“${q}”`) : "Search"), sub, h("span", { class: "spacer" }),
+    h("button", { class: `btn ghost small${filtersOpen() ? " on" : ""}`, title: "Build a search from conditions", onclick: () => { store.set("hearth.searchFilters", !filtersOpen()); render(); } }, icon("eq"), "Filters"));
   if (!q) {
     input.focus();
-    return show(h("div", { class: "empty" }, h("h2", {}, "Search your library"), "Type to find artists, albums and tracks."));
+    return show(head(null), filtersOpen() ? queryBuilder("", null, setQuery) : null,
+      h("div", { class: "empty" }, h("h2", {}, "Search your library"), "Type to find artists, albums and tracks, or use filters: ",
+        h("code", {}, "genre:jazz -mood:sad year:1960..1969"), h("div", { style: { marginTop: "10px" } }, h("button", { class: "btn ghost small", onclick: (e) => searchHelp(e.currentTarget) }, "Syntax help"))));
   }
-  const [res, allTags] = await Promise.all([api(`/search?q=${encodeURIComponent(q)}&limit=50`), getTags(true).catch(() => [])]);
+  const res = await api(`/query?q=${encodeURIComponent(q)}&limit=300`);
   if (stale(token)) return;
+  if (res.error) {
+    const at = Math.min(res.at ?? 0, q.length);
+    return show(head(null), filtersOpen() ? queryBuilder("", null, setQuery) : null,
+      h("div", { class: "query-error" }, h("div", {}, res.error), res.at ? h("code", {}, q.slice(0, at), h("mark", {}, q.slice(at, at + 1) || " "), q.slice(at + 1)) : null,
+        h("button", { class: "btn ghost small", onclick: (e) => searchHelp(e.currentTarget) }, "Syntax help")));
+  }
   const ql = q.toLowerCase();
-  const tagHits = allTags.filter((t) => t.name.toLowerCase().includes(ql)).slice(0, 30);
-  const nodes = [h("div", { class: "view-head" }, h("h1", {}, `“${q}”`))];
-  if (!res.artists.length && !res.albums.length && !res.tracks.length && !tagHits.length) {
+  const tagHits = res.plain ? (tagsCache || []).filter((t) => t.name.toLowerCase().includes(ql)).slice(0, 30) : [];
+  const counts = [res.total_tracks ? plural(res.total_tracks, "track") : null, res.total_albums ? plural(res.total_albums, "album") : null].filter(Boolean).join(" · ");
+  const showFilters = filtersOpen() || !res.plain;
+  const nodes = [head(counts ? h("span", { class: "muted" }, counts) : null)];
+  if (showFilters) nodes.push(queryBuilder(q, res.ast, setQuery));
+  if (res.total_tracks) {
+    nodes.push(h("div", { class: "actions", style: { margin: "0 0 6px" } },
+      h("button", { class: "btn primary small", onclick: () => queue({ query: q, mode: "replace" }) }, icon("play"), res.total_tracks > 1 ? `Play all ${res.total_tracks}` : "Play"),
+      h("button", { class: "btn small", onclick: () => queue({ query: q, mode: "append" }) }, icon("plus"), "Add to queue")));
+  }
+  if (!res.artists.length && !res.albums.length && !res.tracks.length && !tagHits.length && !res.playlists.length) {
     nodes.push(h("div", { class: "empty" }, "No matches."));
   }
   if (tagHits.length) nodes.push(h("div", { class: "section-title" }, "Tags"), h("div", { class: "tag-line" }, groupedChips(tagHits, (t) => tagChip(t, { count: tagCount(t) }))));
   if (res.artists.length) {
     nodes.push(h("div", { class: "section-title" }, "Artists"),
       h("div", { class: "artist-list" }, res.artists.map((a) => h("a", { class: "artist-item", href: `#/artist/${a.id}` }, artistArt(a.id, a.name),
-        h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name), h("div", { class: "small muted" }, `${a.album_count} albums`))))));
+        h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name), h("div", { class: "small muted" }, plural(a.album_count, "album")))))));
   }
   if (res.albums.length) nodes.push(h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, res.albums.map(albumCard)));
+  if (res.playlists.length) nodes.push(h("div", { class: "section-title" }, "Playlists"), h("div", { class: "pl-grid" }, res.playlists.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
+    h("div", { class: "pl-icon" }, icon("list")), h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name), h("div", { class: "small muted" }, plural(p.track_count, "track")))))));
   if (res.tracks.length) {
     const ids = res.tracks.map((t) => t.id);
-    nodes.push(h("div", { class: "section-title" }, "Tracks"), h("table", { class: "tracks" }, h("tbody", {}, res.tracks.map((t, i) =>
-      h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
-        h("td", { class: "num" }, art(t.album_id, t.album)),
-        h("td", {}, h("div", { class: "title" }, t.title), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
-        h("td", { class: "row-actions" },
-          h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
-          h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
-          h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
-        h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
+    nodes.push(h("div", { class: "section-title" }, "Tracks", res.total_tracks > res.tracks.length ? h("span", { class: "muted small", style: { marginLeft: "8px", fontWeight: 400 } }, `first ${res.tracks.length} of ${res.total_tracks}`) : null),
+      h("table", { class: "tracks" }, h("tbody", {}, res.tracks.map((t, i) =>
+        h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
+          h("td", { class: "num" }, art(t.album_id, t.album)),
+          h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
+          h("td", { class: "row-actions" },
+            trackTagButton(t),
+            h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
+            h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
+            h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
+          h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
   }
-  // Streaming services and radio load in parallel and fill in below the library results.
-  for (const svc of configuredServices()) nodes.push(streamingSection(svc, q, token));
-  nodes.push(radioSection(q, token));
+  // Streaming services and radio only understand plain words.
+  if (res.plain) {
+    for (const svc of configuredServices()) nodes.push(streamingSection(svc, q, token));
+    nodes.push(radioSection(q, token));
+  }
   show(...nodes);
   for (const a of view().querySelectorAll(".tracks .num .art")) Object.assign(a.style, { width: "36px" });
+  markPlayingTracks();
 }
 
 function streamingSection(svc, q, token) {
@@ -1357,6 +1546,7 @@ async function renderEq(arg, token) {
 
   const notes = [];
   if (zone.external) notes.push(`${zone.external} is streamed by the speakers themselves, so Hearth's EQ can't change it. It applies again when Hearth plays.`);
+  if (zone.outputs.length && zone.outputs.every((o) => ["upnp", "mpd", "cast"].includes(o.kind))) notes.push("Network speakers get several seconds of audio ahead (so Wi-Fi hiccups don't interrupt playback): EQ changes are heard after that delay. The curve and spectrum here update at once.");
   if (zone.outputs.length > 1 && zone.outputs.every((o) => o.kind === "upnp")) notes.push("Grouped Sonos speakers get one shared stream, so the EQ of the speaker receiving it applies to all. Use “Copy to all” to be sure.");
 
   EQ.ui = {

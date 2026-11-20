@@ -2,7 +2,7 @@
 //! in its own zone; zones can be grouped, split, and have their queue transferred.
 
 mod persist;
-mod player;
+pub mod player;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

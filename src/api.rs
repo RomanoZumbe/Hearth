@@ -104,6 +104,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/artists/{id}/info", get(artist_info))
         .route("/api/artists/{id}/news", get(artist_news))
         .route("/api/search", get(search))
+        .route("/api/query", get(query))
         .route("/api/outputs", get(outputs))
         .route("/api/outputs/{id}/volume", post(output_volume))
         .route("/api/outputs/{id}/enabled", post(output_enabled))
@@ -624,6 +625,29 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     })))
 }
 
+/// Advanced search (`library::query`). Plain words keep the simple search's artist/album lists.
+async fn query(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    let text = q.q.unwrap_or_default();
+    match s.lib.run_query(&text, q.limit.unwrap_or(300).min(2000))? {
+        Ok(mut r) => {
+            if r.plain && !text.trim().is_empty() {
+                r.artists = s.lib.artists(Some(text.trim()))?;
+                let mut albums = s.lib.albums(None, Some(text.trim()))?;
+                for a in r.albums.drain(..) {
+                    if !albums.iter().any(|x| x.id == a.id) {
+                        albums.push(a);
+                    }
+                }
+                r.total_albums = albums.len() as i64;
+                r.albums = albums;
+            }
+            Ok(Json(json!(r)))
+        }
+        // Shown inline under the search box, so not an HTTP error.
+        Err(e) => Ok(Json(json!({ "error": e.message, "at": e.at }))),
+    }
+}
+
 async fn outputs(State(s): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!(s.zones.output_entries())))
 }
@@ -1078,6 +1102,8 @@ struct QueueBody {
     playlist_id: Option<i64>,
     /// Every track carrying this tag.
     tag_id: Option<i64>,
+    /// Every track matching this search query (up to 5000).
+    query: Option<String>,
     #[serde(default)]
     mode: QueueMode,
     /// For `replace`: index within the resolved list to start from.
@@ -1092,6 +1118,9 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): 
     }
     if let Some(pl) = b.playlist_id {
         tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
+    }
+    if let Some(q) = b.query.as_deref() {
+        tracks.extend(s.lib.tracks_by_ids(&s.lib.query_track_ids(q, 5000)?)?);
     }
     if let Some(tag) = b.tag_id {
         tracks.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?);

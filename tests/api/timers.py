@@ -55,7 +55,8 @@ check("sleep timer set", snap["sleep"] and snap["sleep"]["until_ms"] > 0, snap.g
 time.sleep(8)  # 2 s until the fade, 6 s into the 10 s fade
 mid = level()
 check("fading out", mid < full - 6, (round(full, 1), round(mid, 1)))
-check("paused after the fade", wait(lambda: zone(mpd["id"])["state"] == "paused", 8), zone(mpd["id"])["state"])
+# The fade is decoded ~8 s ahead (network buffer); the pause waits until it has been heard.
+check("paused after the fade", wait(lambda: zone(mpd["id"])["state"] == "paused", 22), zone(mpd["id"])["state"])
 check("timer cleared", zone(mpd["id"])["sleep"] is None)
 # ---- end of track (4 s tracks)
 nz = zone(nul["id"])["id"]

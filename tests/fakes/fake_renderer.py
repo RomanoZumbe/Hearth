@@ -1,13 +1,20 @@
 """Fake UPnP MediaRenderer for testing Hearth: answers SSDP, serves a description, accepts
 SOAP (SetAVTransportURI/Play/Stop/Get+SetVolume/SetMute), and pulls the stream URL it is
-given, logging what it receives. Never produces sound."""
-import json, re, socket, struct, sys, threading, time, urllib.request
+given, logging what it receives. Never produces sound.
+
+It models a device buffer: playback starts once 1 s of audio has arrived and then consumes it
+in real time; running dry counts as an underrun (a dropout). GET /stall?secs=N stops reading
+for N seconds, like a Wi-Fi stall. SSDP (port 1900) only with FAKE_SSDP=1; otherwise add it
+via upnp_devices = ["http://127.0.0.1:18400/desc.xml"]."""
+import json, os, re, socket, struct, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 18400
 UDN = "uuid:FAKE-RENDERER-0001"
 LOG = sys.argv[1]
-state = {"volume": 25, "muted": False, "events": []}
+state = {"volume": 25, "muted": False, "events": [], "buffer": {}}
+stall = {"until": 0.0}
+PREBUFFER = 1.0
 
 def log(**ev):
     ev["t"] = round(time.time(), 3)
@@ -39,11 +46,37 @@ def pull(url):
                 rate, ch, bits = struct.unpack("<I", hdr[24:28])[0], struct.unpack("<H", hdr[22:24])[0], struct.unpack("<H", hdr[34:36])[0]
                 log(ev="stream_open", url=url, ctype=ctype, riff=hdr[:4].decode(), rate=rate, channels=ch, bits=bits)
                 peak = 0
+                bps = rate * ch * bits // 8
+                play_start = None; underruns = 0; min_buf = None; last_log = 0.0
                 while not stop.is_set():
-                    b = r.read(8192)
-                    if not b:
-                        break
-                    n += len(b)
+                    if time.time() < stall["until"]:
+                        time.sleep(0.02)
+                    else:
+                        b = r.read(8192)
+                        if not b:
+                            break
+                        n += len(b)
+                    # device buffer model
+                    now = time.time(); recv = n / bps
+                    if play_start is None:
+                        if recv >= PREBUFFER:
+                            play_start = now
+                    else:
+                        buffered = recv - (now - play_start)
+                        if buffered < 0:
+                            underruns += 1
+                            play_start = now - recv + PREBUFFER  # rebuffer before playing on
+                            buffered = -PREBUFFER
+                        min_buf = buffered if min_buf is None else min(min_buf, buffered)
+                    if now - last_log > 0.25:
+                        last_log = now
+                        state["buffer"] = {"received_secs": round(recv, 2), "since_open": round(now - t0, 2), "underruns": underruns,
+                                           "min_buffer": None if min_buf is None else round(min_buf, 2),
+                                           "buffer": None if play_start is None else round(recv - (now - play_start), 2)}
+                        with open(LOG, "w") as f:
+                            json.dump(state, f)
+                    if time.time() < stall["until"]:
+                        continue
                     # track peak sample to prove audio (not silence) flows
                     for i in range(0, min(len(b), 2048) - 1, 2):
                         v = abs(struct.unpack_from("<h", b, i)[0]); peak = max(peak, v)
@@ -55,6 +88,11 @@ def pull(url):
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
+        if self.path.startswith("/stall"):
+            secs = float(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("secs", ["3"])[0])
+            stall["until"] = time.time() + secs
+            log(ev="stall", secs=secs)
+            self.send_response(204); self.end_headers(); return
         body = DESC.encode()
         self.send_response(200); self.send_header("content-type", "text/xml"); self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
@@ -94,6 +132,7 @@ def ssdp():
                     f"ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSN: {UDN}::urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n")
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(resp.encode(), addr)
 
-threading.Thread(target=ssdp, daemon=True).start()
+if os.environ.get("FAKE_SSDP") == "1":
+    threading.Thread(target=ssdp, daemon=True).start()
 log(ev="started")
 ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

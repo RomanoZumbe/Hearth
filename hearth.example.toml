@@ -11,6 +11,9 @@ name = "Hearth"
 endpoint_port = 9331
 # Delay from decode to playback. Raise it on Wi-Fi for endpoints.
 lead_ms = 400
+# Zones of network speakers only (Sonos/UPnP, MPD, Cast) get this much audio ahead, so the
+# speakers' own buffer covers Wi-Fi stalls. EQ changes on them are heard this much later.
+network_buffer_ms = 8000
 
 # Download missing album covers / artist pictures (sends album and artist names to
 # MusicBrainz, Cover Art Archive, Wikidata and Wikimedia Commons).

@@ -2,6 +2,7 @@
 
 mod collections;
 pub mod tags;
+pub mod query;
 mod details;
 mod scan;
 
