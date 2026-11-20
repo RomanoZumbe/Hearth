@@ -35,6 +35,27 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|mediaProjection" />
 
+        <!-- Quick-settings tile for the selected zone. -->
+        <service
+            android:name=".HearthTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_flame"
+            android:label="Hearth"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="true" />
+        </service>
+
+        <!-- Home-screen widget. -->
+        <receiver android:name=".HearthWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
+
         <!-- Exposes the selected Hearth zone to Android's media controls. -->
         <service
             android:name=".HearthMediaService"

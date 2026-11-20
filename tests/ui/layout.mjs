@@ -1,0 +1,42 @@
+// UI test "layout" (run via tests/run.sh).
+import "./lib.mjs";
+
+w.HTMLCanvasElement.prototype.getContext = () => null;
+const albums = await api("/albums"); const alb = (Array.isArray(albums) ? albums : albums.albums)[0];
+const zone = (await api("/zones"))[0];
+w.localStorage.setItem("hearth.zone", zone.id);
+await import(`${WEB}/app.js`);
+await sleep(1200);
+const root = w.document.documentElement;
+const tg = $("#nav-toggle");
+check("toggle present, sidebar open", !!tg && !root.classList.contains("nav-collapsed") && tg.getAttribute("aria-expanded") === "true");
+check("nav links have tooltips", $$("#nav a").every((a) => a.title && a.title === text(a.querySelector("span"))));
+tg.click();
+check("collapse", root.classList.contains("nav-collapsed") && w.localStorage.getItem("hearth.nav") === "collapsed" && tg.title === "Expand sidebar");
+tg.click();
+check("expand again", !root.classList.contains("nav-collapsed") && w.localStorage.getItem("hearth.nav") === "open");
+check("head script restores collapsed state", readFileSync(`${WEB}/index.html`, "utf8").includes('localStorage.getItem("hearth.nav") === "collapsed"'));
+
+await nativeFetch(`${BASE}/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ album_id: alb.id, mode: "replace" }) });
+await sleep(1000);
+await go("#/now"); await sleep(600);
+const ex = () => $(".np-view-btns .np-expand");
+check("expand button", !!ex() && ex().title === "Expand");
+ex().click(); await sleep(50);
+check("expanded", root.classList.contains("np-expanded") && ex().title.startsWith("Restore"));
+w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(50);
+check("Esc restores", !root.classList.contains("np-expanded"));
+w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "f", bubbles: true })); await sleep(50);
+check("F key expands", root.classList.contains("np-expanded"));
+await go("#/albums"); await sleep(300);
+check("leaving the view restores", !root.classList.contains("np-expanded"));
+await go("#/now"); await sleep(400);
+ex().click(); await sleep(50);
+$(".np-cover").click(); await sleep(500);
+check("album panel opens over expanded view", !!$(".modal.album-detail"));
+w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(50);
+check("first Esc closes only the panel", !$(".modal") && root.classList.contains("np-expanded"));
+await nativeFetch(`${BASE}/api/zones/${zone.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");
+console.log(JSON.stringify({ failures }));
+process.exit(0);

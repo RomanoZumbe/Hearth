@@ -41,6 +41,13 @@ struct Args {
     /// in Hearth. Captures only while a zone plays it. Needs pw-record (PipeWire) or parec.
     #[arg(long)]
     capture: bool,
+    /// Sample format to receive: f32 (exact, default), s24, s16 (half the network traffic) or
+    /// flac (lossless 24-bit, usually less traffic than s16).
+    #[arg(long, default_value = "f32", value_parser = ["f32", "s24", "s16", "flac"])]
+    format: String,
+    /// Access key, if the server requires one (or HEARTH_KEY in the environment).
+    #[arg(long, env = "HEARTH_KEY", hide_env_values = true)]
+    key: Option<String>,
     /// List sound cards and exit.
     #[arg(long)]
     list_devices: bool,
@@ -158,7 +165,11 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
                     sink.configure(Format { rate, channels })?;
                     configured = true;
                 }
-                Msg::Audio { play_at, samples } => {
+                m @ (Msg::Audio { .. } | Msg::AudioS16 { .. } | Msg::AudioS24 { .. } | Msg::AudioFlac { .. }) => {
+                    let Some((play_at, samples)) = proto::audio_f32(m) else {
+                        tracing::warn!("undecodable audio message skipped");
+                        continue;
+                    };
                     if configured && synced.load(Ordering::Relaxed) {
                         sink.write(play_at, &samples)?;
                     }
@@ -248,6 +259,8 @@ fn main() -> Result<()> {
         max_rate: local::max_rate(&args.device),
         capture: args.capture,
         playback: true,
+        key: args.key.clone(),
+        format: (args.format != "f32").then(|| args.format.clone()),
     };
     loop {
         match resolve(&args.server).and_then(|addr| session(addr, &hello, &args.device)) {

@@ -52,7 +52,7 @@ data class QueueEntry(
  * Connection to a Hearth server: zone state over the WebSocket event stream, commands over REST.
  * All listener callbacks run on the main thread.
  */
-class HearthClient(val baseUrl: String) {
+class HearthClient(val baseUrl: String, private val key: String? = null) {
     interface Listener {
         fun onZones(zones: Map<String, ZoneState>)
         fun onConnection(connected: Boolean) {}
@@ -86,7 +86,7 @@ class HearthClient(val baseUrl: String) {
     private fun connect() {
         if (closed) return
         val wsUrl = baseUrl.replaceFirst("http", "ws") + "/api/ws"
-        ws = http.newWebSocket(Request.Builder().url(wsUrl).build(), object : WebSocketListener() {
+        ws = http.newWebSocket(Request.Builder().url(wsUrl).auth().build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 main.post {
                     retryMs = 1000
@@ -181,6 +181,16 @@ class HearthClient(val baseUrl: String) {
         post("/api/zones/$zone/control", body)
     }
 
+    /** Same as [control], but waits for the answer (for broadcast receivers). */
+    fun controlBlocking(zone: String, action: String) {
+        val req = Request.Builder()
+            .url("$baseUrl/api/zones/$zone/control")
+            .auth()
+            .post(JSONObject(mapOf("action" to action)).toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        runCatching { http.newCall(req).execute().close() }.onFailure { Log.w(TAG, "control $action failed: $it") }
+    }
+
     fun setMuted(z: ZoneState, muted: Boolean) {
         for (id in z.outputIds) post("/api/outputs/${java.net.URLEncoder.encode(id, "UTF-8")}/volume", JSONObject(mapOf("muted" to muted)))
     }
@@ -188,6 +198,7 @@ class HearthClient(val baseUrl: String) {
     private fun post(path: String, body: JSONObject) {
         val req = Request.Builder()
             .url(baseUrl + path)
+            .auth()
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         http.newCall(req).enqueue(object : Callback {
@@ -201,6 +212,8 @@ class HearthClient(val baseUrl: String) {
             }
         })
     }
+
+    private fun Request.Builder.auth(): Request.Builder = if (key != null) header("Authorization", "Bearer $key") else this
 
     companion object {
         private const val TAG = "HearthClient"

@@ -1,6 +1,7 @@
 //! Zones: a zone is one or more outputs playing the same queue in sync. Every output starts
 //! in its own zone; zones can be grouped, split, and have their queue transferred.
 
+mod persist;
 mod player;
 
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ use crate::settings::Settings;
 use crate::library::Track;
 use crate::output::{Output, OutputInfo};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueItem {
     pub track_id: i64,
     pub title: String,
@@ -34,6 +35,9 @@ pub struct QueueItem {
     /// "radio", "tidal", "spotify"; absent for local files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// ReplayGain from the file's tags (track gain dB, track peak, album gain dB, album peak).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaygain: Option<[Option<f64>; 4]>,
     /// Live HTTP stream (internet radio) instead of a file.
     #[serde(skip)]
     pub stream_url: Option<String>,
@@ -65,6 +69,7 @@ impl From<Track> for QueueItem {
             path: t.path,
             art_url: None,
             source: None,
+            replaygain: t.replaygain,
             stream_url: None,
         }
     }
@@ -113,6 +118,8 @@ pub enum Cmd {
     SetOutputs(Vec<Arc<Output>>),
     /// Re-broadcast the zone state (e.g. after a volume change).
     Refresh,
+    /// Fade the zone's audio out (then pause) or in, over `ms`.
+    Fade { out: bool, ms: u64 },
     /// Hand playback to the speakers' own music-service integration (see `play_streaming`).
     PlayExternal { label: String, items: Vec<QueueItem>, start: usize, coordinator: Arc<crate::upnp::Controller>, ctl: crate::upnp::Ctl },
     Shutdown,
@@ -200,7 +207,19 @@ impl Names {
     }
 }
 
+/// Sleep timer of a zone.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Sleep {
+    /// Unix time (ms) when the fade-out starts; `None` with `end_of_track`.
+    pub until_ms: Option<i64>,
+    /// Pause when the current track ends.
+    pub end_of_track: bool,
+}
+
 pub struct ZoneState {
+    /// Play-at time (server ns) of the first frame of the most recently started item.
+    pub item_started_at: Option<i64>,
+    pub sleep: Option<Sleep>,
     pub external: Option<External>,
     /// Current song title reported by a live stream.
     pub live_title: Option<String>,
@@ -238,6 +257,8 @@ pub struct ZoneSnapshot {
     pub streaming: bool,
     /// The user gave this zone a name of its own.
     pub custom_name: bool,
+    /// Active sleep timer.
+    pub sleep: Option<Sleep>,
     /// Icon id from the client's icon set (own, or inherited from a member speaker).
     pub icon: Option<String>,
     /// The icon was set for exactly this zone.
@@ -249,6 +270,8 @@ pub struct ZoneSnapshot {
 impl ZoneState {
     fn new(outputs: Vec<Arc<Output>>, names: Arc<Names>) -> Self {
         Self {
+            item_started_at: None,
+            sleep: None,
             external: None,
             live_title: None,
             names,
@@ -272,6 +295,7 @@ impl ZoneState {
             live_title: self.live_title.clone(),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
+            sleep: self.sleep,
             icon: self.names.icon(&self.outputs),
             custom_icon: self.names.has_own_icon(&self.outputs),
             outputs: self.outputs.iter().map(|o| o.info()).collect(),
@@ -283,7 +307,7 @@ impl ZoneState {
             repeat: self.repeat,
             shuffle: self.shuffle,
             stream: self.stream,
-            in_sync: self.outputs.iter().map(|o| crate::output::sync_domain(o)).collect::<std::collections::HashSet<_>>().len() <= 1,
+            in_sync: crate::output::in_sync(&self.outputs),
         }
     }
 }
@@ -326,6 +350,9 @@ pub struct ZoneManager {
     disabled: Mutex<std::collections::HashSet<String>>,
     settings: Arc<Settings>,
     names: Arc<Names>,
+    /// Saved zones waiting for their outputs (see `persist`).
+    pending: Mutex<Vec<persist::SavedZone>>,
+    last_saved: Mutex<String>,
     lead_ns: i64,
     zones: Mutex<BTreeMap<String, Zone>>,
     next_id: Mutex<u64>,
@@ -343,6 +370,8 @@ impl ZoneManager {
             outputs: Mutex::new(outputs.clone()),
             disabled: Mutex::new(disabled),
             names: Names::new(settings.clone()),
+            pending: Mutex::new(Vec::new()),
+            last_saved: Mutex::new(String::new()),
             settings,
             lead_ns: lead_ms as i64 * 1_000_000,
             zones: Mutex::new(BTreeMap::new()),
@@ -354,7 +383,68 @@ impl ZoneManager {
                 mgr.spawn_zone(vec![o]);
             }
         }
+        mgr.load_saved();
         mgr
+    }
+
+    pub fn settings(&self) -> &Arc<Settings> {
+        &self.settings
+    }
+
+    /// Set or cancel a zone's sleep timer (`seconds` from now, or at the end of the track).
+    pub fn set_sleep(&self, zone: &str, seconds: Option<u32>, end_of_track: bool) -> Result<ZoneSnapshot> {
+        {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            let now = chrono::Utc::now().timestamp_millis();
+            z.state.lock().sleep = match (seconds, end_of_track) {
+                (None, false) => None,
+                (s, eot) => Some(Sleep { until_ms: s.map(|s| now + s.clamp(1, 24 * 3600) as i64 * 1000), end_of_track: eot && s.is_none() }),
+            };
+        }
+        self.send(zone, Cmd::Refresh)?;
+        self.wait_snapshot(zone)
+    }
+
+    /// Start fade-outs for sleep timers that are due (called every second).
+    pub(super) fn tick_sleep(&self) {
+        let now = chrono::Utc::now().timestamp_millis();
+        let due: Vec<String> = {
+            let zones = self.zones.lock();
+            zones
+                .iter()
+                .filter(|(_, z)| {
+                    let mut st = z.state.lock();
+                    let due = st.sleep.and_then(|s| s.until_ms).is_some_and(|t| t <= now);
+                    if due {
+                        st.sleep = None;
+                    }
+                    due
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for id in due {
+            tracing::info!("zone {id}: sleep timer, fading out");
+            let _ = self.send(&id, Cmd::Fade { out: true, ms: 10_000 });
+        }
+    }
+
+    /// Store a calibration result (or with `None`, forget it).
+    pub fn set_latency(&self, output_id: &str, ms: Option<i64>) -> Result<()> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        self.settings.set_output_latency(output_id, ms)?;
+        output.set_latency_ms(ms.unwrap_or(0));
+        if let Some(z) = self.zone_of_output(output_id) {
+            let _ = self.send(&z, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
+        Ok(())
+    }
+
+    /// When the current item of a zone started (server clock, ns), for calibration.
+    pub fn item_started_at(&self, zone: &str) -> Option<i64> {
+        self.zones.lock().get(zone).and_then(|z| z.state.lock().item_started_at)
     }
 
     /// Set (or with `None`, remove) an output's equalizer. Takes effect within one chunk.
@@ -480,7 +570,11 @@ impl ZoneManager {
         self.outputs.lock().push(output.clone());
         let _ = self.events.send(Event::OutputsChanged);
         if self.is_enabled(&output.id) {
-            Some(self.spawn_zone(vec![output]))
+            let oid = output.id.clone();
+            let id = self.spawn_zone(vec![output]);
+            self.restore_pending();
+            // The restore may have grouped the new output into another zone.
+            Some(self.zone_of_output(&oid).unwrap_or(id))
         } else {
             None
         }
@@ -678,12 +772,16 @@ impl ZoneManager {
     }
 
     pub fn shutdown(&self) {
+        self.save();
         self.zones.lock().clear();
     }
 }
 
 /// Apply stored per-output settings (volume range, equalizer) to a newly registered output.
 fn apply_range(settings: &Settings, o: &Output) {
+    if let Some(ms) = settings.output_latency(&o.id) {
+        o.set_latency_ms(ms);
+    }
     if let Some(eq) = settings.output_eq(&o.id) {
         o.set_eq(Some(eq));
     }

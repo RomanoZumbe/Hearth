@@ -25,6 +25,7 @@ class EndpointClient(
     private val port: Int,
     private val id: String,
     private val name: String,
+    private val key: String?,
     private val player: SyncedPlayer,
     /** Appear as an output (phone as speaker). */
     private val playback: Boolean,
@@ -98,6 +99,8 @@ class EndpointClient(
             .put("protocol", 1).put("id", id).put("name", name)
             .put("version", BuildConfigVersion).put("max_rate", MAX_RATE)
             .put("capture", capture).put("playback", playback)
+            .put("format", "flac") // lossless 24-bit, about a third of f32's traffic
+            .apply { if (key != null) put("key", key) }
         send(1, hello.toString().toByteArray())
 
         // Time requests: a quick burst at the start, then once a second (also the keepalive).
@@ -143,6 +146,33 @@ class EndpointClient(
                         val floats = FloatArray(p.remaining() / 4)
                         p.asFloatBuffer().get(floats)
                         if (synced) player.enqueue(playAt, floats)
+                    }
+                    12 -> { // AudioS16: i64 play_at + i16 samples
+                        val playAt = p.long
+                        val n = p.remaining() / 2
+                        val floats = FloatArray(n)
+                        for (i in 0 until n) floats[i] = p.short / 32768f
+                        if (synced) player.enqueue(playAt, floats)
+                    }
+                    13 -> { // AudioS24: i64 play_at + packed 24-bit samples
+                        val playAt = p.long
+                        val n = p.remaining() / 3
+                        val floats = FloatArray(n)
+                        for (i in 0 until n) {
+                            val v = (p.get().toInt() and 0xff) or ((p.get().toInt() and 0xff) shl 8) or (p.get().toInt() shl 16)
+                            floats[i] = v / 8_388_608f
+                        }
+                        if (synced) player.enqueue(playAt, floats)
+                    }
+                    14 -> { // AudioFlac: i64 play_at + FLAC frames
+                        val playAt = p.long
+                        val floats = try {
+                            FlacDecoder.decode(p.array(), p.arrayOffset() + p.position(), p.arrayOffset() + p.limit())
+                        } catch (e: FlacDecoder.FlacException) {
+                            Log.w(TAG, "skipping undecodable audio: ${e.message}")
+                            null
+                        }
+                        if (floats != null && synced) player.enqueue(playAt, floats)
                     }
                     7 -> player.flush()
                     8 -> {} // ping

@@ -33,6 +33,22 @@ object Prefs {
     /** Test hook (emulator): also capture Hearth's own playback. Never set by the app itself. */
     @Volatile var captureIncludeSelf = false
 
+    const val KEY_ACCESS = "access_key"
+
+    /** The server's access key, if it has one (taken from the web login cookie). */
+    fun accessKey(ctx: Context): String? = of(ctx).getString(KEY_ACCESS, null)
+
+    /** Copy the key from the WebView's login cookie; returns true if it changed. */
+    fun refreshAccessKey(ctx: Context): Boolean {
+        val server = server(ctx) ?: return false
+        val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(server) }.getOrNull() ?: ""
+        val key = cookies.split(';').map { it.trim() }.firstOrNull { it.startsWith("hearth_key=") }?.removePrefix("hearth_key=")?.takeIf { it.isNotEmpty() }
+        // No cookie visible (WebView not started yet, or cookies not loaded): keep what we have.
+        if (key == null || key == accessKey(ctx)) return false
+        of(ctx).edit().putString(KEY_ACCESS, key).apply()
+        return true
+    }
+
     fun zone(ctx: Context): String? = of(ctx).getString(KEY_ZONE, null)
 
     fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()

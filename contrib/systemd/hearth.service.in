@@ -1,0 +1,19 @@
+# Hearth music server as a systemd *user* service (it needs the user session for PipeWire and
+# reads the music share as the user). Installed by contrib/systemd/install.sh.
+[Unit]
+Description=Hearth music server
+After=network-online.target pipewire.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=@ROOT@
+ExecStart=@ROOT@/target/release/hearth --config @CONF@
+# SIGTERM stops it cleanly (zones and queues are saved).
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=info
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

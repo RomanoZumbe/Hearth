@@ -53,6 +53,10 @@ pub(super) struct Player {
     pcm: Vec<f32>,
     pcm_format: Option<Format>,
     scaled: Vec<f32>,
+    /// ReplayGain factor for the decoder's current track (1.0 = unchanged).
+    rg_gain: f32,
+    /// Running fade: (start, duration, fading out).
+    fade: Option<(Instant, Duration, bool)>,
     last_emit: Instant,
 }
 
@@ -82,6 +86,8 @@ impl Player {
             pcm: Vec::new(),
             pcm_format: None,
             scaled: Vec::new(),
+            rg_gain: 1.0,
+            fade: None,
             last_emit: Instant::now(),
         }
     }
@@ -119,6 +125,18 @@ impl Player {
                     Err(RecvTimeoutError::Disconnected) => return self.shutdown(),
                 }
             }
+        }
+    }
+
+    fn pause_now(&mut self) {
+        self.fade = None;
+        if self.state.lock().play_state == PlayState::Playing {
+            self.update_position();
+            let pos = self.state.lock().position_ms;
+            self.stop_keep_index();
+            let mut st = self.state.lock();
+            st.play_state = PlayState::Paused;
+            st.position_ms = pos;
         }
     }
 
@@ -225,15 +243,9 @@ impl Player {
                     self.start_at(index.unwrap_or(0).min(len - 1), pos as f64 / 1000.0);
                 }
             }
-            Cmd::Pause => {
-                if self.state.lock().play_state == PlayState::Playing {
-                    self.update_position();
-                    let pos = self.state.lock().position_ms;
-                    self.stop_keep_index();
-                    let mut st = self.state.lock();
-                    st.play_state = PlayState::Paused;
-                    st.position_ms = pos;
-                }
+            Cmd::Pause => self.pause_now(),
+            Cmd::Fade { out, ms } => {
+                self.fade = Some((Instant::now(), Duration::from_millis(ms.max(1)), out));
             }
             Cmd::PlayPause => {
                 let next = if self.state.lock().play_state == PlayState::Playing { Cmd::Pause } else { Cmd::Play };
@@ -397,6 +409,12 @@ impl Player {
                 ext.coordinator.send(Ctl::Transport("Pause"));
                 self.state.lock().play_state = PlayState::Paused;
             }
+            // Sleep timer during speaker-side streaming: no fade possible, just pause.
+            Cmd::Fade { out: true, .. } => {
+                ext.coordinator.send(Ctl::Transport("Pause"));
+                self.state.lock().play_state = PlayState::Paused;
+            }
+            Cmd::Fade { out: false, .. } => {}
             Cmd::PlayPause => {
                 let playing = self.state.lock().play_state == PlayState::Playing;
                 return self.handle_external(if playing { Cmd::Pause } else { Cmd::Play }, ext);
@@ -475,6 +493,7 @@ impl Player {
                         art_url: info.art.clone(),
                         source,
                         stream_url: None,
+                        replaygain: None,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));
@@ -534,6 +553,7 @@ impl Player {
             return match opened {
                 Ok(d) => {
                     self.decoder = Some(d);
+                    self.rg_gain = 1.0;
                     self.pending_segment = Some(0.0);
                     true
                 }
@@ -555,6 +575,13 @@ impl Player {
                 };
                 self.decoder = Some(d);
                 self.pending_segment = Some(base);
+                self.rg_gain = {
+                    // "Album context": a neighbour in the queue is from the same album and shuffle is off.
+                    let st = self.state.lock();
+                    let same = |j: Option<usize>| j.and_then(|j| st.queue.get(j)).is_some_and(|q| q.album_id == item.album_id && item.album_id > 0);
+                    let album = !st.shuffle && (same(i.checked_sub(1)) || same(Some(i + 1)));
+                    crate::replaygain::gain(item.replaygain.as_ref(), album)
+                };
                 true
             }
             Err(e) => {
@@ -615,6 +642,24 @@ impl Player {
                 Ok(Some(chunk)) => {
                     self.pcm.clear();
                     self.pcm.extend_from_slice(chunk.samples);
+                    if self.rg_gain != 1.0 {
+                        let g = self.rg_gain;
+                        self.pcm.iter_mut().for_each(|s| *s *= g);
+                    }
+                    if let Some((start, dur, out)) = self.fade {
+                        let t = (start.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.0);
+                        // Equal-power-ish curve: quiet parts change slowly.
+                        let g = if out { (1.0 - t).powi(2) } else { t * t };
+                        self.pcm.iter_mut().for_each(|s| *s *= g);
+                        if t >= 1.0 {
+                            self.fade = None;
+                            if out {
+                                self.pause_now();
+                                self.emit_zone();
+                                return;
+                            }
+                        }
+                    }
                     self.pcm_format = Some(chunk.format);
                     // Live streams: pick up song changes from ICY metadata.
                     let title = decoder.live_title.as_ref().and_then(|t| t.lock().clone());
@@ -655,6 +700,7 @@ impl Player {
         if let Some(base) = self.pending_segment.take() {
             let index = self.decode_index.unwrap_or(0);
             self.segments.push_back(Segment { index, start_frame: self.written, base_secs: base });
+            self.state.lock().item_started_at = self.play_time(self.written);
         }
 
         let play_at = self.play_time(self.written).expect("stream started");
@@ -662,7 +708,10 @@ impl Player {
             self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
         }
         let mut eq_changed = false;
-        for s in self.sinks.iter_mut().filter(|s| !s.failed) {
+        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
+        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
+            let play_at = play_at + delay;
             let gain = s.output.gain();
             let was = s.eq.active();
             s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
@@ -735,6 +784,19 @@ impl Player {
             changed
         };
         if changed_track {
+            // Sleep timer "end of track": pause when the next track becomes audible.
+            let eot = {
+                let mut st = self.state.lock();
+                let eot = st.sleep.is_some_and(|s| s.end_of_track);
+                if eot {
+                    st.sleep = None;
+                }
+                eot
+            };
+            if eot {
+                tracing::info!("zone {}: sleep timer (end of track)", self.zone_id);
+                self.pause_now();
+            }
             self.emit_zone();
         }
         if self.last_emit.elapsed() >= Duration::from_secs(1) {

@@ -6,14 +6,17 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 axum = { version = "0.8.9", features = ["ws"] }
-clap = { version = "4.6.9", features = ["derive"] }
+chrono = { version = "0.4.38", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4.6.9", features = ["derive", "env"] }
 cpal = "0.18.2"
 crossbeam-channel = "0.5.17"
 futures = "0.3.34"
 lofty = "0.25.5"
 mdns-sd = "0.22.0"
+notify = { version = "6.1.1", default-features = false, features = ["macos_fsevent"] }
 parking_lot = "0.13.0"
 roxmltree = "0.21.2"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rtrb = "0.4.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

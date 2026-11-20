@@ -32,13 +32,17 @@ impl Settings {
                  id   TEXT PRIMARY KEY,
                  data TEXT NOT NULL      -- JSON EqSettings
              );
+             CREATE TABLE IF NOT EXISTS kv (
+                 key   TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS zone_icons (
                  key  TEXT PRIMARY KEY,   -- same keys as zone_names
                  icon TEXT NOT NULL
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
-        for col in ["vol_min INTEGER", "vol_max INTEGER"] {
+        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         Ok(Self { conn: Mutex::new(conn) })
@@ -76,6 +80,19 @@ impl Settings {
             )?,
             None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
         };
+        Ok(())
+    }
+
+    /// Small key/value store for server state (e.g. saved zones).
+    pub fn kv(&self, key: &str) -> Option<String> {
+        self.conn.lock().query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_kv(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO kv(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
         Ok(())
     }
 
@@ -135,6 +152,18 @@ impl Settings {
             )?,
             None => c.execute("DELETE FROM output_eq WHERE id = ?1", [id])?,
         };
+        Ok(())
+    }
+
+    pub fn output_latency(&self, id: &str) -> Option<i64> {
+        self.conn.lock().query_row("SELECT latency_ms FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0)).ok().flatten()
+    }
+
+    pub fn set_output_latency(&self, id: &str, ms: Option<i64>) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO output_settings(id, latency_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET latency_ms = excluded.latency_ms",
+            params![id, ms],
+        )?;
         Ok(())
     }
 

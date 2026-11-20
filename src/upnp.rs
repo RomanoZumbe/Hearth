@@ -632,7 +632,10 @@ pub struct Handle {
     poke: Sender<()>,
 }
 
-pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16) -> Arc<Handle> {
+/// `allow`: if not empty, only renderers at these addresses are used (tests, or to keep
+/// Hearth away from some devices).
+/// `fixed`: description URLs to use without SSDP (devices on other subnets, tests).
+pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16, allow: Vec<IpAddr>, fixed: Vec<String>) -> Arc<Handle> {
     let (poke, poked) = unbounded::<()>();
     let handle = Arc::new(Handle { zones: zones.clone(), poke });
     std::thread::Builder::new()
@@ -644,6 +647,11 @@ pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16) -> Ar
             loop {
                 match ssdp_search() {
                     Ok(mut locations) => {
+                        for f in &fixed {
+                            if !locations.contains(f) {
+                                locations.push(f.clone());
+                            }
+                        }
                         for p in probe.drain(..) {
                             if !locations.contains(&p) {
                                 locations.push(p);
@@ -661,7 +669,7 @@ pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16) -> Ar
                             if failed.get(&loc).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
                                 continue;
                             }
-                            match register(&loc, &zones, &hub, http_port) {
+                            match register(&loc, &zones, &hub, http_port, &allow) {
                                 Ok((udn, output_id, extra, topology)) => {
                                     for e in extra {
                                         if !locations.contains(&e) {
@@ -876,7 +884,14 @@ fn register(
     zones: &Arc<ZoneManager>,
     hub: &Arc<StreamHub>,
     http_port: u16,
+    allow: &[IpAddr],
 ) -> Result<(String, String, Vec<String>, Option<Service>)> {
+    if !allow.is_empty() {
+        let host = location.split("://").nth(1).and_then(|r| r.split(['/', ':']).next()).unwrap_or("");
+        if !host.parse::<IpAddr>().is_ok_and(|ip| allow.contains(&ip)) {
+            bail!("not in upnp_allow");
+        }
+    }
     let mut res = agent().get(location).call().context("fetching description")?;
     if !res.status().is_success() {
         bail!("HTTP {}", res.status());

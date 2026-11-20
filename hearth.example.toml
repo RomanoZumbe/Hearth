@@ -4,6 +4,9 @@ database = "hearth.db"
 web_root = "web"
 
 name = "Hearth"
+# Require a key for the web interface, the API and endpoints (absent/empty: open to the LAN).
+# Browsers ask once and keep a cookie; endpoints use --key or HEARTH_KEY.
+# access_key = "a long random string"
 # hearth-endpoint connections (0 disables). Discovery answers on UDP 9332.
 endpoint_port = 9331
 # Delay from decode to playback. Raise it on Wi-Fi for endpoints.
@@ -18,6 +21,11 @@ online_info = true
 artist_news = true
 # metadata_contact = "you@example.com"   # optional, recommended by MusicBrainz
 themes_dir = "themes"
+# The library is watched for changes (inotify); network shares (NFS/SMB) don't report changes,
+# so it is also rescanned every rescan_minutes (0 disables the periodic rescan).
+rescan_minutes = 60
+# Where the Android APK is served from for the app's update check (/api/app).
+# app_dir = "android/app/build/outputs/apk/debug"
 
 # Local sound cards: shows the shared system output plus each hw: device (exclusive, bit-perfect).
 local_outputs = true
@@ -27,9 +35,17 @@ local_outputs = true
 # Needs pw-record (PipeWire) or parec. Audio is only captured while a zone plays it.
 capture = true
 
-# Network players: UPnP/DLNA renderers and Sonos (SSDP), MPD players (mDNS _mpd._tcp).
+# Network players: UPnP/DLNA renderers and Sonos (SSDP), MPD players (mDNS _mpd._tcp),
+# Google Cast devices (mDNS _googlecast._tcp).
 upnp = true
 mpd = true
+cast = true
+# Only use UPnP/Sonos devices at these addresses (empty: all), and description URLs to add
+# without SSDP (e.g. a speaker on another subnet).
+# upnp_allow = ["192.168.1.20"]
+# upnp_devices = ["http://10.0.5.20:1400/xml/device_description.xml"]
+# Cast devices that mDNS doesn't reach: "host" or "host:port".
+# cast_devices = ["192.168.1.60"]
 # MPD players that don't announce themselves: "host", "host:port" or "password@host:port".
 # mpd_hosts = ["192.168.1.50"]
 

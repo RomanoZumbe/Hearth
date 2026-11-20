@@ -28,6 +28,10 @@ pub struct AppState {
     pub scanning: Arc<std::sync::atomic::AtomicBool>,
     pub online_info: bool,
     pub artist_news: bool,
+    /// Optional access key (see `crate::auth`).
+    pub access_key: Option<Arc<str>>,
+    /// Where the Android APK lives (see `Config::app_dir`).
+    pub app_dir: std::path::PathBuf,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -138,12 +142,38 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/name", post(zone_rename))
         .route("/api/zones/{id}/icon", post(zone_icon))
         .route("/api/ws", get(ws))
+        .route("/api/settings/playback", get(playback_get).put(playback_put))
+        .route("/api/zones/{id}/sleep", post(zone_sleep))
+        .route("/api/outputs/{id}/calibration", post(calibration_start).delete(calibration_forget))
+        .route("/api/outputs/{id}/calibration/result", post(calibration_result))
+        .route("/api/alarms", get(alarms_list).post(alarm_save))
+        .route("/api/alarms/{id}", axum::routing::delete(alarm_delete))
+        .route("/api/alarms/{id}/test", post(alarm_test))
+        .route("/api/playlists", get(playlists).post(playlist_create))
+        .route("/api/playlists/{id}", get(playlist_get).patch(playlist_rename).delete(playlist_delete))
+        .route("/api/playlists/{id}/tracks", post(playlist_add))
+        .route("/api/playlists/{id}/tracks/{index}", axum::routing::delete(playlist_remove))
+        .route("/api/playlists/{id}/move", post(playlist_move))
+        .route("/api/favorites", get(favorites).post(favorite_add))
+        .route("/api/favorites/{kind}/{id}", axum::routing::delete(favorite_remove))
+        .route("/api/artists/{id}/appearances", get(artist_appearances))
+        .route("/api/app", get(app_info))
+        .route("/app/hearth.apk", get(app_apk))
+        .route("/api/login", post(crate::auth::login))
+        .route("/api/logout", post(crate::auth::logout))
         .route("/stream/{file}", get(stream))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
         .with_state(state)
 }
 
-async fn status(State(s): State<AppState>) -> ApiResult<Value> {
+async fn status(State(s): State<AppState>, headers: axum::http::HeaderMap, uri: axum::http::Uri) -> ApiResult<Value> {
+    // Without the key: just enough for clients to recognise the server and ask for the key.
+    if !crate::auth::authorized(&s, &headers, uri.query()) {
+        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "authorized": false, "library": null })));
+    }
     Ok(Json(json!({
+        "auth": s.access_key.is_some(),
+        "authorized": true,
         "name": "Hearth",
         "version": env!("CARGO_PKG_VERSION"),
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
@@ -226,6 +256,216 @@ async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
 
 async fn track(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
     Ok(Json(json!(s.lib.track(id)?.ok_or_else(|| not_found("track"))?)))
+}
+
+// ---------- playback settings ----------
+
+async fn playback_get() -> ApiResult<Value> {
+    Ok(Json(json!({ "replaygain": crate::replaygain::config() })))
+}
+
+#[derive(Deserialize)]
+struct PlaybackBody {
+    replaygain: crate::replaygain::Config,
+}
+
+async fn playback_put(State(s): State<AppState>, Json(b): Json<PlaybackBody>) -> ApiResult<Value> {
+    crate::replaygain::set(b.replaygain);
+    s.zones.settings().set_kv("replaygain", &json!(crate::replaygain::config()).to_string())?;
+    playback_get().await
+}
+
+// ---------- Android app updates ----------
+
+/// (versionCode, versionName, APK path) from Gradle's output-metadata.json.
+fn app_build(dir: &std::path::Path) -> Option<(i64, String, std::path::PathBuf)> {
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("output-metadata.json")).ok()?).ok()?;
+    let e = &meta["elements"][0];
+    let apk = dir.join(e["outputFile"].as_str()?);
+    apk.is_file().then(|| (e["versionCode"].as_i64().unwrap_or(0), e["versionName"].as_str().unwrap_or("").to_string(), apk))
+}
+
+async fn app_info(State(s): State<AppState>) -> ApiResult<Value> {
+    let (code, name, apk) = app_build(&s.app_dir).ok_or_else(|| not_found("app build"))?;
+    let size = std::fs::metadata(&apk).map(|m| m.len()).unwrap_or(0);
+    Ok(Json(json!({ "version_code": code, "version_name": name, "url": "/app/hearth.apk", "size": size })))
+}
+
+async fn app_apk(State(s): State<AppState>) -> Result<Response, ApiError> {
+    let (_, name, apk) = app_build(&s.app_dir).ok_or_else(|| not_found("app build"))?;
+    let data = tokio::fs::read(&apk).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let disposition = format!("attachment; filename=\"hearth-{name}.apk\"");
+    Ok((
+        [(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition)],
+        data,
+    )
+        .into_response())
+}
+
+// ---------- speaker calibration ----------
+
+async fn calibration_start(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let sig = tokio::task::spawn_blocking(move || crate::calibrate::start(&zones, &id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
+    Ok(Json(json!(sig)))
+}
+
+async fn calibration_result(State(s): State<AppState>, Path(id): Path<String>, Json(r): Json<crate::calibrate::Report>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let out = tokio::task::spawn_blocking(move || crate::calibrate::finish(&zones, &id, &r))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    Ok(Json(json!(out)))
+}
+
+async fn calibration_forget(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    s.zones.set_latency(&id, None)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- sleep timer & alarms ----------
+
+#[derive(Deserialize)]
+struct SleepBody {
+    /// Minutes from now; omit with `end_of_track: false` to cancel.
+    minutes: Option<u32>,
+    /// Seconds from now (finer than minutes; used by tests).
+    seconds: Option<u32>,
+    #[serde(default)]
+    end_of_track: bool,
+}
+
+async fn zone_sleep(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SleepBody>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let secs = b.seconds.or(b.minutes.map(|m| m * 60));
+    Ok(Json(json!(blocking(move || zones.set_sleep(&id, secs, b.end_of_track)).await?)))
+}
+
+async fn alarms_list(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::alarms::list(&s))))
+}
+
+async fn alarm_save(State(s): State<AppState>, Json(a): Json<crate::alarms::Alarm>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::alarms::save(&s, a).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?)))
+}
+
+async fn alarm_delete(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    crate::alarms::delete(&s, &id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Try an alarm now (same as when it goes off).
+async fn alarm_test(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let a = crate::alarms::list(&s).into_iter().find(|a| a.id == id).ok_or_else(|| not_found("alarm"))?;
+    let st = s.clone();
+    blocking(move || crate::alarms::fire(&st, &a)).await.map_err(|e| ApiError(StatusCode::CONFLICT, e.1))?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+// ---------- playlists & favourites ----------
+
+async fn playlists(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.playlists()?)))
+}
+
+#[derive(Deserialize)]
+struct PlaylistCreate {
+    name: String,
+    #[serde(default)]
+    track_ids: Vec<i64>,
+    /// Save this zone's queue as the playlist.
+    from_zone: Option<String>,
+}
+
+async fn playlist_create(State(s): State<AppState>, Json(b): Json<PlaylistCreate>) -> ApiResult<Value> {
+    let mut ids = b.track_ids;
+    if let Some(z) = b.from_zone {
+        let snap = s.zones.snapshot(&z).ok_or_else(|| not_found("zone"))?;
+        ids.extend(snap.queue.iter().filter(|q| q.track_id > 0).map(|q| q.track_id));
+    }
+    let id = s.lib.create_playlist(&b.name, &ids).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn playlist_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let (p, tracks) = s.lib.playlist(id)?.ok_or_else(|| not_found("playlist"))?;
+    Ok(Json(json!({ "playlist": p, "tracks": tracks })))
+}
+
+#[derive(Deserialize)]
+struct NameBody {
+    name: String,
+}
+
+async fn playlist_rename(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<NameBody>) -> Result<StatusCode, ApiError> {
+    s.lib.rename_playlist(id, &b.name).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn playlist_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    s.lib.delete_playlist(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PlaylistAdd {
+    #[serde(default)]
+    track_ids: Vec<i64>,
+    album_id: Option<i64>,
+    position: Option<usize>,
+}
+
+async fn playlist_add(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> Result<StatusCode, ApiError> {
+    let mut ids = b.track_ids;
+    if let Some(a) = b.album_id {
+        ids.extend(s.lib.album_tracks(a)?.iter().map(|t| t.id));
+    }
+    s.lib.add_to_playlist(id, &ids, b.position).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn playlist_remove(State(s): State<AppState>, Path((id, index)): Path<(i64, usize)>) -> Result<StatusCode, ApiError> {
+    s.lib.remove_from_playlist(id, index).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MoveBody {
+    from: usize,
+    to: usize,
+}
+
+async fn playlist_move(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<MoveBody>) -> Result<StatusCode, ApiError> {
+    s.lib.move_in_playlist(id, b.from, b.to).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn favorites(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.favorites()?)))
+}
+
+#[derive(Deserialize)]
+struct FavoriteBody {
+    kind: String,
+    id: i64,
+}
+
+async fn favorite_add(State(s): State<AppState>, Json(b): Json<FavoriteBody>) -> Result<StatusCode, ApiError> {
+    s.lib.set_favorite(&b.kind, b.id, true).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn favorite_remove(State(s): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<StatusCode, ApiError> {
+    s.lib.set_favorite(&kind, id, false).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn artist_appearances(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.appearances(id)?)))
 }
 
 async fn album_details(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -603,6 +843,7 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         art_url: t.cover,
         source: Some(service.to_string()),
         stream_url: None,
+        replaygain: None,
     }
 }
 
@@ -634,15 +875,22 @@ async fn zone_radio(
     Path(zone): Path<String>,
     Json(st): Json<crate::services::radio::Station>,
 ) -> Result<StatusCode, ApiError> {
+    let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Queue item for an internet radio station.
+pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueItem> {
     if !(st.url.starts_with("http://") || st.url.starts_with("https://")) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "invalid stream URL".into()));
+        anyhow::bail!("invalid stream URL");
     }
     let detail = [st.country.clone(), st.codec.clone(), st.bitrate.map(|b| format!("{b} kbps"))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-    let item = QueueItem {
+    Ok(QueueItem {
         track_id: 0,
         title: st.name.clone(),
         artist: if detail.is_empty() { "Internet radio".into() } else { detail },
@@ -653,9 +901,25 @@ async fn zone_radio(
         art_url: st.favicon.clone(),
         source: Some("radio".into()),
         stream_url: Some(st.url.clone()),
-    };
-    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
-    Ok(StatusCode::ACCEPTED)
+        replaygain: None,
+    })
+}
+
+/// Queue item for a live input (a device's system audio).
+pub fn input_item(src: &crate::capture::Source) -> QueueItem {
+    QueueItem {
+        track_id: 0,
+        title: src.name.clone(),
+        artist: format!("Live from {}", src.device),
+        album: "Live input".into(),
+        album_id: 0,
+        duration_ms: 0,
+        path: Default::default(),
+        art_url: None,
+        source: Some("capture".into()),
+        stream_url: Some(format!("capture:{}", src.id)),
+        replaygain: None,
+    }
 }
 
 /// Live inputs, each with the zones it can't play in (they contain the source device).
@@ -690,18 +954,7 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, Json(b)
     let snap = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
     let outputs: Vec<_> = snap.outputs.iter().filter_map(|o| s.zones.output(&o.id)).collect();
     crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
-    let item = QueueItem {
-        track_id: 0,
-        title: src.name.clone(),
-        artist: format!("Live from {}", src.device),
-        album: "Live input".into(),
-        album_id: 0,
-        duration_ms: 0,
-        path: Default::default(),
-        art_url: None,
-        source: Some("capture".into()),
-        stream_url: Some(format!("capture:{}", src.id)),
-    };
+    let item = input_item(&src);
     s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)
 }
@@ -731,6 +984,7 @@ struct QueueBody {
     #[serde(default)]
     track_ids: Vec<i64>,
     album_id: Option<i64>,
+    playlist_id: Option<i64>,
     #[serde(default)]
     mode: QueueMode,
     /// For `replace`: index within the resolved list to start from.
@@ -742,6 +996,9 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): 
     let mut tracks = Vec::new();
     if let Some(album) = b.album_id {
         tracks.extend(s.lib.album_tracks(album)?);
+    }
+    if let Some(pl) = b.playlist_id {
+        tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
     }
     tracks.extend(s.lib.tracks_by_ids(&b.track_ids)?);
     if tracks.is_empty() {

@@ -108,6 +108,10 @@ async function api(path, opts = {}) {
     init.headers["content-type"] = "application/json";
   }
   const res = await fetch(`/api${path}`, init);
+  if (res.status === 401 && path !== "/login") {
+    showLogin();
+    throw new Error("Access key required");
+  }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
@@ -117,6 +121,31 @@ async function api(path, opts = {}) {
   return res.json();
 }
 const post = (path, body = {}) => api(path, { method: "POST", body });
+
+/// The server has an access key: ask for it once; it's then kept in an HttpOnly cookie.
+function showLogin(message) {
+  if (document.querySelector(".login-screen")) return;
+  const input = h("input", { type: "password", class: "rename-input", placeholder: "Access key", autocomplete: "current-password", "aria-label": "Access key" });
+  const err = h("div", { class: "small", style: { color: "var(--danger)", minHeight: "1.4em" } }, message || "");
+  const submit = async (e) => {
+    e?.preventDefault();
+    err.textContent = "";
+    const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: input.value }) });
+    if (r.ok) {
+      try { window.HearthApp?.loggedIn?.(); } catch { /* not in the app */ }
+      location.reload();
+    }
+    else { err.textContent = "That key isn't right."; input.select(); }
+  };
+  const form = h("form", { class: "login-card", onsubmit: submit },
+    h("svg", { class: "login-flame" }, h("use", { href: "#i-flame" })),
+    h("h1", {}, "Hearth"),
+    h("p", { class: "muted" }, "This server needs its access key."),
+    input, err,
+    h("button", { class: "btn primary", type: "submit" }, "Unlock"));
+  document.body.append(h("div", { class: "login-screen" }, form));
+  setTimeout(() => input.focus(), 0);
+}
 async function attempt(fn, okMsg) {
   try {
     const r = await fn();
@@ -290,6 +319,8 @@ function rerenderIfZoneDependent() {
 async function loadStats() {
   try {
     const st = await api("/status");
+    S.auth = !!st.auth;
+    if (st.auth && !st.authorized) return showLogin();
     S.stats = st.library;
     S.scanning = st.scanning;
   } catch { /* offline */ }
@@ -454,7 +485,7 @@ function renderZonePanel(force = false) {
   if (!force && (ZP.mode !== "list" || ZP.pop.querySelector('input[type="range"]:active'))) return;
   const zone = S.zones.get(ZP.zoneId);
   if (ZP.mode !== "list" && !zone) ZP.mode = "list";
-  const body = { list: zpList, group: zpGroup, transfer: zpTransfer, edit: zpEdit }[ZP.mode](zone);
+  const body = { list: zpList, group: zpGroup, transfer: zpTransfer, edit: zpEdit, sleep: zpSleep }[ZP.mode](zone);
   const scroll = ZP.pop.scrollTop;
   ZP.pop.replaceChildren(...[body].flat(Infinity).filter(Boolean));
   ZP.pop.scrollTop = scroll;
@@ -486,7 +517,8 @@ function zpList() {
           h("div", { class: "grow" },
             h("div", { class: "ellipsis zp-name" }, z.name, multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
             h("div", { class: "small muted ellipsis" },
-              np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle")),
+              np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle",
+              z.sleep ? h("span", { class: "zp-sleep", title: sleepLabel(z) }, " ", icon("moon")) : null)),
           sel ? h("span", { class: "zp-sel" }, icon("check")) : null),
         h("div", { class: "zp-vol" },
           h("button", { class: "icon-btn sm", title: zoneMuted(z) ? "Unmute" : "Mute", onclick: () => toggleZoneMute(z) }, icon(zoneMuted(z) || zoneVolume(z) === 0 ? "mute" : "volume")),
@@ -502,6 +534,7 @@ function zpList() {
           h("button", { class: "btn ghost small", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group"),
           h("button", { class: "btn ghost small", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer"),
           multi ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+          h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep"),
           h("button", { class: "btn ghost small", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit"),
           h("a", { class: "btn ghost small", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ")) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
@@ -618,7 +651,7 @@ function volumePopover(anchor, zone) {
   });
 }
 
-const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", upnp: "UPnP / DLNA", mpd: "MPD", null: "Virtual" };
+const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", upnp: "UPnP / DLNA", mpd: "MPD", cast: "Google Cast", null: "Virtual" };
 function kindLabel(o) {
   const k = KIND_LABEL[o.kind] || o.kind;
   return o.model ? `${o.model} · ${k}` : k;
@@ -776,10 +809,10 @@ async function render() {
   const r = route();
   const token = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) {
-    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists");
+    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -905,7 +938,7 @@ async function renderAlbum(id, token) {
     const [svc, ...rest] = id.split(":");
     return renderStreamingAlbum(svc, rest.join(":"), token);
   }
-  const { album, tracks, online_art } = await api(`/albums/${encodeURIComponent(id)}`);
+  const [{ album, tracks, online_art }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
   const rates = [...new Set(tracks.map((t) => t.sample_rate && `${t.bit_depth ? t.bit_depth + "-bit / " : ""}${fmtRate(t.sample_rate)}`).filter(Boolean))];
@@ -926,6 +959,8 @@ async function renderAlbum(id, token) {
     h("td", { class: "num" }, t.track_no ?? i + 1),
     h("td", {}, h("div", { class: "title" }, t.title), variousArtists ? h("div", { class: "sub" }, t.artist) : null),
     h("td", { class: "row-actions" },
+      favButton("track", t.id),
+      h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
@@ -944,6 +979,8 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
           h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue"),
+          h("button", { class: "btn ghost", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
+          favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details")),
         online_art
           ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
@@ -1031,6 +1068,10 @@ async function renderArtist(id, token) {
   if (!albums.length) return show(h("div", { class: "empty" }, h("h2", {}, "Artist not found")));
   const name = albums[0].artist;
   const total = albums.reduce((a, x) => a + x.track_count, 0);
+  const appearsOn = h("div", {});
+  api(`/artists/${encodeURIComponent(id)}/appearances`).then((list) => {
+    if (list.length) appearsOn.replaceChildren(h("div", { class: "section-title" }, "Appears on"), h("div", { class: "grid" }, list.map(albumCard)));
+  }).catch(() => {});
   show(
     h("div", { class: "artist-hero" },
       (() => { const a = artistArt(albums[0].artist_id, name, "clickable"); a.title = "About the artist"; a.addEventListener("click", () => openArtistDetail(albums[0].artist_id, name)); return a; })(),
@@ -1053,9 +1094,11 @@ async function renderArtist(id, token) {
             queue({ album_id: latest.id, mode: "replace" });
           } }, icon("play"), "Play latest album"),
           h("button", { class: "btn ghost", onclick: () => openArtistDetail(albums[0].artist_id, name) }, icon("info"), "About & news"),
+          favButton("artist", albums[0].artist_id, true),
         ))),
     h("div", { class: "section-title" }, "Albums"),
     h("div", { class: "grid" }, albums.map(albumCard)),
+    appearsOn,
   );
 }
 
@@ -2119,12 +2162,297 @@ function npDraw(live) {
   }
 }
 
+// ---------- favourites & playlists ----------
+S.favs = { track: new Set(), album: new Set(), artist: new Set() };
+async function loadFavs() {
+  try {
+    const f = await api("/favorites");
+    S.favs = { track: new Set(f.tracks.map((t) => t.id)), album: new Set(f.albums.map((a) => a.id)), artist: new Set(f.artists.map((a) => a.id)) };
+    return f;
+  } catch { return null; }
+}
+const isFav = (kind, id) => S.favs[kind].has(id);
+/// Heart toggle; `big` renders a labelled button instead of an icon.
+function favButton(kind, id, big = false) {
+  const b = h("button", { class: big ? "btn ghost fav-btn" : "icon-btn sm fav-btn" });
+  const paint = () => {
+    const on = isFav(kind, id);
+    b.classList.toggle("fav-on", on);
+    b.title = on ? "Remove from favourites" : "Add to favourites";
+    b.replaceChildren(icon(on ? "heart-fill" : "heart"), big ? (on ? "Favourite" : "Favourite") : "");
+  };
+  b.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const on = isFav(kind, id);
+    await attempt(() => (on ? api(`/favorites/${kind}/${id}`, { method: "DELETE" }) : post("/favorites", { kind, id })));
+    on ? S.favs[kind].delete(id) : S.favs[kind].add(id);
+    paint();
+  });
+  paint();
+  return b;
+}
+
+/// "Add to playlist" popover for tracks or an album.
+function playlistPicker(anchor, body) {
+  popover(anchor, async (pop) => {
+    pop.append(h("div", { class: "ph" }, "Add to playlist"));
+    const list = h("div", {}, h("div", { class: "pi muted" }, "Loading…"));
+    pop.append(list);
+    const input = h("input", { class: "rename-input", placeholder: "New playlist…", maxlength: 120, "aria-label": "New playlist name" });
+    const create = async () => {
+      const name = input.value.trim();
+      if (!name) return;
+      closePopover();
+      const r = await attempt(() => post("/playlists", { name, track_ids: [] }));
+      if (r) await attempt(() => post(`/playlists/${r.id}/tracks`, body), `Added to ${name}`);
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
+    pop.append(h("div", { class: "pfoot" }, input, h("button", { class: "btn primary small", onclick: create }, "Create")));
+    const pls = await api("/playlists").catch(() => []);
+    list.replaceChildren(...(pls.length ? pls.map((p) => h("button", { class: "pi", onclick: async () => {
+      closePopover();
+      await attempt(() => post(`/playlists/${p.id}/tracks`, body), `Added to ${p.name}`);
+    } }, icon("list"), h("span", { class: "grow ellipsis" }, p.name), h("span", { class: "small muted" }, `${p.track_count}`))) : [h("div", { class: "pi muted" }, "No playlists yet")]));
+  });
+}
+
+async function renderPlaylists(_arg, token) {
+  const [pls, favs] = await Promise.all([api("/playlists"), loadFavs()]);
+  if (stale(token)) return;
+  const newBtn = h("button", { class: "btn primary small", onclick: async () => {
+    const name = window.prompt("Playlist name");
+    if (!name?.trim()) return;
+    const r = await attempt(() => post("/playlists", { name: name.trim() }));
+    if (r) location.hash = `#/playlist/${r.id}`;
+  } }, icon("plus"), "New playlist");
+  const cards = pls.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
+    h("div", { class: "pl-icon" }, icon("list")),
+    h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),
+      h("div", { class: "small muted" }, `${p.track_count} track${p.track_count === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`))));
+  const favTracks = favs?.tracks || [];
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }), newBtn),
+    pls.length ? h("div", { class: "pl-grid" }, cards) : h("p", { class: "muted" }, "No playlists yet. Create one here, add tracks from any album with the list button, or save a zone's queue."),
+    h("div", { class: "section-title" }, "Favourite tracks"),
+    favTracks.length
+      ? [h("div", { class: "actions", style: { margin: "-4px 0 10px" } }, h("button", { class: "btn small", onclick: () => queue({ track_ids: favTracks.map((t) => t.id), mode: "replace" }) }, icon("play"), "Play all")),
+        h("table", { class: "tracks" }, h("tbody", {}, favTracks.map((t, i) => trackRow(t, i, () => queue({ track_ids: favTracks.map((x) => x.id), mode: "replace", start: i }), { showAlbum: true }))))]
+      : h("p", { class: "muted small" }, "Tap the heart on a track to add it here."),
+    favs?.albums.length ? [h("div", { class: "section-title" }, "Favourite albums"), h("div", { class: "grid" }, favs.albums.map(albumCard))] : null,
+    favs?.artists.length ? [h("div", { class: "section-title" }, "Favourite artists"), h("div", { class: "chips" }, favs.artists.map((a) => h("a", { class: "chip", href: `#/artist/${a.id}` }, a.name)))] : null,
+  );
+}
+
+/// A track row with heart, playlist and details buttons (album pages, playlists, favourites).
+function trackRow(t, i, onPlay, opts = {}) {
+  return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
+    h("td", { class: "num" }, opts.number ?? (t.track_no ?? i + 1)),
+    h("td", {}, h("div", { class: "title" }, t.title), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
+    h("td", { class: "row-actions" },
+      favButton("track", t.id),
+      h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
+      h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
+      ...(opts.extra ? opts.extra(t, i) : [])),
+    h("td", { class: "dur" }, fmtTime(t.duration_ms)));
+}
+
+async function renderPlaylist(id, token) {
+  const r = await api(`/playlists/${encodeURIComponent(id)}`).catch(() => null);
+  if (stale(token)) return;
+  if (!r) return show(h("div", { class: "empty" }, h("h2", {}, "Playlist not found")));
+  const { playlist: p, tracks } = r;
+  await loadFavs();
+  const reload = () => renderPlaylist(id, ++renderToken);
+  const body = tracks.map((t, i) => trackRow(t, i, () => queue({ playlist_id: p.id, mode: "replace", start: i }), {
+    number: i + 1, showAlbum: true,
+    extra: () => [
+      h("button", { class: "icon-btn sm", title: "Move up", disabled: i === 0, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i - 1 })); reload(); } }, h("svg", { class: "flip" }, h("use", { href: "#i-chevron" }))),
+      h("button", { class: "icon-btn sm", title: "Move down", disabled: i === tracks.length - 1, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i + 1 })); reload(); } }, icon("chevron")),
+      h("button", { class: "icon-btn sm", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
+    ],
+  }));
+  show(
+    h("div", { class: "album-head" },
+      h("div", { class: "art pl-hero" }, icon("list")),
+      h("div", { class: "album-meta" },
+        h("div", { class: "kicker" }, "Playlist"),
+        h("h1", {}, p.name),
+        h("div", { class: "facts" }, `${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`),
+        h("div", { class: "actions" },
+          h("button", { class: "btn primary", disabled: !tracks.length, onclick: () => queue({ playlist_id: p.id, mode: "replace" }) }, icon("play"), "Play"),
+          h("button", { class: "btn", disabled: !tracks.length, onclick: () => playNext({ playlist_id: p.id }) }, icon("next-up"), "Play next"),
+          h("button", { class: "btn ghost", onclick: async () => {
+            const name = window.prompt("Rename playlist", p.name);
+            if (name?.trim() && name.trim() !== p.name) { await attempt(() => api(`/playlists/${p.id}`, { method: "PATCH", body: { name: name.trim() } })); reload(); }
+          } }, icon("pencil"), "Rename"),
+          h("button", { class: "btn ghost", onclick: async () => {
+            if (!window.confirm(`Delete the playlist “${p.name}”? The music itself stays.`)) return;
+            await attempt(() => api(`/playlists/${p.id}`, { method: "DELETE" }), "Playlist deleted");
+            location.hash = "#/playlists";
+          } }, icon("x"), "Delete")))),
+    tracks.length ? h("table", { class: "tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
+  markPlayingTracks();
+}
+
+// ---------- playback settings ----------
+function settingsPlayback() {
+  const box = h("div", { class: "settings-group" }, h("div", { class: "loading" }, "Loading…"));
+  api("/settings/playback").then((r) => fillPlayback(box, r.replaygain)).catch((e) => box.replaceChildren(e.message));
+  return box;
+}
+function fillPlayback(box, cfg) {
+  box.replaceChildren();
+  const modes = [["off", "Off"], ["track", "Track"], ["album", "Album"], ["auto", "Auto (album when an album plays in order)"]];
+  const sel = h("select", { class: "rg-select", "aria-label": "ReplayGain mode" }, modes.map(([v, l]) => h("option", { value: v, selected: cfg.mode === v }, l)));
+  const pre = h("input", { type: "range", min: -6, max: 12, step: 0.5, value: cfg.preamp_db, "aria-label": "ReplayGain preamp" });
+  const preVal = h("span", { class: "eq-num" }, fmtDb(cfg.preamp_db));
+  setRangeFill(pre);
+  const save = throttle(() => attempt(() => api("/settings/playback", { method: "PUT", body: { replaygain: { mode: sel.value, preamp_db: +pre.value } } })), 300);
+  sel.addEventListener("change", save);
+  pre.addEventListener("input", () => { setRangeFill(pre); preVal.textContent = fmtDb(+pre.value); save(); });
+  box.append(
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "ReplayGain"),
+    h("p", { class: "muted small", style: { maxWidth: "640px", margin: "-6px 0 12px" } },
+      "Evens out loudness using the gain values stored in your files' tags, so quiet and loud albums play at a similar level. Peaks are respected, so nothing clips. Files without tags play unchanged."),
+    h("div", { class: "device-list" },
+      h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Mode")), sel),
+      h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Preamp"),
+        h("div", { class: "small muted" }, "ReplayGain aims fairly low; +3 to +6 dB is common.")), pre, preVal)));
+}
+
+// ---------- sleep timer ----------
+function sleepLabel(z) {
+  const s = z?.sleep;
+  if (!s) return "";
+  if (s.end_of_track) return "Sleep after this track";
+  const min = Math.max(1, Math.round((s.until_ms - Date.now()) / 60000));
+  return `Sleep in ${min} min`;
+}
+function zpSleep(zone) {
+  const set = async (body, msg) => { await attempt(() => post(`/zones/${zone.id}/sleep`, body), msg); zpMode("list"); };
+  return [
+    zpHead(`Sleep timer · ${zone.name}`),
+    h("div", { class: "small muted", style: { padding: "0 10px 8px" } }, zone.sleep ? sleepLabel(zone) : "Fades out over 10 seconds, then pauses."),
+    h("div", { class: "sleep-grid" },
+      [15, 30, 45, 60, 90].map((m) => h("button", { class: "btn ghost small", onclick: () => set({ minutes: m }, `Sleep in ${m} min`) }, `${m} min`)),
+      h("button", { class: "btn ghost small", onclick: () => set({ end_of_track: true }, "Sleep after this track") }, "End of track")),
+    zone.sleep ? h("div", { class: "pfoot" }, h("button", { class: "btn small", onclick: () => set({}, "Sleep timer off") }, "Turn off")) : null,
+  ];
+}
+
+// ---------- alarms ----------
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function alarmDays(days) {
+  if (!days.length || days.length === 7) return "Every day";
+  if (days.join() === "1,2,3,4,5") return "Weekdays";
+  if (days.join() === "6,7") return "Weekends";
+  return days.map((d) => DAY_NAMES[d - 1]).join(", ");
+}
+function alarmSource(src, ctx) {
+  if (src.kind === "album") return ctx.albums.find((a) => a.id === src.id)?.title || "Album";
+  if (src.kind === "playlist") return ctx.playlists.find((p) => p.id === src.id)?.name || "Playlist";
+  if (src.kind === "radio") return src.station?.name || "Radio";
+  return ctx.inputs.find((i) => i.id === src.id)?.name || "Live input";
+}
+const outputName = (id) => S.outputs.find((o) => o.id === id)?.name || id;
+
+function settingsAlarms() {
+  const box = h("div", { class: "settings-group" }, h("div", { class: "loading" }, "Loading…"));
+  const load = async () => {
+    const [alarms, albums, playlists, stations, inputs] = await Promise.all([
+      api("/alarms"), getAlbums(), api("/playlists"), api("/radio/stations").catch(() => []), api("/inputs").catch(() => []),
+    ]);
+    const ctx = { albums: albums.filter((a) => !a.service), playlists, stations, inputs };
+    const rows = alarms.map((a) => {
+      const sw = h("input", { type: "checkbox", checked: a.enabled, "aria-label": "Alarm on" });
+      sw.addEventListener("change", async () => { await attempt(() => post("/alarms", { ...a, enabled: sw.checked })); load(); });
+      return h("div", { class: `device-row alarm-row${a.enabled ? "" : " off"}` },
+        h("div", { class: "alarm-time" }, a.time),
+        h("div", { class: "grow", style: { minWidth: 0 } },
+          h("div", { class: "ellipsis", style: { fontWeight: 600 } }, `${alarmDays(a.days)} · ${alarmSource(a.source, ctx)}`),
+          h("div", { class: "small muted ellipsis" }, `${a.outputs.map(outputName).join(" + ")} · volume ${a.volume}${a.fade_s ? ` · fade in ${a.fade_s} s` : ""}`)),
+        h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/alarms/${a.id}/test`), "Alarm started") }, "Test"),
+        h("button", { class: "icon-btn sm", title: "Edit", onclick: () => alarmEditor(a, ctx, load) }, icon("pencil")),
+        h("button", { class: "icon-btn sm", title: "Delete", onclick: async () => { if (window.confirm(`Delete the ${a.time} alarm?`)) { await attempt(() => api(`/alarms/${a.id}`, { method: "DELETE" })); load(); } } }, icon("x")),
+        h("label", { class: "switch" }, sw, h("span", { class: "track" })));
+    });
+    box.replaceChildren(
+      h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } }, "Start music at a set time: speakers are grouped if needed, the volume is set, and it fades in."),
+      rows.length ? h("div", { class: "device-list" }, rows) : h("p", { class: "muted small" }, "No alarms yet."),
+      h("div", { class: "actions", style: { marginTop: "12px" } }, h("button", { class: "btn primary small", onclick: () => alarmEditor(null, ctx, load) }, icon("plus"), "New alarm")));
+  };
+  load().catch((e) => box.replaceChildren(e.message));
+  return box;
+}
+
+function alarmEditor(alarm, ctx, done) {
+  const a = alarm ? JSON.parse(JSON.stringify(alarm)) : { time: "07:00", days: [1, 2, 3, 4, 5], outputs: [], source: { kind: "album", id: ctx.albums[0]?.id }, volume: 25, fade_s: 30, enabled: true };
+  modal((p) => {
+    const time = h("input", { type: "time", value: a.time, class: "rename-input", style: { maxWidth: "140px" } });
+    const days = h("div", { class: "chips" }, DAY_NAMES.map((n, i) => {
+      const b = h("button", { type: "button", class: `chip day${a.days.includes(i + 1) ? " on" : ""}` }, n);
+      b.addEventListener("click", () => { const d = i + 1; a.days = a.days.includes(d) ? a.days.filter((x) => x !== d) : [...a.days, d]; b.classList.toggle("on"); });
+      return b;
+    }));
+    const speakers = h("div", { class: "alarm-speakers" }, S.outputs.filter((o) => o.enabled).map((o) => {
+      const cb = h("input", { type: "checkbox", checked: a.outputs.includes(o.id), value: o.id });
+      return h("label", { class: "pi" }, cb, h("span", { class: "grow ellipsis" }, o.name), h("span", { class: "small muted" }, KIND_LABEL[o.kind] || o.kind));
+    }));
+    const kind = h("select", { class: "rg-select" }, [["album", "Album"], ["playlist", "Playlist"], ["radio", "Radio station"], ["input", "Live input"]]
+      .map(([v, l]) => h("option", { value: v, selected: a.source.kind === v }, l)));
+    const which = h("select", { class: "rg-select", style: { flex: 1, minWidth: 0 } });
+    const fillWhich = () => {
+      const opts = { album: ctx.albums.map((x) => [x.id, `${x.title} · ${x.artist}`]), playlist: ctx.playlists.map((x) => [x.id, x.name]),
+        radio: ctx.stations.map((x) => [x.uuid, x.name]), input: ctx.inputs.map((x) => [x.id, x.name]) }[kind.value];
+      const cur = a.source.kind === kind.value ? (a.source.id ?? a.source.station?.uuid) : null;
+      which.replaceChildren(...(opts.length ? opts.map(([v, l]) => h("option", { value: v, selected: String(v) === String(cur) }, l)) : [h("option", { value: "" }, "Nothing available")]));
+    };
+    kind.addEventListener("change", fillWhich);
+    fillWhich();
+    const vol = h("input", { type: "range", min: 0, max: 100, value: a.volume });
+    const volVal = h("span", { class: "eq-num" }, `${a.volume}`);
+    setRangeFill(vol);
+    vol.addEventListener("input", () => { setRangeFill(vol); volVal.textContent = vol.value; });
+    const fade = h("select", { class: "rg-select" }, [0, 10, 30, 60, 120, 300].map((s) => h("option", { value: s, selected: a.fade_s === s }, s ? `${s < 60 ? s + " s" : s / 60 + " min"}` : "No fade")));
+    const err = h("div", { class: "small", style: { color: "var(--danger)" } });
+    const save = async () => {
+      const outputs = [...speakers.querySelectorAll("input:checked")].map((c) => c.value);
+      const k = kind.value;
+      const source = k === "radio" ? { kind: k, station: ctx.stations.find((x) => x.uuid === which.value) }
+        : k === "input" ? { kind: k, id: which.value } : { kind: k, id: +which.value };
+      if (!outputs.length) return (err.textContent = "Choose at least one speaker.");
+      if (!which.value) return (err.textContent = "Choose what to play.");
+      try {
+        await post("/alarms", { ...a, time: time.value, outputs, source, volume: +vol.value, fade_s: +fade.value });
+        closeModal(); toast("Alarm saved"); done();
+      } catch (e) { err.textContent = e.message; }
+    };
+    p.append(
+      h("div", { class: "kicker" }, alarm ? "Edit alarm" : "New alarm"),
+      h("h2", {}, "Alarm"),
+      h("div", { class: "alarm-form" },
+        h("label", {}, h("span", {}, "Time"), time),
+        h("div", {}, h("span", { class: "lbl" }, "Days (none = every day)"), days),
+        h("div", {}, h("span", { class: "lbl" }, "Speakers"), speakers),
+        h("div", {}, h("span", { class: "lbl" }, "Play"), h("div", { style: { display: "flex", gap: "8px" } }, kind, which)),
+        h("label", { class: "eq-pre" }, h("span", {}, "Volume"), vol, volVal),
+        h("label", {}, h("span", {}, "Fade in"), fade)),
+      err,
+      h("div", { class: "pfoot" }, h("button", { class: "btn ghost small", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary small", onclick: save }, "Save")));
+  }, "alarm-detail");
+}
+
 // ---------- queue ----------
 function renderQueue() {
   const z = currentZone();
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), z.name), h("span", { class: "spacer" }),
+    z.queue.length && z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", onclick: async () => {
+      const name = window.prompt("Save queue as playlist", `${z.name} ${new Date().toLocaleDateString()}`);
+      if (!name?.trim()) return;
+      await attempt(() => post("/playlists", { name: name.trim(), from_zone: z.id }), `Saved as “${name.trim()}”`);
+    } }, icon("list"), "Save as playlist") : null,
     z.queue.length ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   if (!z.queue.length) return show(head, h("div", { class: "empty" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
@@ -2190,6 +2518,7 @@ function hiddenNote() {
 // ---------- settings ----------
 const DEVICE_GROUPS = [
   ["upnp", "Network players", "UPnP / DLNA renderers and Sonos speakers found on your network."],
+  ["cast", "Google Cast", "Chromecast, Nest speakers and Cast-enabled TVs or receivers. They buffer on their own; calibrate them in the app to group them with other speakers."],
   ["mpd", "MPD players", "Music Player Daemon on HiFiBerry OS, Volumio, moOde and similar players."],
   ["endpoint", "Hearth endpoints", "Machines running hearth-endpoint. These stay sample-synced with each other."],
   ["local", "Sound cards", "Outputs of this server. hw: devices bypass the system mixer for bit-perfect playback."],
@@ -2199,6 +2528,8 @@ const DEVICE_GROUPS = [
 const SETTINGS_TABS = [
   ["appearance", "Appearance"],
   ["zones", "Zones"],
+  ["playback", "Playback"],
+  ["alarms", "Alarms"],
   ["devices", "Devices"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
@@ -2213,8 +2544,45 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
-  show(h("div", { class: "view-head" }, h("h1", {}, "Settings")), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
+  const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
+  show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+}
+
+/// Speaker calibration (Android app): the phone's microphone measures each speaker's delay so
+/// mixed groups (e.g. Sonos with a sound card) play together.
+function calibrationRows() {
+  const box = h("div", { class: "device-row calib" });
+  const paint = () => {
+    const outs = S.outputs.filter((o) => o.enabled);
+    box.replaceChildren(h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, "Speaker calibration"),
+      h("div", { class: "small muted", style: { margin: "4px 0 8px", maxWidth: "560px" } },
+        "Hold the phone near a speaker and tap Measure: it plays five short chirps and the microphone times them. Hearth then delays the faster speakers so mixed groups (Sonos, MPD and sound cards together) play in sync. The speaker must be alone in its zone and not playing."),
+      h("div", { class: "calib-list" }, outs.map((o) => {
+        const status = h("span", { class: "small muted" }, o.latency_ms ? `${o.latency_ms} ms` : "not measured");
+        const btn = h("button", { class: "btn ghost small" }, "Measure");
+        btn.addEventListener("click", () => {
+          btn.disabled = true; status.textContent = "Listening…";
+          window.hearthCalibration = (raw) => {
+            const r = JSON.parse(raw);
+            btn.disabled = false;
+            if (r.error) { status.textContent = "Failed"; toast(r.error, true); return; }
+            status.textContent = `${r.latency_ms} ms`;
+            toast(`${o.name}: ${r.latency_ms} ms (±${Math.round(r.spread_ms)} ms, ${r.matched} of 5 chirps)`);
+            loadOutputs();
+          };
+          window.HearthApp.calibrate(o.id);
+        });
+        const reset = o.latency_ms ? h("button", { class: "icon-btn sm", title: "Forget measurement", onclick: async () => {
+          await attempt(() => api(`/outputs/${encodeURIComponent(o.id)}/calibration`, { method: "DELETE" }));
+          await loadOutputs(); paint();
+        } }, icon("x")) : null;
+        return h("div", { class: "calib-item" }, h("span", { class: "grow ellipsis" }, o.name), status, reset, btn);
+      }))));
+  };
+  paint();
+  return box;
 }
 
 /// Only inside the Android app (window.HearthApp is its bridge).
@@ -2253,6 +2621,7 @@ function settingsApp() {
           h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
             `What this phone plays (music and video apps) appears under Radio → Live inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
         h("label", { class: "switch" }, share, h("span", { class: "track" }))) : null,
+      typeof app.calibrate === "function" ? calibrationRows() : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?"))))));
@@ -2522,7 +2891,7 @@ function deviceRow(o) {
     await loadOutputs();
   });
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
   const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
   const limited = lo !== 0 || hi !== 100;
   return h("div", { class: `device-row${o.enabled ? "" : " off"}` },

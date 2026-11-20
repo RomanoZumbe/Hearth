@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Hearth</string>
+    <string name="widget_description">Controls for the zone selected in Hearth</string>
 </resources>

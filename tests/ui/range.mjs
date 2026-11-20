@@ -1,0 +1,30 @@
+// UI test "range" (run via tests/run.sh).
+import "./lib.mjs";
+
+await import(`${WEB}/app.js`);
+await sleep(1200);
+const setRange = (el, v) => { el.value = String(v); el.dispatchEvent(new w.Event("input", { bubbles: true })); };
+await go("#/settings/devices"); await sleep(600);
+const row = () => $$(".tab-body .device-row").find((r) => text(r).includes("127.0.0.1"));
+check("range button on device", text(row()?.querySelector(".range-btn")) === "Full range", text(row()?.querySelector(".range-btn")));
+row().querySelector(".range-btn").click(); await sleep(150);
+const pop = $(".range-pop");
+check("range popover", !!pop);
+const [minIn, maxIn] = pop.querySelectorAll('input[type=range]');
+setRange(minIn, 15); setRange(maxIn, 45);
+check("live mapping text", text(pop.querySelector(".range-map")).includes("slider 50 → device 30"), text(pop.querySelector(".range-map")));
+setRange(minIn, 60);
+check("min can't pass max", +maxIn.value === 61 && +minIn.value === 60, [minIn.value, maxIn.value]);
+setRange(minIn, 15); setRange(maxIn, 45);
+[...pop.querySelectorAll("button")].find((b) => text(b) === "Save").click(); await sleep(1000);
+const o = (await api("/outputs")).find((o) => o.kind === "mpd");
+check("saved via API", o.volume_min === 15 && o.volume_max === 45, [o.volume_min, o.volume_max]);
+await sleep(400);
+check("button shows range", text(row()?.querySelector(".range-btn")) === "15–45" && row().querySelector(".range-btn").classList.contains("on"));
+row().querySelector(".range-btn").click(); await sleep(150);
+[...$(".range-pop").querySelectorAll("button")].find((b) => text(b) === "Full range").click(); await sleep(1000);
+const o2 = (await api("/outputs")).find((o) => o.kind === "mpd");
+check("reset to full", o2.volume_min === 0 && o2.volume_max === 100);
+console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");
+console.log(JSON.stringify({ failures }));
+process.exit(0);

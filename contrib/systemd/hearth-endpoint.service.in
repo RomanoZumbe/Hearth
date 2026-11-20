@@ -1,0 +1,14 @@
+# hearth-endpoint (a machine's sound card as a Hearth output) as a systemd user service.
+[Unit]
+Description=Hearth endpoint
+After=network-online.target pipewire.service
+Wants=network-online.target
+
+[Service]
+ExecStart=@ROOT@/target/release/hearth-endpoint @ARGS@
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

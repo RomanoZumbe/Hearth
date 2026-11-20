@@ -80,7 +80,7 @@ class EndpointService : Service() {
         Prefs.captureIncludeSelf = Prefs.of(this).getBoolean("capture_include_self", false) // test hook
         val player = SyncedPlayer(this)
         val c = EndpointClient(
-            host, Prefs.endpointPort(this), endpointId(this), deviceName(this), player,
+            host, Prefs.endpointPort(this), endpointId(this), deviceName(this), Prefs.accessKey(this), player,
             playback = Prefs.endpointEnabled(this),
             capture = Prefs.captureEnabled(this),
             onStatus = { s -> main.post { status = s; Prefs.setEndpointStatus(this, s); refresh() } },

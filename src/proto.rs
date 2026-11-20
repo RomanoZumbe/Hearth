@@ -18,7 +18,12 @@
 //! | 10 CaptureStop | srv→ep | — |
 //! | 11 CaptureData | ep→srv | `i16 samples[]` interleaved, at the rate from CaptureStart |
 //!
-//! Capture messages are only sent to endpoints whose Hello has `capture: true`.
+//! | 12 AudioS16 | srv→ep | `i64 play_at, i16 samples[]` (Hello `format: "s16"`) |
+//! | 13 AudioS24 | srv→ep | `i64 play_at, packed 24-bit samples[]` (Hello `format: "s24"`) |
+//! | 14 AudioFlac | srv→ep | `i64 play_at, FLAC frames` (Hello `format: "flac"`, see `flac.rs`) |
+//!
+//! Capture messages are only sent to endpoints whose Hello has `capture: true`. The audio
+//! format is what the endpoint asks for in its Hello (`f32` by default).
 
 use std::io::{self, Read, Write};
 
@@ -49,6 +54,12 @@ pub struct Hello {
     /// e.g. a phone that only shares its audio.
     #[serde(default = "yes")]
     pub playback: bool,
+    /// Sample format for audio sent to this endpoint: "f32" (default), "s24" or "s16".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    /// Access key, when the server requires one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 fn yes() -> bool {
@@ -68,6 +79,68 @@ pub enum Msg {
     CaptureStart { rate: u32, channels: u16 },
     CaptureStop,
     CaptureData { samples: Vec<i16> },
+    AudioS16 { play_at: i64, samples: Vec<i16> },
+    /// 24-bit samples, little-endian, 3 bytes each.
+    AudioS24 { play_at: i64, data: Vec<u8> },
+    /// One or more FLAC frames (24-bit, lossless).
+    AudioFlac { play_at: i64, data: Vec<u8> },
+}
+
+/// Audio encoding requested by an endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleFormat {
+    F32,
+    S24,
+    S16,
+    /// Lossless FLAC frames: about half the bandwidth of PCM (encoded per sink, see `NetSink`).
+    Flac,
+}
+
+impl SampleFormat {
+    pub fn parse(s: Option<&str>) -> Self {
+        match s {
+            Some("s16") => Self::S16,
+            Some("s24") => Self::S24,
+            Some("flac") => Self::Flac,
+            _ => Self::F32,
+        }
+    }
+
+    /// Encode interleaved float samples as the matching audio message. FLAC needs the
+    /// channel count, rate and running sample number.
+    pub fn message(self, play_at: i64, samples: &[f32]) -> Msg {
+        self.message_with(play_at, samples, 2, 48_000, 0)
+    }
+
+    pub fn message_with(self, play_at: i64, samples: &[f32], channels: u16, rate: u32, sample_number: u64) -> Msg {
+        match self {
+            Self::Flac => Msg::AudioFlac { play_at, data: crate::flac::encode(samples, channels.max(1) as usize, rate, sample_number) },
+            Self::F32 => Msg::Audio { play_at, samples: samples.to_vec() },
+            Self::S16 => Msg::AudioS16 { play_at, samples: samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect() },
+            Self::S24 => {
+                let mut data = Vec::with_capacity(samples.len() * 3);
+                for s in samples {
+                    let v = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+                    data.extend_from_slice(&v.to_le_bytes()[..3]);
+                }
+                Msg::AudioS24 { play_at, data }
+            }
+        }
+    }
+}
+
+/// Decode an audio message to (play_at, interleaved f32), whatever its encoding.
+pub fn audio_f32(m: Msg) -> Option<(i64, Vec<f32>)> {
+    match m {
+        Msg::Audio { play_at, samples } => Some((play_at, samples)),
+        Msg::AudioS16 { play_at, samples } => Some((play_at, samples.iter().map(|s| *s as f32 / 32768.0).collect())),
+        Msg::AudioS24 { play_at, data } => Some((
+            play_at,
+            data.chunks_exact(3).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect(),
+        )),
+        Msg::AudioFlac { play_at, data } => crate::flac::decode(&data).ok().map(|(_, s)| (play_at, s)),
+        _ => None,
+    }
 }
 
 impl Msg {
@@ -119,6 +192,26 @@ impl Msg {
                     p.extend(s.to_le_bytes());
                 }
                 11
+            }
+            Msg::AudioS16 { play_at, samples } => {
+                p.reserve(8 + samples.len() * 2);
+                p.extend(play_at.to_le_bytes());
+                for s in samples {
+                    p.extend(s.to_le_bytes());
+                }
+                12
+            }
+            Msg::AudioS24 { play_at, data } => {
+                p.reserve(8 + data.len());
+                p.extend(play_at.to_le_bytes());
+                p.extend(data);
+                13
+            }
+            Msg::AudioFlac { play_at, data } => {
+                p.reserve(8 + data.len());
+                p.extend(play_at.to_le_bytes());
+                p.extend(data);
+                14
             }
         };
         let mut out = Vec::with_capacity(5 + p.len());
@@ -183,6 +276,9 @@ pub fn read_msg(r: &mut impl Read) -> io::Result<Msg> {
         }
         10 => Msg::CaptureStop,
         11 => Msg::CaptureData { samples: p.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect() },
+        12 => Msg::AudioS16 { play_at: i64_at(p, 0)?, samples: p[8..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect() },
+        13 => Msg::AudioS24 { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
+        14 => Msg::AudioFlac { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -205,11 +301,29 @@ mod tests {
             Msg::CaptureStart { rate: 48000, channels: 2 },
             Msg::CaptureStop,
             Msg::CaptureData { samples: vec![i16::MIN, 0, 12345] },
+            Msg::AudioS16 { play_at: 7, samples: vec![-32768, 1, 32767] },
+            Msg::AudioS24 { play_at: 8, data: vec![1, 2, 3, 4, 5, 6] },
         ];
         for m in msgs {
             let enc = m.encode();
             let dec = read_msg(&mut &enc[..]).unwrap();
             assert_eq!(format!("{m:?}"), format!("{dec:?}"));
         }
+    }
+
+    #[test]
+    fn sample_formats() {
+        let src = [0.0f32, 0.5, -0.5, 1.0, -1.0, 0.123456];
+        for (fmt, tol) in [(SampleFormat::S16, 1.0 / 32000.0), (SampleFormat::S24, 1.0 / 8_000_000.0), (SampleFormat::Flac, 1.0 / 8_000_000.0), (SampleFormat::F32, 0.0)] {
+            let m = fmt.message(42, &src);
+            let back = read_msg(&mut &m.encode()[..]).unwrap();
+            let (at, got) = audio_f32(back).unwrap();
+            assert_eq!(at, 42);
+            for (a, b) in src.iter().zip(&got) {
+                assert!((a - b).abs() <= tol, "{fmt:?}: {a} vs {b}");
+            }
+        }
+        assert_eq!(SampleFormat::parse(Some("s16")), SampleFormat::S16);
+        assert_eq!(SampleFormat::parse(None), SampleFormat::F32);
     }
 }

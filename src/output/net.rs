@@ -23,6 +23,8 @@ pub struct EndpointConn {
     pub name: String,
     /// Highest sample rate the endpoint wants (0 = any); higher sources are resampled.
     pub max_rate: u32,
+    /// Sample encoding the endpoint asked for.
+    pub format: crate::proto::SampleFormat,
     pub tx: Sender<Outgoing>,
     pub alive: AtomicBool,
 }
@@ -45,11 +47,13 @@ pub struct NetSink {
     resampled: Vec<f32>,
     end_at: i64,
     clock: RefClock,
+    /// Frames sent since configure (FLAC frame numbering).
+    sent: u64,
 }
 
 impl NetSink {
     pub fn new(conn: Arc<EndpointConn>) -> Self {
-        Self { conn, fmt: None, out_rate: 0, resampler: None, resampled: Vec::new(), end_at: 0, clock: clock::local() }
+        Self { conn, fmt: None, out_rate: 0, resampler: None, resampled: Vec::new(), end_at: 0, clock: clock::local(), sent: 0 }
     }
 }
 
@@ -70,15 +74,18 @@ impl Sink for NetSink {
     fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
         let fmt = self.fmt.ok_or_else(|| anyhow!("not configured"))?;
         self.end_at = play_at + clock::frames_to_ns((samples.len() / fmt.channels as usize) as u64, fmt.rate);
-        let data = match &mut self.resampler {
+        let data: &[f32] = match &mut self.resampler {
             Some(rs) => {
                 self.resampled.clear();
                 rs.process(samples, fmt.channels as usize, &mut self.resampled);
-                self.resampled.clone()
+                &self.resampled
             }
-            None => samples.to_vec(),
+            None => samples,
         };
-        self.conn.send(Msg::Audio { play_at, samples: data })
+        let ch = fmt.channels;
+        let msg = self.conn.format.message_with(play_at, data, ch, self.out_rate, self.sent);
+        self.sent += (data.len() / ch.max(1) as usize) as u64;
+        self.conn.send(msg)
     }
 
     fn bit_perfect(&self) -> bool {

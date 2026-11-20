@@ -121,8 +121,8 @@ pub struct StreamHub {
 impl StreamHub {
     pub fn create(&self, rate: u32, channels: u16, bits: u16) -> Arc<Session> {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
-        let nonce = crate::clock::now_ns() as u64 ^ 0x9e37_79b9_7f4a_7c15;
-        let id = format!("{n}-{:x}", nonce & 0xffff_ffff);
+        // Unguessable: stream URLs stay open (renderers can't log in) even with an access key.
+        let id = format!("{n}-{}", crate::auth::random_token());
         let s = Arc::new(Session {
             id: id.clone(),
             rate,

@@ -35,13 +35,13 @@ class ZonePlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMainLoop
     private fun connect() {
         client?.stop()
         zones = emptyMap()
-        client = Prefs.server(ctx)?.let { HearthClient(it).also { c -> c.start(this) } }
+        client = Prefs.server(ctx)?.let { HearthClient(it, Prefs.accessKey(ctx)).also { c -> c.start(this) } }
         invalidateState()
     }
 
     override fun onSharedPreferenceChanged(p: SharedPreferences, key: String?) {
         when (key) {
-            Prefs.KEY_SERVER -> connect()
+            Prefs.KEY_SERVER, Prefs.KEY_ACCESS -> connect()
             Prefs.KEY_ZONE -> invalidateState()
         }
     }
@@ -49,6 +49,14 @@ class ZonePlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMainLoop
     override fun onZones(zones: Map<String, ZoneState>) {
         this.zones = HashMap(zones)
         invalidateState()
+        val z = zone()
+        val cur = z?.current
+        HearthWidget.update(ctx, HearthWidget.State(
+            title = cur?.title ?: "Nothing playing",
+            subtitle = if (cur == null || z == null) "" else if (cur.live) z.liveTitle ?: cur.artist else cur.artist,
+            zone = z?.name ?: "",
+            playing = z?.playing == true,
+        ))
     }
 
     /** Whether the selected zone is played elsewhere (not by this phone). */

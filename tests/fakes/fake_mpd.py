@@ -1,0 +1,72 @@
+"""Fake MPD for testing Hearth: speaks the protocol subset Hearth uses, downloads the stream URL
+it's told to play and parses the WAV header, logging everything. Never produces sound."""
+import json, socket, struct, sys, threading, time, urllib.request
+PORT = int(sys.argv[2]); LOG = sys.argv[1]
+st = {"volume": 40, "state": "stop", "queue": {}, "next": 1, "songid": None, "events": [], "streams": []}
+lock = threading.Lock()
+def log(**e):
+    e["t"] = round(time.time(), 3); st["events"].append(e)
+    json.dump({k: v for k, v in st.items() if k != "queue"} | {"queue": list(st["queue"].items())}, open(LOG, "w"))
+cur = {"stop": None}
+def pull(url, rec):
+    stop = threading.Event()
+    if cur["stop"]: cur["stop"].set()
+    cur["stop"] = stop
+    def run():
+        try:
+            r = urllib.request.urlopen(url, timeout=10)
+            h = r.read(44)
+            rec["status"] = r.status; rec["ctype"] = r.headers.get("content-type"); rec["clen"] = r.headers.get("content-length")
+            if h[:4] == b"RIFF":
+                ch, rate = struct.unpack("<HI", h[22:28]); bits = struct.unpack("<H", h[34:36])[0]
+                rec["fmt"] = [rate, bits, ch]
+            n = 0; rest = b""
+            while not stop.is_set():
+                b = r.read(8192)
+                if not b: rec["eof"] = True; break
+                n += len(b); rec["bytes"] = n
+                bps = rec.get("fmt", [0, 16])[1] // 8
+                b = rest + b; usable = len(b) - len(b) % bps; rest = b[usable:]
+                cp = max((abs(int.from_bytes(b[i:i+bps], "little", signed=True)) for i in range(0, usable, bps)), default=0)
+                rec["peak"] = max(rec.get("peak", 0), cp)
+                rec.setdefault("_hist", []).append(cp); rec["_hist"] = rec["_hist"][-12:]
+                rec["recent"] = max(rec["_hist"])
+        except Exception as e:
+            rec["error"] = str(e)
+        with lock: log(ev="stream_end", url=url, bytes=rec.get("bytes", 0))
+    threading.Thread(target=run, daemon=True).start()
+def handle(c):
+    f = c.makefile("rwb"); f.write(b"OK MPD 0.22.4\n"); f.flush()
+    for line in f:
+        line = line.decode().strip(); out = []; err = None
+        cmd, _, arg = line.partition(" "); arg = arg.strip().strip('"')
+        with lock:
+            if cmd == "status":
+                out = [f"volume: {st['volume']}", f"state: {st['state']}", f"playlistlength: {len(st['queue'])}"] + ([f"songid: {st['songid']}"] if st["songid"] else [])
+            elif cmd == "outputs": out = ["outputid: 0", "outputname: FakeDAC", "plugin: null", "outputenabled: 1"]
+            elif cmd == "close": return
+            elif cmd == "addid":
+                i = str(st["next"]); st["next"] += 1; st["queue"][i] = arg; out = [f"Id: {i}"]; log(ev="addid", id=i, url=arg)
+            elif cmd == "playid":
+                if arg not in st["queue"]: err = "No such song"
+                else:
+                    st["songid"] = arg; st["state"] = "play"; rec = {"url": st["queue"][arg]}; st["streams"].append(rec); pull(rec["url"], rec); log(ev="playid", id=arg)
+            elif cmd == "stop":
+                st["state"] = "stop"; cur["stop"] and cur["stop"].set(); log(ev="stop")
+            elif cmd == "deleteid":
+                if st["queue"].pop(arg, None) is None: err = "No such song"
+                else:
+                    if st["songid"] == arg: st["songid"] = None; st["state"] = "stop"; cur["stop"] and cur["stop"].set()
+                    log(ev="deleteid", id=arg)
+            elif cmd == "setvol": st["volume"] = int(arg); log(ev="setvol", v=int(arg))
+            else: err = "unknown command"
+        f.write(("\n".join(out) + ("\n" if out else "") + (f"ACK [5@0] {{{cmd}}} {err}\n" if err else "OK\n")).encode()); f.flush()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", PORT)); s.listen()
+log(ev="start")
+def dumper():
+    while True:
+        time.sleep(0.3)
+        with lock: log(ev="tick"); st["events"].pop()
+threading.Thread(target=dumper, daemon=True).start()
+while True:
+    c, _ = s.accept(); threading.Thread(target=lambda: (handle(c), c.close()), daemon=True).start()

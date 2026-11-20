@@ -1,0 +1,189 @@
+#!/bin/sh
+# Hearth test runner: unit tests, then API and UI suites against real servers with silent
+# outputs only (virtual outputs, fake MPD/Sonos/streaming services, generated tones).
+# Real devices are never discovered: UPnP is limited to the fakes, MPD/mDNS and local sound
+# cards are off.
+#
+#   tests/run.sh               all offline suites
+#   tests/run.sh zones eq      selected suites
+#   ONLINE=1 tests/run.sh      also suites that use MusicBrainz/Wikipedia (details)
+#
+# Needs: cargo, node (jsdom is installed into tests/ui on first run), python3, ffmpeg.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+WORK=${HEARTH_TEST_DIR:-${TMPDIR:-/tmp}/hearth-tests}
+BIN="$ROOT/target/release/hearth"
+mkdir -p "$WORK/logs"
+cd "$ROOT"
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+PASSED=""; FAILED=""
+
+say "building"
+cargo build --release -q || exit 1
+sh tests/gen_music.sh "$WORK/music" || exit 1
+[ -d tests/ui/node_modules/jsdom ] || (cd tests/ui && npm install --silent --no-audit --no-fund) || exit 1
+
+PORT=9350
+SERVER_PID=""
+FAKE_PIDS=""
+URL=""
+
+# server LIBRARY [extra toml lines...]
+server() {
+    lib=$1; shift
+    PORT=$((PORT + 1))
+    URL="http://127.0.0.1:$PORT"
+    cfg="$WORK/$SUITE.toml"
+    printf '%s\n' "$@" > "$cfg"
+    # Defaults (safe, silent) for every key the suite doesn't set itself.
+    for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
+        "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
+        "capture = false" "online_artwork = false" "online_info = false" "endpoint_port = 0"; do
+        grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
+    done
+    "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
+    SERVER_PID=$!
+    for _ in $(seq 1 50); do
+        curl -sf "$URL/api/status" > /dev/null 2>&1 && break
+        sleep 0.2
+    done
+    sleep 1 # let the first scan finish
+}
+
+fake() { "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & FAKE_PIDS="$FAKE_PIDS $!"; sleep 0.5; }
+
+cleanup() {
+    [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2> /dev/null
+    for p in $FAKE_PIDS; do kill "$p" 2> /dev/null; done
+    SERVER_PID=""; FAKE_PIDS=""
+    sleep 0.3
+}
+trap cleanup EXIT INT TERM
+
+# run TEST-COMMAND...: passes if the last line reports zero failures
+run() {
+    log="$WORK/logs/$SUITE.log"
+    HEARTH_URL=$URL "$@" > "$log" 2>&1
+    last=$(tail -1 "$log")
+    case "$last" in
+        *'"failures":0'* | *'"fail": 0'* | *'"fail":0'* | *'ALL PASSED'*) PASSED="$PASSED $SUITE"; printf '  ok    %-10s %s\n' "$SUITE" "$(grep -c '^PASS' "$log") checks" ;;
+        *) FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s see %s\n' "$SUITE" "$log"; grep -E '^FAIL|ERRORS|Error' "$log" | head -5 | sed 's/^/          /' ;;
+    esac
+}
+
+MPD_FAKE="python3 tests/fakes/fake_mpd.py $WORK/mpd-fake.json 16600"
+TONE="ffmpeg -loglevel quiet -re -f lavfi -i sine=frequency=1000:sample_rate=48000 -ac 2 -f s16le -"
+SONOS_DEVICES='upnp_devices = ["http://127.0.0.1:18501/xml/device_description.xml", "http://127.0.0.1:18502/xml/device_description.xml", "http://127.0.0.1:18504/xml/device_description.xml"]'
+
+suite_client()   { server basic "null_outputs = 3"; run node tests/ui/client.mjs web; }
+suite_themes()   { server basic "null_outputs = 3"; run node tests/ui/themes.mjs web; }
+suite_zones()    { server long "null_outputs = 3"; run node tests/ui/zones.mjs web; }
+suite_layout()   { server info "null_outputs = 1"; run node tests/ui/layout.mjs web; }
+suite_range()    { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/range.mjs web; }
+suite_mpd()      { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run python3 tests/api/mpd.py "$WORK/mpd-fake.json" "$WORK"; }
+suite_eqapi()    { fake $MPD_FAKE; HEARTH_CAPTURE_CMD=$TONE server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "capture = true"; run node tests/api/eq.mjs "$WORK/mpd-fake.json"; }
+suite_eq()       { fake $MPD_FAKE; HEARTH_CAPTURE_CMD=$TONE server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "capture = true"; run node tests/ui/eq.mjs web; }
+suite_capture()  {
+    fake $MPD_FAKE
+    HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -f lavfi -i sine=frequency=440:sample_rate=48000 -ac 2 -f s16le -" \
+        server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "capture = true" "endpoint_port = 19351"
+    HEARTH_EP_PORT=19351 run python3 tests/api/capture.py "$WORK/mpd-fake.json" "$ROOT" "$WORK/logs/capture-endpoint.log"
+}
+suite_services() {
+    fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
+    fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
+    HEARTH_TIDAL_AUTH=http://127.0.0.1:18600/tidal/token HEARTH_TIDAL_API=http://127.0.0.1:18600/tidal/v2 \
+    HEARTH_SPOTIFY_AUTH=http://127.0.0.1:18600/spotify/token HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
+    HEARTH_RADIO_API=http://127.0.0.1:18600/radio \
+        server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
+    sleep 4 # Sonos discovery
+    run node tests/ui/services.mjs web
+}
+suite_pair()     {
+    fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
+    server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
+    sleep 4
+    run node tests/ui/pair.mjs web
+}
+suite_rangeapi() {
+    fake $MPD_FAKE
+    server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'
+    HEARTH_URL=$URL python3 tests/api/range.py "$WORK/mpd-fake.json" 1 > "$WORK/logs/rangeapi-1.log" 2>&1
+    # restart on the same database: the range must persist
+    kill "$SERVER_PID"; sleep 1
+    "$BIN" --config "$WORK/$SUITE.toml" > "$WORK/logs/$SUITE-server2.log" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+    if grep -q '"fail": 0' "$WORK/logs/rangeapi-1.log"; then run python3 tests/api/range.py "$WORK/mpd-fake.json" 2
+    else FAILED="$FAILED $SUITE"; echo "  FAIL  rangeapi   phase 1, see $WORK/logs/rangeapi-1.log"; fi
+}
+suite_details()  { server info "null_outputs = 1" "online_info = true"; run node tests/ui/details.mjs web; }
+restart() { # $1: signal used to stop the server (INT = clean shutdown, KILL = crash)
+    kill "-$1" "$SERVER_PID"; sleep 1.5
+    "$BIN" --config "$WORK/$SUITE.toml" >> "$WORK/logs/$SUITE-server.log" 2>&1 &
+    SERVER_PID=$!
+    sleep 2
+}
+suite_persist()  {
+    server long "null_outputs = 3"
+    HEARTH_URL=$URL python3 tests/api/persist.py setup > "$WORK/logs/persist-setup.log" 2>&1
+    restart TERM                  # clean shutdown (SIGTERM, as systemd sends) saves at once
+    HEARTH_URL=$URL python3 tests/api/persist.py check > "$WORK/logs/persist-clean.log" 2>&1
+    HEARTH_URL=$URL python3 tests/api/persist.py setup >> "$WORK/logs/persist-setup.log" 2>&1
+    sleep 17                      # periodic save happens every 15 s
+    restart KILL                  # crash: the periodic save must be enough
+    if grep -q '"fail": 0' "$WORK/logs/persist-clean.log"; then run python3 tests/api/persist.py crash
+    else FAILED="$FAILED $SUITE"; echo "  FAIL  persist    after clean restart, see $WORK/logs/persist-clean.log"; grep FAIL "$WORK/logs/persist-clean.log" | head -4; fi
+}
+
+suite_auth()     {
+    server basic "null_outputs = 1" 'access_key = "test-key-123"' "endpoint_port = 19352"
+    HEARTH_TEST_KEY=test-key-123 HEARTH_EP_PORT=19352 run python3 tests/api/auth.py "$ROOT"
+}
+suite_library()  {
+    lib="libtest-$$"; d="$WORK/music/$lib"
+    mkdir -p "$d/duets" "$d/sg"
+    rg='-metadata REPLAYGAIN_TRACK_GAIN=-6.00dB -metadata REPLAYGAIN_TRACK_PEAK=0.5 -metadata REPLAYGAIN_ALBUM_GAIN=-8.00dB -metadata REPLAYGAIN_ALBUM_PEAK=0.5'
+    ffmpeg -loglevel error -y -f lavfi -i sine=frequency=1000:duration=20 -ac 2 $rg -metadata title="Duet 1" -metadata artist="Alpha feat. Beta" \
+        -metadata album_artist=Alpha -metadata album=Duets -metadata track=1 "$d/duets/01.flac"
+    ffmpeg -loglevel error -y -f lavfi -i sine=frequency=500:duration=20 -ac 2 $rg -metadata title="Duet 2" -metadata artist="Alpha; Gamma" \
+        -metadata album_artist=Alpha -metadata album=Duets -metadata track=2 "$d/duets/02.flac"
+    ffmpeg -loglevel error -y -f lavfi -i sine=frequency=700:duration=5 -metadata title="Old Song" -metadata artist="Simon & Garfunkel" \
+        -metadata album=Bridge "$d/sg/01.flac"
+    fake $MPD_FAKE
+    server "$lib" "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "rescan_minutes = 0"
+    run python3 tests/api/library.py "$d" "$WORK/mpd-fake.json"
+}
+suite_librarygui() { server basic "null_outputs = 1"; run node tests/ui/library.mjs web; }
+suite_timers()   { fake $MPD_FAKE; server basic "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/timers.py "$WORK/mpd-fake.json"; }
+suite_timersgui() { server basic "null_outputs = 2"; run node tests/ui/timers.mjs web; }
+suite_calibrate() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run python3 tests/api/calibrate.py; }
+suite_cast()     {
+    [ -f "$WORK/cast.pem" ] || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=fake-cast \
+        -keyout "$WORK/cast.key" -out "$WORK/cast.pem" 2> /dev/null
+    export CERT="$WORK/cast.pem" KEY="$WORK/cast.key"
+    fake python3 tests/fakes/fake_cast.py
+    server basic 'cast_devices = ["127.0.0.1:18009"]'; run python3 tests/api/cast.py
+}
+suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
+suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
+
+ALL="client themes zones layout range rangeapi persist auth login library librarygui timers timersgui calibrate cast flac mpd eqapi eq capture services pair"
+[ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
+SUITES=${*:-$ALL}
+
+say "unit tests"
+if cargo test --release -q --lib > "$WORK/logs/unit.log" 2>&1; then
+    printf '  ok    %-10s %s\n' unit "$(grep -oE '[0-9]+ passed' "$WORK/logs/unit.log" | head -1)"
+else
+    FAILED="$FAILED unit"; printf '  FAIL  unit       see %s\n' "$WORK/logs/unit.log"
+fi
+say "suites"
+for SUITE in $SUITES; do
+    "suite_$SUITE"
+    cleanup
+done
+
+echo
+if [ -z "$FAILED" ]; then say "all passed:$PASSED"; else say "failed:$FAILED"; exit 1; fi

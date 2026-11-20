@@ -41,6 +41,7 @@ pub enum OutputKind {
     Endpoint,
     Upnp,
     Mpd,
+    Cast,
     Null,
 }
 
@@ -63,6 +64,8 @@ pub struct Output {
     range: parking_lot::Mutex<VolumeRange>,
     eq: parking_lot::RwLock<Option<Arc<crate::eq::EqSettings>>>,
     eq_version: std::sync::atomic::AtomicU64,
+    /// Measured delay from play-at time to sound in the room (ms; calibration with a phone).
+    latency_ms: std::sync::atomic::AtomicI64,
     volume_ctl: Option<VolumeCtl>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
@@ -83,6 +86,8 @@ pub struct OutputInfo {
     pub volume_max: u32,
     /// An equalizer is set and changes the sound.
     pub eq_active: bool,
+    /// Measured play-at → sound delay (ms), 0 when not calibrated.
+    pub latency_ms: i64,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -147,6 +152,7 @@ impl Output {
             range: parking_lot::Mutex::new(VolumeRange::default()),
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
+            latency_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: None,
             factory,
             device: None,
@@ -175,6 +181,7 @@ impl Output {
             range: parking_lot::Mutex::new(VolumeRange::default()),
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
+            latency_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: Some(volume_ctl),
             factory,
             device,
@@ -197,7 +204,16 @@ impl Output {
             volume_min: self.range().min,
             volume_max: self.range().max,
             eq_active: self.eq().is_some_and(|e| e.is_active()),
+            latency_ms: self.latency_ms(),
         }
+    }
+
+    pub fn latency_ms(&self) -> i64 {
+        self.latency_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn set_latency_ms(&self, ms: i64) {
+        self.latency_ms.store(ms.clamp(-1000, 10_000), Ordering::Relaxed);
     }
 
     pub fn eq(&self) -> Option<Arc<crate::eq::EqSettings>> {
@@ -298,6 +314,29 @@ pub fn sync_domain(o: &Output) -> String {
     }
 }
 
+/// Extra delay (ns) for each output so a calibrated mixed group sounds together: outputs that
+/// follow Hearth's clock wait for the slowest self-buffering device (e.g. Sonos), and their own
+/// measured latency (e.g. Bluetooth) is offset by playing that much earlier. Devices that buffer
+/// on their own can't be shifted and get 0.
+pub fn delay_plan(outputs: &[Arc<Output>], max_early_ns: i64) -> Vec<i64> {
+    let target = outputs.iter().filter(|o| !o.synced).map(|o| o.latency_ms()).max().unwrap_or(0).max(0);
+    outputs
+        .iter()
+        .map(|o| if o.synced { ((target - o.latency_ms()) * 1_000_000).max(-max_early_ns) } else { 0 })
+        .collect()
+}
+
+/// Whether a zone's outputs keep together: one clock domain, or Hearth outputs plus a single
+/// self-buffering domain whose delay was measured (compensated by `delay_plan`).
+pub fn in_sync(outputs: &[Arc<Output>]) -> bool {
+    let domains: std::collections::HashSet<String> = outputs.iter().map(|o| sync_domain(o)).collect();
+    if domains.len() <= 1 {
+        return true;
+    }
+    let others: std::collections::HashSet<&String> = domains.iter().filter(|d| d.as_str() != "hearth").collect();
+    others.len() == 1 && domains.contains("hearth") && outputs.iter().filter(|o| !o.synced).all(|o| o.latency_ms() > 0)
+}
+
 /// Open sinks for all outputs of a zone. Devices that can group natively (several Sonos
 /// speakers) get one coordinating sink plus follower sinks instead of independent streams.
 pub fn open_zone_sinks(outputs: &[Arc<Output>]) -> Vec<(Arc<Output>, Result<Box<dyn Sink>>)> {
@@ -319,6 +358,29 @@ pub fn discover(local: bool, all_alsa: bool, null_count: u32) -> Vec<Arc<Output>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delay_plan_lines_up_mixed_groups() {
+        let synced = |id: &str, lat: i64| {
+            let o = Output::new(id.into(), id.into(), OutputKind::Null, Box::new(|| anyhow::bail!("x")));
+            o.set_latency_ms(lat);
+            o
+        };
+        let device = |id: &str, lat: i64| {
+            let o = Output::new_device(id.into(), id.into(), OutputKind::Upnp, None, 30, Box::new(|_, _| {}), Box::new(|| anyhow::bail!("x")), None);
+            o.set_latency_ms(lat);
+            o
+        };
+        // Sonos-like device at 1.6 s, a sound card, and a Bluetooth endpoint 200 ms late.
+        let outs = vec![device("sonos", 1600), synced("card", 0), synced("bt", 200)];
+        assert_eq!(delay_plan(&outs, 350_000_000), vec![0, 1_600_000_000, 1_400_000_000]);
+        assert!(in_sync(&outs));
+        // Alone, a late synced output plays early (limited by the lead time).
+        assert_eq!(delay_plan(&[synced("bt", 200)], 350_000_000), vec![-200_000_000]);
+        assert_eq!(delay_plan(&[synced("bt", 900)], 350_000_000), vec![-350_000_000]);
+        // An uncalibrated device can't be lined up.
+        assert!(!in_sync(&[device("sonos", 0), synced("card", 0)]));
+    }
 
     #[test]
     fn volume_range_mapping() {

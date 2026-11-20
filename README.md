@@ -11,8 +11,14 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 
 # on any other Linux box with speakers (finds the server by broadcast):
 ./target/release/hearth-endpoint --name "Kitchen" [--device alsa:hw:CARD=0,DEV=0] [--server host]
-# add --capture to also offer that machine's system audio as a live input in Hearth
+# add --capture to also offer that machine's system audio as a live input in Hearth,
+# --format flac for lossless compressed audio (about a third of the default f32 traffic)
+
+# run as systemd user services (see the script's header for options):
+contrib/systemd/install.sh && systemctl --user enable --now hearth
 ```
+
+Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README.md`).
 
 ## Architecture
 
@@ -23,7 +29,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
             │
  ZoneManager ── Zone (thread) ── Player: symphonia decode → gain → fan-out ──┬─ Sink (ALSA hw / PipeWire)
             │      queue, repeat, shuffle, gapless, audible-position tracking ├─ Sink (virtual)
-            │                                                                └─ Sink (future: network)
+            │                                                                ├─ Sink (endpoints: HEP)
+            │                                                                └─ Sink (UPnP/Sonos, MPD, Cast)
  Outputs ───┘  discovered at startup; each starts as its own zone
 ```
 
@@ -89,9 +96,20 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       per-output volume, local ALSA/PipeWire, virtual outputs, REST + WS
 - [x] M2 sync: reference clock, timestamped audio, per-sink drift correction
 - [x] M3 endpoint protocol v1 + `hearth-endpoint`: broadcast discovery, clock sync, lossless f32 PCM
-- [ ] M3.1: FLAC-compress the endpoint stream (f32 is ~3 Mbit/s at 48k stereo, 6 at 96k),
-      hardware volume on endpoints, keep an endpoint's zone/group across reconnects,
-      cross-machine and acoustic (loopback) sync measurement, systemd unit
+- [x] M3.1: endpoint formats f32 / s24 / s16 / flac (HEP 12–14; FLAC is Hearth's own small
+      encoder in `src/flac.rs`: fixed predictors, Rice coding, stereo decorrelation, wasted
+      bits; lossless 24-bit at 42–54 % of s24 on CD material, ~230× realtime; frames verified
+      against symphonia), endpoints resampled to their `max_rate`, systemd user units
+      (`contrib/systemd/`), zones/queues/groups saved and restored across restarts
+- [ ] Hardware volume on endpoints, cross-machine acoustic sync measurement
+- [x] Access key (`access_key`): API, WebSocket, web UI (login screen, HttpOnly cookie) and
+      endpoints; `/stream/*` stays open with random ids so renderers can fetch it
+- [x] Speaker calibration with a phone (`src/calibrate.rs`, Android `Calibrator.kt`): the
+      server plays five chirps at known play-at times, the app records them (clock synced over
+      HEP), finds them by cross-correlation and reports when each was heard; the median is the
+      speaker's latency. Mixed groups are then lined up: Hearth's own outputs are delayed to
+      match the slowest self-buffering device (Sonos, Cast, MPD), Bluetooth-like delays on
+      synced outputs are played early. A calibrated mixed group counts as in sync.
 - [x] Android app (`android/`, standalone Gradle project): web UI in a WebView, media controls for
       the selected zone (notification, lock screen, volume keys), phone as a synced speaker
       (Kotlin endpoint), phone audio as a live input (playback capture, consent per session).
@@ -123,9 +141,18 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       the capture command (raw s16le 48 kHz stereo on stdout), e.g. to record a specific sink.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
-- [ ] M6 Chromecast (Cast v2, our own receiver-less HTTP stream)
-- [ ] M7 AirPlay 1 (RAOP) then AirPlay 2
-- [ ] Library: file watching (inotify), playlists, tag-edit overrides, multi-artist, compilations, ReplayGain
+- [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS
+      (hand-encoded protobuf frames, rustls), Default Media Receiver playing Hearth's live WAV
+      stream (16-bit, ≤48 kHz), device volume/mute, heartbeat. Tested against a fake device
+      (`tests/fakes/fake_cast.py`); not yet on real hardware. Not sample-synced (calibrate).
+- [ ] M7 AirPlay: postponed. AirPlay 2 needs HomeKit pairing and a real device to test against;
+      AirPlay 1 (RAOP) alone wouldn't reach most current speakers.
+- [x] Library: folder watching (inotify, 5 s debounce) plus periodic rescans for network
+      shares, playlists (stored by path, survive rescans; reorder, save queue as playlist),
+      favourites, multi-artist tracks (";", " / ", feat.) with "Appears on" pages
+- [x] Playback: ReplayGain (off/track/album/auto, preamp, peak-limited), sleep timer (time or
+      end of track, fade-out), alarms (album/playlist/radio/input, weekdays, fade-in, volume)
+- [ ] Library: tag-edit overrides
 - [x] Parametric EQ per output (`src/eq.rs`): up to 10 bands (peak, shelves, low/high cut;
       RBJ cookbook biquads, f64 state), preamp with automatic headroom, applied in the zone
       player after volume; marks the stream as not bit-perfect while active. Stored per output.
@@ -145,7 +172,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       all tags), artist (picture click: enlarged picture, Info and News tabs: Wikipedia
       summary, members, links; latest releases and Google News headlines). Online info is
       fetched on demand and cached (`online_info`, `artist_news`).
-- [ ] DSP: ReplayGain, high-quality resampling (sinc)
+- [x] DSP: windowed-sinc resampler (32 taps, Kaiser β 8.6, 512 phases; >80 dB SNR, aliasing
+      <−60 dB) for every rate conversion
 - [x] Web client v1 (`web/`, no build step): albums/artists/search/album pages, queue, zones
       (select, group, split, ungroup, transfer, per-output volume), player bar with seek and
       volume, live WebSocket state, keyboard (space, shift+←/→, /), light/dark, phone layout

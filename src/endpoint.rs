@@ -17,7 +17,7 @@ use crate::output::{Output, OutputKind, Sink};
 use crate::proto::{self, Msg};
 use crate::zone::ZoneManager;
 
-pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String, http_port: u16) -> Result<()> {
+pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String, http_port: u16, access_key: Option<Arc<str>>) -> Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     tracing::info!("endpoint protocol on tcp/{port}, discovery on udp/{}", proto::DISCOVERY_PORT);
 
@@ -33,9 +33,10 @@ pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String, http_port:
             let Ok(stream) = stream else { continue };
             let zones = zones.clone();
             let name = server_name.clone();
+            let key = access_key.clone();
             let _ = std::thread::Builder::new().name("ep-conn".into()).spawn(move || {
                 let peer = stream.peer_addr().map(|a| a.to_string()).unwrap_or_default();
-                if let Err(e) = connection(stream, zones, &name) {
+                if let Err(e) = connection(stream, zones, &name, key.as_deref()) {
                     tracing::info!("endpoint {peer}: {e}");
                 }
             });
@@ -62,7 +63,7 @@ fn discovery(port: u16, name: &str, http_port: u16) -> Result<()> {
     }
 }
 
-fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> Result<()> {
+fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, access_key: Option<&str>) -> Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let peer = stream.peer_addr()?;
@@ -72,6 +73,12 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
         Msg::Hello(h) => anyhow::bail!("unsupported protocol version {}", h.protocol),
         _ => anyhow::bail!("expected hello"),
     };
+    if let Some(key) = access_key {
+        if !hello.key.as_deref().is_some_and(|k| crate::auth::same(k, key)) {
+            tracing::warn!("endpoint {} ({peer}) rejected: wrong or missing access key", hello.name);
+            anyhow::bail!("wrong or missing access key");
+        }
+    }
     // Keepalives arrive at least every few seconds; 15 s of silence means the endpoint is gone.
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
 
@@ -80,6 +87,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
         id: hello.id.clone(),
         name: hello.name.clone(),
         max_rate: hello.max_rate,
+        format: proto::SampleFormat::parse(hello.format.as_deref()),
         tx,
         alive: AtomicBool::new(true),
     });
@@ -130,7 +138,11 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
         hello.name,
         hello.id,
         if hello.capture { ", offers system audio" } else { "" },
-        if hello.playback { "" } else { ", capture only" }
+        match (hello.playback, hello.capture) {
+            (true, _) => "",
+            (false, true) => ", capture only",
+            (false, false) => ", time sync only",
+        }
     );
     if hello.playback {
         zones.add_output(output);

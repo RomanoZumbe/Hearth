@@ -1,0 +1,37 @@
+// UI test "capture" (run via tests/run.sh).
+import "./lib.mjs";
+
+const zonesNow = await (await nativeFetch(BASE + "/api/zones")).json();
+w.confirm = () => true;
+const toastText = () => text(w.document.querySelector("#toast"));
+await import(`${WEB}/app.js`);
+await sleep(1200);
+await pickZone("Virtual Output 1");
+check("safe zone selected", text($(".zone-btn .zn")) === "Virtual Output 1");
+await go("#/radio"); await sleep(800);
+const titles = $$(".section-title").map(text);
+check("Live inputs section", titles.includes("Live inputs"), titles.join(" | "));
+const rows = $$(".station-list li").filter((li) => text(li).includes("system audio"));
+check("two inputs listed (server + TestBox)", rows.length === 2, rows.map(text).join(" | "));
+const local = rows.find((r) => !text(r).includes("TestBox"));
+check("server input enabled", local && !local.classList.contains("disabled"));
+local.querySelector("button").click(); await sleep(1500);
+check("toast confirms", /Playing .*system audio on Virtual Output 1/.test(toastText()), toastText());
+check("player bar LIVE pill", !!$(".player .live-pill") || text(w.document.body).includes("LIVE"));
+check("player bar title", text(w.document.body).includes("system audio"));
+const seek = $$("input[type=range]").find((r) => r.getAttribute("aria-label")?.toLowerCase().includes("seek") || r.classList.contains("seek"));
+check("seek disabled for live input", seek ? seek.disabled : true, seek ? "" : "(no seek element found)");
+await go("#/queue"); await sleep(400);
+check("queue shows LIVE, no service pill", text($(".queue-list")).includes("LIVE") && !$(".queue-list .src-pill"), text($(".queue-list")));
+await pickZone("TestBox");
+await go("#/radio"); await sleep(800);
+const tb = $$(".station-list li").find((li) => text(li).includes("TestBox system audio"));
+check("own device's input disabled on its zone", tb && tb.classList.contains("disabled") && text(tb).includes("Can't play on TestBox"), tb && text(tb));
+check("button disabled", tb && tb.querySelector("button").disabled);
+await pickZone("Virtual Output 1");
+const vz = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
+await nativeFetch(`${BASE}/api/zones/${vz.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+await sleep(300);
+console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");
+console.log(JSON.stringify({ failures }));
+process.exit(0);

@@ -54,13 +54,23 @@ async fn main() -> Result<()> {
     let outputs = output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs);
     tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
     let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
+    if let Some(rg) = settings.kv("replaygain").and_then(|j| serde_json::from_str(&j).ok()) {
+        hearth::replaygain::set(rg);
+    }
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
+    let access_key: Option<Arc<str>> = cfg.access_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(Arc::from);
+    if access_key.is_some() {
+        tracing::info!("access key required for the API and endpoints");
+    }
     if cfg.endpoint_port != 0 {
-        endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port)?;
+        endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port, access_key.clone())?;
     }
     let hub = Arc::new(StreamHub::default());
-    let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port));
+    let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port, cfg.upnp_allow.clone(), cfg.upnp_devices.clone()));
+    if cfg.cast || !cfg.cast_devices.is_empty() {
+        hearth::cast::start(zones.clone(), hub.clone(), http_port, cfg.cast_devices.clone(), cfg.cast);
+    }
     if cfg.mpd || !cfg.mpd_hosts.is_empty() {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
     }
@@ -72,15 +82,23 @@ async fn main() -> Result<()> {
         hearth::capture::register_local(&cfg.name);
     }
     let services = hearth::services::Services::new(settings.clone());
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news };
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone() };
     api::start_scan(&state);
+    hearth::alarms::start(state.clone());
+    hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 
     let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!("listening on http://{}", cfg.listen);
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.
+            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            tracing::info!("shutting down");
         })
         .await?;
     let z = zones.clone();

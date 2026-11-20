@@ -40,6 +40,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.concurrent.thread
+import org.json.JSONObject
 
 /**
  * Shows Hearth's web interface; the native parts (media controls, later playback and audio
@@ -66,6 +67,22 @@ class MainActivity : ComponentActivity() {
             mpm.createScreenCaptureIntent()
         }
         captureConsent.launch(intent)
+    }
+
+    private var pendingCalibration: String? = null
+    private val calibrationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val id = pendingCalibration ?: return@registerForActivityResult
+        pendingCalibration = null
+        if (granted) startCalibration(id) else deliverCalibration(JSONObject().put("error", "microphone permission denied"))
+    }
+
+    private fun startCalibration(outputId: String) {
+        thread(name = "calibration") { deliverCalibration(Calibrator.run(this, outputId)) }
+    }
+
+    /** Hand the result to the page (window.hearthCalibration). */
+    private fun deliverCalibration(result: JSONObject) = runOnUiThread {
+        web?.evaluateJavascript("window.hearthCalibration && window.hearthCalibration(${JSONObject.quote(result.toString())})", null)
     }
 
     private val recordPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -109,12 +126,41 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
     }
 
+    /** Once a day: is a newer app build on the server? (`/api/app`, from the APK it was built with) */
+    private fun checkForUpdate() {
+        val server = Prefs.server(this) ?: return
+        val p = Prefs.of(this)
+        val today = System.currentTimeMillis() / 86_400_000
+        if (p.getLong("update_checked", 0) == today) return
+        p.edit().putLong("update_checked", today).apply()
+        thread(name = "update-check") {
+            val info = runCatching {
+                val c = okhttp3.OkHttpClient()
+                val req = okhttp3.Request.Builder().url("$server/api/app").apply {
+                    Prefs.accessKey(this@MainActivity)?.let { header("Authorization", "Bearer $it") }
+                }.build()
+                c.newCall(req).execute().use { r -> if (r.isSuccessful) org.json.JSONObject(r.body!!.string()) else null }
+            }.getOrNull() ?: return@thread
+            val mine = packageManager.getPackageInfo(packageName, 0).longVersionCode
+            if (info.optLong("version_code") <= mine) return@thread
+            runOnUiThread {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Update available")
+                    .setMessage("Hearth ${info.optString("version_name")} is available on your server. Download and install it?")
+                    .setPositiveButton("Download") { _, _ -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(server + info.optString("url")))) } }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        checkForUpdate()
         // Binding a controller starts the media service, so the system controls appear.
         if (Prefs.server(this) != null) bindMediaService()
         // Speaker mode survives app restarts; make sure its service runs.
-        EndpointService.ensureRunning(this)
+        if (Prefs.refreshAccessKey(this)) EndpointService.sync(this) else EndpointService.ensureRunning(this)
     }
 
     /**
@@ -170,6 +216,11 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
 
+                override fun onPageFinished(view: WebView, url: String?) {
+                    // After a login in the page the key is in the cookie: pick it up for the services.
+                    if (Prefs.refreshAccessKey(this@MainActivity)) EndpointService.sync(this@MainActivity)
+                }
+
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) showError(server, error.description?.toString() ?: "connection failed")
                 }
@@ -198,6 +249,14 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun changeServer() = runOnUiThread { showSetup() }
 
+        /** The web client logged in with the server's access key (now in the cookie). */
+        @JavascriptInterface
+        fun loggedIn() = runOnUiThread {
+            // Persist the login cookie now (Android otherwise writes cookies to disk lazily).
+            android.webkit.CookieManager.getInstance().flush()
+            if (Prefs.refreshAccessKey(this@MainActivity)) EndpointService.sync(this@MainActivity)
+        }
+
         @JavascriptInterface
         fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
 
@@ -221,6 +280,13 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun deviceName(): String = EndpointService.deviceName(this@MainActivity)
+
+        /** Measure a speaker's delay with the microphone; the result arrives via window.hearthCalibration. */
+        @JavascriptInterface
+        fun calibrate(outputId: String) = runOnUiThread {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startCalibration(outputId)
+            else { pendingCalibration = outputId; calibrationPermission.launch(Manifest.permission.RECORD_AUDIO) }
+        }
 
         /** Offer the phone's audio as a live input (needs the microphone permission for capture). */
         @JavascriptInterface

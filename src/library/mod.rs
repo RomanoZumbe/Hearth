@@ -1,5 +1,6 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
+mod collections;
 mod details;
 mod scan;
 
@@ -81,6 +82,38 @@ CREATE TABLE IF NOT EXISTS remote_art (
     fetched_at INTEGER NOT NULL,
     PRIMARY KEY (kind, key)
 );
+-- Every artist credited on a track (split from "A; B", "A feat. B"), incl. the main one.
+CREATE TABLE IF NOT EXISTS track_artists (
+    track_id  INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    PRIMARY KEY (track_id, artist_id)
+);
+CREATE INDEX IF NOT EXISTS track_artists_artist ON track_artists(artist_id);
+-- Playlists keep the file path too, so entries survive a rescan that renumbers tracks.
+CREATE TABLE IF NOT EXISTS playlists (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    pos         INTEGER NOT NULL,
+    track_id    INTEGER,
+    path        TEXT NOT NULL,
+    PRIMARY KEY (playlist_id, pos)
+);
+-- Favourites by natural key (track path, album artist+title, artist name): rescans renumber ids.
+CREATE TABLE IF NOT EXISTS favorites (
+    kind     TEXT NOT NULL,     -- 'track' | 'album' | 'artist'
+    key      TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 -- Album/artist information fetched online (Wikipedia, MusicBrainz, news), JSON.
 CREATE TABLE IF NOT EXISTS remote_info (
     kind       TEXT NOT NULL,
@@ -128,6 +161,9 @@ pub struct Track {
     pub bit_depth: Option<i64>,
     pub channels: Option<i64>,
     pub codec: Option<String>,
+    /// ReplayGain from the tags: track gain (dB), track peak, album gain (dB), album peak.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaygain: Option<[Option<f64>; 4]>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,7 +180,8 @@ pub struct Library {
 }
 
 const TRACK_SELECT: &str = "SELECT t.id, t.path, t.title, t.artist, t.album_id, al.title, ar.name,
-    t.track_no, t.disc_no, t.genre, t.duration_ms, t.sample_rate, t.bit_depth, t.channels, t.codec
+    t.track_no, t.disc_no, t.genre, t.duration_ms, t.sample_rate, t.bit_depth, t.channels, t.codec,
+    t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak
     FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id";
 
 const ALBUM_SELECT: &str = "SELECT al.id, al.title, al.artist_id, ar.name, al.year,
@@ -168,6 +205,10 @@ fn row_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
         bit_depth: r.get(12)?,
         channels: r.get(13)?,
         codec: r.get(14)?,
+        replaygain: {
+            let rg: [Option<f64>; 4] = [r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?];
+            rg.iter().any(Option::is_some).then_some(rg)
+        },
     })
 }
 
@@ -215,6 +256,21 @@ impl Library {
     pub fn open(db: &Path, music_dirs: Vec<PathBuf>) -> Result<Self> {
         let conn = Connection::open(db)?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Columns added later; "duplicate column" errors on existing databases are expected.
+        for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {
+            let _ = conn.execute(&format!("ALTER TABLE tracks ADD COLUMN {col}"), []);
+        }
+        // Schema v2 reads ReplayGain and multiple artists: re-read every file once.
+        let version: i64 = conn
+            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get::<_, String>(0))
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        if version < 2 {
+            conn.execute("UPDATE tracks SET mtime = 0", [])?;
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '2')", [])?;
+        }
         Ok(Self { conn: Mutex::new(conn), music_dirs })
     }
 
@@ -232,9 +288,15 @@ impl Library {
     pub fn artists(&self, q: Option<&str>) -> Result<Vec<Artist>> {
         let c = self.conn.lock();
         let mut st = c.prepare(
-            "SELECT ar.id, ar.name, COUNT(al.id) FROM artists ar JOIN albums al ON al.artist_id = ar.id
-             WHERE ?1 IS NULL OR ar.name LIKE ?1 ESCAPE '\\'
-             GROUP BY ar.id ORDER BY ar.name COLLATE NOCASE",
+            "SELECT ar.id, ar.name,
+                    (SELECT COUNT(*) FROM albums al WHERE al.artist_id = ar.id)
+                  + (SELECT COUNT(DISTINCT t.album_id) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
+                     JOIN albums al ON al.id = t.album_id WHERE ta.artist_id = ar.id AND al.artist_id != ar.id)
+             FROM artists ar
+             WHERE (?1 IS NULL OR ar.name LIKE ?1 ESCAPE '\\')
+               AND (EXISTS (SELECT 1 FROM albums al WHERE al.artist_id = ar.id)
+                    OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = ar.id))
+             ORDER BY ar.name COLLATE NOCASE",
         )?;
         let rows = st.query_map(params![q.map(like_pattern)], |r| {
             Ok(Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? })

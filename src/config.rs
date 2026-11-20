@@ -38,6 +38,20 @@ pub struct Config {
     /// Offer this machine's system audio (what plays on its default output) as a live input.
     #[serde(default = "default_true")]
     pub capture: bool,
+    /// Only use UPnP/Sonos devices at these IP addresses (empty: all). Handy for tests or to
+    /// keep Hearth away from some devices.
+    #[serde(default)]
+    pub upnp_allow: Vec<std::net::IpAddr>,
+    /// UPnP/Sonos device description URLs to use without SSDP discovery, e.g.
+    /// "http://10.0.5.20:1400/xml/device_description.xml" for a speaker on another subnet.
+    #[serde(default)]
+    pub upnp_devices: Vec<String>,
+    /// Discover Google Cast devices (Chromecast, Nest speakers, Cast TVs/receivers) via mDNS.
+    #[serde(default = "default_true")]
+    pub cast: bool,
+    /// Cast devices to add without mDNS: "host" or "host:port".
+    #[serde(default)]
+    pub cast_devices: Vec<String>,
     /// Discover MPD players (HiFiBerry OS, Volumio, moOde, ...) via mDNS.
     #[serde(default = "default_true")]
     pub mpd: bool,
@@ -48,6 +62,17 @@ pub struct Config {
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
     pub online_artwork: bool,
+    /// Require this key for the API, the web interface and endpoints (empty/absent: open).
+    #[serde(default)]
+    pub access_key: Option<String>,
+    /// Rescan the library every N minutes (0: never). Needed for network shares, where file
+    /// changes made on the server aren't reported; local folders are also watched for changes.
+    #[serde(default = "default_rescan")]
+    pub rescan_minutes: u64,
+    /// Folder with the Android app's APK and Gradle's output-metadata.json; the app checks it
+    /// for updates (`/api/app`) and downloads from `/app/hearth.apk`.
+    #[serde(default = "default_app_dir")]
+    pub app_dir: PathBuf,
     /// Show album/artist information from MusicBrainz and Wikipedia in the detail views
     /// (sends album and artist names to those services when a detail view is opened).
     #[serde(default = "default_true")]
@@ -87,6 +112,12 @@ fn default_ep_port() -> u16 {
 }
 fn default_lead() -> u64 {
     400
+}
+fn default_app_dir() -> PathBuf {
+    "android/app/build/outputs/apk/debug".into()
+}
+fn default_rescan() -> u64 {
+    60
 }
 fn default_true() -> bool {
     true

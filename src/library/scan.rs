@@ -38,6 +38,61 @@ struct Meta {
     channels: Option<u8>,
     codec: String,
     embedded_art: bool,
+    rg: [Option<f64>; 4], // track gain, track peak, album gain, album peak
+}
+
+/// Artists credited in an artist tag: "A; B", "A / B" and "A feat. B" name several; "&" and
+/// commas are left alone ("Simon & Garfunkel", "Crosby, Stills & Nash").
+pub fn split_artists(s: &str) -> Vec<String> {
+    let mut parts = vec![s.to_string()];
+    for sep in [";", " / ", "\0"] {
+        parts = parts.iter().flat_map(|p| p.split(sep).map(str::to_string)).collect();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for p in parts {
+        let lower = p.to_lowercase();
+        // "Main feat. Guest" / "Main ft. Guest" / "Main featuring Guest" / "Main (feat. Guest)"
+        let split = [" (feat. ", " feat. ", " feat ", " ft. ", " featuring "]
+            .iter()
+            .find_map(|m| lower.find(m).map(|i| (i, m.len())));
+        match split {
+            Some((i, len)) => {
+                out.push(p[..i].trim().to_string());
+                out.extend(p[i + len..].trim_end_matches(')').split(" & ").map(|g| g.trim().to_string()));
+            }
+            None => out.push(p.trim().to_string()),
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    out.retain(|a| {
+        let k = a.to_lowercase();
+        let keep = !a.is_empty() && !seen.contains(&k);
+        seen.push(k);
+        keep
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artist_splitting() {
+        assert_eq!(split_artists("Simon & Garfunkel"), vec!["Simon & Garfunkel"]);
+        assert_eq!(split_artists("Crosby, Stills & Nash"), vec!["Crosby, Stills & Nash"]);
+        assert_eq!(split_artists("Daft Punk feat. Pharrell Williams & Nile Rodgers"), vec!["Daft Punk", "Pharrell Williams", "Nile Rodgers"]);
+        assert_eq!(split_artists("A; B;A"), vec!["A", "B"]);
+        assert_eq!(split_artists("Santana (feat. Rob Thomas)"), vec!["Santana", "Rob Thomas"]);
+        assert_eq!(split_artists("X / Y Ft. Z"), vec!["X", "Y", "Z"]);
+        assert_eq!(rg_number("-7.10 dB"), Some(-7.1));
+        assert_eq!(rg_number("0.988525"), Some(0.988525));
+    }
+}
+
+/// "−7.10 dB" / "-7.10 dB" / "0.98765" → number.
+fn rg_number(s: &str) -> Option<f64> {
+    s.trim().trim_end_matches("dB").trim_end_matches("db").trim().replace('\u{2212}', "-").parse().ok()
 }
 
 fn is_audio(p: &Path) -> bool {
@@ -76,6 +131,12 @@ fn read_meta(path: &Path) -> Result<Meta> {
         channels: props.channels(),
         codec: format!("{:?}", tf.file_type()),
         embedded_art: tf.tags().iter().any(|t| !t.pictures().is_empty()),
+        rg: [
+            get(ItemKey::ReplayGainTrackGain).as_deref().and_then(rg_number),
+            get(ItemKey::ReplayGainTrackPeak).as_deref().and_then(rg_number),
+            get(ItemKey::ReplayGainAlbumGain).as_deref().and_then(rg_number),
+            get(ItemKey::ReplayGainAlbumPeak).as_deref().and_then(rg_number),
+        ],
     })
 }
 
@@ -214,20 +275,29 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
             let album = album_id(&tx, &meta, cover.as_deref())?;
             tx.execute(
                 "INSERT INTO tracks(path, mtime, size, title, artist, album_id, track_no, disc_no, genre,
-                    duration_ms, sample_rate, bit_depth, channels, codec, embedded_art)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                    duration_ms, sample_rate, bit_depth, channels, codec, embedded_art,
+                    rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
                  ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
                     title=excluded.title, artist=excluded.artist, album_id=excluded.album_id,
                     track_no=excluded.track_no, disc_no=excluded.disc_no, genre=excluded.genre,
                     duration_ms=excluded.duration_ms, sample_rate=excluded.sample_rate,
                     bit_depth=excluded.bit_depth, channels=excluded.channels, codec=excluded.codec,
-                    embedded_art=excluded.embedded_art",
+                    embedded_art=excluded.embedded_art, rg_track_gain=excluded.rg_track_gain,
+                    rg_track_peak=excluded.rg_track_peak, rg_album_gain=excluded.rg_album_gain,
+                    rg_album_peak=excluded.rg_album_peak",
                 params![
                     key, mtime, size, meta.title, meta.artist, album, meta.track_no, meta.disc_no, meta.genre,
                     meta.duration_ms as i64, meta.sample_rate, meta.bit_depth, meta.channels, meta.codec,
-                    meta.embedded_art
+                    meta.embedded_art, meta.rg[0], meta.rg[1], meta.rg[2], meta.rg[3]
                 ],
             )?;
+            let track_id: i64 = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&key], |r| r.get(0))?;
+            tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [track_id])?;
+            for name in split_artists(&meta.artist) {
+                let aid = artist_id(&tx, &name)?;
+                tx.execute("INSERT OR IGNORE INTO track_artists(track_id, artist_id) VALUES (?1, ?2)", params![track_id, aid])?;
+            }
             if existing.is_some() {
                 stats.updated += 1;
             } else {
@@ -249,7 +319,12 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
     }
     stats.removed = stale.len() as u64;
     tx.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)", [])?;
-    tx.execute("DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)", [])?;
+    tx.execute("DELETE FROM track_artists WHERE track_id NOT IN (SELECT id FROM tracks)", [])?;
+    tx.execute(
+        "DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)
+           AND id NOT IN (SELECT DISTINCT artist_id FROM track_artists)",
+        [],
+    )?;
     stats.total = tx.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as u64;
     tx.commit()?;
     progress(examined);
