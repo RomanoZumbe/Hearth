@@ -523,7 +523,11 @@ impl Player {
     fn open_decoder(&mut self, i: usize, secs: f64) -> bool {
         let Some(item) = self.state.lock().queue.get(i).cloned() else { return false };
         if let Some(url) = &item.stream_url {
-            return match Decoder::open_url(url) {
+            let opened = match url.strip_prefix("capture:") {
+                Some(id) => Decoder::open_capture(id),
+                None => Decoder::open_url(url),
+            };
+            return match opened {
                 Ok(d) => {
                     self.decoder = Some(d);
                     self.pending_segment = Some(0.0);

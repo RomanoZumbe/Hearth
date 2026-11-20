@@ -67,6 +67,9 @@ async fn main() -> Result<()> {
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }
+    if cfg.capture {
+        hearth::capture::register_local(&cfg.name);
+    }
     let services = hearth::services::Services::new(settings.clone());
     let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
     api::start_scan(&state);

@@ -14,6 +14,11 @@
 //! | 6 Audio     | srv→ep  | `i64 play_at (server ns), f32 samples[] interleaved` |
 //! | 7 Flush     | srv→ep  | — drop everything buffered |
 //! | 8 Ping      | both    | — keepalive |
+//! | 9 CaptureStart | srv→ep | `u32 rate, u16 channels`: start sending the system audio |
+//! | 10 CaptureStop | srv→ep | — |
+//! | 11 CaptureData | ep→srv | `i16 samples[]` interleaved, at the rate from CaptureStart |
+//!
+//! Capture messages are only sent to endpoints whose Hello has `capture: true`.
 
 use std::io::{self, Read, Write};
 
@@ -35,6 +40,9 @@ pub struct Hello {
     /// Highest sample rate the endpoint's device accepts natively (0 = unknown).
     #[serde(default)]
     pub max_rate: u32,
+    /// The endpoint offers its system audio as a live input (started with `--capture`).
+    #[serde(default)]
+    pub capture: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +55,9 @@ pub enum Msg {
     Audio { play_at: i64, samples: Vec<f32> },
     Flush,
     Ping,
+    CaptureStart { rate: u32, channels: u16 },
+    CaptureStop,
+    CaptureData { samples: Vec<i16> },
 }
 
 impl Msg {
@@ -86,6 +97,19 @@ impl Msg {
             }
             Msg::Flush => 7,
             Msg::Ping => 8,
+            Msg::CaptureStart { rate, channels } => {
+                p.extend(rate.to_le_bytes());
+                p.extend(channels.to_le_bytes());
+                9
+            }
+            Msg::CaptureStop => 10,
+            Msg::CaptureData { samples } => {
+                p.reserve(samples.len() * 2);
+                for s in samples {
+                    p.extend(s.to_le_bytes());
+                }
+                11
+            }
         };
         let mut out = Vec::with_capacity(5 + p.len());
         out.extend(((p.len() + 1) as u32).to_le_bytes());
@@ -138,6 +162,17 @@ pub fn read_msg(r: &mut impl Read) -> io::Result<Msg> {
         }
         7 => Msg::Flush,
         8 => Msg::Ping,
+        9 => {
+            if p.len() < 6 {
+                return Err(bad("short capture start"));
+            }
+            Msg::CaptureStart {
+                rate: u32::from_le_bytes(p[0..4].try_into().unwrap()),
+                channels: u16::from_le_bytes(p[4..6].try_into().unwrap()),
+            }
+        }
+        10 => Msg::CaptureStop,
+        11 => Msg::CaptureData { samples: p.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect() },
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -157,6 +192,9 @@ mod tests {
             Msg::Configure { rate: 96000, channels: 2 },
             Msg::Audio { play_at: 123456789, samples: vec![0.5, -0.25, 1.0] },
             Msg::Flush,
+            Msg::CaptureStart { rate: 48000, channels: 2 },
+            Msg::CaptureStop,
+            Msg::CaptureData { samples: vec![i16::MIN, 0, 12345] },
         ];
         for m in msgs {
             let enc = m.encode();

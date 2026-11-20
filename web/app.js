@@ -326,6 +326,30 @@ function playService(service, kind, id, start = 0) {
   }
   attempt(() => post(`/zones/${z.id}/play_service`, { service, kind, id, start }), `Playing on ${z.name} via Sonos`);
 }
+const isLive = (item) => item.source === "radio" || item.source === "capture";
+let liveInputs = [];
+async function loadInputs() {
+  try { liveInputs = await api("/inputs"); } catch { liveInputs = []; }
+}
+function playInput(inp) {
+  const z = needZone();
+  if (z) attempt(() => post(`/zones/${z.id}/input`, { id: inp.id }), `Playing ${inp.name} on ${z.name}`);
+}
+function inputList() {
+  const z = currentZone();
+  return h("ul", { class: "station-list" }, liveInputs.map((inp) => {
+    const blocked = z && inp.blocked_zones.includes(z.id);
+    const meta = blocked
+      ? `Can't play on ${z.name}: that's the device it comes from`
+      : `Live from ${inp.device}${inp.active ? ` · playing in ${inp.listeners} zone${inp.listeners === 1 ? "" : "s"}` : ""}`;
+    const play = () => { if (!blocked) playInput(inp); };
+    return h("li", { tabindex: 0, class: blocked ? "disabled" : "", onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
+      h("div", { class: "art input-art" }, icon("speaker")),
+      h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name), h("div", { class: "sm ellipsis" }, meta)),
+      h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); play(); } }, icon("play")));
+  }));
+}
+
 function playStation(st) {
   const z = needZone();
   if (z) attempt(() => post(`/zones/${z.id}/radio`, st), `Tuning in on ${z.name}`);
@@ -552,7 +576,7 @@ function renderPlayer() {
   if (np && np.album_id) P.art.addEventListener("click", () => (location.hash = `#/album/${np.album_id}`));
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
-  const live = np && np.source === "radio";
+  const live = np && isLive(np);
   if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
@@ -1027,10 +1051,15 @@ async function renderRadio(q, token) {
       results.replaceChildren(h("div", { class: "loading" }, e.message));
     }
   };
-  await loadFavStations();
+  await Promise.all([loadFavStations(), loadInputs()]);
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Radio")),
+    liveInputs.length ? [
+      h("div", { class: "section-title", style: { marginTop: 0 } }, "Live inputs"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "Whatever a device is playing on its standard output, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
+      inputList()] : null,
+    h("div", { class: "section-title" }, "Internet radio"),
     h("p", { class: "muted", style: { marginTop: "-8px" } }, "Internet radio plays through Hearth itself, so it works on every zone, including grouped and synced ones. Directory: radio-browser.info."),
     input,
     favStations.length ? [h("div", { class: "section-title" }, "Favourites"), stationList(favStations)] : null,
@@ -1053,8 +1082,8 @@ function renderQueue() {
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
       onkeydown: (e) => { if (e.key === "Enter") control("jump", { index: i }); } },
     itemArt(q),
-    h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, q.source && q.source !== "radio" ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
-      h("div", { class: "qs ellipsis" }, q.source === "radio" ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
+    h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
+      h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });

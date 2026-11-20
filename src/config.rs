@@ -35,6 +35,9 @@ pub struct Config {
     /// Discover UPnP/DLNA renderers (Sonos, network streamers, AV receivers) on the LAN.
     #[serde(default = "default_true")]
     pub upnp: bool,
+    /// Offer this machine's system audio (what plays on its default output) as a live input.
+    #[serde(default = "default_true")]
+    pub capture: bool,
     /// Discover MPD players (HiFiBerry OS, Volumio, moOde, ...) via mDNS.
     #[serde(default = "default_true")]
     pub mpd: bool,

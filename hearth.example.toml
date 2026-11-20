@@ -19,6 +19,10 @@ themes_dir = "themes"
 local_outputs = true
 # all_alsa_devices = true   # also list plughw/front/surround aliases
 
+# Offer this machine's system audio (whatever plays on its default output) as a live input.
+# Needs pw-record (PipeWire) or parec. Audio is only captured while a zone plays it.
+capture = true
+
 # Network players: UPnP/DLNA renderers and Sonos (SSDP), MPD players (mDNS _mpd._tcp).
 upnp = true
 mpd = true

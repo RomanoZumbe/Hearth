@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::Result;
 use crossbeam_channel::{bounded, RecvTimeoutError};
 
+use crate::capture::{self, Backend, LoopRule, Source};
 use crate::clock;
 use crate::output::net::{EndpointConn, NetSink, Outgoing};
 use crate::output::{Output, OutputKind, Sink};
@@ -117,8 +118,20 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
         OutputKind::Endpoint,
         Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)),
     );
-    tracing::info!("endpoint connected: {} ({}) from {peer}", hello.name, hello.id);
+    tracing::info!("endpoint connected: {} ({}) from {peer}{}", hello.name, hello.id, if hello.capture { ", offers system audio" } else { "" });
     zones.add_output(output);
+    let capture_id = format!("ep:{}", url_safe(&hello.id));
+    let capture = hello.capture.then(|| {
+        let src = Source::new(
+            capture_id.clone(),
+            format!("{} system audio", hello.name),
+            hello.name.clone(),
+            LoopRule::Output(output_id.clone()),
+            Box::new(EndpointCapture { conn: conn.clone() }),
+        );
+        capture::register(src.clone());
+        src
+    });
 
     let result = (|| -> Result<()> {
         loop {
@@ -131,11 +144,20 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
                     let _ = conn.tx.try_send(Outgoing::TimeResp { t1, t2 });
                 }
                 Msg::Ping => {}
+                Msg::CaptureData { samples } => {
+                    if let Some(src) = &capture {
+                        let f: Vec<f32> = samples.iter().map(|s| *s as f32 / 32768.0).collect();
+                        src.publish(&f);
+                    }
+                }
                 other => tracing::debug!("endpoint {}: unexpected {other:?}", hello.id),
             }
         }
     })();
 
+    if capture.is_some() {
+        capture::unregister(&capture_id);
+    }
     conn.alive.store(false, Ordering::Relaxed);
     let _ = stream.shutdown(std::net::Shutdown::Both);
     zones.remove_output(&output_id);
@@ -143,6 +165,22 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
     let _ = writer.join();
     tracing::info!("endpoint disconnected: {}", hello.name);
     result
+}
+
+/// Asks the endpoint to start/stop sending its system audio.
+struct EndpointCapture {
+    conn: Arc<EndpointConn>,
+}
+
+impl Backend for EndpointCapture {
+    fn start(&self, _src: Arc<Source>) -> Result<()> {
+        self.conn
+            .send(Msg::CaptureStart { rate: capture::RATE, channels: capture::CHANNELS })
+            .map_err(|e| anyhow::anyhow!("endpoint {} unreachable: {e}", self.conn.name))
+    }
+    fn stop(&self) {
+        let _ = self.conn.send(Msg::CaptureStop);
+    }
 }
 
 /// Output ids appear in URL paths; keep them to a safe character set.

@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 use tracing_subscriber::EnvFilter;
 
 use hearth::audio::Format;
+use hearth::capture;
 use hearth::clock;
 use hearth::output::local::{self, LocalSink};
 use hearth::output::Sink;
@@ -36,6 +37,10 @@ struct Args {
     /// Stable endpoint id. Defaults to <hostname>-<device>.
     #[arg(long)]
     id: Option<String>,
+    /// Offer this machine's system audio (what plays on its default output) as a live input
+    /// in Hearth. Captures only while a zone plays it. Needs pw-record (PipeWire) or parec.
+    #[arg(long)]
+    capture: bool,
     /// List sound cards and exit.
     #[arg(long)]
     list_devices: bool,
@@ -134,6 +139,7 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
         let mut ts = TimeSync { samples: VecDeque::new() };
         let mut sink = LocalSink::new(device.to_string(), clock::with_offset(offset.clone()));
         let mut configured = false;
+        let mut capture: Option<Capture> = None;
         loop {
             match proto::read_msg(&mut reader)? {
                 Msg::Welcome { server } => tracing::info!("connected to \"{server}\""),
@@ -159,7 +165,29 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
                 }
                 Msg::Flush => sink.flush(),
                 Msg::Ping => {}
-                Msg::Hello(_) | Msg::TimeReq { .. } => {}
+                Msg::CaptureStart { rate, channels } => {
+                    if !hello.capture {
+                        continue;
+                    }
+                    if rate != capture::RATE || channels != capture::CHANNELS {
+                        tracing::warn!("server asked for {rate} Hz/{channels} ch capture; only {} Hz stereo is supported", capture::RATE);
+                        continue;
+                    }
+                    capture = None; // restart cleanly
+                    match Capture::start(writer.clone()) {
+                        Ok(c) => {
+                            tracing::info!("sending system audio to the server");
+                            capture = Some(c);
+                        }
+                        Err(e) => tracing::warn!("cannot capture system audio: {e:#}"),
+                    }
+                }
+                Msg::CaptureStop => {
+                    if capture.take().is_some() {
+                        tracing::info!("stopped sending system audio");
+                    }
+                }
+                Msg::Hello(_) | Msg::TimeReq { .. } | Msg::CaptureData { .. } => {}
             }
         }
     })();
@@ -167,6 +195,32 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
     let _ = writer.lock().flush();
     let _ = stream.shutdown(std::net::Shutdown::Both);
     result
+}
+
+/// Running system-audio capture; stops when dropped.
+struct Capture {
+    child: std::process::Child,
+}
+
+impl Capture {
+    fn start(writer: Arc<Mutex<TcpStream>>) -> Result<Self> {
+        let mut child = capture::spawn_system_capture()?;
+        let stdout = child.stdout.take().ok_or_else(|| anyhow!("capture has no stdout"))?;
+        std::thread::Builder::new().name("capture".into()).spawn(move || {
+            capture::read_chunks(stdout, |chunk| {
+                let samples = chunk.iter().map(|s| (s * 32768.0).clamp(-32768.0, 32767.0) as i16).collect();
+                proto::write_msg(&mut *writer.lock(), &Msg::CaptureData { samples }).is_ok()
+            });
+        })?;
+        Ok(Self { child })
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 fn main() -> Result<()> {
@@ -192,6 +246,7 @@ fn main() -> Result<()> {
         name: args.name.clone().unwrap_or_else(|| host.clone()),
         version: env!("CARGO_PKG_VERSION").into(),
         max_rate: local::max_rate(&args.device),
+        capture: args.capture,
     };
     loop {
         match resolve(&args.server).and_then(|addr| session(addr, &hello, &args.device)) {

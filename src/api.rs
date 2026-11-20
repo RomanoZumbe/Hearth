@@ -114,6 +114,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/radio/stations/{uuid}", axum::routing::delete(radio_remove))
         .route("/api/zones/{id}/play_service", post(zone_play_service))
         .route("/api/zones/{id}/radio", post(zone_radio))
+        .route("/api/inputs", get(inputs))
+        .route("/api/zones/{id}/input", post(zone_input))
         .route("/api/zones", get(zones))
         .route("/api/zones/{id}", get(zone))
         .route("/api/zones/{id}/queue", post(zone_queue).delete(zone_clear))
@@ -499,6 +501,54 @@ async fn zone_radio(
         art_url: st.favicon.clone(),
         source: Some("radio".into()),
         stream_url: Some(st.url.clone()),
+    };
+    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Live inputs, each with the zones it can't play in (they contain the source device).
+async fn inputs(State(s): State<AppState>) -> ApiResult<Value> {
+    let zones = s.zones.snapshots();
+    let list: Vec<Value> = crate::capture::list()
+        .into_iter()
+        .map(|i| {
+            let src = crate::capture::get(&i.id);
+            let blocked: Vec<String> = zones
+                .iter()
+                .filter(|z| {
+                    src.as_ref().is_some_and(|src| {
+                        z.outputs.iter().filter_map(|o| s.zones.output(&o.id)).any(|o| src.loop_rule.loops_into(&o))
+                    })
+                })
+                .map(|z| z.id.clone())
+                .collect();
+            json!({ "id": i.id, "name": i.name, "device": i.device, "active": i.active, "listeners": i.listeners, "blocked_zones": blocked })
+        })
+        .collect();
+    Ok(Json(json!(list)))
+}
+
+#[derive(Deserialize)]
+struct InputBody {
+    id: String,
+}
+
+async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, Json(b): Json<InputBody>) -> Result<StatusCode, ApiError> {
+    let src = crate::capture::get(&b.id).ok_or_else(|| not_found("live input"))?;
+    let snap = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    let outputs: Vec<_> = snap.outputs.iter().filter_map(|o| s.zones.output(&o.id)).collect();
+    crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
+    let item = QueueItem {
+        track_id: 0,
+        title: src.name.clone(),
+        artist: format!("Live from {}", src.device),
+        album: "Live input".into(),
+        album_id: 0,
+        duration_ms: 0,
+        path: Default::default(),
+        art_url: None,
+        source: Some("capture".into()),
+        stream_url: Some(format!("capture:{}", src.id)),
     };
     s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)

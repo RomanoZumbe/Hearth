@@ -25,12 +25,16 @@ pub struct Format {
 }
 
 pub struct Decoder {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
-    track_id: u32,
+    inner: Inner,
     buf: Vec<f32>,
     /// Live streams: current title from ICY metadata ("Artist - Title").
     pub live_title: Option<Arc<Mutex<Option<String>>>>,
+}
+
+enum Inner {
+    Codec { format: Box<dyn FormatReader>, decoder: Box<dyn AudioDecoder>, track_id: u32 },
+    /// Live PCM from a capture source (see [`crate::capture`]).
+    Pcm { rx: Receiver<Vec<f32>>, format: Format },
 }
 
 // ---------- HTTP (internet radio) sources ----------
@@ -235,7 +239,7 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported codec")?;
         let track_id = track.id;
-        Ok(Self { format, decoder, track_id, buf: Vec::new(), live_title: None })
+        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None })
     }
 
     /// Open an internet radio stream.
@@ -259,23 +263,42 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported stream codec")?;
         let track_id = track.id;
-        Ok(Self { format, decoder, track_id, buf: Vec::new(), live_title: Some(title) })
+        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title) })
+    }
+
+    /// Open a live input (a device's system audio).
+    pub fn open_capture(id: &str) -> Result<Self> {
+        let (rx, format) = crate::capture::open(id)?;
+        Ok(Self { inner: Inner::Pcm { rx, format }, buf: Vec::new(), live_title: None })
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.
     pub fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
+        let (format, decoder, track_id) = match &mut self.inner {
+            Inner::Codec { format, decoder, track_id } => (format, decoder, *track_id),
+            Inner::Pcm { rx, format } => {
+                return match rx.recv_timeout(STALL_TIMEOUT) {
+                    Ok(chunk) => {
+                        self.buf = chunk;
+                        Ok(Some(Chunk { format: *format, samples: &self.buf }))
+                    }
+                    Err(RecvTimeoutError::Disconnected) => Ok(None),
+                    Err(RecvTimeoutError::Timeout) => bail!("live input stopped delivering audio"),
+                };
+            }
+        };
         loop {
-            let packet = match self.format.next_packet() {
+            let packet = match format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => return Ok(None),
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
                 Err(SymError::ResetRequired) => return Ok(None),
                 Err(e) => return Err(e.into()),
             };
-            if packet.track_id != self.track_id {
+            if packet.track_id != track_id {
                 continue;
             }
-            match self.decoder.decode(&packet) {
+            match decoder.decode(&packet) {
                 Ok(audio) => {
                     let spec = audio.spec();
                     let format = Format { rate: spec.rate(), channels: spec.channels().count() as u16 };
@@ -297,12 +320,12 @@ impl Decoder {
 
     /// Seek to `secs`. Returns the actual position in seconds.
     pub fn seek(&mut self, secs: f64) -> Result<f64> {
+        let Inner::Codec { format, decoder, track_id } = &mut self.inner else { bail!("live input can't seek") };
+        let track_id = *track_id;
         let time = Time::try_from_secs_f64(secs.max(0.0)).unwrap_or(Time::ZERO);
-        let seeked = self
-            .format
-            .seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) })?;
-        self.decoder.reset();
-        let tb = self.format.tracks().iter().find(|t| t.id == self.track_id).and_then(|t| t.time_base);
+        let seeked = format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(track_id) })?;
+        decoder.reset();
+        let tb = format.tracks().iter().find(|t| t.id == track_id).and_then(|t| t.time_base);
         Ok(tb.map(|tb| tb.calc_time_saturating(seeked.actual_ts).as_secs_f64()).unwrap_or(secs))
     }
 }

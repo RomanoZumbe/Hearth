@@ -11,6 +11,7 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 
 # on any other Linux box with speakers (finds the server by broadcast):
 ./target/release/hearth-endpoint --name "Kitchen" [--device alsa:hw:CARD=0,DEV=0] [--server host]
+# add --capture to also offer that machine's system audio as a live input in Hearth
 ```
 
 ## Architecture
@@ -107,6 +108,13 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       `mpd_hosts`; Hearth adds its live 24-bit WAV stream with `addid`/`playid` and removes only
       its own queue entry again; volume via `setvol`. Probed every 30 s, removed after two misses.
       Not sample-synced with other outputs.
+- [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
+      zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
+      `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages
+      9–11, s16 48 kHz stereo). Captures only while a zone plays it, one capture shared by all
+      zones. Zones containing the source device are refused (feedback). Latency is about
+      `lead_ms` plus the output's own buffer (~2–3 s on Sonos). `HEARTH_CAPTURE_CMD` replaces
+      the capture command (raw s16le 48 kHz stereo on stdout), e.g. to record a specific sink.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [ ] M6 Chromecast (Cast v2, our own receiver-less HTTP stream)
