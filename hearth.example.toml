@@ -1,0 +1,17 @@
+listen = "0.0.0.0:9330"
+music_dirs = ["/home/you/Music"]
+database = "hearth.db"
+web_root = "web"
+
+name = "Hearth"
+# hearth-endpoint connections (0 disables). Discovery answers on UDP 9332.
+endpoint_port = 9331
+# Delay from decode to playback. Raise it on Wi-Fi for endpoints.
+lead_ms = 400
+
+# Local sound cards: shows the shared system output plus each hw: device (exclusive, bit-perfect).
+local_outputs = true
+# all_alsa_devices = true   # also list plughw/front/surround aliases
+
+# Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
+null_outputs = 0

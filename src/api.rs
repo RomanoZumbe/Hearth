@@ -1,0 +1,475 @@
+//! REST + WebSocket API consumed by the web client.
+
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::events::{Event, EventTx};
+use crate::library::Library;
+use crate::zone::{Cmd, QueueItem, Repeat, ZoneManager};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub lib: Arc<Library>,
+    pub hub: Arc<crate::stream::StreamHub>,
+    pub upnp: Option<Arc<crate::upnp::Handle>>,
+    pub zones: Arc<ZoneManager>,
+    pub events: EventTx,
+    pub scanning: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Start a background library scan. Returns false if one is already running.
+pub fn start_scan(s: &AppState) -> bool {
+    use std::sync::atomic::Ordering;
+    if s.scanning.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let s = s.clone();
+    tokio::task::spawn_blocking(move || {
+        let _ = s.events.send(Event::ScanStarted);
+        let ev = s.events.clone();
+        let result = s.lib.scan(|n| {
+            let _ = ev.send(Event::ScanProgress { scanned: n });
+        });
+        match result {
+            Ok(st) => {
+                tracing::info!("scan finished: {st:?}");
+                let _ = s.events.send(Event::ScanFinished {
+                    added: st.added,
+                    updated: st.updated,
+                    removed: st.removed,
+                    total: st.total,
+                });
+            }
+            Err(e) => tracing::error!("scan failed: {e:#}"),
+        }
+        s.scanning.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+pub struct ApiError(StatusCode, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        let msg = format!("{e:#}");
+        let code = if msg.starts_with("no such") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
+        ApiError(code, msg)
+    }
+}
+
+type ApiResult<T> = Result<Json<T>, ApiError>;
+
+fn not_found(what: &str) -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, format!("no such {what}"))
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/status", get(status))
+        .route("/api/library/stats", get(lib_stats))
+        .route("/api/library/scan", post(lib_scan))
+        .route("/api/artists", get(artists))
+        .route("/api/albums", get(albums))
+        .route("/api/albums/{id}", get(album))
+        .route("/api/albums/{id}/art", get(album_art))
+        .route("/api/tracks/{id}", get(track))
+        .route("/api/search", get(search))
+        .route("/api/outputs", get(outputs))
+        .route("/api/outputs/{id}/volume", post(output_volume))
+        .route("/api/outputs/{id}/enabled", post(output_enabled))
+        .route("/api/sonos/household", get(sonos_household))
+        .route("/api/sonos/pair", post(sonos_pair))
+        .route("/api/sonos/separate", post(sonos_separate))
+        .route("/api/zones", get(zones))
+        .route("/api/zones/{id}", get(zone))
+        .route("/api/zones/{id}/queue", post(zone_queue).delete(zone_clear))
+        .route("/api/zones/{id}/queue/{index}", axum::routing::delete(zone_remove))
+        .route("/api/zones/{id}/control", post(zone_control))
+        .route("/api/zones/{id}/group", post(zone_group))
+        .route("/api/zones/{id}/ungroup", post(zone_ungroup))
+        .route("/api/zones/{id}/split", post(zone_split))
+        .route("/api/zones/{id}/transfer", post(zone_transfer))
+        .route("/api/ws", get(ws))
+        .route("/stream/{file}", get(stream))
+        .with_state(state)
+}
+
+async fn status(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!({
+        "name": "Hearth",
+        "version": env!("CARGO_PKG_VERSION"),
+        "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
+        "library": s.lib.stats()?,
+    })))
+}
+
+async fn lib_stats(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(serde_json::to_value(s.lib.stats()?).unwrap()))
+}
+
+async fn lib_scan(State(s): State<AppState>) -> Result<StatusCode, ApiError> {
+    if start_scan(&s) {
+        Ok(StatusCode::ACCEPTED)
+    } else {
+        Err(ApiError(StatusCode::CONFLICT, "scan already running".into()))
+    }
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    q: Option<String>,
+    artist_id: Option<i64>,
+    limit: Option<u32>,
+}
+
+async fn artists(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.artists(q.q.as_deref())?)))
+}
+
+async fn albums(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.albums(q.artist_id, q.q.as_deref())?)))
+}
+
+async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
+    let tracks = s.lib.album_tracks(id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks })))
+}
+
+async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let art = tokio::task::spawn_blocking(move || lib.album_art(id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let (data, mime) = art.ok_or_else(|| not_found("artwork"))?;
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+}
+
+async fn track(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.track(id)?.ok_or_else(|| not_found("track"))?)))
+}
+
+async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+    let text = q.q.unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok(Json(json!({ "artists": [], "albums": [], "tracks": [] })));
+    }
+    Ok(Json(json!({
+        "artists": s.lib.artists(Some(&text))?,
+        "albums": s.lib.albums(None, Some(&text))?,
+        "tracks": s.lib.search_tracks(&text, q.limit.unwrap_or(100))?,
+    })))
+}
+
+async fn outputs(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.zones.output_entries())))
+}
+
+#[derive(Deserialize)]
+struct EnabledBody {
+    enabled: bool,
+}
+
+async fn output_enabled(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<EnabledBody>,
+) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_enabled(&id2, b.enabled))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
+    Ok(Json(json!(entry)))
+}
+
+#[derive(Deserialize)]
+struct VolumeBody {
+    volume: Option<u32>,
+    /// Relative change, e.g. +5 / -5.
+    delta: Option<i32>,
+    muted: Option<bool>,
+}
+
+async fn output_volume(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<VolumeBody>,
+) -> ApiResult<Value> {
+    let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
+    if let Some(v) = b.volume {
+        out.set_volume(v);
+    }
+    if let Some(d) = b.delta {
+        out.set_volume((out.volume() as i32 + d).clamp(0, 100) as u32);
+    }
+    if let Some(m) = b.muted {
+        out.set_muted(m);
+    }
+    if let Some(z) = s.zones.zone_of_output(&id) {
+        let _ = s.zones.send(&z, Cmd::Refresh);
+    }
+    Ok(Json(json!(out.info())))
+}
+
+fn upnp_handle(s: &AppState) -> Result<Arc<crate::upnp::Handle>, ApiError> {
+    s.upnp.clone().ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "network discovery is disabled (upnp = false)".into()))
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(Into::into)
+}
+
+async fn sonos_household(State(s): State<AppState>) -> ApiResult<Value> {
+    let h = upnp_handle(&s)?;
+    Ok(Json(json!(blocking(move || h.household()).await?)))
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    left: String,
+    right: String,
+}
+
+async fn sonos_pair(State(s): State<AppState>, Json(b): Json<PairBody>) -> Result<StatusCode, ApiError> {
+    let h = upnp_handle(&s)?;
+    blocking(move || h.create_pair(&b.left, &b.right)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct SeparateBody {
+    output: String,
+}
+
+async fn sonos_separate(State(s): State<AppState>, Json(b): Json<SeparateBody>) -> Result<StatusCode, ApiError> {
+    let h = upnp_handle(&s)?;
+    blocking(move || h.separate_pair(&b.output)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn zones(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.zones.snapshots())))
+}
+
+async fn zone(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    Ok(Json(json!(s.zones.snapshot(&id).ok_or_else(|| not_found("zone"))?)))
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum QueueMode {
+    /// Replace the queue and start playing.
+    #[default]
+    Replace,
+    /// Play after the current track.
+    Next,
+    /// Add to the end.
+    Append,
+}
+
+#[derive(Deserialize)]
+struct QueueBody {
+    #[serde(default)]
+    track_ids: Vec<i64>,
+    album_id: Option<i64>,
+    #[serde(default)]
+    mode: QueueMode,
+    /// For `replace`: index within the resolved list to start from.
+    #[serde(default)]
+    start: usize,
+}
+
+async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<QueueBody>) -> ApiResult<Value> {
+    let mut tracks = Vec::new();
+    if let Some(album) = b.album_id {
+        tracks.extend(s.lib.album_tracks(album)?);
+    }
+    tracks.extend(s.lib.tracks_by_ids(&b.track_ids)?);
+    if tracks.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "nothing to queue".into()));
+    }
+    let items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
+    let n = items.len();
+    let cmd = match b.mode {
+        QueueMode::Replace => Cmd::SetQueue { items, start: b.start, position_ms: 0, play: true },
+        QueueMode::Next => Cmd::InsertNext(items),
+        QueueMode::Append => Cmd::Append(items),
+    };
+    s.zones.send(&id, cmd)?;
+    Ok(Json(json!({ "queued": n })))
+}
+
+async fn zone_clear(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    s.zones.send(&id, Cmd::Clear)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn zone_remove(
+    State(s): State<AppState>,
+    Path((id, index)): Path<(String, usize)>,
+) -> Result<StatusCode, ApiError> {
+    s.zones.send(&id, Cmd::Remove(index))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Control {
+    Play,
+    Pause,
+    PlayPause,
+    Stop,
+    Next,
+    Previous,
+    Jump { index: usize },
+    Seek { position_ms: u64 },
+    Repeat { mode: Repeat },
+    Shuffle { enabled: bool },
+    /// Set every output in the zone to the same volume.
+    Volume { volume: u32 },
+}
+
+async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, Json(c): Json<Control>) -> Result<StatusCode, ApiError> {
+    let cmd = match c {
+        Control::Play => Cmd::Play,
+        Control::Pause => Cmd::Pause,
+        Control::PlayPause => Cmd::PlayPause,
+        Control::Stop => Cmd::Stop,
+        Control::Next => Cmd::Next,
+        Control::Previous => Cmd::Previous,
+        Control::Jump { index } => Cmd::Jump(index),
+        Control::Seek { position_ms } => Cmd::Seek(position_ms),
+        Control::Repeat { mode } => Cmd::SetRepeat(mode),
+        Control::Shuffle { enabled } => Cmd::SetShuffle(enabled),
+        Control::Volume { volume } => {
+            let snap = s.zones.snapshot(&id).ok_or_else(|| not_found("zone"))?;
+            for o in snap.outputs {
+                if let Some(out) = s.zones.output(&o.id) {
+                    out.set_volume(volume);
+                }
+            }
+            Cmd::Refresh
+        }
+    };
+    s.zones.send(&id, cmd)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct GroupBody {
+    /// Zones to merge into this one.
+    #[serde(default)]
+    zones: Vec<String>,
+    /// Alternatively: outputs whose current zones should be merged into this one.
+    #[serde(default)]
+    outputs: Vec<String>,
+}
+
+async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<GroupBody>) -> ApiResult<Value> {
+    let mut others = b.zones;
+    for o in &b.outputs {
+        let z = s.zones.zone_of_output(o).ok_or_else(|| not_found("output"))?;
+        if z != id && !others.contains(&z) {
+            others.push(z);
+        }
+    }
+    let zones = s.zones.clone();
+    let snap = tokio::task::spawn_blocking(move || zones.group(&id, &others))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!(snap)))
+}
+
+async fn zone_ungroup(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let new = tokio::task::spawn_blocking(move || zones.ungroup(&id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(json!({ "new_zones": new })))
+}
+
+#[derive(Deserialize)]
+struct SplitBody {
+    output: String,
+}
+
+async fn zone_split(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SplitBody>) -> ApiResult<Value> {
+    let new = s.zones.split(&id, &b.output)?;
+    Ok(Json(json!({ "new_zone": new })))
+}
+
+#[derive(Deserialize)]
+struct TransferBody {
+    to: String,
+}
+
+async fn zone_transfer(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(b): Json<TransferBody>,
+) -> Result<StatusCode, ApiError> {
+    s.zones.transfer(&id, &b.to)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stream(State(s): State<AppState>, path: Path<String>, headers: axum::http::HeaderMap) -> Response {
+    crate::stream::handler(State(s.hub.clone()), path, headers).await
+}
+
+async fn ws(State(s): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| ws_session(s, socket))
+}
+
+async fn ws_session(s: AppState, mut socket: WebSocket) {
+    // Subscribe before taking the snapshot so no event falls in between.
+    let mut rx = s.events.subscribe();
+    for zone in s.zones.snapshots() {
+        let msg = serde_json::to_string(&Event::ZoneChanged { zone }).unwrap();
+        if socket.send(Message::Text(msg.into())).await.is_err() {
+            return;
+        }
+    }
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Ok(ev) => {
+                    let msg = serde_json::to_string(&ev).unwrap();
+                    if socket.send(Message::Text(msg.into())).await.is_err() {
+                        return;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {
+                    // Client fell behind: resend full state.
+                    for zone in s.zones.snapshots() {
+                        let msg = serde_json::to_string(&Event::ZoneChanged { zone }).unwrap();
+                        if socket.send(Message::Text(msg.into())).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvError::Closed) => return,
+            },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                _ => {}
+            },
+        }
+    }
+}

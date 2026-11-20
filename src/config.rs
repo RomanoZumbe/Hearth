@@ -1,0 +1,71 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    /// Address the HTTP/WebSocket API listens on.
+    #[serde(default = "default_listen")]
+    pub listen: String,
+    /// Directories scanned for music.
+    #[serde(default)]
+    pub music_dirs: Vec<PathBuf>,
+    /// SQLite library database.
+    #[serde(default = "default_db")]
+    pub database: PathBuf,
+    /// Directory with the web client (served at `/`).
+    #[serde(default = "default_web")]
+    pub web_root: PathBuf,
+    /// Enable local sound card outputs (ALSA via cpal).
+    #[serde(default = "default_true")]
+    pub local_outputs: bool,
+    /// Also list ALSA plugin aliases (plughw, front, surround51, ...), not just hw devices.
+    #[serde(default)]
+    pub all_alsa_devices: bool,
+    /// Name shown to endpoints and clients.
+    #[serde(default = "default_name")]
+    pub name: String,
+    /// TCP port for hearth-endpoint connections (0 disables endpoints).
+    #[serde(default = "default_ep_port")]
+    pub endpoint_port: u16,
+    /// Delay between decoding and playback (ms). Covers network and device latency for sync.
+    #[serde(default = "default_lead")]
+    pub lead_ms: u64,
+    /// Discover UPnP/DLNA renderers (Sonos, network streamers, AV receivers) on the LAN.
+    #[serde(default = "default_true")]
+    pub upnp: bool,
+    /// Number of simulated outputs (real-time paced, discard audio). Useful for testing zones.
+    #[serde(default)]
+    pub null_outputs: u32,
+}
+
+fn default_listen() -> String {
+    "0.0.0.0:9330".into()
+}
+fn default_db() -> PathBuf {
+    "hearth.db".into()
+}
+fn default_web() -> PathBuf {
+    "web".into()
+}
+fn default_name() -> String {
+    "Hearth".into()
+}
+fn default_ep_port() -> u16 {
+    crate::proto::DEFAULT_PORT
+}
+fn default_lead() -> u64 {
+    400
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading config {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))
+    }
+}

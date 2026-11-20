@@ -1,0 +1,80 @@
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::Parser;
+use tower_http::services::ServeDir;
+use tracing_subscriber::EnvFilter;
+
+use hearth::api::{self, AppState};
+use hearth::library::Library;
+use hearth::zone::ZoneManager;
+use hearth::stream::StreamHub;
+use hearth::{config, endpoint, output, upnp};
+
+#[derive(Parser)]
+#[command(name = "hearth", version, about = "Hearth local music server")]
+struct Args {
+    /// Config file (TOML).
+    #[arg(short, long, default_value = "hearth.toml")]
+    config: PathBuf,
+    /// Scan the library, print stats and exit.
+    #[arg(long)]
+    scan_only: bool,
+    /// List detected outputs and exit.
+    #[arg(long)]
+    list_outputs: bool,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .init();
+    let args = Args::parse();
+    let cfg = config::Config::load(&args.config)?;
+
+    if args.list_outputs {
+        for o in output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs) {
+            println!("{:<40} {:?}  {}", o.id, o.kind, o.name);
+        }
+        return Ok(());
+    }
+
+    let lib = Arc::new(Library::open(&cfg.database, cfg.music_dirs.clone())?);
+    if args.scan_only {
+        let st = lib.scan(|n| eprint!("\rscanned {n} files"))?;
+        eprintln!();
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "scan": st, "library": lib.stats()? }))?);
+        return Ok(());
+    }
+
+    let (events, _) = tokio::sync::broadcast::channel(256);
+    let outputs = output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs);
+    tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
+    let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
+    let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings);
+    if cfg.endpoint_port != 0 {
+        endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone())?;
+    }
+    let hub = Arc::new(StreamHub::default());
+    let upnp = cfg.upnp.then(|| {
+        let port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
+        upnp::start(zones.clone(), hub.clone(), port)
+    });
+    let state = AppState { lib, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
+    api::start_scan(&state);
+
+    let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));
+    let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
+    tracing::info!("listening on http://{}", cfg.listen);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    let z = zones.clone();
+    tokio::task::spawn_blocking(move || z.shutdown()).await?;
+    Ok(())
+}

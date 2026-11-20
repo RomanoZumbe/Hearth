@@ -1,0 +1,10 @@
+# Build output
+/target/
+
+# Local runtime state
+hearth.db
+hearth.db-*
+*.log
+
+# Personal config (copy hearth.example.toml to hearth.toml)
+/hearth.toml

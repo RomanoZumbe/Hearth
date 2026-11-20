@@ -1,0 +1,217 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use anyhow::Result;
+use lofty::prelude::*;
+use rusqlite::{params, OptionalExtension, Transaction};
+use serde::Serialize;
+use walkdir::WalkDir;
+
+use super::Library;
+
+pub const AUDIO_EXTENSIONS: &[&str] =
+    &["flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "alac", "caf", "mka", "wv"];
+
+const COVER_NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart"];
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct ScanStats {
+    pub added: u64,
+    pub updated: u64,
+    pub removed: u64,
+    pub total: u64,
+}
+
+struct Meta {
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    track_no: Option<u32>,
+    disc_no: Option<u32>,
+    year: Option<u16>,
+    genre: Option<String>,
+    duration_ms: u64,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u8>,
+    channels: Option<u8>,
+    codec: String,
+    embedded_art: bool,
+}
+
+fn is_audio(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn read_meta(path: &Path) -> Result<Meta> {
+    let tf = lofty::read_from_path(path)?;
+    let props = tf.properties();
+    let tag = tf.primary_tag().or_else(|| tf.first_tag());
+    let get = |k: ItemKey| -> Option<String> {
+        tag.and_then(|t| t.get_string(k)).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+    };
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir_name = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Unknown Album".into());
+
+    let artist = get(ItemKey::TrackArtist).unwrap_or_else(|| "Unknown Artist".into());
+    Ok(Meta {
+        title: get(ItemKey::TrackTitle).unwrap_or(stem),
+        album: get(ItemKey::AlbumTitle).unwrap_or(dir_name),
+        album_artist: get(ItemKey::AlbumArtist).unwrap_or_else(|| artist.clone()),
+        artist,
+        track_no: tag.and_then(|t| t.track()),
+        disc_no: tag.and_then(|t| t.disk()),
+        year: tag.and_then(|t| t.date()).map(|d| d.year),
+        genre: get(ItemKey::Genre),
+        duration_ms: props.duration().as_millis() as u64,
+        sample_rate: props.sample_rate(),
+        bit_depth: props.bit_depth(),
+        channels: props.channels(),
+        codec: format!("{:?}", tf.file_type()),
+        embedded_art: tf.tags().iter().any(|t| !t.pictures().is_empty()),
+    })
+}
+
+pub(super) fn embedded_picture(path: &Path) -> Option<(Vec<u8>, String)> {
+    let tf = lofty::read_from_path(path).ok()?;
+    let pic = tf.tags().iter().flat_map(|t| t.pictures()).next()?;
+    let mime = pic.mime_type().map(|m| m.as_str().to_string()).unwrap_or_else(|| "image/jpeg".into());
+    Some((pic.data().to_vec(), mime))
+}
+
+fn folder_cover(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut best: Option<(usize, PathBuf)> = None;
+    for e in entries.flatten() {
+        let p = e.path();
+        let (Some(stem), Some(ext)) = (p.file_stem(), p.extension()) else { continue };
+        let ext = ext.to_string_lossy().to_ascii_lowercase();
+        if !matches!(ext.as_str(), "jpg" | "jpeg" | "png") {
+            continue;
+        }
+        let stem = stem.to_string_lossy().to_ascii_lowercase();
+        if let Some(rank) = COVER_NAMES.iter().position(|n| *n == stem) {
+            if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+                best = Some((rank, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn artist_id(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<i64> {
+    tx.execute("INSERT OR IGNORE INTO artists(name) VALUES (?1)", [name])?;
+    tx.query_row("SELECT id FROM artists WHERE name = ?1", [name], |r| r.get(0))
+}
+
+fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>) -> rusqlite::Result<i64> {
+    let aid = artist_id(tx, &m.album_artist)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?1, ?2, ?3)",
+        params![m.album, aid, m.year],
+    )?;
+    let id: i64 =
+        tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![m.album, aid], |r| {
+            r.get(0)
+        })?;
+    tx.execute(
+        "UPDATE albums SET year = COALESCE(year, ?2), art_path = COALESCE(?3, art_path) WHERE id = ?1",
+        params![id, m.year, art.map(|p| p.to_string_lossy().into_owned())],
+    )?;
+    Ok(id)
+}
+
+pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanStats> {
+    let mut stats = ScanStats::default();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut examined = 0u64;
+
+    let mut conn = lib.conn.lock();
+    let tx = conn.transaction()?;
+
+    for root in &lib.music_dirs {
+        for entry in WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if !entry.file_type().is_file() || !is_audio(path) {
+                continue;
+            }
+            examined += 1;
+            if examined % 200 == 0 {
+                progress(examined);
+            }
+            let Ok(md) = entry.metadata() else { continue };
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let size = md.len() as i64;
+            let key = path.to_string_lossy().into_owned();
+            seen.insert(key.clone());
+
+            let existing: Option<(i64, i64, i64)> = tx
+                .query_row("SELECT id, mtime, size FROM tracks WHERE path = ?1", [&key], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()?;
+            if matches!(existing, Some((_, m, s)) if m == mtime && s == size) {
+                continue;
+            }
+            let meta = match read_meta(path) {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!("skipping {}: {e}", path.display());
+                    continue;
+                }
+            };
+            let cover = path.parent().and_then(folder_cover);
+            let album = album_id(&tx, &meta, cover.as_deref())?;
+            tx.execute(
+                "INSERT INTO tracks(path, mtime, size, title, artist, album_id, track_no, disc_no, genre,
+                    duration_ms, sample_rate, bit_depth, channels, codec, embedded_art)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                 ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
+                    title=excluded.title, artist=excluded.artist, album_id=excluded.album_id,
+                    track_no=excluded.track_no, disc_no=excluded.disc_no, genre=excluded.genre,
+                    duration_ms=excluded.duration_ms, sample_rate=excluded.sample_rate,
+                    bit_depth=excluded.bit_depth, channels=excluded.channels, codec=excluded.codec,
+                    embedded_art=excluded.embedded_art",
+                params![
+                    key, mtime, size, meta.title, meta.artist, album, meta.track_no, meta.disc_no, meta.genre,
+                    meta.duration_ms as i64, meta.sample_rate, meta.bit_depth, meta.channels, meta.codec,
+                    meta.embedded_art
+                ],
+            )?;
+            if existing.is_some() {
+                stats.updated += 1;
+            } else {
+                stats.added += 1;
+            }
+        }
+    }
+
+    // Drop tracks whose files disappeared, then orphaned albums/artists.
+    let stale: Vec<(i64, String)> = {
+        let mut st = tx.prepare("SELECT id, path FROM tracks")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.filter_map(|r| r.ok()).filter(|(_, p): &(i64, String)| !seen.contains(p)).collect()
+    };
+    for (id, _) in &stale {
+        tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
+    }
+    stats.removed = stale.len() as u64;
+    tx.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)", [])?;
+    tx.execute("DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)", [])?;
+    stats.total = tx.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as u64;
+    tx.commit()?;
+    progress(examined);
+    Ok(stats)
+}

@@ -1,0 +1,108 @@
+# Hearth
+
+A local-first music server for your own library: zones, grouping, and many kinds of devices.
+Original design, written in Rust. The control client is a web UI served by the server.
+
+```
+cargo build --release
+cp hearth.example.toml hearth.toml      # set music_dirs
+./target/release/hearth --list-outputs
+./target/release/hearth                 # http://localhost:9330
+
+# on any other Linux box with speakers (finds the server by broadcast):
+./target/release/hearth-endpoint --name "Kitchen" [--device alsa:hw:CARD=0,DEV=0] [--server host]
+```
+
+## Architecture
+
+```
+            ┌──────────── axum: REST + WebSocket (/api, /api/ws) ── web client (web/)
+            │
+ Library ───┤  SQLite (artists / albums / tracks), lofty tags, folder + embedded art
+            │
+ ZoneManager ── Zone (thread) ── Player: symphonia decode → gain → fan-out ──┬─ Sink (ALSA hw / PipeWire)
+            │      queue, repeat, shuffle, gapless, audible-position tracking ├─ Sink (virtual)
+            │                                                                └─ Sink (future: network)
+ Outputs ───┘  discovered at startup; each starts as its own zone
+```
+
+* **Zone**: a queue playing to one or more outputs. Grouping merges zones (the leader keeps its
+  queue and position). `split` / `ungroup` separate them again. `transfer` moves a queue between zones.
+* **Gapless**: the next track's decoder starts writing into the same sinks as soon as the current
+  one ends. Segments map written frames to queue items, so the reported track and position follow
+  what is *audible*, not what is being decoded. A sample-rate change between tracks drains and
+  reconfigures (no gapless across formats).
+* **Sync**: every chunk carries a *play-at* time on the server's monotonic clock
+  (`now + lead_ms` at stream start, then advancing by frames/rate). Every sink, local or remote,
+  works out when its next frame will reach the DAC (from driver-reported latency) and compares
+  that with the play-at time. Errors over 20 ms are fixed at once with silence or skipped frames.
+  Smaller drift (crystal tolerance, clock-offset updates) is low-passed and corrected by dropping
+  or repeating a single frame. Measured on one host: about 0.1 ms self-reported error. Not yet
+  measured acoustically or across machines.
+* **Endpoints** (`hearth-endpoint`, protocol in `src/proto.rs`): connect over TCP 9331 and find
+  the server via UDP 9332. They estimate the clock offset from NTP-style exchanges (the
+  min-RTT sample of the last 30) and play through the same synced local sink. They appear as
+  outputs and zones on connect and disappear on disconnect.
+* **Bit-perfect**: a local sink opens the card at the source rate and channel count when it can.
+  Otherwise it falls back to the card default with a linear resampler. `stream.bit_perfect`
+  reports which path is active. Software volume below 100 % obviously alters samples.
+
+## API (v0)
+
+| Method | Path | Body / query |
+|---|---|---|
+| GET | `/api/status`, `/api/library/stats` | |
+| POST | `/api/library/scan` | |
+| GET | `/api/artists`, `/api/albums` | `?q=`, `?artist_id=` |
+| GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
+| GET | `/api/search?q=` | |
+| GET | `/api/outputs` | all devices incl. hidden ones (`enabled`, `zone_id`) |
+| POST | `/api/outputs/{id}/enabled` | `{enabled}`: hide/show a device (persisted) |
+| POST | `/api/outputs/{id}/volume` | `{volume}` \| `{delta}` \| `{muted}` |
+| GET | `/api/sonos/household` | Sonos players and stereo pairs (all households) |
+| POST | `/api/sonos/pair` | `{left, right}` output ids: bond two identical speakers |
+| POST | `/api/sonos/separate` | `{output}`: split a stereo pair |
+| GET | `/api/zones`, `/api/zones/{id}` | |
+| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, mode: replace\|next\|append, start?}` |
+| DELETE | `/api/zones/{id}/queue[/{index}]` | |
+| POST | `/api/zones/{id}/control` | `{action: play\|pause\|play_pause\|stop\|next\|previous}`, `{action:"jump",index}`, `{action:"seek",position_ms}`, `{action:"repeat",mode}`, `{action:"shuffle",enabled}`, `{action:"volume",volume}` |
+| POST | `/api/zones/{id}/group` | `{zones:[…]}` or `{outputs:[…]}` |
+| POST | `/api/zones/{id}/ungroup` | |
+| POST | `/api/zones/{id}/split` | `{output}` |
+| POST | `/api/zones/{id}/transfer` | `{to}` |
+| WS | `/api/ws` | sends full zone state on connect, then `zone_changed`, `zone_removed`, `position`, `scan_*` |
+
+## Status / roadmap
+
+- [x] M1 core: library scan + art, zones, grouping/split/transfer, gapless, seek, repeat/shuffle,
+      per-output volume, local ALSA/PipeWire, virtual outputs, REST + WS
+- [x] M2 sync: reference clock, timestamped audio, per-sink drift correction
+- [x] M3 endpoint protocol v1 + `hearth-endpoint`: broadcast discovery, clock sync, lossless f32 PCM
+- [ ] M3.1: FLAC-compress the endpoint stream (f32 is ~3 Mbit/s at 48k stereo, 6 at 96k),
+      hardware volume on endpoints, keep an endpoint's zone/group across reconnects,
+      cross-machine and acoustic (loopback) sync measurement, systemd unit
+- [ ] M4 Squeezebox (slimproto server; squeezelite works as an endpoint)
+- [x] M5 UPnP/DLNA renderers incl. Sonos: SSDP discovery every 30 s (expire after 100 s), room names,
+      live 16-bit WAV stream per zone (`/stream/<id>.wav`), device volume via RenderingControl.
+      Not sample-synced with other outputs. Sonos is capped at 48 kHz (linear resample above).
+- [x] M5.1 Sonos: zone topology (room names, bonded/satellite speakers hidden, S2 → 24-bit,
+      players found via topology), native grouping (one stream to a coordinator, others join with
+      `x-rincon:`, strays released first, soundbars avoided as coordinator), file-like stream
+      serving (fixed Content-Length, Range/206, header-only answers to probes).
+      Interop facts: `../roon/notes.md`.
+- [x] Sonos stereo pairs: create/separate from Settings (DeviceProperties CreateStereoPair /
+      SeparateStereoPair); Sonos layout re-read every scan, so bonded speakers disappear and
+      separated ones come back; multiple Sonos households supported.
+- [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
+      the position display, track metadata on the device
+- [ ] M6 Chromecast (Cast v2, our own receiver-less HTTP stream)
+- [ ] M7 AirPlay 1 (RAOP) then AirPlay 2
+- [ ] Library: file watching (inotify), playlists, tag-edit overrides, multi-artist, compilations, ReplayGain
+- [ ] DSP: ReplayGain, high-quality resampling (sinc), parametric EQ, per-zone headroom
+- [x] Web client v1 (`web/`, no build step): albums/artists/search/album pages, queue, zones
+      (select, group, split, ungroup, transfer, per-output volume), player bar with seek and
+      volume, live WebSocket state, keyboard (space, shift+←/→, /), light/dark, phone layout
+- [x] Hide devices: per-output enabled flag stored in the database; hidden outputs get no zone,
+      are never opened, and get no commands. Settings page in the web client.
+- [ ] Web client next: drag-to-reorder queue, artist images, playlists, settings page (music
+      folders, outputs), PWA install

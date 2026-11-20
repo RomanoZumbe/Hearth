@@ -1,0 +1,431 @@
+//! Zones: a zone is one or more outputs playing the same queue in sync. Every output starts
+//! in its own zone; zones can be grouped, split, and have their queue transferred.
+
+mod player;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use anyhow::{anyhow, bail, Result};
+use crossbeam_channel::{unbounded, Sender};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+
+use crate::events::{Event, EventTx};
+use crate::settings::Settings;
+use crate::library::Track;
+use crate::output::{Output, OutputInfo};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QueueItem {
+    pub track_id: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_id: i64,
+    pub duration_ms: i64,
+    #[serde(skip)]
+    pub path: PathBuf,
+}
+
+impl From<Track> for QueueItem {
+    fn from(t: Track) -> Self {
+        Self {
+            track_id: t.id,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            album_id: t.album_id,
+            duration_ms: t.duration_ms,
+            path: t.path,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayState {
+    Stopped,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct StreamInfo {
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// True when every output receives the source rate/channels unmodified.
+    pub bit_perfect: bool,
+}
+
+pub enum Cmd {
+    SetQueue { items: Vec<QueueItem>, start: usize, position_ms: u64, play: bool },
+    Append(Vec<QueueItem>),
+    InsertNext(Vec<QueueItem>),
+    Remove(usize),
+    Clear,
+    Play,
+    Pause,
+    PlayPause,
+    Stop,
+    Next,
+    Previous,
+    Jump(usize),
+    Seek(u64),
+    SetRepeat(Repeat),
+    SetShuffle(bool),
+    SetOutputs(Vec<Arc<Output>>),
+    /// Re-broadcast the zone state (e.g. after a volume change).
+    Refresh,
+    Shutdown,
+}
+
+pub struct ZoneState {
+    pub outputs: Vec<Arc<Output>>,
+    pub queue: Vec<QueueItem>,
+    pub index: Option<usize>,
+    pub play_state: PlayState,
+    pub position_ms: u64,
+    pub repeat: Repeat,
+    pub shuffle: bool,
+    pub stream: Option<StreamInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ZoneSnapshot {
+    pub id: String,
+    pub name: String,
+    pub outputs: Vec<OutputInfo>,
+    pub state: PlayState,
+    pub queue: Vec<QueueItem>,
+    pub index: Option<usize>,
+    pub now_playing: Option<QueueItem>,
+    pub position_ms: u64,
+    pub repeat: Repeat,
+    pub shuffle: bool,
+    pub stream: Option<StreamInfo>,
+    /// All outputs share one clock domain (see [`crate::output::sync_domain`]).
+    pub in_sync: bool,
+}
+
+impl ZoneState {
+    fn new(outputs: Vec<Arc<Output>>) -> Self {
+        Self {
+            outputs,
+            queue: Vec::new(),
+            index: None,
+            play_state: PlayState::Stopped,
+            position_ms: 0,
+            repeat: Repeat::Off,
+            shuffle: false,
+            stream: None,
+        }
+    }
+
+    pub fn snapshot(&self, id: &str) -> ZoneSnapshot {
+        ZoneSnapshot {
+            id: id.to_string(),
+            name: self.outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(" + "),
+            outputs: self.outputs.iter().map(|o| o.info()).collect(),
+            state: self.play_state,
+            queue: self.queue.clone(),
+            index: self.index,
+            now_playing: self.index.and_then(|i| self.queue.get(i).cloned()),
+            position_ms: self.position_ms,
+            repeat: self.repeat,
+            shuffle: self.shuffle,
+            stream: self.stream,
+            in_sync: self.outputs.iter().map(|o| crate::output::sync_domain(o)).collect::<std::collections::HashSet<_>>().len() <= 1,
+        }
+    }
+}
+
+struct Zone {
+    tx: Sender<Cmd>,
+    state: Arc<Mutex<ZoneState>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Zone {
+    fn output_ids(&self) -> Vec<String> {
+        self.state.lock().outputs.iter().map(|o| o.id.clone()).collect()
+    }
+}
+
+impl Drop for Zone {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Cmd::Shutdown);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// An output as listed in settings: device info plus whether it's shown as a zone.
+#[derive(Debug, Clone, Serialize)]
+pub struct OutputEntry {
+    #[serde(flatten)]
+    pub info: OutputInfo,
+    pub enabled: bool,
+    /// Zone currently containing this output (enabled outputs only).
+    pub zone_id: Option<String>,
+}
+
+pub struct ZoneManager {
+    /// Every output currently present, including hidden ones.
+    outputs: Mutex<Vec<Arc<Output>>>,
+    /// Output ids the user has hidden; they get no zone and are never opened.
+    disabled: Mutex<std::collections::HashSet<String>>,
+    settings: Arc<Settings>,
+    lead_ns: i64,
+    zones: Mutex<BTreeMap<String, Zone>>,
+    next_id: Mutex<u64>,
+    events: EventTx,
+}
+
+impl ZoneManager {
+    /// `lead_ms`: delay between decoding and playback; must cover network and device latency.
+    pub fn new(outputs: Vec<Arc<Output>>, events: EventTx, lead_ms: u64, settings: Arc<Settings>) -> Arc<Self> {
+        let disabled = settings.disabled_outputs();
+        let mgr = Arc::new(Self {
+            outputs: Mutex::new(outputs.clone()),
+            disabled: Mutex::new(disabled),
+            settings,
+            lead_ns: lead_ms as i64 * 1_000_000,
+            zones: Mutex::new(BTreeMap::new()),
+            next_id: Mutex::new(1),
+            events,
+        });
+        for o in outputs {
+            if mgr.is_enabled(&o.id) {
+                mgr.spawn_zone(vec![o]);
+            }
+        }
+        mgr
+    }
+
+    pub fn is_enabled(&self, output_id: &str) -> bool {
+        !self.disabled.lock().contains(output_id)
+    }
+
+    /// All present outputs with their enabled flag, for the settings page.
+    pub fn output_entries(&self) -> Vec<OutputEntry> {
+        let outs = self.outputs.lock().clone();
+        outs.iter()
+            .map(|o| OutputEntry { info: o.info(), enabled: self.is_enabled(&o.id), zone_id: self.zone_of_output(&o.id) })
+            .collect()
+    }
+
+    /// Show or hide an output. Hiding takes it out of its zone (the zone disappears if it was
+    /// the only output); showing gives it a zone of its own. The choice is persisted.
+    pub fn set_enabled(&self, output_id: &str, enabled: bool) -> Result<()> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        self.settings.set_output_enabled(output_id, enabled)?;
+        let changed = {
+            let mut d = self.disabled.lock();
+            if enabled { d.remove(output_id) } else { d.insert(output_id.to_string()) }
+        };
+        if changed {
+            if enabled {
+                if self.zone_of_output(output_id).is_none() {
+                    self.spawn_zone(vec![output]);
+                }
+            } else {
+                self.detach(output_id);
+            }
+            let _ = self.events.send(Event::OutputsChanged);
+        }
+        Ok(())
+    }
+
+    /// Take an output out of whatever zone it's in.
+    fn detach(&self, output_id: &str) {
+        if let Some(zone_id) = self.zone_of_output(output_id) {
+            let remaining: Vec<Arc<Output>> = {
+                let zones = self.zones.lock();
+                zones[&zone_id].state.lock().outputs.iter().filter(|o| o.id != output_id).cloned().collect()
+            };
+            if remaining.is_empty() {
+                let removed = self.zones.lock().remove(&zone_id);
+                drop(removed);
+                let _ = self.events.send(Event::ZoneRemoved { zone_id });
+            } else {
+                let _ = self.send(&zone_id, Cmd::SetOutputs(remaining));
+            }
+        }
+    }
+
+    fn spawn_zone(&self, outputs: Vec<Arc<Output>>) -> String {
+        let id = {
+            let mut n = self.next_id.lock();
+            let id = format!("zone-{n}");
+            *n += 1;
+            id
+        };
+        let state = Arc::new(Mutex::new(ZoneState::new(outputs)));
+        let (tx, rx) = unbounded();
+        let player = player::Player::new(id.clone(), state.clone(), rx, self.events.clone(), self.lead_ns);
+        let thread = std::thread::Builder::new()
+            .name(id.clone())
+            .spawn(move || player.run())
+            .expect("spawn zone thread");
+        let snap = state.lock().snapshot(&id);
+        self.zones.lock().insert(id.clone(), Zone { tx, state, thread: Some(thread) });
+        let _ = self.events.send(Event::ZoneChanged { zone: snap });
+        id
+    }
+
+    pub fn outputs(&self) -> Vec<OutputInfo> {
+        self.outputs.lock().iter().map(|o| o.info()).collect()
+    }
+
+    pub fn output(&self, id: &str) -> Option<Arc<Output>> {
+        self.outputs.lock().iter().find(|o| o.id == id).cloned()
+    }
+
+    /// Register a new output (e.g. an endpoint that just connected) in a zone of its own.
+    /// An existing output with the same id is replaced.
+    /// Returns the new zone id, or `None` if the user has hidden this output.
+    pub fn add_output(&self, output: Arc<Output>) -> Option<String> {
+        self.remove_output(&output.id);
+        self.outputs.lock().push(output.clone());
+        let _ = self.events.send(Event::OutputsChanged);
+        if self.is_enabled(&output.id) {
+            Some(self.spawn_zone(vec![output]))
+        } else {
+            None
+        }
+    }
+
+    /// Unregister an output; its zone shrinks, or disappears if it was the only output.
+    pub fn remove_output(&self, output_id: &str) {
+        let existed = {
+            let mut outs = self.outputs.lock();
+            let before = outs.len();
+            outs.retain(|o| o.id != output_id);
+            outs.len() != before
+        };
+        if !existed {
+            return;
+        }
+        self.detach(output_id);
+        let _ = self.events.send(Event::OutputsChanged);
+    }
+
+    pub fn snapshots(&self) -> Vec<ZoneSnapshot> {
+        self.zones.lock().iter().map(|(id, z)| z.state.lock().snapshot(id)).collect()
+    }
+
+    pub fn snapshot(&self, id: &str) -> Option<ZoneSnapshot> {
+        self.zones.lock().get(id).map(|z| z.state.lock().snapshot(id))
+    }
+
+    pub fn send(&self, zone: &str, cmd: Cmd) -> Result<()> {
+        let zones = self.zones.lock();
+        let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+        z.tx.send(cmd).map_err(|_| anyhow!("zone {zone} is not running"))
+    }
+
+    /// The zone currently containing `output_id`.
+    pub fn zone_of_output(&self, output_id: &str) -> Option<String> {
+        self.zones.lock().iter().find(|(_, z)| z.output_ids().iter().any(|o| o == output_id)).map(|(id, _)| id.clone())
+    }
+
+    /// Merge `others` into `leader`. The leader keeps its queue and playback.
+    pub fn group(&self, leader: &str, others: &[String]) -> Result<ZoneSnapshot> {
+        let removed: Vec<Zone> = {
+            let mut zones = self.zones.lock();
+            if !zones.contains_key(leader) {
+                bail!("no such zone: {leader}");
+            }
+            for o in others {
+                if o == leader || !zones.contains_key(o) {
+                    bail!("cannot group zone {o}");
+                }
+            }
+            others.iter().filter_map(|o| zones.remove(o)).collect()
+        };
+        let mut outputs = self.zones.lock()[leader].state.lock().outputs.clone();
+        for z in &removed {
+            outputs.extend(z.state.lock().outputs.iter().cloned());
+        }
+        let ids: Vec<String> = others.to_vec();
+        drop(removed); // stops their players
+        for id in ids {
+            let _ = self.events.send(Event::ZoneRemoved { zone_id: id });
+        }
+        self.send(leader, Cmd::SetOutputs(outputs))?;
+        self.wait_snapshot(leader)
+    }
+
+    /// Detach one output from its zone into a new zone of its own.
+    pub fn split(&self, zone: &str, output_id: &str) -> Result<String> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        let remaining: Vec<Arc<Output>> = {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            let outs = z.state.lock().outputs.clone();
+            if !outs.iter().any(|o| o.id == output_id) {
+                bail!("output {output_id} is not in zone {zone}");
+            }
+            if outs.len() == 1 {
+                bail!("zone {zone} has only one output");
+            }
+            outs.into_iter().filter(|o| o.id != output_id).collect()
+        };
+        self.send(zone, Cmd::SetOutputs(remaining))?;
+        Ok(self.spawn_zone(vec![output]))
+    }
+
+    /// Split a grouped zone back into one zone per output. The first output keeps the queue.
+    pub fn ungroup(&self, zone: &str) -> Result<Vec<String>> {
+        let outs = {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            z.output_ids()
+        };
+        let mut new = Vec::new();
+        for o in outs.iter().skip(1) {
+            new.push(self.split(zone, o)?);
+        }
+        Ok(new)
+    }
+
+    /// Move the queue (and playback position) from one zone to another.
+    pub fn transfer(&self, from: &str, to: &str) -> Result<()> {
+        if from == to {
+            bail!("source and destination are the same zone");
+        }
+        let (items, start, position_ms, play) = {
+            let zones = self.zones.lock();
+            let src = zones.get(from).ok_or_else(|| anyhow!("no such zone: {from}"))?;
+            if !zones.contains_key(to) {
+                bail!("no such zone: {to}");
+            }
+            let st = src.state.lock();
+            (st.queue.clone(), st.index.unwrap_or(0), st.position_ms, st.play_state == PlayState::Playing)
+        };
+        self.send(from, Cmd::Clear)?;
+        self.send(to, Cmd::SetQueue { items, start, position_ms, play })
+    }
+
+    /// Commands are async; give the player a moment so API responses reflect the change.
+    fn wait_snapshot(&self, zone: &str) -> Result<ZoneSnapshot> {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        self.snapshot(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))
+    }
+
+    pub fn shutdown(&self) {
+        self.zones.lock().clear();
+    }
+}

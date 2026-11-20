@@ -1,0 +1,16 @@
+//! Hearth: local-first music server. Shared by the `hearth` server and `hearth-endpoint`.
+
+pub mod api;
+pub mod audio;
+pub mod clock;
+pub mod config;
+pub mod dsp;
+pub mod endpoint;
+pub mod events;
+pub mod library;
+pub mod output;
+pub mod proto;
+pub mod settings;
+pub mod stream;
+pub mod upnp;
+pub mod zone;
