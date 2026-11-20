@@ -64,6 +64,7 @@ async fn main() -> Result<()> {
     if cfg.mpd || !cfg.mpd_hosts.is_empty() {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
     }
+    hearth::metadata::set_contact(cfg.metadata_contact.clone());
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }
@@ -71,7 +72,7 @@ async fn main() -> Result<()> {
         hearth::capture::register_local(&cfg.name);
     }
     let services = hearth::services::Services::new(settings.clone());
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news };
     api::start_scan(&state);
 
     let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));

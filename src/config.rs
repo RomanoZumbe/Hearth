@@ -48,6 +48,14 @@ pub struct Config {
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
     pub online_artwork: bool,
+    /// Show album/artist information from MusicBrainz and Wikipedia in the detail views
+    /// (sends album and artist names to those services when a detail view is opened).
+    #[serde(default = "default_true")]
+    pub online_info: bool,
+    /// News tab for artists: recent releases (MusicBrainz) and headlines from a Google News
+    /// search for the artist's name.
+    #[serde(default = "default_true")]
+    pub artist_news: bool,
     /// Optional contact (URL or email) for the User-Agent, as MusicBrainz recommends.
     #[serde(default)]
     pub metadata_contact: Option<String>,

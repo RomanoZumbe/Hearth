@@ -26,6 +26,8 @@ pub struct AppState {
     pub zones: Arc<ZoneManager>,
     pub events: EventTx,
     pub scanning: Arc<std::sync::atomic::AtomicBool>,
+    pub online_info: bool,
+    pub artist_news: bool,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -92,6 +94,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums/{id}", get(album))
         .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
         .route("/api/tracks/{id}", get(track))
+        .route("/api/tracks/{id}/details", get(track_details))
+        .route("/api/albums/{id}/details", get(album_details))
+        .route("/api/albums/{id}/info", get(album_info))
+        .route("/api/artists/{id}/info", get(artist_info))
+        .route("/api/artists/{id}/news", get(artist_news))
         .route("/api/search", get(search))
         .route("/api/outputs", get(outputs))
         .route("/api/outputs/{id}/volume", post(output_volume))
@@ -219,6 +226,59 @@ async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
 
 async fn track(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
     Ok(Json(json!(s.lib.track(id)?.ok_or_else(|| not_found("track"))?)))
+}
+
+async fn album_details(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
+    let details = blocking(move || lib.album_details(id)).await?;
+    Ok(Json(json!({ "album": album, "details": details, "online_info": s.online_info })))
+}
+
+async fn track_details(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let track = s.lib.track(id)?.ok_or_else(|| not_found("track"))?;
+    let details = blocking(move || lib.track_details(id)).await?;
+    Ok(Json(json!({ "track": track, "details": details })))
+}
+
+#[derive(Deserialize)]
+struct LangQuery {
+    lang: Option<String>,
+}
+
+fn info_disabled() -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, "online information is turned off (online_info in hearth.toml)".into())
+}
+
+async fn album_info(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<LangQuery>) -> ApiResult<Value> {
+    if !s.online_info {
+        return Err(info_disabled());
+    }
+    let lib = s.lib.clone();
+    let lang = crate::info::lang(q.lang.as_deref());
+    Ok(Json(blocking(move || crate::info::album_info(&lib, id, &lang)).await?))
+}
+
+async fn artist_info(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<LangQuery>) -> ApiResult<Value> {
+    if !s.online_info {
+        return Err(info_disabled());
+    }
+    let name = s.lib.artist_name(id)?.ok_or_else(|| not_found("artist"))?;
+    let lib = s.lib.clone();
+    let lang = crate::info::lang(q.lang.as_deref());
+    Ok(Json(blocking(move || crate::info::artist_info(&lib, &name, &lang)).await?))
+}
+
+async fn artist_news(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<LangQuery>) -> ApiResult<Value> {
+    if !s.online_info {
+        return Err(info_disabled());
+    }
+    let name = s.lib.artist_name(id)?.ok_or_else(|| not_found("artist"))?;
+    let lib = s.lib.clone();
+    let lang = crate::info::lang(q.lang.as_deref());
+    let headlines = s.artist_news;
+    Ok(Json(blocking(move || crate::info::artist_news(&lib, &name, &lang, headlines)).await?))
 }
 
 async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {

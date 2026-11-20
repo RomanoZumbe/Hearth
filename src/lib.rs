@@ -10,6 +10,7 @@ pub mod dsp;
 pub mod endpoint;
 pub mod eq;
 pub mod events;
+pub mod info;
 pub mod library;
 pub mod metadata;
 pub mod mpd;

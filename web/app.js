@@ -283,6 +283,7 @@ function rerenderIfZoneDependent() {
   if (r === "zones") renderZones();
   else if (r === "queue") renderQueue();
   else if (r === "settings" && route().arg === "zones") renderSettings();
+  else if (r === "now") npOnZoneChange();
   else if (r === "album") markPlayingTracks();
 }
 
@@ -644,7 +645,7 @@ const P = {}; // persistent player elements
 function buildPlayer() {
   const root = $("#player");
   P.art = h("div", { class: "art" });
-  P.title = h("div", { class: "np-t ellipsis" });
+  P.title = h("div", { class: "np-t ellipsis", title: "Now playing", onclick: () => { if (currentZone()?.now_playing) location.hash = "#/now"; } });
   P.sub = h("div", { class: "np-s ellipsis" });
   P.play = h("button", { class: "play", title: "Play/Pause (space)", onclick: () => control("play_pause") }, icon("play"));
   P.prev = h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev"));
@@ -699,7 +700,7 @@ function renderPlayer() {
   P.zoneBtn.querySelector(".zn").textContent = z ? z.name : "No zones";
   P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
-  if (np && np.album_id) P.art.addEventListener("click", () => (location.hash = `#/album/${np.album_id}`));
+  if (np) { P.art.title = "Now playing"; P.art.addEventListener("click", () => (location.hash = "#/now")); }
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
   const live = np && isLive(np);
@@ -775,7 +776,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -922,6 +923,7 @@ async function renderAlbum(id, token) {
     h("td", { class: "num" }, t.track_no ?? i + 1),
     h("td", {}, h("div", { class: "title" }, t.title), variousArtists ? h("div", { class: "sub" }, t.artist) : null),
     h("td", { class: "row-actions" },
+      h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
     h("td", { class: "dur" }, fmtTime(t.duration_ms))));
@@ -929,7 +931,7 @@ async function renderAlbum(id, token) {
 
   show(
     h("div", { class: "album-head" },
-      art(album.id, album.title),
+      (() => { const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id)); return a; })(),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, "Album"),
         h("h1", {}, album.title),
@@ -938,7 +940,8 @@ async function renderAlbum(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
-          h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue")),
+          h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue"),
+          h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details")),
         online_art
           ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => {
@@ -1027,7 +1030,7 @@ async function renderArtist(id, token) {
   const total = albums.reduce((a, x) => a + x.track_count, 0);
   show(
     h("div", { class: "artist-hero" },
-      artistArt(albums[0].artist_id, name),
+      (() => { const a = artistArt(albums[0].artist_id, name, "clickable"); a.title = "About the artist"; a.addEventListener("click", () => openArtistDetail(albums[0].artist_id, name)); return a; })(),
       h("div", { style: { minWidth: 0 } },
         h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist"),
         h("h1", {}, name),
@@ -1046,6 +1049,7 @@ async function renderArtist(id, token) {
             const latest = albums.reduce((best, a) => ((a.year || 0) >= (best.year || 0) ? a : best), albums[0]);
             queue({ album_id: latest.id, mode: "replace" });
           } }, icon("play"), "Play latest album"),
+          h("button", { class: "btn ghost", onclick: () => openArtistDetail(albums[0].artist_id, name) }, icon("info"), "About & news"),
         ))),
     h("div", { class: "section-title" }, "Albums"),
     h("div", { class: "grid" }, albums.map(albumCard)),
@@ -1079,6 +1083,7 @@ async function renderSearch(q, token) {
         h("td", { class: "num" }, art(t.album_id, t.album)),
         h("td", {}, h("div", { class: "title" }, t.title), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
         h("td", { class: "row-actions" },
+          h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
           h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
           h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
         h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
@@ -1689,6 +1694,396 @@ function eqDraw(live) {
   }
 }
 
+// ---------- floating detail panels ----------
+const userLang = () => (navigator.language || "en").slice(0, 2);
+const fmtBytes = (n) => (n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const CODEC_NAME = { Flac: "FLAC", Mpeg: "MP3", Mp4: "AAC/ALAC", Aac: "AAC", Vorbis: "Vorbis", Opus: "Opus", Wav: "WAV", Aiff: "AIFF", WavPack: "WavPack", Ape: "APE" };
+const codecLabel = (c) => CODEC_NAME[c] || c;
+const chLabel = (n) => ({ 1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1" })[n] || `${n} ch`;
+
+let modalClose = null;
+/// Open a floating panel; returns its body element. Esc, the close button or a click outside close it.
+function modal(build, cls = "") {
+  closeModal();
+  const root = h("div", { class: "modal-root" });
+  const panel = h("div", { class: `modal ${cls}`, role: "dialog", "aria-modal": "true" });
+  const close = h("button", { class: "icon-btn modal-x", title: "Close (Esc)", onclick: closeModal }, icon("x"));
+  root.append(h("div", { class: "modal-backdrop", onclick: closeModal }), panel);
+  panel.append(close);
+  build(panel);
+  document.body.append(root);
+  const prevFocus = document.activeElement;
+  close.focus();
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeModal(); } };
+  document.addEventListener("keydown", onKey, true);
+  modalClose = () => { document.removeEventListener("keydown", onKey, true); root.remove(); prevFocus?.focus?.(); };
+  return panel;
+}
+function closeModal() { const c = modalClose; modalClose = null; c?.(); }
+addEventListener("hashchange", closeModal);
+
+const kv = (rows) => h("dl", { class: "kv" }, rows.filter((r) => r && r[1] != null && r[1] !== "" && !(Array.isArray(r[1]) && !r[1].length))
+  .map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+function copyable(text) {
+  return h("span", { class: "copyable" }, h("code", { class: "path" }, text),
+    h("button", { class: "icon-btn sm", title: "Copy", onclick: async () => {
+      try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Copy not available here", true); }
+    } }, icon("copy")));
+}
+function tabs(defs) {
+  const bar = h("div", { class: "tabs modal-tabs", role: "tablist" });
+  const body = h("div", { class: "tab-body" });
+  const pick = (i) => {
+    [...bar.children].forEach((b, j) => { b.classList.toggle("active", i === j); b.setAttribute("aria-selected", String(i === j)); });
+    body.replaceChildren(h("div", { class: "loading" }, "Loading…"));
+    Promise.resolve(defs[i][1]()).then((n) => body.replaceChildren(...[n].flat(Infinity).filter(Boolean)))
+      .catch((e) => body.replaceChildren(h("div", { class: "muted" }, e.message)));
+  };
+  defs.forEach(([label], i) => bar.append(h("a", { href: "#", role: "tab", onclick: (e) => { e.preventDefault(); pick(i); } }, label)));
+  pick(0);
+  return [bar, body];
+}
+const ext = (url, label) => h("a", { href: url, target: "_blank", rel: "noopener noreferrer", class: "ext" }, label);
+const LINK_LABEL = { "official homepage": "Website", bandcamp: "Bandcamp", discogs: "Discogs", allmusic: "AllMusic", "last.fm": "Last.fm", songkick: "Songkick" };
+const chips = (list) => (list?.length ? h("div", { class: "chips" }, list.map((g) => h("span", { class: "chip" }, g))) : null);
+
+function wikiBlock(s) {
+  if (!s) return null;
+  return h("div", { class: "wiki" },
+    s.description ? h("div", { class: "small muted" }, s.description) : null,
+    h("p", {}, s.extract),
+    h("div", { class: "small" }, ext(s.url, `Read more on Wikipedia${s.lang && s.lang !== userLang() ? ` (${s.lang})` : ""}`)));
+}
+
+async function openAlbumDetail(albumId) {
+  const body = modal((p) => p.append(h("div", { class: "loading" }, "Loading…")), "album-detail");
+  let d;
+  try { d = await api(`/albums/${albumId}/details`); } catch (e) { body.replaceChildren(h("div", { class: "muted" }, e.message)); return; }
+  const { album, details: x } = d;
+  const big = art(album.id, album.title, "detail-art");
+  big.title = "Click to enlarge";
+  big.addEventListener("click", () => big.classList.toggle("zoom"));
+  const about = h("div", { class: "about" }, d.online_info ? h("div", { class: "loading" }, "Looking up album information… (the first time takes a few seconds)") : null);
+  const rg = x?.replaygain;
+  body.replaceChildren(h("button", { class: "icon-btn modal-x", title: "Close (Esc)", onclick: closeModal }, icon("x")),
+    h("div", { class: "detail-grid" },
+      big,
+      h("div", { class: "detail-main" },
+        h("div", { class: "kicker" }, "Album"),
+        h("h2", {}, album.title),
+        h("div", { class: "by" }, h("a", { href: `#/artist/${album.artist_id}` }, album.artist), album.year ? ` · ${album.year}` : ""),
+        x ? [
+          h("div", { class: "section-title" }, "Files"),
+          kv([
+            ["Folder", x.folder ? copyable(x.folder) : null],
+            ["Tracks", `${album.track_count}${x.discs > 1 ? ` on ${x.discs} discs` : ""}`],
+            ["Length", fmtLong(x.duration_ms)],
+            ["Size", fmtBytes(x.total_size)],
+            ["Artwork", x.art_source ? `${{ folder: "Image in the folder", embedded: "Embedded in the files", online: "Cover Art Archive" }[x.art_source]}${x.art_detail && x.art_source !== "online" ? ` (${x.art_detail})` : ""}` : "None"],
+          ]),
+          h("div", { class: "section-title" }, "Audio"),
+          kv([
+            ["Format", x.codecs.map(codecLabel).join(", ")],
+            ["Sample rate", x.sample_rates.map(fmtRate).join(", ")],
+            ["Bit depth", x.bit_depths.length ? x.bit_depths.map((b) => `${b}-bit`).join(", ") : null],
+            ["Channels", x.channels.map(chLabel).join(", ")],
+            ["Avg. bitrate", x.avg_bitrate_kbps ? `${x.avg_bitrate_kbps} kbit/s` : null],
+            ["ReplayGain", rg ? [rg.album_gain && `album ${rg.album_gain}`, rg.album_peak && `peak ${rg.album_peak}`].filter(Boolean).join(" · ") || `track ${rg.track_gain}` : null],
+            ["Genre", x.genres.join(", ")],
+          ]),
+        ] : null,
+        about)));
+  if (!d.online_info) return;
+  try {
+    const info = await api(`/albums/${albumId}/info?lang=${userLang()}`);
+    if (!about.isConnected) return;
+    if (!info.found) return about.replaceChildren(h("div", { class: "small muted" }, "No online information found for this album."));
+    about.replaceChildren(
+      h("div", { class: "section-title" }, "About"),
+      kv([["Released", info.first_release], ["Type", [info.type, ...(info.secondary_types || [])].filter(Boolean).join(", ")]]),
+      chips(info.genres),
+      wikiBlock(info.summary),
+      h("div", { class: "links small" }, ext(info.musicbrainz, "MusicBrainz"), (info.links || []).map((l) => ext(l.url, LINK_LABEL[l.type] || l.type))));
+  } catch (e) {
+    if (about.isConnected) about.replaceChildren(h("div", { class: "small muted" }, `Album information unavailable: ${e.message}`));
+  }
+}
+
+async function openTrackDetail(trackId) {
+  const body = modal((p) => p.append(h("div", { class: "loading" }, "Loading…")), "track-detail");
+  let d;
+  try { d = await api(`/tracks/${trackId}/details`); } catch (e) { body.replaceChildren(h("div", { class: "muted" }, e.message)); return; }
+  const { track: t, details: x } = d;
+  const rg = x.replaygain;
+  body.replaceChildren(...[h("button", { class: "icon-btn modal-x", title: "Close (Esc)", onclick: closeModal }, icon("x")),
+    h("div", { class: "kicker" }, "Track"),
+    h("h2", {}, t.title),
+    h("div", { class: "by" }, t.artist, " · ", h("a", { href: `#/album/${t.album_id}` }, t.album)),
+    h("div", { class: "section-title" }, "File"),
+    kv([
+      ["Path", copyable(x.path)],
+      ["Size", fmtBytes(x.size)],
+      ["Modified", x.modified ? new Date(x.modified * 1000).toLocaleString() : null],
+      ["Position", [t.disc_no && `disc ${t.disc_no}`, t.track_no && `track ${t.track_no}`].filter(Boolean).join(", ")],
+    ]),
+    h("div", { class: "section-title" }, "Audio"),
+    kv([
+      ["Format", x.codec ? codecLabel(x.codec) : null],
+      ["Length", fmtTime(x.duration_ms || t.duration_ms)],
+      ["Sample rate", x.sample_rate ? fmtRate(x.sample_rate) : null],
+      ["Bit depth", x.bit_depth ? `${x.bit_depth}-bit` : null],
+      ["Channels", x.channels ? chLabel(x.channels) : null],
+      ["Bitrate", x.audio_bitrate_kbps ? `${x.audio_bitrate_kbps} kbit/s` : null],
+      ["ReplayGain", [rg.track_gain && `track ${rg.track_gain}`, rg.track_peak && `peak ${rg.track_peak}`, rg.album_gain && `album ${rg.album_gain}`].filter(Boolean).join(" · ")],
+      ["Pictures", x.pictures ? `${x.pictures} embedded` : null],
+    ]),
+    x.tags.length ? [h("div", { class: "section-title" }, "Tags"), h("table", { class: "tag-table" }, h("tbody", {}, x.tags.map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v)))))] : null,
+  ].flat(Infinity).filter(Boolean));
+}
+
+async function openArtistDetail(artistId, name) {
+  modal((p) => {
+    const pic = artistArt(artistId, name, "detail-artist");
+    p.append(h("div", { class: "artist-detail-head" }, pic, h("div", {}, h("div", { class: "kicker" }, "Artist"), h("h2", {}, name))));
+    const [bar, body] = tabs([
+      ["Info", async () => {
+        const i = await api(`/artists/${artistId}/info?lang=${userLang()}`);
+        if (!i.found) return h("div", { class: "muted" }, "No information found for this artist.");
+        const life = [i.begin && `${i.type === "Person" ? "Born" : "Formed"} ${i.begin}${i.begin_area ? ` in ${i.begin_area}` : ""}`,
+          i.ended && i.end ? `${i.type === "Person" ? "Died" : "Disbanded"} ${i.end}` : null].filter(Boolean).join(" · ");
+        return [
+          kv([["Type", i.type], ["From", i.area || i.country], ["", life], ["Known as", i.disambiguation]]),
+          chips(i.genres),
+          wikiBlock(i.summary),
+          i.members?.length ? [h("div", { class: "section-title" }, "Members"), h("ul", { class: "members" }, i.members.map((m) =>
+            h("li", { class: m.ended ? "former" : "" }, h("strong", {}, m.name),
+              h("span", { class: "small muted" }, [m.roles?.join(", "), [m.begin, m.ended ? m.end || "?" : "now"].filter(Boolean).join("–"), m.ended ? "former" : null].filter(Boolean).join(" · ")))))] : null,
+          h("div", { class: "links small" }, ext(i.musicbrainz, "MusicBrainz"), (i.links || []).map((l) => ext(l.url, LINK_LABEL[l.type] || l.type))),
+        ];
+      }],
+      ["News", async () => {
+        const n = await api(`/artists/${artistId}/news?lang=${userLang()}`);
+        const parts = [];
+        if (n.releases.length) {
+          parts.push(h("div", { class: "section-title" }, "Latest releases"), h("ul", { class: "news" }, n.releases.map((r) =>
+            h("li", {}, h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer" }, r.title),
+              h("span", { class: "small muted" }, ` ${r.type || "Release"} · ${r.date}`), r.upcoming ? h("span", { class: "badge playing" }, "upcoming") : null))));
+        }
+        if (n.headlines.length) {
+          parts.push(h("div", { class: "section-title" }, "In the news"), h("ul", { class: "news" }, n.headlines.map((x) =>
+            h("li", {}, h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, x.title),
+              h("div", { class: "small muted" }, [x.source, x.published && new Date(x.published).toLocaleDateString()].filter(Boolean).join(" · "))))));
+          parts.push(h("div", { class: "small muted", style: { marginTop: "8px" } }, "Headlines from a Google News search for the artist's name; they can include unrelated results."));
+        } else if (!n.headlines_enabled) {
+          parts.push(h("div", { class: "small muted" }, "Headlines are turned off (artist_news in hearth.toml)."));
+        }
+        return parts.length ? parts : h("div", { class: "muted" }, "Nothing new found.");
+      }],
+    ]);
+    p.append(bar, body);
+  }, "artist-detail");
+}
+
+// ---------- now playing ----------
+const NP = { ws: null, zone: null, spec: null, raf: 0, key: null, artist: new Map(), eq: null, eqFor: null };
+
+function npArtistId(albumId) {
+  if (!albumId) return Promise.resolve(null);
+  if (!NP.artist.has(albumId)) NP.artist.set(albumId, api(`/albums/${albumId}`).then((r) => r.album.artist_id).catch(() => null));
+  return NP.artist.get(albumId);
+}
+
+/// Accent colour from the cover: the average of its more saturated pixels.
+function npCoverColor(img, el) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 24;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const d = ctx.getImageData(0, 0, 24, 24).data;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+      if (mx - mn > 40 && mx > 60) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    }
+    if (n > 8) el.style.setProperty("--np-accent", `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`);
+  } catch { /* tainted or unavailable */ }
+}
+
+function renderNow() {
+  const z = currentZone();
+  const np = z?.now_playing;
+  NP.key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
+  const root = h("div", { class: "np-view" });
+  const bg = h("div", { class: "np-bg" });
+  root.append(bg, h("div", { class: "np-shade" }));
+  if (!z || !np) {
+    root.append(h("div", { class: "np-empty" }, h("h2", {}, "Nothing playing"), h("p", { class: "muted" }, z ? `Pick an album to play in ${z.name}.` : "No zones available.")));
+    show(root);
+    return;
+  }
+  const local = !!np.album_id && !np.art_url;
+  const cover = itemArt(np);
+  cover.classList.add("np-cover");
+  if (local) { cover.title = "Album details"; cover.addEventListener("click", () => openAlbumDetail(np.album_id)); }
+  const img = cover.querySelector("img");
+  const coverUrl = local ? `/api/albums/${np.album_id}/art` : np.art_url;
+  if (coverUrl) bg.style.backgroundImage = `url("${coverUrl}")`;
+  if (img) img.addEventListener("load", () => npCoverColor(img, root));
+  if (local) npArtistId(np.album_id).then((aid) => {
+    if (!aid || !bg.isConnected) return;
+    const pic = document.createElement("img");
+    pic.onload = () => { bg.style.backgroundImage = `url("/api/artists/${aid}/image")`; bg.classList.add("artist"); };
+    pic.src = `/api/artists/${aid}/image`;
+  });
+  const live = isLive(np);
+  const s = z.stream;
+  const eqOn = z.outputs.some((o) => S.outputs.find((x) => x.id === o.id)?.eq_active);
+  const quality = [
+    live ? h("span", { class: "live-pill" }, "LIVE") : null,
+    z.external ? h("span", { class: "np-chip" }, z.external) : null,
+    s ? h("span", { class: `np-chip${s.bit_perfect ? " bp" : ""}` }, `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`) : null,
+    eqOn ? h("a", { class: "np-chip eq", href: `#/eq/${encodeURIComponent(z.outputs[0].id)}` }, "EQ on") : null,
+  ];
+  NP.ui = {
+    pos: h("span", {}, "0:00"), dur: h("span", {}, live ? "LIVE" : fmtTime(np.duration_ms)), bar: h("div", { class: "np-progress-fill" }),
+    canvas: h("canvas", { class: "np-spectrum", "aria-hidden": "true" }), cover, root,
+  };
+  const progress = h("div", { class: `np-progress${live || !np.duration_ms ? " live" : ""}`, onclick: (e) => {
+    if (live || !np.duration_ms) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    control("seek", { position_ms: Math.round(((e.clientX - r.left) / (r.width || 1)) * np.duration_ms) });
+  } }, NP.ui.bar);
+  const playing = z.state === "playing";
+  root.append(h("div", { class: "np-main" },
+    h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
+    h("div", { class: "np-info" },
+      h("div", { class: "np-zone" }, zoneIcon(z), z.name),
+      h("h1", { class: "np-title" }, np.title),
+      h("div", { class: "np-artist" }, live ? (z.live_title || np.artist) : np.artist),
+      np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
+      h("div", { class: "np-quality" }, quality),
+      progress,
+      h("div", { class: "np-times" }, NP.ui.pos, NP.ui.dur),
+      h("div", { class: "np-controls" },
+        h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev")),
+        h("button", { class: "play big", title: "Play/Pause", onclick: () => control("play_pause") }, icon(playing ? "pause" : "play")),
+        h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next")),
+        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null))),
+  NP.ui.canvas);
+  show(root);
+  npConnect(z.id);
+  npLoadEq(z);
+  cancelAnimationFrame(NP.raf);
+  NP.raf = requestAnimationFrame(npFrame);
+}
+
+/// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
+function npOnZoneChange() {
+  const z = currentZone(), np = z?.now_playing;
+  const key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
+  if (key !== NP.key || !NP.ui) return renderNow();
+  const btn = NP.ui.root.querySelector(".np-controls .play");
+  if (btn) btn.replaceChildren(icon(z.state === "playing" ? "pause" : "play"));
+  const a = NP.ui.root.querySelector(".np-artist");
+  if (a && isLive(np)) a.textContent = z.live_title || np.artist;
+}
+
+async function npLoadEq(z) {
+  const out = z.outputs[0];
+  NP.eq = null;
+  NP.eqFor = out?.id;
+  if (!out || !S.outputs.find((x) => x.id === out.id)?.eq_active) return;
+  try {
+    const r = await api(`/outputs/${encodeURIComponent(out.id)}/eq`);
+    if (NP.eqFor === out.id) NP.eq = r.eq;
+  } catch { /* no EQ */ }
+}
+
+function npConnect(zoneId) {
+  if (NP.ws && NP.zone === zoneId && NP.ws.readyState <= 1) return;
+  npDisconnect();
+  NP.zone = zoneId;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${zoneId}/spectrum`);
+  NP.ws = ws;
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type === "init") {
+      const centers = m.edges.slice(0, -1).map((lo, i) => Math.sqrt(lo * m.edges[i + 1]));
+      NP.spec = { rate: m.rate, centers, target: new Float32Array(centers.length).fill(-96), shown: new Float32Array(centers.length).fill(-96), last: 0 };
+    } else if (m.type === "frame" && NP.spec) {
+      NP.spec.target.set(m.bands);
+      NP.spec.last = performance.now();
+    }
+  };
+  ws.onclose = () => { if (NP.ws === ws) { NP.ws = null; if (route().name === "now") setTimeout(() => route().name === "now" && currentZone() && npConnect(currentZone().id), 1500); } };
+}
+function npDisconnect() { const ws = NP.ws; NP.ws = null; if (ws) try { ws.close(); } catch { /* closed */ } }
+
+let npLast = 0;
+function npFrame(t) {
+  if (route().name !== "now" || !NP.ui?.canvas.isConnected) { npDisconnect(); NP.ui = null; return; }
+  NP.raf = requestAnimationFrame(npFrame);
+  const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
+  npLast = t;
+  const z = currentZone(), np = z?.now_playing;
+  if (np && np.duration_ms && !isLive(np)) {
+    const pos = Math.min(livePosition(z), np.duration_ms);
+    NP.ui.pos.textContent = fmtTime(pos);
+    NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
+  }
+  const sp = NP.spec, live = sp && performance.now() - sp.last < 1200;
+  let bass = 0;
+  if (sp) {
+    for (let i = 0; i < sp.shown.length; i++) {
+      const target = live ? sp.target[i] : -96;
+      sp.shown[i] = target > sp.shown[i] ? sp.shown[i] + (target - sp.shown[i]) * 0.5 : Math.max(target, sp.shown[i] - 40 * dt);
+    }
+    let n = 0;
+    sp.centers.forEach((f, i) => { if (f < 150) { bass += Math.max(0, (sp.shown[i] + 60) / 60); n++; } });
+    bass = n ? bass / n : 0;
+  }
+  NP.ui.root.style.setProperty("--np-beat", bass.toFixed(3));
+  npDraw(live);
+}
+
+function npDraw(live) {
+  const c = NP.ui.canvas, ctx = c.getContext?.("2d");
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth || 800, hh = c.clientHeight || 160;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hh * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, hh);
+  const sp = NP.spec;
+  if (!sp) return;
+  const accent = getComputedStyle(NP.ui.root).getPropertyValue("--np-accent").trim() || "#e8743b";
+  const n = sp.shown.length, gap = 2, bw = Math.max(2, (w - gap * (n - 1)) / n), base = hh * 0.72;
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(0, (sp.shown[i] + 72) / 72);
+    const bh = Math.max(2, v * base);
+    const x = i * (bw + gap);
+    ctx.globalAlpha = 0.35 + v * 0.65;
+    ctx.fillStyle = accent;
+    ctx.fillRect(x, base - bh, bw, bh);
+    ctx.globalAlpha = 0.15 * v; // reflection
+    ctx.fillRect(x, base + 2, bw, bh * 0.35);
+  }
+  ctx.globalAlpha = 1;
+  // EQ curve over the bars, when this zone's speaker has an equalizer.
+  if (NP.eq && NP.eq.enabled && typeof eqResponse === "function") {
+    ctx.beginPath();
+    for (let i = 0; i <= 120; i++) {
+      const x = (i / 120) * w;
+      const f = sp.centers[0] * Math.pow(sp.centers[n - 1] / sp.centers[0], i / 120);
+      const y = base * 0.5 - (eqResponse(NP.eq, f, sp.rate) / 18) * base * 0.45;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.strokeStyle = "#fff"; ctx.globalAlpha = 0.8; ctx.lineWidth = 2; ctx.shadowColor = accent; ctx.shadowBlur = 10;
+    ctx.stroke(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  }
+}
+
 // ---------- queue ----------
 function renderQueue() {
   const z = currentZone();
@@ -1707,6 +2102,7 @@ function renderQueue() {
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
+    q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
     z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
   const scrollTop = view().scrollTop;

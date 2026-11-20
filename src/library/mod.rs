@@ -1,5 +1,6 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
+mod details;
 mod scan;
 
 use std::path::{Path, PathBuf};
@@ -77,6 +78,14 @@ CREATE TABLE IF NOT EXISTS remote_art (
     mime       TEXT,
     data       BLOB,
     source     TEXT,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+-- Album/artist information fetched online (Wikipedia, MusicBrainz, news), JSON.
+CREATE TABLE IF NOT EXISTS remote_info (
+    kind       TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    data       TEXT NOT NULL,
     fetched_at INTEGER NOT NULL,
     PRIMARY KEY (kind, key)
 );

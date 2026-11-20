@@ -129,6 +129,14 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [x] EQ view (`#/eq`): drag bands on the curve over the song's live spectrum and the computed
       after-EQ spectrum, scroll for width, double-click to add, presets, bypass (B), level meters
       with clip warning, copy EQ to all speakers of a zone.
+- [x] Now playing view (`#/now`, from the player bar): large cover with a glow that follows the
+      bass, blurred artist picture (or cover) as a slowly drifting background, accent colour
+      taken from the cover, live spectrum bars with the zone's EQ curve, progress and controls.
+- [x] Detail panels: album (cover click: large art, folder, files, formats, bitrate, ReplayGain,
+      artwork source, and MusicBrainz/Wikipedia info), track (ⓘ icon: path, audio properties,
+      all tags), artist (picture click: enlarged picture, Info and News tabs: Wikipedia
+      summary, members, links; latest releases and Google News headlines). Online info is
+      fetched on demand and cached (`online_info`, `artist_news`).
 - [ ] DSP: ReplayGain, high-quality resampling (sinc)
 - [x] Web client v1 (`web/`, no build step): albums/artists/search/album pages, queue, zones
       (select, group, split, ungroup, transfer, per-output volume), player bar with seek and

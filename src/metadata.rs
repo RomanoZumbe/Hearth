@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 use serde_json::Value;
 
 use crate::events::{Event, EventTx};
@@ -18,14 +18,27 @@ const MB_INTERVAL: Duration = Duration::from_millis(1100);
 const MAX_IMAGE: u64 = 8 << 20;
 const IDLE: Duration = Duration::from_secs(600);
 
-struct Client {
+pub(crate) struct Client {
     agent: ureq::Agent,
     user_agent: String,
-    last_mb: Option<Instant>,
+}
+
+/// MusicBrainz pacing is shared by the background artwork worker and on-demand lookups.
+static LAST_MB: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+static CONTACT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Set the contact used in the User-Agent (call once at startup).
+pub fn set_contact(contact: Option<String>) {
+    let _ = CONTACT.set(contact);
+}
+
+/// A client with the configured User-Agent.
+pub(crate) fn client() -> Client {
+    Client::new(CONTACT.get().and_then(|c| c.as_deref()))
 }
 
 /// Percent-encode a query value (RFC 3986 unreserved characters pass through).
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -38,12 +51,12 @@ fn enc(s: &str) -> String {
 }
 
 /// Quote a phrase for a MusicBrainz (Lucene) query.
-fn phrase(s: &str) -> String {
+pub(crate) fn phrase(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Strip edition noise like "(Remastered 2011)" or "[Deluxe Edition]" for a second attempt.
-fn simplify_title(t: &str) -> String {
+pub(crate) fn simplify_title(t: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
     for ch in t.chars() {
@@ -58,7 +71,7 @@ fn simplify_title(t: &str) -> String {
 }
 
 /// Loose comparison key: lowercase, letters/digits only, leading "the" dropped, "&" = "and".
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     let s = s.to_lowercase().replace('&', " and ");
     let s = s.strip_prefix("the ").unwrap_or(&s).to_string();
     s.chars().filter(|c| c.is_alphanumeric()).collect()
@@ -78,22 +91,26 @@ impl Client {
             Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
             _ => format!("Hearth/{} (local music server)", env!("CARGO_PKG_VERSION")),
         };
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        Self { agent, user_agent, last_mb: None }
+        // One shared agent: connections (and TLS sessions) are reused across lookups.
+        static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+        let agent = AGENT
+            .get_or_init(|| {
+                ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()
+            })
+            .clone();
+        Self { agent, user_agent }
     }
 
-    fn mb(&mut self, path_and_query: &str) -> Result<Value> {
+    pub(crate) fn mb(&mut self, path_and_query: &str) -> Result<Value> {
         let url = format!("https://musicbrainz.org/ws/2/{path_and_query}");
         for attempt in 0..4 {
-            if let Some(t) = self.last_mb {
-                let wait = MB_INTERVAL.saturating_sub(t.elapsed());
-                std::thread::sleep(wait);
+            {
+                let mut last = LAST_MB.lock();
+                if let Some(t) = *last {
+                    std::thread::sleep(MB_INTERVAL.saturating_sub(t.elapsed()));
+                }
+                *last = Some(Instant::now());
             }
-            self.last_mb = Some(Instant::now());
             let mut res = self.agent.get(&url).header("User-Agent", &self.user_agent).header("Accept", "application/json").call()?;
             match res.status().as_u16() {
                 200 => return Ok(serde_json::from_str(&res.body_mut().read_to_string()?)?),
@@ -109,7 +126,7 @@ impl Client {
         bail!("MusicBrainz kept rate-limiting")
     }
 
-    fn json(&self, url: &str) -> Result<Value> {
+    pub(crate) fn json(&self, url: &str) -> Result<Value> {
         let mut res = self.agent.get(url).header("User-Agent", &self.user_agent).call()?;
         if !res.status().is_success() {
             bail!("HTTP {}", res.status());
@@ -118,6 +135,15 @@ impl Client {
     }
 
     /// Download an image. `Ok(None)` when the server says there is none (404).
+    /// Fetch a URL as text (RSS feeds).
+    pub(crate) fn text(&self, url: &str) -> Result<String> {
+        let mut res = self.agent.get(url).header("User-Agent", &self.user_agent).call()?;
+        if !res.status().is_success() {
+            bail!("HTTP {}", res.status());
+        }
+        Ok(res.body_mut().with_config().limit(2 << 20).read_to_string()?)
+    }
+
     fn image(&self, url: &str) -> Result<Option<(Vec<u8>, String)>> {
         let mut res = self.agent.get(url).header("User-Agent", &self.user_agent).call()?;
         match res.status().as_u16() {
@@ -143,6 +169,17 @@ impl Client {
     }
 
     fn album_cover(&mut self, artist: &str, title: &str) -> Result<Option<(Vec<u8>, String, String)>> {
+        for id in self.find_release_groups(artist, title)? {
+            let url = format!("https://coverartarchive.org/release-group/{id}/front-500");
+            if let Some((data, mime)) = self.image(&url)? {
+                return Ok(Some((data, mime, format!("coverartarchive:release-group/{id}"))));
+            }
+        }
+        Ok(None)
+    }
+
+    /// MusicBrainz release groups that match the album exactly (best first, at most 3).
+    pub(crate) fn find_release_groups(&mut self, artist: &str, title: &str) -> Result<Vec<String>> {
         let mut titles = vec![title.to_string()];
         let simple = simplify_title(title);
         if !simple.is_empty() && simple != title {
@@ -163,27 +200,27 @@ impl Client {
                     && g["title"].as_str().is_some_and(|x| norm(x) == want_title || norm(&simplify_title(x)) == want_title)
                     && (norm(&credit(g)) == want_artist || g["artist-credit"][0]["name"].as_str().is_some_and(|n| norm(n) == want_artist))
             };
-            for g in groups.iter().filter(exact).take(3) {
-                let Some(id) = g["id"].as_str() else { continue };
-                let url = format!("https://coverartarchive.org/release-group/{id}/front-500");
-                if let Some((data, mime)) = self.image(&url)? {
-                    return Ok(Some((data, mime, format!("coverartarchive:release-group/{id}"))));
-                }
+            let ids: Vec<String> = groups.iter().filter(exact).take(3).filter_map(|g| g["id"].as_str().map(str::to_string)).collect();
+            if !ids.is_empty() {
+                return Ok(ids);
             }
         }
-        Ok(None)
+        Ok(Vec::new())
+    }
+
+    /// MusicBrainz id of the artist with exactly this name.
+    pub(crate) fn find_artist(&mut self, name: &str) -> Result<Option<String>> {
+        let v = self.mb(&format!("artist/?query={}&fmt=json&limit=3", enc(&format!("artist:{}", phrase(name)))))?;
+        let artists = v["artists"].as_array().cloned().unwrap_or_default();
+        Ok(artists
+            .iter()
+            .find(|a| a["score"].as_i64().unwrap_or(0) >= 95 && a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+            .and_then(|a| a["id"].as_str())
+            .map(str::to_string))
     }
 
     fn artist_picture(&mut self, name: &str) -> Result<Option<(Vec<u8>, String, String)>> {
-        let v = self.mb(&format!("artist/?query={}&fmt=json&limit=3", enc(&format!("artist:{}", phrase(name)))))?;
-        let artists = v["artists"].as_array().cloned().unwrap_or_default();
-        let Some(best) = artists.iter().find(|a| {
-            a["score"].as_i64().unwrap_or(0) >= 95
-                && a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
-        }) else {
-            return Ok(None);
-        };
-        let mbid = best["id"].as_str().ok_or_else(|| anyhow!("artist without id"))?;
+        let Some(mbid) = self.find_artist(name)? else { return Ok(None) };
         let rels = self.mb(&format!("artist/{mbid}?inc=url-rels&fmt=json"))?;
         let Some(qid) = rels["relations"]
             .as_array()
