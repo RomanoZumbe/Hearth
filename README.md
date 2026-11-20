@@ -143,7 +143,10 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       up to `network_buffer_ms` (8 s) ahead, so the speaker's own buffer rides out Wi-Fi
       stalls instead of stuttering; pause/skip still act at once (the stream is replaced).
       Fades follow the audio's play time, and a sleep-timer fade-out pauses only after it has
-      been heard. Tested with a fake renderer that models a device buffer and simulated stalls.
+      been heard. Queue edits that change tracks already decoded ahead ("play next", removing
+      the upcoming track, shuffle, repeat) let the current track finish, then start a fresh
+      stream with the right track (about a second of rebuffering on network speakers).
+      Tested with a fake renderer that models a device buffer and simulated stalls.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

@@ -16,11 +16,17 @@ state = {"volume": 25, "muted": False, "events": [], "buffer": {}}
 stall = {"until": 0.0}
 PREBUFFER = 1.0
 
+def save():
+    """Write the state atomically (readers never see a half-written file)."""
+    tmp = LOG + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, LOG)
+
 def log(**ev):
     ev["t"] = round(time.time(), 3)
     state["events"].append(ev)
-    with open(LOG, "w") as f:
-        json.dump(state, f)
+    save()
 
 DESC = f"""<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0">
 <device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
@@ -73,8 +79,7 @@ def pull(url):
                         state["buffer"] = {"received_secs": round(recv, 2), "since_open": round(now - t0, 2), "underruns": underruns,
                                            "min_buffer": None if min_buf is None else round(min_buf, 2),
                                            "buffer": None if play_start is None else round(recv - (now - play_start), 2)}
-                        with open(LOG, "w") as f:
-                            json.dump(state, f)
+                        save()
                     if time.time() < stall["until"]:
                         continue
                     # track peak sample to prove audio (not silence) flows

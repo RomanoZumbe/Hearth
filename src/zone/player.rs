@@ -48,6 +48,8 @@ struct Segment {
     index: usize,
     start_frame: u64,
     base_secs: f64,
+    /// File of the queue item, to notice queue edits that change what's at `index`.
+    path: std::path::PathBuf,
 }
 
 pub(super) struct Player {
@@ -78,6 +80,10 @@ pub(super) struct Player {
     /// End of the queue reached far ahead of play time: drain (and stop) once the clock gets
     /// here, handling commands meanwhile.
     drain_at: Option<i64>,
+    /// The queue changed after later tracks were already decoded: at this clock time (the end
+    /// of the last still-valid track, as heard), start a fresh stream at the given index
+    /// (`None`: the queue ends there).
+    switch_at: Option<(i64, Option<usize>)>,
     last_emit: Instant,
 }
 
@@ -111,6 +117,7 @@ impl Player {
             fade: None,
             pause_at: None,
             drain_at: None,
+            switch_at: None,
             last_emit: Instant::now(),
         }
     }
@@ -244,12 +251,13 @@ impl Player {
             }
             Cmd::InsertNext(items) => {
                 let mut st = self.state.lock();
-                // Insert after whatever is currently being decoded so gapless pre-roll isn't lost.
-                let at = self.decode_index.or(st.index).map(|i| i + 1).unwrap_or(0).min(st.queue.len());
+                // Right after the track being heard (audio decoded ahead is redone if needed).
+                let at = st.index.or(self.decode_index).map(|i| i + 1).unwrap_or(0).min(st.queue.len());
                 let n = items.len();
                 st.queue.splice(at..at, items);
                 drop(st);
                 self.shift_indices(at, n as isize);
+                self.check_decoded_ahead();
             }
             Cmd::Remove(i) => self.remove(i),
             Cmd::Clear => {
@@ -327,15 +335,21 @@ impl Player {
                     }
                 }
             }
-            Cmd::SetRepeat(r) => self.state.lock().repeat = r,
+            Cmd::SetRepeat(r) => {
+                self.state.lock().repeat = r;
+                self.check_decoded_ahead();
+            }
             Cmd::SetShuffle(on) => {
-                let mut st = self.state.lock();
-                st.shuffle = on;
-                if on {
-                    // Shuffle what hasn't been decoded yet; the current track keeps playing.
-                    let from = self.decode_index.or(st.index).map(|i| i + 1).unwrap_or(0).min(st.queue.len());
-                    shuffle(&mut st.queue[from..]);
+                {
+                    let mut st = self.state.lock();
+                    st.shuffle = on;
+                    if on {
+                        // Shuffle what comes after the track being heard; it keeps playing.
+                        let from = st.index.or(self.decode_index).map(|i| i + 1).unwrap_or(0).min(st.queue.len());
+                        shuffle(&mut st.queue[from..]);
+                    }
                 }
+                self.check_decoded_ahead();
             }
             Cmd::SetOutputs(outputs) => {
                 let state = self.state.lock().play_state;
@@ -367,7 +381,8 @@ impl Player {
         if i >= len {
             return;
         }
-        if audible == Some(i) || self.decode_index == Some(i) {
+        let playing_audible = audible == Some(i) || (audible.is_none() && self.decode_index == Some(i));
+        if playing_audible {
             self.state.lock().queue.remove(i);
             let len = len - 1;
             if len == 0 {
@@ -386,7 +401,56 @@ impl Player {
         } else {
             self.state.lock().queue.remove(i);
             self.shift_indices(i + 1, -1);
+            self.check_decoded_ahead();
         }
+    }
+
+    /// After a queue edit: is audio decoded ahead (later tracks, gapless pre-roll) still what
+    /// the queue says comes next? If not, cut it off at the first wrong track and switch to the
+    /// right one once the valid part has been heard (the outputs still hold the old audio).
+    fn check_decoded_ahead(&mut self) {
+        if self.state.lock().play_state != PlayState::Playing || self.segments.is_empty() {
+            return;
+        }
+        let path_at = |st: &ZoneState, i: usize| st.queue.get(i).map(|q| q.path.clone());
+        // First segment whose track isn't the one that should follow the previous segment.
+        let mut bad: Option<usize> = None;
+        for k in 1..self.segments.len() {
+            let want = self.next_index(self.segments[k - 1].index);
+            let st = self.state.lock();
+            let ok = want == Some(self.segments[k].index) && path_at(&st, self.segments[k].index).as_ref() == Some(&self.segments[k].path);
+            if !ok {
+                bad = Some(k);
+                break;
+            }
+        }
+        let Some(k) = bad else {
+            // Decoded segments are fine. A next track opened but not written yet: reopen.
+            let last = self.segments.back().map(|s| s.index);
+            if self.pending_segment.is_some() && self.decode_index != last {
+                let want = last.and_then(|l| self.next_index(l));
+                if self.decode_index != want {
+                    self.decoder = None;
+                    self.pending_segment = None;
+                    self.decode_index = last;
+                    self.on_track_end();
+                }
+            }
+            return;
+        };
+        let boundary = self.segments[k].start_frame;
+        let keep = self.segments[k - 1].index;
+        let next = self.next_index(keep);
+        self.segments.truncate(k);
+        self.written = boundary;
+        self.decoder = None;
+        self.pending_segment = None;
+        self.pcm_format = None;
+        self.decode_index = Some(keep);
+        self.drain_at = None;
+        let heard_at = self.play_time(boundary).unwrap_or_else(clock::now_ns) + self.output_delay_ns();
+        tracing::info!("zone {}: queue changed under decoded audio; switching after the current track", self.zone_id);
+        self.switch_at = Some((heard_at, next));
     }
 
     fn shift_indices(&mut self, from: usize, by: isize) {
@@ -425,6 +489,7 @@ impl Player {
         self.written = 0;
         self.pause_at = None;
         self.drain_at = None;
+        self.switch_at = None;
         self.state.lock().live_title = None;
     }
 
@@ -676,6 +741,21 @@ impl Player {
     }
 
     fn step(&mut self) {
+        // The queue changed under already decoded audio: switch once the valid part is heard.
+        if let Some((t, next)) = self.switch_at {
+            if clock::now_ns() >= t {
+                self.switch_at = None;
+                match next {
+                    Some(i) => self.start_at(i, 0.0),
+                    None => self.finish_queue(),
+                }
+                self.emit_zone();
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+                self.update_position();
+            }
+            return;
+        }
         // The queue ended ahead of play time: wait (commands still work), then drain and stop.
         if let Some(t) = self.drain_at {
             let cur = self.decode_index.unwrap_or(0);
@@ -792,7 +872,8 @@ impl Player {
         }
         if let Some(base) = self.pending_segment.take() {
             let index = self.decode_index.unwrap_or(0);
-            self.segments.push_back(Segment { index, start_frame: self.written, base_secs: base });
+            let path = self.state.lock().queue.get(index).map(|q| q.path.clone()).unwrap_or_default();
+            self.segments.push_back(Segment { index, start_frame: self.written, base_secs: base, path });
             self.state.lock().item_started_at = self.play_time(self.written);
         }
 
