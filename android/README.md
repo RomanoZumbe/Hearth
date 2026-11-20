@@ -1,0 +1,62 @@
+# Hearth for Android
+
+A small companion app for a Hearth server on the local network. It shows Hearth's web
+interface and adds what a website can't do on Android:
+
+- **Media controls for the selected zone**: notification, quick-settings player and lock
+  screen (title, artist, cover, play/pause, previous/next, seek), and the hardware volume keys
+  change the zone's volume, also when the app is in the background. The zone is the one
+  selected in the web interface (the page tells the app through `window.HearthApp`).
+- **The phone as a speaker** (App tab → "Use this phone as a speaker"): the app becomes a Hearth
+  endpoint and the phone shows up as a zone. It speaks the endpoint protocol (clock sync,
+  timestamped PCM) and plays with AudioTrack, aligning to the server's play-at times with
+  `getTimestamp()` like the Linux endpoint: errors over 20 ms are fixed at once, smaller drift
+  one frame at a time. A notification shows while it is available ("Turn off" stops it). It
+  asks the server for at most 48 kHz, takes audio focus (goes quiet during calls) and holds a
+  Wi-Fi lock while running. `adb logcat -s HearthPlayer` shows a sync report every 10 s.
+- Volume keys: for a zone played elsewhere they change that zone's volume (always while the app
+  is open; in the background if the phone supports remote volume); for the phone's own zone
+  they change the phone's volume.
+- Planned: streaming the phone's own audio to Hearth (Android 10+ playback capture).
+
+The app is self-contained in this folder. It talks to the server only over the existing HTTP
+API, the WebSocket event stream and UDP discovery (`HEARTH-DISCOVER 2`, answered with JSON
+that includes the web port).
+
+## Build
+
+Needs the Android SDK (platform 35, build-tools 35) and JDK 17. The Gradle wrapper pins
+Gradle 8.10.2, so a newer system Gradle doesn't matter.
+
+```sh
+export ANDROID_HOME=$HOME/Android/Sdk          # or put sdk.dir in local.properties
+JAVA_HOME=/opt/openjdk-bin-17 ./gradlew assembleDebug
+# → app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Install on a phone
+
+Copy `app-debug.apk` to the phone and open it (allow installing from that source), or with USB
+debugging enabled: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+On first start the app searches the network for Hearth servers; if none is found (different
+subnet, guest Wi-Fi, emulator), enter the address, e.g. `192.168.43.159:9330`.
+Hearth's Settings get an **App** tab inside the app to change the server later.
+
+## Limits
+
+- **Headset/Bluetooth media buttons** are only delivered by Android to an app that plays audio
+  on the phone itself: they work while the phone is a playing speaker, not for remote zones only.
+- **Volume keys in the background** for remote zones depend on the phone (some manufacturers
+  don't route them to remote media sessions); with the app open they always work.
+- **Bluetooth headphones** add latency Android only partly reports, so sync with other rooms
+  is approximate there; the phone speaker and wired headphones keep tight sync.
+- When the selected zone is stopped and the app is closed, Android removes the controls; open
+  the app again to bring them back.
+- Plain HTTP on the local network (`network_security_config.xml` allows it), no login, like
+  the web interface.
+
+## Testing in the emulator
+
+The emulator reaches the host as `10.0.2.2`, but can't receive the discovery broadcast replies,
+so enter the address manually. Start it silent: `emulator -avd hearth-test -no-audio`.

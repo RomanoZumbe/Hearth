@@ -28,6 +28,8 @@ pub const VERSION: u32 = 1;
 pub const DEFAULT_PORT: u16 = 9331;
 pub const DISCOVERY_PORT: u16 = 9332;
 pub const DISCOVER_MSG: &[u8] = b"HEARTH-DISCOVER 1";
+/// Discovery that answers with JSON including the HTTP port: `{"hearth":1,"endpoint_port":..,"http_port":..,"name":..}`.
+pub const DISCOVER_MSG_V2: &[u8] = b"HEARTH-DISCOVER 2";
 const MAX_FRAME: usize = 16 << 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

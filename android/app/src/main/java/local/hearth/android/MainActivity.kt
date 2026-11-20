@@ -1,0 +1,288 @@
+package local.hearth.android
+
+import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlin.concurrent.thread
+
+/**
+ * Shows Hearth's web interface; the native parts (media controls, later playback and audio
+ * capture) live in services. Without a configured server it shows a setup screen first.
+ */
+@UnstableApi
+class MainActivity : ComponentActivity() {
+    private lateinit var root: FrameLayout
+    private var web: WebView? = null
+    private var controller: ListenableFuture<MediaController>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        root = FrameLayout(this).apply { setBackgroundColor(BG) }
+        setContentView(root)
+        // Android 15 draws apps edge to edge: keep content clear of the status and navigation bars.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val w = web
+                if (w != null && w.canGoBack()) w.goBack() else finish()
+            }
+        })
+        val server = Prefs.server(this)
+        if (server == null) showSetup() else showWeb(server)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Binding a controller starts the media service, so the system controls appear.
+        if (Prefs.server(this) != null) bindMediaService()
+        // Speaker mode survives app restarts; make sure its service runs.
+        if (Prefs.server(this) != null && Prefs.endpointEnabled(this)) EndpointService.setEnabled(this, true)
+    }
+
+    /**
+     * Volume keys while the app is open: for a zone played elsewhere they change that zone's
+     * volume (works on every phone; in the background it depends on the phone's remote-volume
+     * support). For the phone's own zone the system handles them as usual.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        val down = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        val c = controller?.takeIf { it.isDone }?.let { runCatching { it.get() }.getOrNull() }
+        if ((up || down) && c != null && c.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (up) c.increaseDeviceVolume(C.VOLUME_FLAG_SHOW_UI) else c.decreaseDeviceVolume(C.VOLUME_FLAG_SHOW_UI)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun bindMediaService() {
+        if (controller != null) return
+        val token = SessionToken(this, ComponentName(this, HearthMediaService::class.java))
+        controller = MediaController.Builder(this, token).buildAsync()
+    }
+
+    override fun onStop() {
+        controller?.let { MediaController.releaseFuture(it) }
+        controller = null
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        web?.destroy()
+        super.onDestroy()
+    }
+
+    // ---------- web interface ----------
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showWeb(server: String) {
+        val w = WebView(this).apply {
+            setBackgroundColor(BG)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = true
+            addJavascriptInterface(Bridge(), "HearthApp")
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    // Only the Hearth server loads inside the app; other links open in the browser.
+                    if (sameOrigin(request.url, server)) return false
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                    return true
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) showError(server, error.description?.toString() ?: "connection failed")
+                }
+            }
+        }
+        web?.destroy()
+        web = w
+        root.removeAllViews()
+        root.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        w.loadUrl("$server/")
+    }
+
+    private fun sameOrigin(url: Uri, server: String): Boolean {
+        val s = Uri.parse(server)
+        val port = { u: Uri -> if (u.port != -1) u.port else if (u.scheme == "https") 443 else 80 }
+        return url.scheme == s.scheme && url.host == s.host && port(url) == port(s)
+    }
+
+    /** Called from the web client (window.HearthApp). Runs on a binder thread. */
+    inner class Bridge {
+        @JavascriptInterface
+        fun zoneSelected(id: String) {
+            if (id.length in 1..64) Prefs.setZone(this@MainActivity, id)
+        }
+
+        @JavascriptInterface
+        fun changeServer() = runOnUiThread { showSetup() }
+
+        @JavascriptInterface
+        fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+
+        /** Phone as a speaker (Hearth endpoint). */
+        @JavascriptInterface
+        fun speakerEnabled(): Boolean = Prefs.endpointEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun speakerStatus(): String = if (Prefs.endpointEnabled(this@MainActivity)) Prefs.endpointStatus(this@MainActivity) else "off"
+
+        @JavascriptInterface
+        fun setSpeaker(on: Boolean) = runOnUiThread {
+            if (on && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                // Only for the "available as a speaker" notification; the speaker works without it.
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+            EndpointService.setEnabled(this@MainActivity, on)
+        }
+
+        @JavascriptInterface
+        fun deviceName(): String = EndpointService.deviceName(this@MainActivity)
+    }
+
+    // ---------- setup and errors ----------
+
+    private fun page(build: LinearLayout.() -> Unit) {
+        web?.destroy()
+        web = null
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(32), dp(24), dp(24))
+            build()
+        }
+        root.removeAllViews()
+        root.addView(ScrollView(this).apply { addView(col) })
+    }
+
+    private fun text(s: String, size: Float = 15f, color: Int = FG, bold: Boolean = false) = TextView(this).apply {
+        text = s
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, dp(6), 0, dp(6))
+    }
+
+    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setOnClickListener { onClick() }
+    }
+
+    private fun showSetup() {
+        page {
+            addView(text("Connect to Hearth", 24f, bold = true))
+            addView(text("Hearth servers on this network:", color = MUTED))
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val spinner = ProgressBar(context)
+            addView(spinner)
+            addView(list)
+            addView(text("Or enter the address (host or host:port):", color = MUTED).apply { setPadding(0, dp(24), 0, dp(6)) })
+            val input = EditText(context).apply {
+                hint = "192.168.1.10:9330"
+                setText(Prefs.server(context)?.removePrefix("http://") ?: "")
+                setTextColor(FG)
+                setHintTextColor(MUTED)
+                isSingleLine = true
+                imeOptions = EditorInfo.IME_ACTION_GO
+            }
+            addView(input)
+            val status = text("", color = MUTED)
+            val connect = button("Connect") { tryServer(input.text.toString(), status) }
+            input.setOnEditorActionListener { _, _, _ -> connect.performClick(); true }
+            addView(connect)
+            addView(status)
+            thread(name = "discovery") {
+                val found = runCatching { Discovery.search() }.getOrDefault(emptyList())
+                runOnUiThread {
+                    spinner.visibility = View.GONE
+                    if (found.isEmpty()) list.addView(text("None found. Is the server running and this phone on the same network?", color = MUTED))
+                    for (s in found) list.addView(button("${s.name}  ·  ${s.url.removePrefix("http://")}") { tryServer(s.url, status, s.endpointPort) })
+                }
+            }
+        }
+    }
+
+    private fun tryServer(input: String, status: TextView, endpointPort: Int = 9331) {
+        val url = Prefs.normalize(input) ?: run { status.text = "Enter an address."; return }
+        status.text = "Checking $url …"
+        thread(name = "probe") {
+            val ok = HearthClient.probe(url)
+            runOnUiThread {
+                if (!ok) {
+                    status.text = "No Hearth server answered at $url."
+                } else {
+                    val changed = Prefs.server(this) != url
+                    Prefs.setServer(this, url)
+                    Prefs.setEndpointPort(this, endpointPort)
+                    // A running speaker connection belongs to the old server: restart it.
+                    if (changed && Prefs.endpointEnabled(this)) {
+                        EndpointService.setEnabled(this, false)
+                        EndpointService.setEnabled(this, true)
+                    }
+                    bindMediaService()
+                    showWeb(url)
+                }
+            }
+        }
+    }
+
+    private fun showError(server: String, why: String) {
+        page {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(text("Can't reach Hearth", 22f, bold = true))
+            addView(text("$server\n$why", color = MUTED))
+            addView(button("Try again") { showWeb(server) })
+            addView(button("Change server") { showSetup() })
+        }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private val BG = Color.parseColor("#16130F")
+        private val FG = Color.parseColor("#EDE6DC")
+        private val MUTED = Color.parseColor("#A89F93")
+    }
+}

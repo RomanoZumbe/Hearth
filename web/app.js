@@ -694,8 +694,11 @@ function buildPlayer() {
   );
 }
 
+let reportedZone = null;
 function renderPlayer() {
   const z = currentZone();
+  // Inside the Android app: tell it which zone the system media controls should follow.
+  if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = z?.now_playing;
   P.zoneBtn.querySelector(".zn").textContent = z ? z.name : "No zones";
   P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
@@ -2205,12 +2208,46 @@ function renderSettings() {
   if (route().name !== "settings") return;
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
-  const tabs = SETTINGS_TABS.filter(([id]) => id !== "sonos" || hasSonos);
+  const inApp = !!window.HearthApp;
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : [])].filter(([id]) => id !== "sonos" || hasSonos);
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, sonos: settingsSonos, streaming: settingsStreaming }[tab]();
+  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
   show(h("div", { class: "view-head" }, h("h1", {}, "Settings")), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+}
+
+/// Only inside the Android app (window.HearthApp is its bridge).
+function settingsApp() {
+  const app = window.HearthApp;
+  const call = (fn, d) => { try { return app[fn] ? app[fn]() : d; } catch { return d; } };
+  const STATUS = { off: "Off", connecting: "Connecting…", connected: "Available as a speaker" };
+  const sw = h("input", { type: "checkbox", checked: call("speakerEnabled", false), "aria-label": "Use this phone as a speaker" });
+  const status = h("div", { class: "small muted" });
+  const paint = () => {
+    const st = call("speakerStatus", "off");
+    status.textContent = STATUS[st] || st;
+    sw.checked = call("speakerEnabled", false);
+  };
+  sw.addEventListener("change", () => { app.setSpeaker(sw.checked); setTimeout(paint, 300); });
+  paint();
+  // Keep the status fresh while this tab is open.
+  const timer = setInterval(() => { if (!sw.isConnected) return clearInterval(timer); paint(); }, 1500);
+  const speakerSupported = typeof app.setSpeaker === "function";
+  return h("div", { class: "settings-group" },
+    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
+      "The Hearth app shows this interface and adds Android's media controls for the zone selected here: notification, quick settings, lock screen and the volume keys."),
+    h("div", { class: "device-list" },
+      speakerSupported ? h("div", { class: "device-row" },
+        h("div", { class: "grow" },
+          h("div", { style: { fontWeight: 600 } }, `Use this phone as a speaker (${call("deviceName", "phone")})`),
+          status,
+          h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+            "The phone shows up as a zone and plays in sync with your other Hearth endpoints. A notification shows while it is available. Over Bluetooth, sync is approximate.")),
+        h("label", { class: "switch" }, sw, h("span", { class: "track" }))) : null,
+      h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
+        h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
+      h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?"))))));
 }
 
 function settingsAppearance() {

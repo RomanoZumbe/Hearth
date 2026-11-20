@@ -1,0 +1,45 @@
+package local.hearth.android
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** App settings: which Hearth server to use and which zone the media controls follow. */
+object Prefs {
+    private const val FILE = "hearth"
+    const val KEY_SERVER = "server"
+    const val KEY_ZONE = "zone"
+
+    fun of(ctx: Context): SharedPreferences = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /** Base URL like "http://192.168.1.10:9330", or null before setup. */
+    fun server(ctx: Context): String? = of(ctx).getString(KEY_SERVER, null)
+
+    fun setServer(ctx: Context, url: String?) = of(ctx).edit().putString(KEY_SERVER, url).apply()
+
+    const val KEY_ENDPOINT = "endpoint_enabled"
+    const val KEY_ENDPOINT_STATUS = "endpoint_status"
+
+    fun endpointEnabled(ctx: Context) = of(ctx).getBoolean(KEY_ENDPOINT, false)
+    fun setEndpointEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean(KEY_ENDPOINT, on).apply()
+    fun endpointStatus(ctx: Context): String = of(ctx).getString(KEY_ENDPOINT_STATUS, "off") ?: "off"
+    fun setEndpointStatus(ctx: Context, s: String) = of(ctx).edit().putString(KEY_ENDPOINT_STATUS, s).apply()
+    /** TCP port of the server's endpoint protocol (from discovery; 9331 by default). */
+    fun endpointPort(ctx: Context) = of(ctx).getInt("endpoint_port", 9331)
+    fun setEndpointPort(ctx: Context, port: Int) = of(ctx).edit().putInt("endpoint_port", port).apply()
+
+    fun zone(ctx: Context): String? = of(ctx).getString(KEY_ZONE, null)
+
+    fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()
+
+    /** "host", "host:port" or a full URL → "http://host:port". */
+    fun normalize(input: String): String? {
+        var s = input.trim().trimEnd('/')
+        if (s.isEmpty()) return null
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+        val afterScheme = s.substringAfter("://")
+        val hostPort = afterScheme.substringBefore('/')
+        if (hostPort.isEmpty()) return null
+        val hasPort = hostPort.substringAfterLast(']').contains(':')
+        return if (hasPort) s.substringBefore("://") + "://" + hostPort else s.substringBefore("://") + "://" + hostPort + ":9330"
+    }
+}

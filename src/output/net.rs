@@ -21,6 +21,8 @@ pub enum Outgoing {
 pub struct EndpointConn {
     pub id: String,
     pub name: String,
+    /// Highest sample rate the endpoint wants (0 = any); higher sources are resampled.
+    pub max_rate: u32,
     pub tx: Sender<Outgoing>,
     pub alive: AtomicBool,
 }
@@ -37,13 +39,17 @@ impl EndpointConn {
 pub struct NetSink {
     conn: Arc<EndpointConn>,
     fmt: Option<Format>,
+    /// Rate actually sent (differs from `fmt.rate` when resampling for `max_rate`).
+    out_rate: u32,
+    resampler: Option<crate::dsp::Linear>,
+    resampled: Vec<f32>,
     end_at: i64,
     clock: RefClock,
 }
 
 impl NetSink {
     pub fn new(conn: Arc<EndpointConn>) -> Self {
-        Self { conn, fmt: None, end_at: 0, clock: clock::local() }
+        Self { conn, fmt: None, out_rate: 0, resampler: None, resampled: Vec::new(), end_at: 0, clock: clock::local() }
     }
 }
 
@@ -53,7 +59,10 @@ impl Sink for NetSink {
             return Ok(());
         }
         self.drain();
-        self.conn.send(Msg::Configure { rate: fmt.rate, channels: fmt.channels })?;
+        let max = self.conn.max_rate;
+        self.out_rate = if max > 0 && fmt.rate > max { max } else { fmt.rate };
+        self.resampler = (self.out_rate != fmt.rate).then(|| crate::dsp::Linear::new(fmt.rate, self.out_rate, fmt.channels as usize));
+        self.conn.send(Msg::Configure { rate: self.out_rate, channels: fmt.channels })?;
         self.fmt = Some(fmt);
         Ok(())
     }
@@ -61,7 +70,19 @@ impl Sink for NetSink {
     fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
         let fmt = self.fmt.ok_or_else(|| anyhow!("not configured"))?;
         self.end_at = play_at + clock::frames_to_ns((samples.len() / fmt.channels as usize) as u64, fmt.rate);
-        self.conn.send(Msg::Audio { play_at, samples: samples.to_vec() })
+        let data = match &mut self.resampler {
+            Some(rs) => {
+                self.resampled.clear();
+                rs.process(samples, fmt.channels as usize, &mut self.resampled);
+                self.resampled.clone()
+            }
+            None => samples.to_vec(),
+        };
+        self.conn.send(Msg::Audio { play_at, samples: data })
+    }
+
+    fn bit_perfect(&self) -> bool {
+        self.resampler.is_none()
     }
 
     fn flush(&mut self) {

@@ -55,11 +55,11 @@ async fn main() -> Result<()> {
     tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
     let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
+    let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
     if cfg.endpoint_port != 0 {
-        endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone())?;
+        endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port)?;
     }
     let hub = Arc::new(StreamHub::default());
-    let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
     let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port));
     if cfg.mpd || !cfg.mpd_hosts.is_empty() {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);

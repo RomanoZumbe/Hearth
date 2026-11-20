@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Hearth" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/hearth_bg</item>
+        <item name="android:colorAccent">@color/hearth_accent</item>
+        <item name="android:statusBarColor">@color/hearth_bg</item>
+        <item name="android:navigationBarColor">@color/hearth_bg</item>
+    </style>
+    <color name="hearth_bg">#16130F</color>
+    <color name="hearth_accent">#E8743B</color>
+</resources>

@@ -17,13 +17,13 @@ use crate::output::{Output, OutputKind, Sink};
 use crate::proto::{self, Msg};
 use crate::zone::ZoneManager;
 
-pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String) -> Result<()> {
+pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String, http_port: u16) -> Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     tracing::info!("endpoint protocol on tcp/{port}, discovery on udp/{}", proto::DISCOVERY_PORT);
 
     let name = server_name.clone();
     std::thread::Builder::new().name("ep-discovery".into()).spawn(move || {
-        if let Err(e) = discovery(port, &name) {
+        if let Err(e) = discovery(port, &name, http_port) {
             tracing::warn!("endpoint discovery disabled: {e}");
         }
     })?;
@@ -44,7 +44,7 @@ pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String) -> Result<
     Ok(())
 }
 
-fn discovery(port: u16, name: &str) -> Result<()> {
+fn discovery(port: u16, name: &str, http_port: u16) -> Result<()> {
     let sock = UdpSocket::bind(("0.0.0.0", proto::DISCOVERY_PORT))?;
     let mut buf = [0u8; 256];
     loop {
@@ -52,6 +52,12 @@ fn discovery(port: u16, name: &str) -> Result<()> {
         if &buf[..n] == proto::DISCOVER_MSG {
             let reply = format!("HEARTH {} {port} {name}", proto::VERSION);
             let _ = sock.send_to(reply.as_bytes(), from);
+        } else if &buf[..n] == proto::DISCOVER_MSG_V2 {
+            // Clients that also want the web/API port (the Android app) ask with version 2.
+            let reply = serde_json::json!({
+                "hearth": proto::VERSION, "endpoint_port": port, "http_port": http_port, "name": name,
+            });
+            let _ = sock.send_to(reply.to_string().as_bytes(), from);
         }
     }
 }
@@ -73,6 +79,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str) -> 
     let conn = Arc::new(EndpointConn {
         id: hello.id.clone(),
         name: hello.name.clone(),
+        max_rate: hello.max_rate,
         tx,
         alive: AtomicBool::new(true),
     });

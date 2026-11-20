@@ -92,6 +92,10 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 - [ ] M3.1: FLAC-compress the endpoint stream (f32 is ~3 Mbit/s at 48k stereo, 6 at 96k),
       hardware volume on endpoints, keep an endpoint's zone/group across reconnects,
       cross-machine and acoustic (loopback) sync measurement, systemd unit
+- [x] Android app (`android/`, standalone Gradle project): web UI in a WebView, media controls for
+      the selected zone (notification, lock screen, volume keys), phone as a synced speaker
+      (Kotlin endpoint). Server: `HEARTH-DISCOVER 2` (JSON with the web port), endpoints'
+      `max_rate` is honoured by resampling on the server.
 - [ ] M4 Squeezebox (slimproto server; squeezelite works as an endpoint)
 - [x] M5 UPnP/DLNA renderers incl. Sonos: SSDP discovery every 30 s (expire after 100 s), room names,
       live 16-bit WAV stream per zone (`/stream/<id>.wav`), device volume via RenderingControl.
