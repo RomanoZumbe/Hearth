@@ -48,22 +48,36 @@ function initials(str) {
   return (words.slice(0, 2).map((w) => [...w][0]).join("") || "?").toUpperCase();
 }
 
-/** Square artwork with a generated fallback (gradient + initials) when no image exists. */
-function art(albumId, title, extraClass = "") {
-  const hue = hashHue(title || String(albumId));
+/** Artwork with a generated fallback (gradient + initials) until/unless an image exists. */
+function artBox(kind, id, title, extraClass = "") {
+  const hue = hashHue(title || String(id));
   const box = h("div", {
     class: `art ${extraClass}`,
+    "data-art": id != null ? `${kind}:${id}` : null,
     style: { background: `linear-gradient(135deg, hsl(${hue} 45% 38%), hsl(${(hue + 40) % 360} 50% 22%))` },
   }, h("span", { class: "initials" }, initials(title)));
-  if (albumId != null && !artMissing.has(albumId)) {
-    const img = h("img", { alt: "", loading: "lazy", decoding: "async", src: `/api/albums/${albumId}/art` });
-    img.addEventListener("error", () => { artMissing.add(albumId); img.remove(); });
-    img.addEventListener("load", () => box.querySelector(".initials")?.remove());
-    box.append(img);
-  }
+  if (id != null && !artMissing.has(`${kind}:${id}`)) attachImage(box, kind, id);
   return box;
 }
+function attachImage(box, kind, id, bust = "") {
+  const src = kind === "album" ? `/api/albums/${id}/art` : `/api/artists/${id}/image`;
+  const img = h("img", { alt: "", loading: "lazy", decoding: "async", src: src + bust });
+  img.addEventListener("error", () => { artMissing.add(`${kind}:${id}`); img.remove(); });
+  img.addEventListener("load", () => box.querySelector(".initials")?.remove());
+  box.append(img);
+}
+const art = (albumId, title, extraClass = "") => artBox("album", albumId, title, extraClass);
+const artistArt = (artistId, name, extraClass = "") => artBox("artist", artistId, name, `round ${extraClass}`);
 const artMissing = new Set();
+
+/** New artwork arrived from the server: fill in matching placeholders already on screen. */
+function onArtUpdated(kind, id) {
+  const key = `${kind}:${id}`;
+  artMissing.delete(key);
+  for (const box of document.querySelectorAll(`.art[data-art="${key}"]`)) {
+    if (!box.querySelector("img")) attachImage(box, kind, id, `?t=${Date.now()}`);
+  }
+}
 
 function toast(msg, isErr = false) {
   const t = $("#toast");
@@ -202,6 +216,9 @@ function onEvent(m) {
     case "outputs_changed":
       clearTimeout(onEvent.outTimer);
       onEvent.outTimer = setTimeout(loadOutputs, 150);
+      break;
+    case "art_updated":
+      onArtUpdated(m.kind, m.id);
       break;
     case "scan_started":
       S.scanning = true;
@@ -345,6 +362,27 @@ function groupPicker(anchor, zone) {
           if (zones.length) await attempt(() => post(`/zones/${zone.id}/group`, { zones }), "Grouped");
         },
       }, "Group")));
+  });
+}
+
+function renamePicker(anchor, zone) {
+  popover(anchor, (pop) => {
+    const input = h("input", { class: "rename-input", value: zone.custom_name ? zone.name : "", placeholder: zone.default_name, maxlength: 80, "aria-label": "Zone name" });
+    const save = async (name) => {
+      closePopover();
+      await attempt(() => post(`/zones/${zone.id}/name`, { name }), name ? `Renamed to ${name}` : "Name reset");
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(input.value.trim()); });
+    pop.append(
+      h("div", { class: "ph" }, "Zone name"),
+      h("div", { style: { padding: "4px 10px 2px" } }, input),
+      h("div", { class: "small muted", style: { padding: "6px 10px 0" } },
+        zone.outputs.length > 1 ? "Saved for this exact group of speakers." : "Also used when this speaker is part of an unnamed group."),
+      h("div", { class: "pfoot" },
+        zone.custom_name ? h("button", { class: "btn ghost small", onclick: () => save("") }, "Reset") : null,
+        h("button", { class: "btn ghost small", onclick: closePopover }, "Cancel"),
+        h("button", { class: "btn primary small", onclick: () => save(input.value.trim()) }, "Save")));
+    setTimeout(() => input.select(), 0);
   });
 }
 
@@ -572,7 +610,7 @@ async function renderAlbums(_arg, token) {
 
 // ---------- album ----------
 async function renderAlbum(id, token) {
-  const { album, tracks } = await api(`/albums/${encodeURIComponent(id)}`);
+  const { album, tracks, online_art } = await api(`/albums/${encodeURIComponent(id)}`);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
   const rates = [...new Set(tracks.map((t) => t.sample_rate && `${t.bit_depth ? t.bit_depth + "-bit / " : ""}${fmtRate(t.sample_rate)}`).filter(Boolean))];
@@ -609,7 +647,19 @@ async function renderAlbum(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
-          h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue")))),
+          h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue")),
+        online_art
+          ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
+            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => {
+              e.preventDefault();
+              if (!window.confirm("Remove this cover? Hearth won't download one for this album again.")) return;
+              attempt(() => api(`/albums/${album.id}/art`, { method: "DELETE" }), "Cover removed").then(() => {
+                artMissing.add(`album:${album.id}`);
+                for (const img of document.querySelectorAll(`.art[data-art="album:${album.id}"] img`)) img.remove();
+                render();
+              });
+            } }, "Wrong cover? Remove"))
+          : null)),
     h("table", { class: "tracks" }, tbody),
   );
   markPlayingTracks();
@@ -631,7 +681,7 @@ async function renderArtists(_arg, token) {
     const l = /\p{L}/u.test(first) ? first : "#";
     if (l !== letter) { letter = l; list.append(h("div", { class: "letter" }, l)); }
     list.append(h("a", { class: "artist-item", href: `#/artist/${a.id}` },
-      art(null, a.name),
+      artistArt(a.id, a.name),
       h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
         h("div", { class: "small muted" }, `${a.album_count} album${a.album_count === 1 ? "" : "s"}`))));
   }
@@ -646,9 +696,28 @@ async function renderArtist(id, token) {
   const name = albums[0].artist;
   const total = albums.reduce((a, x) => a + x.track_count, 0);
   show(
-    h("div", { class: "view-head" },
-      h("div", {}, h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist"),
-        h("h1", {}, name), h("div", { class: "muted" }, `${albums.length} albums · ${total} tracks`))),
+    h("div", { class: "artist-hero" },
+      artistArt(albums[0].artist_id, name),
+      h("div", { style: { minWidth: 0 } },
+        h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist"),
+        h("h1", {}, name),
+        h("div", { class: "muted" }, `${albums.length} album${albums.length === 1 ? "" : "s"} · ${total} tracks`),
+        h("a", { href: "#", class: "small", style: { color: "var(--text-3)" }, onclick: (e) => {
+          e.preventDefault();
+          if (!window.confirm("Remove this artist picture? Hearth won't download one for this artist again.")) return;
+          const aid = albums[0].artist_id;
+          attempt(() => api(`/artists/${aid}/image`, { method: "DELETE" }), "Picture removed").then(() => {
+            artMissing.add(`artist:${aid}`);
+            for (const img of document.querySelectorAll(`.art[data-art="artist:${aid}"] img`)) img.remove();
+          });
+        } }, "Wrong picture? Remove"),
+        h("div", { class: "actions", style: { marginTop: "14px" } },
+          h("button", { class: "btn primary", onclick: () => {
+            const latest = albums.reduce((best, a) => ((a.year || 0) >= (best.year || 0) ? a : best), albums[0]);
+            queue({ album_id: latest.id, mode: "replace" });
+          } }, icon("play"), "Play latest album"),
+        ))),
+    h("div", { class: "section-title" }, "Albums"),
     h("div", { class: "grid" }, albums.map(albumCard)),
   );
 }
@@ -669,7 +738,7 @@ async function renderSearch(q, token) {
   }
   if (res.artists.length) {
     nodes.push(h("div", { class: "section-title" }, "Artists"),
-      h("div", { class: "artist-list" }, res.artists.map((a) => h("a", { class: "artist-item", href: `#/artist/${a.id}` }, art(null, a.name),
+      h("div", { class: "artist-list" }, res.artists.map((a) => h("a", { class: "artist-item", href: `#/artist/${a.id}` }, artistArt(a.id, a.name),
         h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name), h("div", { class: "small muted" }, `${a.album_count} albums`))))));
   }
   if (res.albums.length) nodes.push(h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, res.albums.map(albumCard)));
@@ -720,8 +789,9 @@ function renderZones() {
     const np = z.now_playing;
     return h("div", { class: `zone-card${z.id === S.zoneId ? " selected" : ""}` },
       h("header", {},
-        h("h3", {}, z.name),
-        h("span", { class: `badge${z.state === "playing" ? " playing" : ""}` }, z.state)),
+        h("h3", { title: z.custom_name ? `Custom name (default: ${z.default_name})` : "" }, z.name),
+        h("span", { class: `badge${z.state === "playing" ? " playing" : ""}` }, z.state),
+        h("button", { class: "icon-btn sm", title: "Rename zone", onclick: (e) => renamePicker(e.currentTarget, z) }, icon("pencil"))),
       h("div", { class: "zone-np" },
         np ? art(np.album_id, np.album) : h("div", { class: "art" }),
         h("div", { style: { minWidth: 0 } },
@@ -771,16 +841,97 @@ function renderSettings() {
       h("div", { class: "device-list" }, list.map(deviceRow)));
   });
   const shown = outs.filter((o) => o.enabled).length;
+  const themesBox = h("div", { class: "settings-group", id: "themes" });
+  loadThemes(themesBox);
   const pairsBox = outs.some((o) => o.kind === "upnp") ? h("div", { class: "settings-group", id: "sonos-pairs" }) : null;
   if (pairsBox) loadHousehold(pairsBox);
   show(
-    h("div", { class: "view-head" }, h("h1", {}, "Audio devices"),
+    h("div", { class: "view-head" }, h("h1", {}, "Settings")),
+    themesBox,
+    h("div", { class: "view-head", style: { marginTop: "8px" } }, h("h2", { style: { margin: 0, fontSize: "20px" } }, "Audio devices"),
       h("span", { class: "muted" }, `${shown} shown · ${outs.length - shown} hidden`)),
     h("p", { class: "muted", style: { marginTop: "-8px", maxWidth: "640px" } },
       "Hidden devices don't appear as zones anywhere and Hearth leaves them alone: sound cards aren't opened and network speakers get no commands. The choice is saved on the server, so it applies to every client."),
     outs.length ? groups : h("div", { class: "empty" }, "No devices found yet."),
     pairsBox,
   );
+}
+
+// ---------- themes ----------
+const THEME_KEY = "hearth.theme";
+const DERIVED = {
+  "bg-sunk": (c) => c.bg,
+  "bg-hover": (c) => `color-mix(in srgb, ${c.text} 9%, ${c.bg})`,
+  line: (c) => `color-mix(in srgb, ${c.text} 16%, ${c.bg})`,
+  "text-2": (c) => `color-mix(in srgb, ${c.text} 72%, ${c.bg})`,
+  "text-3": (c) => `color-mix(in srgb, ${c.text} 50%, ${c.bg})`,
+  "accent-2": (c) => c.accent,
+  "accent-ink": (c) => c.bg,
+  "accent-soft": (c) => `color-mix(in srgb, ${c.accent} 15%, transparent)`,
+};
+const ALL_TOKENS = ["bg", "bg-raised", "bg-sunk", "bg-hover", "line", "text", "text-2", "text-3", "accent", "accent-2", "accent-ink", "accent-soft", "danger", "ok", "shadow"];
+
+function themeVars(theme) {
+  const c = { ...theme.colors };
+  for (const [k, f] of Object.entries(DERIVED)) if (!c[k]) c[k] = f(c);
+  if (!c.shadow) c.shadow = theme.variant === "light" ? "0 10px 30px rgba(60,40,20,.15)" : "0 10px 30px rgba(0,0,0,.45)";
+  return c;
+}
+
+function applyTheme(theme) {
+  const r = document.documentElement;
+  for (const k of ALL_TOKENS) r.style.removeProperty(`--${k}`);
+  if (!theme) {
+    delete r.dataset.theme;
+    r.style.colorScheme = "";
+    try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
+  } else {
+    const vars = themeVars(theme);
+    for (const [k, v] of Object.entries(vars)) r.style.setProperty(`--${k}`, v);
+    r.dataset.theme = theme.variant;
+    r.style.colorScheme = theme.variant;
+    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars }));
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(r).getPropertyValue("--bg-raised").trim() || "#16130f";
+}
+
+function currentThemeId() {
+  try { return JSON.parse(localStorage.getItem(THEME_KEY) || "null")?.id || null; } catch { return null; }
+}
+
+function themeCard(theme, active, onPick) {
+  const c = theme ? themeVars(theme) : null;
+  const col = (k, fallback) => (c ? c[k] : fallback);
+  const preview = h("div", { class: "preview", style: { background: col("bg", "linear-gradient(90deg,#16130f 50%,#faf6f0 50%)") } },
+    h("div", { class: "side", style: { background: col("bg-sunk", "transparent") } },
+      h("i", { style: { background: col("accent", "#e8743b"), width: "70%" } }),
+      h("i", { style: { background: col("text-3", "#85796b"), width: "85%" } }),
+      h("i", { style: { background: col("text-3", "#998a79"), width: "60%" } })),
+    h("div", { class: "main" },
+      h("b", { style: { background: col("text", "#f1e9de"), width: "70%" } }),
+      h("b", { style: { background: col("text-2", "#b6a999"), width: "45%" } }),
+      h("span", { class: "pill", style: { background: col("accent", "#e8743b") } })));
+  return h("button", { class: `theme-card${active ? " active" : ""}`, title: theme?.author ? `by ${theme.author}` : "", onclick: onPick },
+    preview,
+    h("div", { class: "meta" }, h("span", {}, theme ? theme.name : "System (Hearth)"), active ? icon("check") : null));
+}
+
+async function loadThemes(box) {
+  let themes = [];
+  try { themes = await api("/themes"); } catch { /* offline: only system theme */ }
+  const active = currentThemeId();
+  // Keep the stored copy in sync if the theme file was edited on the server.
+  const live = themes.find((t) => t.id === active);
+  if (live) applyTheme(live);
+  const pick = (t) => { applyTheme(t); loadThemes(box); toast(t ? `Theme: ${t.name}` : "Theme: System (Hearth)"); };
+  box.replaceChildren(
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
+      "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). The choice is remembered per browser."),
+    h("div", { class: "theme-grid" },
+      themeCard(null, !active || !live, () => pick(null)),
+      themes.map((t) => themeCard(t, t.id === active, () => pick(t)))));
 }
 
 // ---------- Sonos stereo pairs ----------

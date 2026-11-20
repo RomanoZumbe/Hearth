@@ -63,7 +63,10 @@ async fn main() -> Result<()> {
         let port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
         upnp::start(zones.clone(), hub.clone(), port)
     });
-    let state = AppState { lib, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
+    if cfg.online_artwork {
+        hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
+    }
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)) };
     api::start_scan(&state);
 
     let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));

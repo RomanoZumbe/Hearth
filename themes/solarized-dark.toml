@@ -1,0 +1,18 @@
+name = "Solarized Dark"
+author = "Ethan Schoonover"
+variant = "dark"
+
+[colors]
+bg         = "#002b36"
+bg-raised  = "#073642"
+bg-sunk    = "#00212b"
+bg-hover   = "#0a4352"
+line       = "#174652"
+text       = "#93a1a1"
+text-2     = "#839496"
+text-3     = "#586e75"
+accent     = "#b58900"
+accent-2   = "#cb4b16"
+accent-ink = "#002b36"
+danger     = "#dc322f"
+ok         = "#859900"

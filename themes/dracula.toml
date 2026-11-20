@@ -1,0 +1,18 @@
+name = "Dracula"
+author = "Dracula Theme"
+variant = "dark"
+
+[colors]
+bg         = "#282a36"
+bg-raised  = "#21222c"
+bg-sunk    = "#191a21"
+bg-hover   = "#44475a"
+line       = "#44475a"
+text       = "#f8f8f2"
+text-2     = "#c5c8de"
+text-3     = "#6272a4"
+accent     = "#bd93f9"
+accent-2   = "#ff79c6"
+accent-ink = "#191a21"
+danger     = "#ff5555"
+ok         = "#50fa7b"

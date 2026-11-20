@@ -35,6 +35,16 @@ pub struct Config {
     /// Discover UPnP/DLNA renderers (Sonos, network streamers, AV receivers) on the LAN.
     #[serde(default = "default_true")]
     pub upnp: bool,
+    /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
+    /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
+    #[serde(default = "default_true")]
+    pub online_artwork: bool,
+    /// Optional contact (URL or email) for the User-Agent, as MusicBrainz recommends.
+    #[serde(default)]
+    pub metadata_contact: Option<String>,
+    /// Folder with UI theme files (`*.toml`).
+    #[serde(default = "default_themes")]
+    pub themes_dir: PathBuf,
     /// Number of simulated outputs (real-time paced, discard audio). Useful for testing zones.
     #[serde(default)]
     pub null_outputs: u32,
@@ -48,6 +58,9 @@ fn default_db() -> PathBuf {
 }
 fn default_web() -> PathBuf {
     "web".into()
+}
+fn default_themes() -> PathBuf {
+    "themes".into()
 }
 fn default_name() -> String {
     "Hearth".into()

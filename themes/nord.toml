@@ -1,0 +1,18 @@
+name = "Nord"
+author = "Arctic Ice Studio"
+variant = "dark"
+
+[colors]
+bg         = "#2e3440"
+bg-raised  = "#3b4252"
+bg-sunk    = "#272c36"
+bg-hover   = "#434c5e"
+line       = "#4c566a"
+text       = "#eceff4"
+text-2     = "#d8dee9"
+text-3     = "#7b88a1"
+accent     = "#88c0d0"
+accent-2   = "#81a1c1"
+accent-ink = "#2e3440"
+danger     = "#bf616a"
+ok         = "#a3be8c"

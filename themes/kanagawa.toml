@@ -1,0 +1,18 @@
+name = "Kanagawa"
+author = "rebelot"
+variant = "dark"
+
+[colors]
+bg         = "#1f1f28"
+bg-raised  = "#2a2a37"
+bg-sunk    = "#16161d"
+bg-hover   = "#363646"
+line       = "#54546d"
+text       = "#dcd7ba"
+text-2     = "#c8c093"
+text-3     = "#727169"
+accent     = "#7e9cd8"
+accent-2   = "#ffa066"
+accent-ink = "#16161d"
+danger     = "#e46876"
+ok         = "#98bb6c"

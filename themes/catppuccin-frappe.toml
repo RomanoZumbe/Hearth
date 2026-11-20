@@ -1,0 +1,18 @@
+name = "Catppuccin Frappé"
+author = "Catppuccin"
+variant = "dark"
+
+[colors]
+bg         = "#303446"
+bg-raised  = "#292c3c"
+bg-sunk    = "#232634"
+bg-hover   = "#414559"
+line       = "#51576d"
+text       = "#c6d0f5"
+text-2     = "#b5bfe2"
+text-3     = "#838ba7"
+accent     = "#ca9ee6"
+accent-2   = "#babbf1"
+accent-ink = "#232634"
+danger     = "#e78284"
+ok         = "#a6d189"

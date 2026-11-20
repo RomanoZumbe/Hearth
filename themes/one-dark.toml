@@ -1,0 +1,18 @@
+name = "One Dark"
+author = "Atom"
+variant = "dark"
+
+[colors]
+bg         = "#282c34"
+bg-raised  = "#2c313a"
+bg-sunk    = "#21252b"
+bg-hover   = "#3a3f4b"
+line       = "#3e4451"
+text       = "#d7dae0"
+text-2     = "#abb2bf"
+text-3     = "#5c6370"
+accent     = "#61afef"
+accent-2   = "#c678dd"
+accent-ink = "#21252b"
+danger     = "#e06c75"
+ok         = "#98c379"

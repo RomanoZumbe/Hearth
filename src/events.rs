@@ -13,6 +13,8 @@ pub enum Event {
     ScanStarted,
     ScanProgress { scanned: u64 },
     ScanFinished { added: u64, updated: u64, removed: u64, total: u64 },
+    /// New artwork available: `kind` is "album" or "artist".
+    ArtUpdated { kind: String, id: i64 },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

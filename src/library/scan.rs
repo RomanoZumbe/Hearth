@@ -128,6 +128,44 @@ fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>) -> rusqlite::Res
     Ok(id)
 }
 
+/// Albums without an album-artist tag fall back to each track's artist, which splits
+/// compilations into one album per artist. Tracks sharing a folder and album title belong
+/// together: re-home them under "Various Artists".
+fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
+    let rows: Vec<(i64, String, i64, String, Option<i64>)> = {
+        let mut st = tx.prepare(
+            "SELECT t.id, t.path, t.album_id, al.title, al.year FROM tracks t JOIN albums al ON al.id = t.album_id",
+        )?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        r.filter_map(|x| x.ok()).collect()
+    };
+    let mut groups: std::collections::HashMap<(String, String), Vec<(i64, i64, Option<i64>)>> = Default::default();
+    for (id, path, album_id, title, year) in rows {
+        let dir = Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        groups.entry((dir, title.to_lowercase())).or_default().push((id, album_id, year));
+    }
+    for ((_, _), tracks) in groups {
+        let albums: HashSet<i64> = tracks.iter().map(|t| t.1).collect();
+        if albums.len() < 2 {
+            continue;
+        }
+        let (title, year): (String, Option<i64>) = tx.query_row(
+            "SELECT title, year FROM albums WHERE id = ?1",
+            [tracks[0].1],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let va = artist_id(tx, "Various Artists")?;
+        tx.execute("INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?1, ?2, ?3)", params![title, va, year])?;
+        let target: i64 =
+            tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![title, va], |r| r.get(0))?;
+        for (track_id, _, _) in &tracks {
+            tx.execute("UPDATE tracks SET album_id = ?1 WHERE id = ?2", params![target, track_id])?;
+        }
+        tracing::debug!("merged compilation \"{title}\" ({} tracks from {} albums)", tracks.len(), albums.len());
+    }
+    Ok(())
+}
+
 pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanStats> {
     let mut stats = ScanStats::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -197,6 +235,8 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
             }
         }
     }
+
+    merge_compilations(&tx)?;
 
     // Drop tracks whose files disappeared, then orphaned albums/artists.
     let stale: Vec<(i64, String)> = {

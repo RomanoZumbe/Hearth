@@ -90,7 +90,58 @@ pub enum Cmd {
     Shutdown,
 }
 
+/// Custom zone names, keyed by the (sorted) set of output ids, persisted in settings.
+pub struct Names {
+    map: parking_lot::RwLock<std::collections::HashMap<String, String>>,
+    settings: Arc<Settings>,
+}
+
+impl Names {
+    fn new(settings: Arc<Settings>) -> Arc<Self> {
+        Arc::new(Self { map: parking_lot::RwLock::new(settings.zone_names()), settings })
+    }
+
+    pub fn key(outputs: &[Arc<Output>]) -> String {
+        let mut ids: Vec<&str> = outputs.iter().map(|o| o.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.join("+")
+    }
+
+    /// Name for a single output: its custom name, else the device name.
+    fn output_name(&self, o: &Output) -> String {
+        self.map.read().get(&o.id).cloned().unwrap_or_else(|| o.name.clone())
+    }
+
+    /// Generated name for a set of outputs (custom single-output names joined with " + ").
+    pub fn default_name(&self, outputs: &[Arc<Output>]) -> String {
+        if outputs.len() == 1 {
+            return outputs[0].name.clone();
+        }
+        outputs.iter().map(|o| self.output_name(o)).collect::<Vec<_>>().join(" + ")
+    }
+
+    pub fn name(&self, outputs: &[Arc<Output>]) -> String {
+        if outputs.is_empty() {
+            return String::new();
+        }
+        self.map.read().get(&Self::key(outputs)).cloned().unwrap_or_else(|| self.default_name(outputs))
+    }
+
+    fn set(&self, outputs: &[Arc<Output>], name: Option<&str>) -> Result<()> {
+        let key = Self::key(outputs);
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        self.settings.set_zone_name(&key, name)?;
+        let mut m = self.map.write();
+        match name {
+            Some(n) => m.insert(key, n.to_string()),
+            None => m.remove(&key),
+        };
+        Ok(())
+    }
+}
+
 pub struct ZoneState {
+    pub names: Arc<Names>,
     pub outputs: Vec<Arc<Output>>,
     pub queue: Vec<QueueItem>,
     pub index: Option<usize>,
@@ -114,13 +165,18 @@ pub struct ZoneSnapshot {
     pub repeat: Repeat,
     pub shuffle: bool,
     pub stream: Option<StreamInfo>,
+    /// Generated name, shown as the placeholder when renaming (and used when reset).
+    pub default_name: String,
+    /// The user gave this zone a name of its own.
+    pub custom_name: bool,
     /// All outputs share one clock domain (see [`crate::output::sync_domain`]).
     pub in_sync: bool,
 }
 
 impl ZoneState {
-    fn new(outputs: Vec<Arc<Output>>) -> Self {
+    fn new(outputs: Vec<Arc<Output>>, names: Arc<Names>) -> Self {
         Self {
+            names,
             outputs,
             queue: Vec::new(),
             index: None,
@@ -135,7 +191,9 @@ impl ZoneState {
     pub fn snapshot(&self, id: &str) -> ZoneSnapshot {
         ZoneSnapshot {
             id: id.to_string(),
-            name: self.outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(" + "),
+            name: self.names.name(&self.outputs),
+            default_name: self.names.default_name(&self.outputs),
+            custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
             outputs: self.outputs.iter().map(|o| o.info()).collect(),
             state: self.play_state,
             queue: self.queue.clone(),
@@ -187,6 +245,7 @@ pub struct ZoneManager {
     /// Output ids the user has hidden; they get no zone and are never opened.
     disabled: Mutex<std::collections::HashSet<String>>,
     settings: Arc<Settings>,
+    names: Arc<Names>,
     lead_ns: i64,
     zones: Mutex<BTreeMap<String, Zone>>,
     next_id: Mutex<u64>,
@@ -200,6 +259,7 @@ impl ZoneManager {
         let mgr = Arc::new(Self {
             outputs: Mutex::new(outputs.clone()),
             disabled: Mutex::new(disabled),
+            names: Names::new(settings.clone()),
             settings,
             lead_ns: lead_ms as i64 * 1_000_000,
             zones: Mutex::new(BTreeMap::new()),
@@ -272,7 +332,7 @@ impl ZoneManager {
             *n += 1;
             id
         };
-        let state = Arc::new(Mutex::new(ZoneState::new(outputs)));
+        let state = Arc::new(Mutex::new(ZoneState::new(outputs, self.names.clone())));
         let (tx, rx) = unbounded();
         let player = player::Player::new(id.clone(), state.clone(), rx, self.events.clone(), self.lead_ns);
         let thread = std::thread::Builder::new()
@@ -423,6 +483,26 @@ impl ZoneManager {
     fn wait_snapshot(&self, zone: &str) -> Result<ZoneSnapshot> {
         std::thread::sleep(std::time::Duration::from_millis(50));
         self.snapshot(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))
+    }
+
+    /// Give a zone a custom name (stored for its exact set of outputs). Empty resets it.
+    pub fn rename(&self, zone: &str, name: &str) -> Result<ZoneSnapshot> {
+        let outputs = {
+            let zones = self.zones.lock();
+            let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
+            let o = z.state.lock().outputs.clone();
+            o
+        };
+        if name.chars().count() > 80 {
+            bail!("name is too long (max 80 characters)");
+        }
+        self.names.set(&outputs, Some(name))?;
+        // Group names may be built from single-output names, so refresh every zone.
+        let ids: Vec<String> = self.zones.lock().keys().cloned().collect();
+        for id in ids {
+            let _ = self.send(&id, Cmd::Refresh);
+        }
+        self.wait_snapshot(zone)
     }
 
     pub fn shutdown(&self) {

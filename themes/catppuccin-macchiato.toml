@@ -1,0 +1,18 @@
+name = "Catppuccin Macchiato"
+author = "Catppuccin"
+variant = "dark"
+
+[colors]
+bg         = "#24273a"
+bg-raised  = "#1e2030"
+bg-sunk    = "#181926"
+bg-hover   = "#363a4f"
+line       = "#494d64"
+text       = "#cad3f5"
+text-2     = "#b8c0e0"
+text-3     = "#8087a2"
+accent     = "#c6a0f6"
+accent-2   = "#b7bdf8"
+accent-ink = "#181926"
+danger     = "#ed8796"
+ok         = "#a6da95"

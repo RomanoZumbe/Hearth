@@ -1,0 +1,18 @@
+name = "Catppuccin Mocha"
+author = "Catppuccin"
+variant = "dark"
+
+[colors]
+bg         = "#1e1e2e"
+bg-raised  = "#181825"
+bg-sunk    = "#11111b"
+bg-hover   = "#313244"
+line       = "#45475a"
+text       = "#cdd6f4"
+text-2     = "#bac2de"
+text-3     = "#7f849c"
+accent     = "#cba6f7"
+accent-2   = "#b4befe"
+accent-ink = "#11111b"
+danger     = "#f38ba8"
+ok         = "#a6e3a1"

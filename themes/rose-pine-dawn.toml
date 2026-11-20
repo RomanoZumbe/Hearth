@@ -1,0 +1,18 @@
+name = "Rosé Pine Dawn"
+author = "Rosé Pine"
+variant = "light"
+
+[colors]
+bg         = "#faf4ed"
+bg-raised  = "#fffaf3"
+bg-sunk    = "#f2e9e1"
+bg-hover   = "#f2e9e1"
+line       = "#dfdad9"
+text       = "#575279"
+text-2     = "#797593"
+text-3     = "#9893a5"
+accent     = "#d7827e"
+accent-2   = "#907aa9"
+accent-ink = "#faf4ed"
+danger     = "#b4637a"
+ok         = "#56949f"

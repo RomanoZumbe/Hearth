@@ -9,6 +9,12 @@ endpoint_port = 9331
 # Delay from decode to playback. Raise it on Wi-Fi for endpoints.
 lead_ms = 400
 
+# Download missing album covers / artist pictures (sends album and artist names to
+# MusicBrainz, Cover Art Archive, Wikidata and Wikimedia Commons).
+online_artwork = true
+# metadata_contact = "you@example.com"   # optional, recommended by MusicBrainz
+themes_dir = "themes"
+
 # Local sound cards: shows the shared system output plus each hw: device (exclusive, bit-perfect).
 local_outputs = true
 # all_alsa_devices = true   # also list plughw/front/surround aliases

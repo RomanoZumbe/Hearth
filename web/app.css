@@ -23,7 +23,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
+  :root:not([data-theme]) {
     --bg: #faf6f0;
     --bg-raised: #ffffff;
     --bg-sunk: #f1ebe2;
@@ -251,6 +251,34 @@ select.select {
 .hidden-note { margin-top: 18px; font-size: 13px; color: var(--text-2); }
 .hidden-note a { color: var(--accent); }
 
+/* ---------- themes ---------- */
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.theme-card {
+  position: relative; text-align: left; cursor: pointer; padding: 0; overflow: hidden;
+  border-radius: var(--radius); border: 2px solid var(--line); background: var(--bg-raised);
+}
+.theme-card:hover { border-color: var(--text-3); }
+.theme-card.active { border-color: var(--accent); }
+.theme-card .preview { display: grid; grid-template-columns: 26% 1fr; height: 70px; }
+.theme-card .preview .side { display: flex; flex-direction: column; gap: 5px; padding: 8px 6px; }
+.theme-card .preview .side i { display: block; height: 5px; border-radius: 3px; opacity: .8; }
+.theme-card .preview .main { padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+.theme-card .preview .main b { display: block; height: 7px; border-radius: 4px; }
+.theme-card .preview .main .pill { width: 38%; height: 12px; border-radius: 999px; margin-top: auto; }
+.theme-card .meta { padding: 8px 10px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.theme-card .meta span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-card .meta svg { width: 16px; height: 16px; color: var(--accent); }
+
+/* ---------- artists with pictures ---------- */
+.art.round { border-radius: 50%; }
+.artist-hero { display: flex; align-items: center; gap: 24px; margin-bottom: 24px; flex-wrap: wrap; }
+.artist-hero .art { width: 160px; flex: none; box-shadow: var(--shadow); }
+.artist-hero .art .initials { font-size: 44px; }
+.artist-hero h1 { font-size: 34px; margin: 2px 0 4px; letter-spacing: -.5px; }
+.zone-card header .icon-btn { margin: -6px -4px -6px 0; }
+.rename-input { width: 100%; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg); outline: none; }
+.rename-input:focus { border-color: var(--accent); }
+
 /* ---------- range sliders ---------- */
 input[type="range"] {
   -webkit-appearance: none; appearance: none; width: 100%; height: 18px; background: transparent; cursor: pointer; margin: 0;
@@ -366,6 +394,9 @@ input[type="range"]:disabled { cursor: default; opacity: .5; }
   .vol, .fmt { display: none; }
   .zone-btn { max-width: 140px; }
   .zones { grid-template-columns: 1fr; }
+  .theme-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .artist-hero .art { width: 110px; }
+  .artist-hero h1 { font-size: 26px; }
   .out-row { grid-template-columns: 1fr 90px auto; }
   .toast { bottom: 200px; }
 }

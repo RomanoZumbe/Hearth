@@ -1,0 +1,18 @@
+name = "Tokyo Night"
+author = "enkia"
+variant = "dark"
+
+[colors]
+bg         = "#1a1b26"
+bg-raised  = "#1f2335"
+bg-sunk    = "#16161e"
+bg-hover   = "#292e42"
+line       = "#3b4261"
+text       = "#c0caf5"
+text-2     = "#a9b1d6"
+text-3     = "#565f89"
+accent     = "#7aa2f7"
+accent-2   = "#bb9af7"
+accent-ink = "#16161e"
+danger     = "#f7768e"
+ok         = "#9ece6a"

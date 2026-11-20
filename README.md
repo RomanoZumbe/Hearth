@@ -55,6 +55,9 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 | POST | `/api/library/scan` | |
 | GET | `/api/artists`, `/api/albums` | `?q=`, `?artist_id=` |
 | GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
+| GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
+| GET | `/api/themes` | themes from the themes folder |
+| POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
 | GET | `/api/search?q=` | |
 | GET | `/api/outputs` | all devices incl. hidden ones (`enabled`, `zone_id`) |
 | POST | `/api/outputs/{id}/enabled` | `{enabled}`: hide/show a device (persisted) |
@@ -104,5 +107,10 @@ cp hearth.example.toml hearth.toml      # set music_dirs
       volume, live WebSocket state, keyboard (space, shift+←/→, /), light/dark, phone layout
 - [x] Hide devices: per-output enabled flag stored in the database; hidden outputs get no zone,
       are never opened, and get no commands. Settings page in the web client.
+- [x] Artwork: covers from the Cover Art Archive and artist pictures from Wikimedia Commons
+      (via MusicBrainz/Wikidata), stored in the database. Local art wins; exact-match only;
+      wrong images can be removed. Compilations without album-artist tags are merged.
+- [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 18 bundled
+- [x] Custom zone names, saved per set of speakers
 - [ ] Web client next: drag-to-reorder queue, artist images, playlists, settings page (music
       folders, outputs), PWA install

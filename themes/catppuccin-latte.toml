@@ -1,0 +1,18 @@
+name = "Catppuccin Latte"
+author = "Catppuccin"
+variant = "light"
+
+[colors]
+bg         = "#eff1f5"
+bg-raised  = "#e6e9ef"
+bg-sunk    = "#dce0e8"
+bg-hover   = "#ccd0da"
+line       = "#bcc0cc"
+text       = "#4c4f69"
+text-2     = "#5c5f77"
+text-3     = "#8c8fa1"
+accent     = "#8839ef"
+accent-2   = "#7287fd"
+accent-ink = "#eff1f5"
+danger     = "#d20f39"
+ok         = "#40a02b"

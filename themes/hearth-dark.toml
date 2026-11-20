@@ -1,0 +1,18 @@
+name = "Hearth Dark"
+author = "Hearth"
+variant = "dark"
+
+[colors]
+bg         = "#16130f"
+bg-raised  = "#1f1b16"
+bg-sunk    = "#110e0b"
+bg-hover   = "#2a251e"
+line       = "#342d25"
+text       = "#f1e9de"
+text-2     = "#b6a999"
+text-3     = "#85796b"
+accent     = "#e8743b"
+accent-2   = "#f39a5e"
+accent-ink = "#1a0f08"
+danger     = "#e2574c"
+ok         = "#7dbb6e"

@@ -45,6 +45,17 @@ CREATE TABLE IF NOT EXISTS tracks (
     embedded_art INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_id);
+-- Artwork fetched from online sources. Keyed by normalized names so it survives rescans.
+CREATE TABLE IF NOT EXISTS remote_art (
+    kind       TEXT NOT NULL,          -- 'album' | 'artist'
+    key        TEXT NOT NULL,
+    status     TEXT NOT NULL,          -- 'ok' | 'missing' | 'error'
+    mime       TEXT,
+    data       BLOB,
+    source     TEXT,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (kind, key)
+);
 CREATE INDEX IF NOT EXISTS albums_artist ON albums(artist_id);
 "#;
 
@@ -137,6 +148,29 @@ fn row_album(r: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
         track_count: r.get(5)?,
         duration_ms: r.get(6)?,
     })
+}
+
+/// Normalized lookup key for downloaded artwork.
+pub fn art_key(parts: &[&str]) -> String {
+    parts.iter().map(|p| p.trim().to_lowercase()).collect::<Vec<_>>().join("\u{1f}")
+}
+
+/// Artists that are placeholders, not people or bands.
+pub fn is_placeholder_artist(name: &str) -> bool {
+    matches!(name.trim().to_lowercase().as_str(), "various artists" | "unknown artist" | "various" | "va" | "")
+}
+
+/// Work still to do for the online artwork fetcher.
+#[derive(Debug, Clone)]
+pub struct ArtTask {
+    pub id: i64,
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 fn like_pattern(q: &str) -> String {
@@ -251,9 +285,189 @@ impl Library {
             }
         }
         if let Some(p) = embedded {
-            return Ok(scan::embedded_picture(Path::new(&p)));
+            if let Some(pic) = scan::embedded_picture(Path::new(&p)) {
+                return Ok(Some(pic));
+            }
         }
-        Ok(None)
+        // Finally, artwork downloaded by the online fetcher.
+        let key = {
+            let c = self.conn.lock();
+            c.query_row(
+                "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
+                [album_id],
+                |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
+            )
+            .optional()?
+        };
+        match key {
+            Some(k) => self.remote_art("album", &k),
+            None => Ok(None),
+        }
+    }
+
+    /// Remove a downloaded album cover and remember not to fetch it again.
+    /// Returns false if the album has no downloaded cover (local art can't be removed here).
+    pub fn reject_album_art(&self, album_id: i64) -> Result<bool> {
+        let key = {
+            let c = self.conn.lock();
+            c.query_row(
+                "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
+                [album_id],
+                |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
+            )
+            .optional()?
+        };
+        let Some(key) = key else { return Ok(false) };
+        self.reject("album", &key)
+    }
+
+    pub fn reject_artist_image(&self, artist_id: i64) -> Result<bool> {
+        let name: Option<String> = {
+            let c = self.conn.lock();
+            c.query_row("SELECT name FROM artists WHERE id = ?1", [artist_id], |r| r.get(0)).optional()?
+        };
+        let Some(name) = name else { return Ok(false) };
+        self.reject("artist", &art_key(&[&name]))
+    }
+
+    fn reject(&self, kind: &str, key: &str) -> Result<bool> {
+        let n = self.conn.lock().execute(
+            "UPDATE remote_art SET status = 'rejected', data = NULL, mime = NULL, fetched_at = ?3
+             WHERE kind = ?1 AND key = ?2 AND status = 'ok'",
+            params![kind, key, now_secs()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Whether the album's displayed cover came from the online fetcher.
+    pub fn album_art_is_remote(&self, album_id: i64) -> Result<bool> {
+        let c = self.conn.lock();
+        Ok(c.query_row(
+            "SELECT al.art_path IS NULL
+                AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.embedded_art = 1)
+                AND EXISTS (SELECT 1 FROM remote_art r JOIN artists ar ON ar.id = al.artist_id
+                            WHERE r.kind = 'album' AND r.status = 'ok'
+                              AND r.key = lower(trim(ar.name)) || char(31) || lower(trim(al.title)))
+             FROM albums al WHERE al.id = ?1",
+            [album_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+    }
+
+    /// Downloaded picture of an artist.
+    pub fn artist_image(&self, artist_id: i64) -> Result<Option<(Vec<u8>, String)>> {
+        let name: Option<String> = {
+            let c = self.conn.lock();
+            c.query_row("SELECT name FROM artists WHERE id = ?1", [artist_id], |r| r.get(0)).optional()?
+        };
+        match name {
+            Some(n) => self.remote_art("artist", &art_key(&[&n])),
+            None => Ok(None),
+        }
+    }
+
+    fn remote_art(&self, kind: &str, key: &str) -> Result<Option<(Vec<u8>, String)>> {
+        let c = self.conn.lock();
+        Ok(c.query_row(
+            "SELECT data, mime FROM remote_art WHERE kind = ?1 AND key = ?2 AND status = 'ok' AND data IS NOT NULL",
+            params![kind, key],
+            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_else(|| "image/jpeg".into()))),
+        )
+        .optional()?)
+    }
+
+    /// Albums with no local artwork that haven't been looked up online yet. Failed lookups
+    /// (network errors) are retried after a day; "not found" is remembered for 30 days.
+    pub fn albums_needing_art(&self, limit: u32) -> Result<Vec<ArtTask>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(
+            "SELECT al.id, ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id
+             WHERE al.art_path IS NULL
+               AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.embedded_art = 1)
+             ORDER BY al.id",
+        )?;
+        let rows: Vec<(i64, String, String)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(|r| r.ok()).collect();
+        let mut out = Vec::new();
+        for (id, artist, title) in rows {
+            let key = art_key(&[&artist, &title]);
+            if self.lookup_due(&c, "album", &key)? {
+                out.push(ArtTask { id, key, title, artist });
+                if out.len() as u32 >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Artists without a downloaded picture that are due for a lookup.
+    pub fn artists_needing_image(&self, limit: u32) -> Result<Vec<ArtTask>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(
+            "SELECT DISTINCT ar.id, ar.name FROM artists ar JOIN albums al ON al.artist_id = ar.id ORDER BY ar.id",
+        )?;
+        let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|r| r.ok()).collect();
+        let mut out = Vec::new();
+        for (id, name) in rows {
+            if is_placeholder_artist(&name) {
+                continue;
+            }
+            let key = art_key(&[&name]);
+            if self.lookup_due(&c, "artist", &key)? {
+                out.push(ArtTask { id, key, title: String::new(), artist: name });
+                if out.len() as u32 >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn lookup_due(&self, c: &Connection, kind: &str, key: &str) -> Result<bool> {
+        let row: Option<(String, i64)> = c
+            .query_row("SELECT status, fetched_at FROM remote_art WHERE kind = ?1 AND key = ?2", params![kind, key], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let age = |t: i64| now_secs() - t;
+        Ok(match row {
+            None => true,
+            Some((s, t)) if s == "error" => age(t) > 86_400,
+            Some((s, t)) if s == "missing" => age(t) > 30 * 86_400,
+            Some((s, _)) if s == "rejected" => false, // the user removed a wrong image: never refetch
+            Some(_) => false,
+        })
+    }
+
+    pub fn store_remote_art(
+        &self,
+        kind: &str,
+        key: &str,
+        status: &str,
+        image: Option<(&[u8], &str)>,
+        source: Option<&str>,
+    ) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO remote_art(kind, key, status, mime, data, source, fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(kind, key) DO UPDATE SET status=excluded.status, mime=excluded.mime, data=excluded.data,
+                source=excluded.source, fetched_at=excluded.fetched_at",
+            params![kind, key, status, image.map(|i| i.1), image.map(|i| i.0), source, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    /// Counts for the status page: (albums with downloaded art, artists with pictures, pending lookups).
+    pub fn remote_art_stats(&self) -> Result<(i64, i64)> {
+        let c = self.conn.lock();
+        Ok(c.query_row(
+            "SELECT (SELECT COUNT(*) FROM remote_art WHERE kind='album' AND status='ok'),
+                    (SELECT COUNT(*) FROM remote_art WHERE kind='artist' AND status='ok')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// Rescan all music directories. Calls `progress` with the number of files examined.

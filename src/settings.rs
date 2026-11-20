@@ -19,6 +19,10 @@ impl Settings {
              CREATE TABLE IF NOT EXISTS output_settings (
                  id      TEXT PRIMARY KEY,
                  enabled INTEGER NOT NULL DEFAULT 1
+             );
+             CREATE TABLE IF NOT EXISTS zone_names (
+                 key  TEXT PRIMARY KEY,   -- sorted output ids joined by '+'
+                 name TEXT NOT NULL
              );",
         )?;
         Ok(Self { conn: Mutex::new(conn) })
@@ -36,6 +40,27 @@ impl Settings {
         st.query_map([], |r| r.get::<_, String>(0))
             .map(|rows| rows.filter_map(|r| r.ok()).collect())
             .unwrap_or_default()
+    }
+
+    pub fn zone_names(&self) -> std::collections::HashMap<String, String> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT key, name FROM zone_names") else { return Default::default() };
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Set (or with `None`, clear) the custom name for a set of outputs.
+    pub fn set_zone_name(&self, key: &str, name: Option<&str>) -> Result<()> {
+        let c = self.conn.lock();
+        match name {
+            Some(n) => c.execute(
+                "INSERT INTO zone_names(key, name) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET name = excluded.name",
+                params![key, n],
+            )?,
+            None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
+        };
+        Ok(())
     }
 
     pub fn set_output_enabled(&self, id: &str, enabled: bool) -> Result<()> {
@@ -62,5 +87,17 @@ mod tests {
         let d = s.disabled_outputs();
         assert_eq!(d.len(), 1);
         assert!(d.contains("local:alsa:hw:CARD=2,DEV=7"));
+    }
+
+    #[test]
+    fn zone_names_roundtrip() {
+        let s = Settings::in_memory();
+        s.set_zone_name("a+b", Some("Downstairs")).unwrap();
+        s.set_zone_name("a", Some("Kitchen")).unwrap();
+        s.set_zone_name("a", Some("Kitchen 2")).unwrap();
+        s.set_zone_name("a+b", None).unwrap();
+        let n = s.zone_names();
+        assert_eq!(n.len(), 1);
+        assert_eq!(n["a"], "Kitchen 2");
     }
 }

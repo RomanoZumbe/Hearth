@@ -1,0 +1,18 @@
+name = "Solarized Light"
+author = "Ethan Schoonover"
+variant = "light"
+
+[colors]
+bg         = "#fdf6e3"
+bg-raised  = "#fffbee"
+bg-sunk    = "#eee8d5"
+bg-hover   = "#eee8d5"
+line       = "#e0d9c3"
+text       = "#586e75"
+text-2     = "#657b83"
+text-3     = "#93a1a1"
+accent     = "#268bd2"
+accent-2   = "#2aa198"
+accent-ink = "#fdf6e3"
+danger     = "#dc322f"
+ok         = "#859900"

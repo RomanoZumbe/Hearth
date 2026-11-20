@@ -19,6 +19,7 @@ use crate::zone::{Cmd, QueueItem, Repeat, ZoneManager};
 #[derive(Clone)]
 pub struct AppState {
     pub lib: Arc<Library>,
+    pub themes_dir: std::path::PathBuf,
     pub hub: Arc<crate::stream::StreamHub>,
     pub upnp: Option<Arc<crate::upnp::Handle>>,
     pub zones: Arc<ZoneManager>,
@@ -84,9 +85,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/library/stats", get(lib_stats))
         .route("/api/library/scan", post(lib_scan))
         .route("/api/artists", get(artists))
+        .route("/api/artists/{id}/image", get(artist_image).delete(artist_image_reject))
+        .route("/api/themes", get(themes))
         .route("/api/albums", get(albums))
         .route("/api/albums/{id}", get(album))
-        .route("/api/albums/{id}/art", get(album_art))
+        .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
         .route("/api/tracks/{id}", get(track))
         .route("/api/search", get(search))
         .route("/api/outputs", get(outputs))
@@ -104,6 +107,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/ungroup", post(zone_ungroup))
         .route("/api/zones/{id}/split", post(zone_split))
         .route("/api/zones/{id}/transfer", post(zone_transfer))
+        .route("/api/zones/{id}/name", post(zone_rename))
         .route("/api/ws", get(ws))
         .route("/stream/{file}", get(stream))
         .with_state(state)
@@ -148,7 +152,8 @@ async fn albums(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
 async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
     let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
     let tracks = s.lib.album_tracks(id)?;
-    Ok(Json(json!({ "album": album, "tracks": tracks })))
+    let online_art = s.lib.album_art_is_remote(id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art })))
 }
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -158,6 +163,36 @@ async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Res
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let (data, mime) = art.ok_or_else(|| not_found("artwork"))?;
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+}
+
+async fn artist_image(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let img = blocking(move || lib.artist_image(id)).await?;
+    let (data, mime) = img.ok_or_else(|| not_found("artist image"))?;
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+}
+
+async fn album_art_reject(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    let lib = s.lib.clone();
+    if blocking(move || lib.reject_album_art(id)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found("downloaded artwork for this album"))
+    }
+}
+
+async fn artist_image_reject(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    let lib = s.lib.clone();
+    if blocking(move || lib.reject_artist_image(id)).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found("downloaded image for this artist"))
+    }
+}
+
+async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    Ok(Json(json!(blocking(move || Ok(crate::themes::list(&dir))).await?)))
 }
 
 async fn track(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -413,6 +448,17 @@ struct SplitBody {
 async fn zone_split(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SplitBody>) -> ApiResult<Value> {
     let new = s.zones.split(&id, &b.output)?;
     Ok(Json(json!({ "new_zone": new })))
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    /// New name; empty string restores the generated name.
+    name: String,
+}
+
+async fn zone_rename(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    Ok(Json(json!(blocking(move || zones.rename(&id, &b.name)).await?)))
 }
 
 #[derive(Deserialize)]

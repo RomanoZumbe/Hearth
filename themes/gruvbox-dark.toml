@@ -1,0 +1,18 @@
+name = "Gruvbox Dark"
+author = "morhetz"
+variant = "dark"
+
+[colors]
+bg         = "#282828"
+bg-raised  = "#32302f"
+bg-sunk    = "#1d2021"
+bg-hover   = "#3c3836"
+line       = "#504945"
+text       = "#ebdbb2"
+text-2     = "#d5c4a1"
+text-3     = "#928374"
+accent     = "#fe8019"
+accent-2   = "#fabd2f"
+accent-ink = "#1d2021"
+danger     = "#fb4934"
+ok         = "#b8bb26"
