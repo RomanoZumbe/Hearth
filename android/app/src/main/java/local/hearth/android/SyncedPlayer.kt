@@ -35,6 +35,26 @@ class SyncedPlayer(private val ctx: Context) {
     private var track: AudioTrack? = null
     private var written = 0L
     private var smoothErr = 0.0
+    private var lastUnderruns = 0
+
+    // Playback health for the server's signal path (HEP Status). Totals only grow.
+    @Volatile private var dropouts = 0L
+    @Volatile private var dropoutMs = 0.0
+    @Volatile private var bufferedMs: Double? = null
+    @Volatile private var syncErrorMs: Double? = null
+
+    /** Status for the server (same fields as the server's SinkStats). */
+    fun statusJson(): org.json.JSONObject {
+        val j = org.json.JSONObject().put("dropouts", dropouts).put("dropout_ms", dropoutMs).put("interruptions", 0)
+        bufferedMs?.let { j.put("buffered_ms", it) }
+        syncErrorMs?.let { j.put("sync_error_ms", it) }
+        return j
+    }
+
+    private fun noteDropout(frames: Long, rate: Int) {
+        dropouts++
+        dropoutMs += frames * 1000.0 / rate
+    }
     private var focus: AudioFocusRequest? = null
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val ts = AudioTimestamp()
@@ -112,12 +132,15 @@ class SyncedPlayer(private val ctx: Context) {
         track = t
         written = 0
         smoothErr = 0.0
+        lastUnderruns = 0
         requestFocus(attrs)
     }
 
     private fun stopTrack() {
         track?.let { runCatching { it.pause(); it.flush(); it.release() } }
         track = null
+        bufferedMs = null
+        syncErrorMs = null
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
     }
@@ -151,6 +174,16 @@ class SyncedPlayer(private val ctx: Context) {
             now + latencyGuessNs(t, r)
         }
         val err = heardAt - due // > 0: late, < 0: early
+        // The first second aligns the stream (the first real timestamp replaces the guess).
+        val settled = written > r
+        if (written > 0) bufferedMs = (heardAt - now) / 1e6
+        // Underruns followed by more audio were gaps (the end of a stream doesn't count).
+        val u = t.underrunCount
+        if (u > lastUnderruns && settled) {
+            dropouts += (u - lastUnderruns)
+            dropoutMs += (u - lastUnderruns) * 10.0 // the size of a gap isn't reported; count ~10 ms each
+        }
+        lastUnderruns = u
         if (written > 0) {
             statErrSum += abs(err); statN++; statErrMax = maxOf(statErrMax, abs(err))
             if (now - statAt > 10_000_000_000L) {
@@ -167,9 +200,11 @@ class SyncedPlayer(private val ctx: Context) {
                 written += pad
                 smoothErr = 0.0
                 statHard++
+                if (settled) noteDropout(pad.toLong(), r)
             }
             err > HARD_NS -> { // late: skip frames (or the whole chunk)
                 val skip = (err * r / 1_000_000_000L).toInt()
+                if (settled) noteDropout(minOf(skip, frames).toLong(), r)
                 if (skip >= frames) return
                 offset = skip
                 smoothErr = 0.0
@@ -177,6 +212,7 @@ class SyncedPlayer(private val ctx: Context) {
             }
             else -> {
                 smoothErr = smoothErr * 0.95 + err * 0.05
+                syncErrorMs = smoothErr / 1e6
                 if (abs(smoothErr) > SOFT_NS) {
                     statSoft++
                     if (smoothErr > 0 && frames > 1) {

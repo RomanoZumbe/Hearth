@@ -61,6 +61,41 @@ pub fn combine<'a>(steps: impl IntoIterator<Item = &'a Step>) -> Option<Quality>
     Some(if min == Quality::Lossless && enhanced { Quality::Enhanced } else { min })
 }
 
+/// Playback health of one output (not part of the quality rating).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Health {
+    /// Dropouts since playback started (gaps or skips heard on this output).
+    pub dropouts: u64,
+    pub dropout_ms: f64,
+    /// Dropouts in the last 30 seconds.
+    pub recent_dropouts: u64,
+    /// Network speakers: times the device restarted the stream since playback started.
+    pub interruptions: u64,
+    pub recent_interruptions: u64,
+    /// Measured by the device (rounded); absent when the output doesn't report it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_error_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buffered_ms: Option<f64>,
+    /// Advice when dropouts or interruptions are frequent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl Health {
+    /// Everything except the continuously varying measurements.
+    pub fn same_counts(&self, o: &Health) -> bool {
+        self.dropouts == o.dropouts
+            && self.recent_dropouts == o.recent_dropouts
+            && self.interruptions == o.interruptions
+            && self.recent_interruptions == o.recent_interruptions
+            && self.warning == o.warning
+            && self.latency_ms.is_some() == o.latency_ms.is_some()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct OutputPath {
     pub output_id: String,
@@ -68,6 +103,7 @@ pub struct OutputPath {
     pub steps: Vec<Step>,
     /// Rating of the source steps plus this output's steps.
     pub quality: Option<Quality>,
+    pub health: Health,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -79,19 +115,72 @@ pub struct ZonePath {
     pub quality: Option<Quality>,
     /// A sample went over full scale in the last moment (after volume and EQ).
     pub clipping: bool,
+    /// Dropouts on any output in the last 30 seconds.
+    pub recent_dropouts: u64,
+    /// Some output has frequent dropouts or interruptions.
+    pub warning: bool,
 }
 
 impl ZonePath {
-    pub fn new(source: Vec<Step>, outputs: Vec<(String, String, Vec<Step>)>, clipping: bool) -> Self {
+    pub fn new(source: Vec<Step>, outputs: Vec<(String, String, Vec<Step>, Health)>, clipping: bool) -> Self {
         let outputs: Vec<OutputPath> = outputs
             .into_iter()
-            .map(|(output_id, name, steps)| {
+            .map(|(output_id, name, steps, health)| {
                 let quality = combine(source.iter().chain(steps.iter()));
-                OutputPath { output_id, name, steps, quality }
+                OutputPath { output_id, name, steps, quality, health }
             })
             .collect();
         let quality = combine(source.iter().chain(outputs.iter().flat_map(|o| o.steps.iter())));
-        Self { source, outputs, quality, clipping }
+        let recent_dropouts = outputs.iter().map(|o| o.health.recent_dropouts + o.health.recent_interruptions).sum();
+        let warning = outputs.iter().any(|o| o.health.warning.is_some());
+        Self { source, outputs, quality, clipping, recent_dropouts, warning }
+    }
+
+    /// Same except for the continuously varying measurements (latency, sync error, buffer).
+    pub fn same_except_measurements(&self, o: &ZonePath) -> bool {
+        self.source == o.source
+            && self.quality == o.quality
+            && self.clipping == o.clipping
+            && self.recent_dropouts == o.recent_dropouts
+            && self.warning == o.warning
+            && self.outputs.len() == o.outputs.len()
+            && self.outputs.iter().zip(&o.outputs).all(|(a, b)| {
+                a.output_id == b.output_id && a.steps == b.steps && a.quality == b.quality && a.health.same_counts(&b.health)
+            })
+    }
+}
+
+/// Health from counters: totals since `base`, a 30 s window, rounded measurements, advice.
+pub fn health(
+    kind: crate::output::OutputKind,
+    now: &crate::output::SinkStats,
+    base: &crate::output::SinkStats,
+    recent_dropouts: u64,
+    recent_interruptions: u64,
+) -> Health {
+    use crate::output::OutputKind;
+    let warning = if recent_dropouts >= 3 {
+        Some(match kind {
+            OutputKind::Endpoint => "Frequent dropouts on this endpoint. On Wi-Fi, a larger lead_ms in hearth.toml gives it more buffer.".to_string(),
+            OutputKind::Local => "Frequent dropouts on this sound card. The computer may be too busy, or the device's buffer too small.".to_string(),
+            _ => "Frequent dropouts on this output.".to_string(),
+        })
+    } else if recent_interruptions >= 2 {
+        Some("The speaker restarted the stream several times (weak Wi-Fi?). A larger network_buffer_ms in hearth.toml helps.".to_string())
+    } else {
+        None
+    };
+    let round = |v: Option<f64>, step: f64| v.map(|x| (x / step).round() * step);
+    Health {
+        dropouts: now.dropouts.saturating_sub(base.dropouts),
+        dropout_ms: (now.dropout_ms - base.dropout_ms).max(0.0).round(),
+        recent_dropouts,
+        interruptions: now.interruptions.saturating_sub(base.interruptions),
+        recent_interruptions,
+        latency_ms: round(now.latency_ms, 1.0),
+        sync_error_ms: round(now.sync_error_ms, 0.1),
+        buffered_ms: round(now.buffered_ms, 10.0),
+        warning,
     }
 }
 
@@ -169,12 +258,26 @@ mod tests {
         assert_eq!(combine(&[s(None)]), Some(Lossless));
         let p = ZonePath::new(
             vec![s(Some(Lossless))],
-            vec![("a".into(), "A".into(), vec![s(Some(Enhanced))]), ("b".into(), "B".into(), vec![s(Some(High))])],
+            vec![("a".into(), "A".into(), vec![s(Some(Enhanced))], Health::default()), ("b".into(), "B".into(), vec![s(Some(High))], Health::default())],
             false,
         );
         assert_eq!(p.outputs[0].quality, Some(Enhanced));
         assert_eq!(p.outputs[1].quality, Some(High));
         assert_eq!(p.quality, Some(High));
+    }
+
+    #[test]
+    fn health_counts() {
+        use crate::output::{OutputKind, SinkStats};
+        let base = SinkStats { dropouts: 5, dropout_ms: 100.0, ..Default::default() };
+        let now = SinkStats { dropouts: 8, dropout_ms: 160.4, latency_ms: Some(23.46), sync_error_ms: Some(0.04), buffered_ms: Some(412.0), ..Default::default() };
+        let h = health(OutputKind::Endpoint, &now, &base, 3, 0);
+        assert_eq!((h.dropouts, h.dropout_ms, h.latency_ms, h.sync_error_ms, h.buffered_ms), (3, 60.0, Some(23.0), Some(0.0), Some(410.0)));
+        assert!(h.warning.unwrap().contains("lead_ms"));
+        // An endpoint that reconnected starts its counters again: never negative.
+        let h = health(OutputKind::Endpoint, &SinkStats::default(), &base, 0, 0);
+        assert_eq!((h.dropouts, h.warning), (0, None));
+        assert!(health(OutputKind::Upnp, &SinkStats { interruptions: 2, ..Default::default() }, &SinkStats::default(), 0, 2).warning.unwrap().contains("network_buffer_ms"));
     }
 
     #[test]

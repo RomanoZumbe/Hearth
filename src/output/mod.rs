@@ -41,6 +41,32 @@ pub trait Sink: Send {
     fn output_bits(&self) -> Option<u16> {
         None
     }
+    /// Running playback statistics (counters only grow while the sink lives).
+    fn stats(&self) -> SinkStats {
+        SinkStats::default()
+    }
+}
+
+/// Playback health of a sink, for the signal path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SinkStats {
+    /// Audio that didn't play as it should: gaps (underruns) and skips/silence from resyncs.
+    #[serde(default)]
+    pub dropouts: u64,
+    #[serde(default)]
+    pub dropout_ms: f64,
+    /// Network speakers: the device restarted the stream (it had run dry or reconnected).
+    #[serde(default)]
+    pub interruptions: u64,
+    /// Delay from writing to the DAC to sound (driver-reported), already compensated.
+    #[serde(default)]
+    pub latency_ms: Option<f64>,
+    /// Averaged timing error against the reference clock.
+    #[serde(default)]
+    pub sync_error_ms: Option<f64>,
+    /// Audio waiting in the device buffer.
+    #[serde(default)]
+    pub buffered_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

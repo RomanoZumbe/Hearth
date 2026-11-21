@@ -24,15 +24,18 @@ pub struct MpdSink {
     mapped: Vec<f32>,
     bytes: Vec<u8>,
     end_at: i64,
+    /// Stream restarts by the device in earlier sessions of this sink.
+    restarts_done: u64,
 }
 
 impl MpdSink {
     pub fn new(player: Arc<MpdPlayer>) -> Self {
-        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0 }
+        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0 }
     }
 
     fn end_session(&mut self) {
         if let Some(s) = self.session.take() {
+            self.restarts_done += s.restarts.load(std::sync::atomic::Ordering::Relaxed);
             self.player.hub.remove(&s.id);
         }
     }
@@ -105,6 +108,11 @@ impl Sink for MpdSink {
 
     fn output_bits(&self) -> Option<u16> {
         Some(BITS)
+    }
+
+    fn stats(&self) -> crate::output::SinkStats {
+        let current = self.session.as_ref().map_or(0, |s| s.restarts.load(std::sync::atomic::Ordering::Relaxed));
+        crate::output::SinkStats { interruptions: self.restarts_done + current, ..Default::default() }
     }
 }
 

@@ -90,6 +90,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
         format: proto::SampleFormat::parse(hello.format.as_deref()),
         tx,
         alive: AtomicBool::new(true),
+        status: parking_lot::Mutex::new(None),
     });
 
     // Writer thread: serializes queued messages; stamps time responses at send time.
@@ -171,6 +172,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
                     let _ = conn.tx.try_send(Outgoing::TimeResp { t1, t2 });
                 }
                 Msg::Ping => {}
+                Msg::Status(st) => *conn.status.lock() = Some(st),
                 Msg::CaptureData { samples } => {
                     if let Some(src) = &capture {
                         let f: Vec<f32> = samples.iter().map(|s| *s as f32 / 32768.0).collect();

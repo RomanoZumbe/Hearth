@@ -21,6 +21,7 @@
 //! | 12 AudioS16 | srv→ep | `i64 play_at, i16 samples[]` (Hello `format: "s16"`) |
 //! | 13 AudioS24 | srv→ep | `i64 play_at, packed 24-bit samples[]` (Hello `format: "s24"`) |
 //! | 14 AudioFlac | srv→ep | `i64 play_at, FLAC frames` (Hello `format: "flac"`, see `flac.rs`) |
+//! | 15 Status    | ep→srv | JSON [`crate::output::SinkStats`]: latency, buffer, sync error, dropout totals (every ~2 s; optional) |
 //!
 //! Capture messages are only sent to endpoints whose Hello has `capture: true`. The audio
 //! format is what the endpoint asks for in its Hello (`f32` by default).
@@ -84,6 +85,8 @@ pub enum Msg {
     AudioS24 { play_at: i64, data: Vec<u8> },
     /// One or more FLAC frames (24-bit, lossless).
     AudioFlac { play_at: i64, data: Vec<u8> },
+    /// Playback health reported by the endpoint.
+    Status(crate::output::SinkStats),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -213,6 +216,10 @@ impl Msg {
                 p.extend(data);
                 14
             }
+            Msg::Status(s) => {
+                p.extend(serde_json::to_vec(s).unwrap());
+                15
+            }
         };
         let mut out = Vec::with_capacity(5 + p.len());
         out.extend(((p.len() + 1) as u32).to_le_bytes());
@@ -279,6 +286,7 @@ pub fn read_msg(r: &mut impl Read) -> io::Result<Msg> {
         12 => Msg::AudioS16 { play_at: i64_at(p, 0)?, samples: p[8..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect() },
         13 => Msg::AudioS24 { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
         14 => Msg::AudioFlac { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
+        15 => Msg::Status(serde_json::from_slice(p).map_err(|_| bad("bad status"))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -309,6 +317,23 @@ mod tests {
             let dec = read_msg(&mut &enc[..]).unwrap();
             assert_eq!(format!("{m:?}"), format!("{dec:?}"));
         }
+    }
+
+    #[test]
+    fn status_roundtrip() {
+        let s = crate::output::SinkStats { dropouts: 2, dropout_ms: 31.5, latency_ms: Some(23.2), buffered_ms: Some(410.0), ..Default::default() };
+        match read_msg(&mut &Msg::Status(s).encode()[..]).unwrap() {
+            Msg::Status(back) => assert_eq!(back, s),
+            _ => panic!("wrong message"),
+        }
+        // Older/newer endpoints may send fewer or more fields.
+        let mut f = br#"xxxx"#.to_vec();
+        f.clear();
+        let json = br#"{"dropouts":1,"future_field":true}"#;
+        f.extend(((json.len() + 1) as u32).to_le_bytes());
+        f.push(15);
+        f.extend(json);
+        assert!(matches!(read_msg(&mut &f[..]).unwrap(), Msg::Status(crate::output::SinkStats { dropouts: 1, .. })));
     }
 
     #[test]

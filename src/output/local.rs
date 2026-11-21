@@ -110,6 +110,13 @@ struct Shared {
     /// Reference time of the first frame written since configure/flush.
     anchor: AtomicI64,
     flush: AtomicBool,
+    // Statistics written by the audio callback.
+    dropouts: std::sync::atomic::AtomicU64,
+    dropout_frames: std::sync::atomic::AtomicU64,
+    latency_ns: AtomicI64,
+    sync_err_ns: AtomicI64,
+    buffered_frames: std::sync::atomic::AtomicU64,
+    rate: std::sync::atomic::AtomicU32,
 }
 
 struct Stream {
@@ -149,7 +156,16 @@ impl LocalSink {
             clock,
             src: None,
             dev: None,
-            shared: Arc::new(Shared { anchor: AtomicI64::new(UNSET), flush: AtomicBool::new(false) }),
+            shared: Arc::new(Shared {
+                anchor: AtomicI64::new(UNSET),
+                flush: AtomicBool::new(false),
+                dropouts: Default::default(),
+                dropout_frames: Default::default(),
+                latency_ns: AtomicI64::new(-1),
+                sync_err_ns: AtomicI64::new(0),
+                buffered_frames: Default::default(),
+                rate: Default::default(),
+            }),
             producer: None,
             stream: None,
             resampler: None,
@@ -160,11 +176,49 @@ impl LocalSink {
         }
     }
 
+    /// A silent device that pulls audio at exactly real-time speed with a fixed 20 ms output
+    /// latency, running the same callback code as a sound card. For tests (`--device virtual`):
+    /// ALSA's `null` device isn't paced and so can't show real timing.
+    fn open_virtual(&mut self, want: Format) -> Result<()> {
+        const LATENCY_NS: i64 = 20_000_000;
+        let dev = want;
+        let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
+        let (producer, consumer) = RingBuffer::<f32>::new(cap);
+        self.shared.rate.store(dev.rate, Ordering::Relaxed);
+        let mut ctx = CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev);
+        let (stop_tx, stop_rx) = bounded::<()>(1);
+        let thread = std::thread::Builder::new().name("out-virtual".into()).spawn(move || {
+            let start = Instant::now();
+            let mut done = 0u64;
+            let mut buf = vec![0f32; dev.rate as usize / 50 * dev.channels as usize];
+            while stop_rx.try_recv().is_err() {
+                let due = (start.elapsed().as_secs_f64() * dev.rate as f64) as u64;
+                let mut n = (due - done) as usize;
+                while n > 0 {
+                    let chunk = n.min(buf.len() / dev.channels as usize);
+                    ctx.fill::<f32>(&mut buf[..chunk * dev.channels as usize], LATENCY_NS);
+                    n -= chunk;
+                    done += chunk as u64;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })?;
+        self.dev = Some(dev);
+        self.out_bits = None;
+        self.producer = Some(producer);
+        self.resampler = None;
+        self.stream = Some(Stream { stop: stop_tx, thread: Some(thread) });
+        Ok(())
+    }
+
     fn open_stream(&mut self, want: Format) -> Result<()> {
         self.stream = None;
         self.producer = None;
         self.shared.anchor.store(UNSET, Ordering::SeqCst);
         self.shared.flush.store(false, Ordering::SeqCst);
+        if self.device_id == "virtual" {
+            return self.open_virtual(want);
+        }
         let device = find_device(&self.device_id)?;
 
         // Prefer an exact rate/channel match (bit-perfect path), best sample format first.
@@ -206,6 +260,7 @@ impl LocalSink {
 
         let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
         let (producer, consumer) = RingBuffer::<f32>::new(cap);
+        self.shared.rate.store(dev.rate, Ordering::Relaxed);
         let ctx = CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let (ready_tx, ready_rx) = bounded::<Result<()>>(1);
@@ -256,6 +311,9 @@ struct CallbackCtx {
     aligned: bool,
     last: [f32; MAX_CHANNELS],
     stats_at: Instant,
+    /// Frames of silence filled because audio was missing; counted as a dropout only if
+    /// audio arrives again (the end of a stream also runs the buffer dry).
+    pending_underrun: u64,
 }
 
 impl CallbackCtx {
@@ -272,6 +330,14 @@ impl CallbackCtx {
             aligned: false,
             last: [0.0; MAX_CHANNELS],
             stats_at: Instant::now(),
+            pending_underrun: 0,
+        }
+    }
+
+    fn note_dropout(&self, frames: u64) {
+        if frames > 0 {
+            self.shared.dropouts.fetch_add(1, Ordering::Relaxed);
+            self.shared.dropout_frames.fetch_add(frames, Ordering::Relaxed);
         }
     }
 
@@ -281,6 +347,7 @@ impl CallbackCtx {
         self.err_avg = 0.0;
         self.aligned = false;
         self.last = [0.0; MAX_CHANNELS];
+        self.pending_underrun = 0;
     }
 
     fn drop_frames(&mut self, n: usize) {
@@ -299,9 +366,19 @@ impl CallbackCtx {
         let n = data.len() / ch;
         let anchor = self.shared.anchor.load(Ordering::Acquire);
         let avail = self.consumer.slots() / ch;
+        self.shared.latency_ns.store(latency_ns, Ordering::Relaxed);
+        self.shared.buffered_frames.store(avail as u64, Ordering::Relaxed);
         if anchor == UNSET || avail == 0 {
+            if anchor != UNSET && self.aligned {
+                self.pending_underrun += n as u64;
+            }
             data.fill(T::EQUILIBRIUM);
             return;
+        }
+        if self.pending_underrun > 0 {
+            // Audio came back after running dry mid-stream: that was a dropout.
+            self.note_dropout(self.pending_underrun);
+            self.pending_underrun = 0;
         }
 
         let dac = (self.clock)() + latency_ns;
@@ -313,6 +390,8 @@ impl CallbackCtx {
             if self.aligned {
                 tracing::debug!("hard resync: {:.2} ms", err as f64 / 1e6);
                 self.aligned = false;
+                // Audio skipped (late) or silence inserted (early) while playing.
+                self.note_dropout(clock::ns_to_frames(err.abs(), self.rate) as u64);
             }
             if err < 0 {
                 // Early: wait with silence. Aligned once the first real frame lands in this buffer.
@@ -352,6 +431,7 @@ impl CallbackCtx {
         for f in out..n {
             if self.consumer.slots() < ch {
                 data[f * ch..].fill(T::EQUILIBRIUM);
+                self.pending_underrun += (n - f) as u64;
                 break;
             }
             for c in 0..ch {
@@ -362,6 +442,7 @@ impl CallbackCtx {
             self.consumed += 1;
         }
 
+        self.shared.sync_err_ns.store(self.err_avg as i64, Ordering::Relaxed);
         if self.stats_at.elapsed() > Duration::from_secs(10) {
             self.stats_at = Instant::now();
             tracing::debug!("sync error {:.3} ms (avg {:.3} ms)", err as f64 / 1e6, self.err_avg / 1e6);
@@ -489,5 +570,20 @@ impl Sink for LocalSink {
 
     fn output_bits(&self) -> Option<u16> {
         self.out_bits
+    }
+
+    fn stats(&self) -> super::SinkStats {
+        let sh = &self.shared;
+        let rate = sh.rate.load(Ordering::Relaxed).max(1) as f64;
+        let lat = sh.latency_ns.load(Ordering::Relaxed);
+        let open = self.stream.is_some();
+        super::SinkStats {
+            dropouts: sh.dropouts.load(Ordering::Relaxed),
+            dropout_ms: sh.dropout_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate,
+            interruptions: 0,
+            latency_ms: (open && lat >= 0).then(|| lat as f64 / 1e6),
+            sync_error_ms: open.then(|| sh.sync_err_ns.load(Ordering::Relaxed) as f64 / 1e6),
+            buffered_ms: open.then(|| sh.buffered_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate),
+        }
     }
 }

@@ -31,7 +31,8 @@ struct Args {
     /// Name shown in Hearth. Defaults to the host name.
     #[arg(short, long)]
     name: Option<String>,
-    /// Sound card id (see --list-devices). Defaults to the system default output.
+    /// Sound card id (see --list-devices). Defaults to the system default output. `virtual` is
+    /// a silent device paced like a sound card (for testing).
     #[arg(short, long, default_value = "default")]
     device: String,
     /// Stable endpoint id. Defaults to <hostname>-<device>.
@@ -147,10 +148,16 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
         let mut sink = LocalSink::new(device.to_string(), clock::with_offset(offset.clone()));
         let mut configured = false;
         let mut capture: Option<Capture> = None;
+        let mut last_status = std::time::Instant::now();
         loop {
             match proto::read_msg(&mut reader)? {
                 Msg::Welcome { server } => tracing::info!("connected to \"{server}\""),
                 Msg::TimeResp { t1, t2, t3 } => {
+                    // Report playback health every ~2 s (time responses arrive once a second).
+                    if last_status.elapsed() >= Duration::from_secs(2) {
+                        last_status = std::time::Instant::now();
+                        let _ = proto::write_msg(&mut *writer.lock(), &Msg::Status(sink.stats()));
+                    }
                     if let Some((rtt, off)) = ts.add(t1, t2, t3, clock::now_ns()) {
                         let prev = offset.swap(off, Ordering::Relaxed);
                         if !synced.swap(true, Ordering::Relaxed) {
@@ -198,7 +205,7 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
                         tracing::info!("stopped sending system audio");
                     }
                 }
-                Msg::Hello(_) | Msg::TimeReq { .. } | Msg::CaptureData { .. } => {}
+                Msg::Hello(_) | Msg::TimeReq { .. } | Msg::CaptureData { .. } | Msg::Status(_) => {}
             }
         }
     })();

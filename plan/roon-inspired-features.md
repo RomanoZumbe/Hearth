@@ -1,6 +1,6 @@
 # Plan: Roon/RAAT-inspired features for Hearth
 
-Status: **Phase 1 done** (2026-11-21); phases 2–7 planned (written 2026-11-21). Self-contained: everything needed to
+Status: **Phases 1–3 done** (2026-11-21); phases 4–7 planned (written 2026-11-21). Self-contained: everything needed to
 pick this up later is in this file. Background research details: `../../roon/notes.md`
 (section "RAAT and the signal-path display").
 
@@ -214,6 +214,11 @@ alignment are right without phone calibration.
 - Server: store on the `EndpointConn` / `Output` (`Output::reported_delay_ms`), use in
   `output::delay_plan` when there is no calibration (`latency_ms == 0`), show in the signal
   path output step ("output delay 38 ms") and in Settings → Devices.
+- **Correction (found while implementing):** Hearth endpoints already compensate their own
+  DAC latency (they play at `play_at` minus it), so the reported delay must NOT go into
+  `delay_plan` (that would compensate twice). It is shown as information/diagnostics only;
+  `delay_plan` keeps using calibrated residual latencies. Implemented as `SinkStats`
+  (`src/output/mod.rs`) in HEP message 15 `Status`.
 - Note: Hearth endpoints already compensate their own DAC latency when playing at `play_at`;
   the reported delay matters for (a) mixed groups with Sonos/Cast and (b) Bluetooth, where
   Android reports extra latency.

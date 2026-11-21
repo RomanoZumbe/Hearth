@@ -478,10 +478,37 @@ function signalPathView(p) {
     h("ol", { class: "sp-chain" }, p.source.map(spStepRow)),
     p.outputs.map((o) => h("div", { class: `sp-branch${many ? " many" : ""}` },
       many ? h("div", { class: "sp-branch-head" }, spDot(o.quality), h("span", { class: "grow" }, o.name), o.quality ? h("span", { class: "small muted" }, SP_LABEL[o.quality]) : null) : null,
-      h("ol", { class: "sp-chain" }, o.steps.map(spStepRow)))),
+      h("ol", { class: "sp-chain" }, o.steps.map(spStepRow)),
+      spHealth(o))),
     h("div", { class: "sp-legend" }, ["lossless", "enhanced", "high", "low"].map((q) => h("span", { title: SP_TEXT[q] }, spDot(q), SP_LABEL[q])),
       h("span", {}, spDot(null), "information")),
   ];
+}
+
+/// Playback health of one output: measurements and dropouts (not part of the rating).
+function spHealth(o) {
+  const hl = o.health;
+  if (!hl) return null;
+  const kind = S.outputs.find((x) => x.id === o.output_id)?.kind;
+  const meas = [
+    hl.latency_ms != null ? `latency ${Math.round(hl.latency_ms)} ms` : null,
+    hl.buffered_ms != null ? `buffer ${(hl.buffered_ms / 1000).toFixed(2)} s` : null,
+    hl.sync_error_ms != null ? `sync ${hl.sync_error_ms >= 0 ? "±" : "-"}${Math.abs(hl.sync_error_ms).toFixed(1)} ms` : null,
+  ].filter(Boolean);
+  let line = null;
+  if (["upnp", "cast", "mpd"].includes(kind)) {
+    line = hl.interruptions ? `${plural(hl.interruptions, "stream restart")} since playback started${hl.recent_interruptions ? `, ${hl.recent_interruptions} in the last 30 s` : ""}` : "No stream restarts";
+  } else if (kind === "local" || kind === "endpoint") {
+    line = hl.dropouts
+      ? `${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s) since playback started${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`
+      : "No dropouts";
+  }
+  if (!line && !meas.length && !hl.warning) return null;
+  const bad = hl.recent_dropouts || hl.recent_interruptions;
+  return h("div", { class: `sp-health${bad ? " bad" : ""}` },
+    line ? h("div", { class: "sp-health-line" }, h("span", { class: `sp-health-dot${bad ? " bad" : (hl.dropouts || hl.interruptions) ? " some" : ""}` }), line) : null,
+    meas.length ? h("div", { class: "sp-detail" }, meas.join(" · ")) : null,
+    hl.warning ? h("div", { class: "sp-warning" }, hl.warning) : null);
 }
 
 function openSignalPath(anchor, zoneId) {
@@ -816,7 +843,9 @@ function renderPlayer() {
   } else if (z?.stream) {
     const s = z.stream, q = z.signal_path?.quality;
     if (q) {
-      P.fmt.replaceChildren(spDot(q), h("span", { class: "sp-fmt-text" }, `${fmtRate(s.sample_rate)} · ${SP_LABEL[q]}`), z.signal_path.clipping ? h("span", { class: "sp-clip-mini", title: "Clipping" }, "!") : "");
+      P.fmt.replaceChildren(spDot(q), h("span", { class: "sp-fmt-text" }, `${fmtRate(s.sample_rate)} · ${SP_LABEL[q]}`),
+        z.signal_path.clipping ? h("span", { class: "sp-clip-mini", title: "Clipping" }, "!") : "",
+        !z.signal_path.clipping && z.signal_path.recent_dropouts ? h("span", { class: "sp-clip-mini drop", title: "Dropouts in the last 30 s" }, "!") : "");
       P.fmt.setAttribute("aria-label", `Signal path: ${SP_LABEL[q]}, ${fmtRate(s.sample_rate)}`);
       P.fmt.className = `fmt sp sp-${q}`;
       P.fmt.title = "Signal path: what happens to the audio on its way to the speakers";

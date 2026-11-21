@@ -93,6 +93,10 @@ def pull(url):
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
+        if self.path.startswith("/reconnect"):
+            # Drop the stream and request it again, like a speaker that ran dry or lost Wi-Fi.
+            log(ev="reconnect"); pull(state["uri"])
+            self.send_response(204); self.end_headers(); return
         if self.path.startswith("/stall"):
             secs = float(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("secs", ["3"])[0])
             stall["until"] = time.time() + secs

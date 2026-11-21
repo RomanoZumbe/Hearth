@@ -118,6 +118,7 @@ class EndpointClient(
 
         val input = DataInputStream(BufferedInputStream(s.getInputStream(), 1 shl 16))
         val samples = ArrayDeque<Pair<Long, Long>>() // (rtt, offset)
+        var lastStatus = 0L
         try {
             while (running) {
                 val len = Integer.reverseBytes(input.readInt())
@@ -130,6 +131,11 @@ class EndpointClient(
                     2 -> onStatus("connected")
                     4 -> { // TimeResp t1 t2 t3
                         val t4 = System.nanoTime()
+                        // Playback health every ~2 s (time responses arrive once a second).
+                        if (playback && t4 - lastStatus > 2_000_000_000L) {
+                            lastStatus = t4
+                            send(15, player.statusJson().toString().toByteArray())
+                        }
                         val t1 = p.long; val t2 = p.long; val t3 = p.long
                         val rtt = (t4 - t1) - (t3 - t2)
                         if (rtt >= 0) {

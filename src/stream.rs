@@ -27,6 +27,9 @@ pub struct Session {
     pub bits: u16,
     buf: Mutex<Buf>,
     notify: Notify,
+    /// The device requested the stream again after it had played a while (ran dry,
+    /// reconnected): a playback interruption on the device.
+    pub restarts: AtomicU64,
 }
 
 struct Buf {
@@ -130,6 +133,7 @@ impl StreamHub {
             bits,
             buf: Mutex::new(Buf { data: VecDeque::new(), base: 0, served: 0, closed: false }),
             notify: Notify::new(),
+            restarts: AtomicU64::new(0),
         });
         self.sessions.lock().insert(id, s.clone());
         s
@@ -184,12 +188,16 @@ pub async fn handler(
         let hdr = Session::header_for(44_100, 2, 16);
         return wav_response(StatusCode::OK, hdr.len() as u64, Body::from(hdr));
     };
-    let header_bytes = session.wav_header();
-    let hlen = header_bytes.len() as u64;
     let (base, end, served) = {
         let b = session.buf.lock();
         (b.base, b.base + b.data.len() as u64, b.served)
     };
+    if served > session.bytes_per_sec() * 5 {
+        session.restarts.fetch_add(1, Ordering::Relaxed);
+        tracing::info!("stream {id}: the device requested it again after {:.0} s (range {range:?})", served as f64 / session.bytes_per_sec() as f64);
+    }
+    let header_bytes = session.wav_header();
+    let hlen = header_bytes.len() as u64;
 
     // Work out where in the "file" to start: header prefix (if any) and data offset.
     let (status, file_pos, prefix, data_start) = match range {

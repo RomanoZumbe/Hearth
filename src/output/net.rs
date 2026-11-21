@@ -27,6 +27,8 @@ pub struct EndpointConn {
     pub format: crate::proto::SampleFormat,
     pub tx: Sender<Outgoing>,
     pub alive: AtomicBool,
+    /// Latest playback health reported by the endpoint (HEP Status), if it sends any.
+    pub status: parking_lot::Mutex<Option<super::SinkStats>>,
 }
 
 impl EndpointConn {
@@ -107,6 +109,10 @@ impl Sink for NetSink {
         };
         v.push(Step::new("transport", None, format!("Hearth network stream · {fmt}")).detail("timestamped audio, played in sync by the endpoint"));
         v
+    }
+
+    fn stats(&self) -> super::SinkStats {
+        self.conn.status.lock().unwrap_or_default()
     }
 
     fn output_bits(&self) -> Option<u16> {

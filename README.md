@@ -155,6 +155,14 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       resampling, bit depth, system mixer vs direct hardware, transport (HEP format, Sonos/
       UPnP/Cast/MPD WAV), sync delay, network buffer, output. Clipping badge (follows play
       time). Player-bar dot opens a live popover; Now Playing chip; colours are theme keys.
+- [x] Playback health (HEP 15 `Status`): endpoints (Linux, Android) report output latency,
+      buffer level, sync error and dropout totals every 2 s; the local sink detects dropouts
+      itself (underruns followed by more audio, hard resyncs while playing). Network speakers:
+      the device re-requesting a stream it had played a while counts as a stream restart. The
+      signal path shows per output: readings, dropouts since playback started and in the last
+      30 s, and a warning with advice when they are frequent (player bar: amber "!").
+      Reported latency is information only: endpoints already compensate it themselves.
+      `hearth-endpoint --device virtual`: silent device paced like a sound card, for tests.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

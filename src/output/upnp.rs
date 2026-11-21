@@ -104,6 +104,8 @@ pub struct UpnpSink {
     mapped: Vec<f32>,
     resampled: Vec<f32>,
     bytes: Vec<u8>,
+    /// Stream restarts by the device in earlier sessions of this sink.
+    restarts_done: u64,
     end_at: i64,
 }
 
@@ -124,7 +126,7 @@ impl UpnpSink {
             mapped: Vec::new(),
             resampled: Vec::new(),
             bytes: Vec::new(),
-            end_at: 0,
+            end_at: 0, restarts_done: 0,
         }
     }
 
@@ -150,6 +152,7 @@ impl UpnpSink {
     /// End the current stream: the device gets EOF and plays out what it has buffered.
     fn end_session(&mut self) {
         if let Some(s) = self.session.take() {
+            self.restarts_done += s.restarts.load(std::sync::atomic::Ordering::Relaxed);
             self.ctl.hub.remove(&s.id);
         }
     }
@@ -236,6 +239,11 @@ impl Sink for UpnpSink {
 
     fn output_bits(&self) -> Option<u16> {
         Some(self.bits)
+    }
+
+    fn stats(&self) -> crate::output::SinkStats {
+        let current = self.session.as_ref().map_or(0, |s| s.restarts.load(std::sync::atomic::Ordering::Relaxed));
+        crate::output::SinkStats { interruptions: self.restarts_done + current, ..Default::default() }
     }
 }
 

@@ -40,6 +40,20 @@ struct OpenSink {
     sink: Box<dyn Sink>,
     failed: bool,
     eq: crate::eq::EqProcessor,
+    health: HealthState,
+}
+
+/// Dropout/interruption bookkeeping for one output (signal path health).
+#[derive(Default)]
+struct HealthState {
+    primed: bool,
+    /// Last counters read from the sink (they may restart, e.g. an endpoint reconnecting).
+    last: crate::output::SinkStats,
+    /// Totals since playback started.
+    acc: crate::output::SinkStats,
+    /// (time, dropouts, interruptions) in the last 30 s.
+    window: VecDeque<(Instant, u64, u64)>,
+    current: crate::signalpath::Health,
 }
 
 /// Where in the written stream each track starts, so the audible track and position can be
@@ -97,6 +111,10 @@ pub(super) struct Player {
     clip_window: Option<(i64, i64)>,
     /// Last signal path rebuild.
     path_checked: Instant,
+    /// Last time a path differing only in measurements was published.
+    path_emitted: Instant,
+    /// Playback (re)started: reset the outputs' dropout totals.
+    health_reset: bool,
     /// The queue changed after later tracks were already decoded: at this clock time (the end
     /// of the last still-valid track, as heard), start a fresh stream at the given index
     /// (`None`: the queue ends there).
@@ -138,6 +156,8 @@ impl Player {
             decode_info: Arc::new(TrackInfo::default()),
             clip_window: None,
             path_checked: Instant::now(),
+            path_emitted: Instant::now(),
+            health_reset: false,
             last_emit: Instant::now(),
         }
     }
@@ -211,7 +231,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default() }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default() }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -641,19 +661,59 @@ impl Player {
         st.signal_path = None;
     }
 
-    /// Rebuild the signal path; publish it when it changed.
-    fn refresh_signal_path(&mut self) {
-        let path = self.build_signal_path();
-        let changed = {
-            let mut st = self.state.lock();
-            if st.signal_path != path {
-                st.signal_path = path;
-                true
-            } else {
-                false
+    /// Read each output's playback counters: totals since playback started, 30 s window.
+    fn update_health(&mut self) {
+        let now = Instant::now();
+        let reset = std::mem::take(&mut self.health_reset);
+        for s in &mut self.sinks {
+            let st = s.sink.stats();
+            let h = &mut s.health;
+            if reset {
+                h.acc = Default::default();
+                h.window.clear();
             }
+            if !h.primed {
+                h.primed = true;
+                h.last = st; // what happened before this output joined isn't ours to count
+            }
+            let delta = |cur: u64, last: u64| if cur >= last { cur - last } else { cur };
+            let dd = delta(st.dropouts, h.last.dropouts);
+            let di = delta(st.interruptions, h.last.interruptions);
+            let dms = if st.dropout_ms >= h.last.dropout_ms { st.dropout_ms - h.last.dropout_ms } else { st.dropout_ms };
+            h.last = st;
+            h.acc.dropouts += dd;
+            h.acc.dropout_ms += dms;
+            h.acc.interruptions += di;
+            if dd > 0 || di > 0 {
+                h.window.push_back((now, dd, di));
+            }
+            while h.window.front().is_some_and(|(t, _, _)| now.duration_since(*t) > Duration::from_secs(30)) {
+                h.window.pop_front();
+            }
+            let (rd, ri) = h.window.iter().fold((0, 0), |(a, b), (_, d, i)| (a + d, b + i));
+            let totals = crate::output::SinkStats { dropouts: h.acc.dropouts, dropout_ms: h.acc.dropout_ms, interruptions: h.acc.interruptions, ..st };
+            h.current = crate::signalpath::health(s.output.kind, &totals, &Default::default(), rd, ri);
+        }
+    }
+
+    /// Rebuild the signal path; publish changes at once, but changes of measurements only
+    /// (latency, sync error, buffer) at most every 2 s.
+    fn refresh_signal_path(&mut self) {
+        self.update_health();
+        let path = self.build_signal_path();
+        let publish = {
+            let mut st = self.state.lock();
+            let publish = match (&st.signal_path, &path) {
+                (Some(a), Some(b)) if a.same_except_measurements(b) => a != b && self.path_emitted.elapsed() >= Duration::from_secs(2),
+                (a, b) => a != b,
+            };
+            if publish {
+                st.signal_path = path;
+            }
+            publish
         };
-        if changed {
+        if publish {
+            self.path_emitted = Instant::now();
             self.emit_zone();
         }
     }
@@ -750,7 +810,7 @@ impl Player {
                 _ => kind.to_string(),
             };
             steps.push(Step::new("output", None, o.name.clone()).detail(detail));
-            outs.push((o.id.clone(), o.name.clone(), steps));
+            outs.push((o.id.clone(), o.name.clone(), steps, s.health.current.clone()));
         }
         let now = clock::now_ns();
         let clipping = self.clip_window.is_some_and(|(a, b)| now >= a && now <= b);
@@ -765,6 +825,7 @@ impl Player {
     /// Begin playing queue item `i` at `secs`.
     fn start_at(&mut self, i: usize, secs: f64) {
         self.reset_stream();
+        self.health_reset = true;
         {
             let mut st = self.state.lock();
             st.index = Some(i);
