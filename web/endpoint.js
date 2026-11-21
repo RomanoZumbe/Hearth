@@ -14,7 +14,7 @@
 // Everything that touches the browser (AudioContext, WebSocket, clocks) is passed in, so the
 // tests can drive it with fakes (tests/ui/webplayer.mjs).
 
-const T = { HELLO: 1, WELCOME: 2, TIMEREQ: 3, TIMERESP: 4, CONFIGURE: 5, AUDIO_F32: 6, FLUSH: 7, PING: 8, AUDIO_S16: 12, AUDIO_S24: 13, STATUS: 15 };
+const T = { HELLO: 1, WELCOME: 2, TIMEREQ: 3, TIMERESP: 4, CONFIGURE: 5, AUDIO_F32: 6, FLUSH: 7, PING: 8, AUDIO_S16: 12, AUDIO_S24: 13, AUDIO_FLAC: 14, STATUS: 15 };
 export const PROTOCOL = 1;
 const HARD_S = 0.020; // errors above this are fixed at once
 const SOFT_ON_S = 0.001; // start gliding above this
@@ -54,7 +54,7 @@ export function parse(buf) {
     case T.CONFIGURE: return { type: "configure", rate: v.getUint32(1, true), channels: v.getUint16(5, true) };
     case T.FLUSH: return { type: "flush" };
     case T.PING: return { type: "ping" };
-    case T.AUDIO_F32: case T.AUDIO_S16: case T.AUDIO_S24:
+    case T.AUDIO_F32: case T.AUDIO_S16: case T.AUDIO_S24: case T.AUDIO_FLAC:
       return { type: "audio", format: b[0], playAt: num(1), data: b.subarray(9) };
     default: return { type: "other", code: b[0] };
   }
@@ -80,6 +80,95 @@ export function decodeAudio(format, data, channels) {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------- FLAC (WebCodecs)
+
+/// FLAC stream header for WebCodecs: "fLaC" + a STREAMINFO block. The server sends bare
+/// frames (24-bit, variable block size, see src/flac.rs), so the header is made up from
+/// Configure: block sizes 16..65535, unknown frame sizes, length and MD5.
+export function flacDescription(rate, channels) {
+  const b = new Uint8Array(4 + 4 + 34);
+  b.set([0x66, 0x4c, 0x61, 0x43], 0); // fLaC
+  b.set([0x80, 0, 0, 34], 4); // last metadata block, type 0 (STREAMINFO), 34 bytes
+  const si = b.subarray(8);
+  si[0] = 0; si[1] = 16; // min block size
+  si[2] = 0xff; si[3] = 0xff; // max block size
+  // min/max frame size: 0 (unknown), 6 bytes
+  // 20 bits rate | 3 bits channels-1 | 5 bits bits-1 | 36 bits total samples (0)
+  si[10] = (rate >> 12) & 0xff;
+  si[11] = (rate >> 4) & 0xff;
+  si[12] = ((rate & 0x0f) << 4) | (((channels - 1) & 7) << 1) | ((23 >> 4) & 1);
+  si[13] = (23 & 0x0f) << 4;
+  return b;
+}
+
+/// Whether this browser decodes FLAC with WebCodecs.
+export async function flacSupported(AD = globalThis.AudioDecoder) {
+  if (typeof AD !== "function" || typeof AD.isConfigSupported !== "function") return false;
+  try {
+    const r = await AD.isConfigSupported({ codec: "flac", sampleRate: 48000, numberOfChannels: 2, description: flacDescription(48000, 2) });
+    return !!r?.supported;
+  } catch { return false; }
+}
+
+/// Decodes FLAC frames off the main path; `onAudio(playAt, planar)` gets them in order.
+export class FlacStream {
+  constructor(AD, onAudio, onError) {
+    this.AD = AD;
+    this.onAudio = onAudio;
+    this.onError = onError;
+    this.dec = null;
+    // Play times of frames being decoded, in order. Outputs come back one per frame and in
+    // order; their timestamps can't be used, since decoders recompute them from durations.
+    this.playAts = [];
+    this.rate = 0;
+    this.channels = 0;
+  }
+  configure(rate, channels) {
+    if (this.dec && rate === this.rate && channels === this.channels) return;
+    this.close();
+    this.rate = rate;
+    this.channels = channels;
+    this.dec = new this.AD({
+      output: (d) => this.output(d),
+      error: (e) => { this.dec = null; this.onError?.(e); },
+    });
+    this.dec.configure({ codec: "flac", sampleRate: rate, numberOfChannels: channels, description: flacDescription(rate, channels) });
+  }
+  decode(playAt, data) {
+    if (!this.dec || this.dec.state !== "configured") return;
+    this.playAts.push(playAt);
+    try { this.dec.decode(new EncodedAudioChunk({ type: "key", timestamp: Math.round(playAt / 1000), data })); } catch (e) { this.onError?.(e); }
+  }
+  output(d) {
+    const playAt = this.playAts.shift();
+    try {
+      if (playAt === undefined) return; // flushed meanwhile
+      const planar = [];
+      for (let c = 0; c < d.numberOfChannels; c++) {
+        const a = new Float32Array(d.numberOfFrames);
+        d.copyTo(a, { planeIndex: c, format: "f32-planar" });
+        planar.push(a);
+      }
+      this.onAudio(playAt, planar);
+    } finally { d.close?.(); }
+  }
+  /// Drop what's still being decoded (seek, stop).
+  flush() {
+    this.playAts = [];
+    if (this.dec && this.dec.state === "configured") {
+      try { this.dec.reset(); } catch { /* closed */ }
+      const { rate, channels } = this;
+      this.dec = null;
+      if (rate) this.configure(rate, channels);
+    }
+  }
+  close() {
+    this.playAts = [];
+    if (this.dec) try { this.dec.close(); } catch { /* closed */ }
+    this.dec = null;
+  }
 }
 
 // ---------------------------------------------------------------- clock sync
@@ -146,7 +235,9 @@ export class Scheduler {
     this.next = null; // {ctx: context time, server: play time (ns)} where the next chunk continues
     this.smooth = 0;
     this.gliding = false;
-    this.stats = { dropouts: 0, dropout_ms: 0, hard: 0, chunks: 0 };
+    this.stats = { dropouts: 0, dropout_ms: 0, hard: 0, settled: 0, chunks: 0 };
+    this.settleUntil = 0; // context time: hard corrections before this are settling, not dropouts
+    this.lastMap = null;
     this.lastErr = null;
   }
 
@@ -165,7 +256,14 @@ export class Scheduler {
   }
   outputTimestamp() {
     const ts = this.ctx.getOutputTimestamp?.();
-    if (ts && ts.performanceTime > 0) return ts;
+    if (ts && ts.performanceTime > 0) {
+      // When the output starts, browsers revise its latency: the mapping jumps once. Audio
+      // already placed by the old one is then off; fixing that is settling, not a dropout.
+      const map = ts.contextTime - ts.performanceTime / 1000;
+      if (this.lastMap !== null && Math.abs(map - this.lastMap) > 0.005) this.settleUntil = this.ctx.currentTime + 3;
+      this.lastMap = map;
+      return ts;
+    }
     // No output timestamps (older Safari): assume "now" plus the reported output latency.
     return { contextTime: this.ctx.currentTime - (this.ctx.outputLatency || this.ctx.baseLatency || 0), performanceTime: this.nowNs() / 1e6 };
   }
@@ -187,9 +285,11 @@ export class Scheduler {
       const err = when - target; // > 0: we'd be late
       this.lastErr = err;
       if (Math.abs(err) > HARD_S) {
-        // Late: skip ahead; early: wait (a gap). Both are heard, so both count.
+        // Late: skip ahead; early: wait (a gap). Both are heard, so both count, except while the
+        // output is still settling right after it started.
         this.stats.hard++;
-        this.drop(Math.abs(err));
+        if (ctx.currentTime < this.settleUntil) this.stats.settled++;
+        else this.drop(Math.abs(err));
         aligned = false;
         when = target;
         this.smooth = 0;
@@ -203,6 +303,7 @@ export class Scheduler {
       when = target;
       this.smooth = 0;
       this.gliding = false;
+      this.settleUntil = Math.max(this.settleUntil, ctx.currentTime + 2); // a fresh start settles
     }
     const earliest = ctx.currentTime + START_MARGIN_S;
     if (when < earliest) {
@@ -301,6 +402,9 @@ export class WebEndpoint {
     this.interruptions = 0;
     this.wasRunning = false;
     this.server = null;
+    this.format = "s24";
+    this.flac = null;
+    this.flacFailed = false;
   }
 
   start() {
@@ -310,7 +414,13 @@ export class WebEndpoint {
     this.ctx.onstatechange = () => this.onCtxState();
     this.sched = new Scheduler(this.ctx, this.clock, this.o.nowNs);
     this.set("connecting");
-    this.connect();
+    // FLAC halves the traffic where the browser can decode it (WebCodecs); else 24-bit PCM.
+    const AD = this.o.AudioDecoder === undefined ? globalThis.AudioDecoder : this.o.AudioDecoder;
+    (this.o.preferFlac === false ? Promise.resolve(false) : flacSupported(AD)).then((ok) => {
+      if (this.stopped) return;
+      if (ok) this.flac = new FlacStream(AD, (at, planar) => this.sched?.push(at, planar), (e) => this.flacError(e));
+      this.connect();
+    });
     // Fallback timers: clock sync and status also ride on incoming messages, which keep
     // flowing in background tabs where timers are throttled.
     this.timers.push(this.o.setTimer(() => this.housekeeping(), 250));
@@ -324,6 +434,7 @@ export class WebEndpoint {
     try { this.ws?.close(); } catch { /* closed */ }
     this.ws = null;
     this.sched?.flush();
+    this.flac?.close();
     try { this.ctx?.close(); } catch { /* closed */ }
     this.ctx = null;
     this.set("off");
@@ -351,10 +462,11 @@ export class WebEndpoint {
       this.retry = 0;
       this.clock = new ClockSync(); // the server may have restarted: fresh clock
       this.sched.clock = this.clock;
+      this.flac?.flush();
       this.sched.flush();
       this.send(jsonFrame(T.HELLO, {
         protocol: PROTOCOL, id: this.o.id, name: this.o.name, version: this.o.version,
-        max_rate: this.ctx.sampleRate, capture: false, playback: true, format: "s24", kind: "browser",
+        max_rate: this.ctx.sampleRate, capture: false, playback: true, format: this.format = this.flac && !this.flacFailed ? "flac" : "s24", kind: "browser",
       }));
       this.timeReq();
     };
@@ -362,6 +474,7 @@ export class WebEndpoint {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.flac?.flush();
       this.sched.flush();
       if (this.stopped) return;
       this.set("connecting");
@@ -369,6 +482,14 @@ export class WebEndpoint {
       this.reconnectTimer = setTimeout(() => this.connect(), delay);
     };
     ws.onerror = () => {};
+  }
+
+  /// The browser can't decode our FLAC after all: reconnect asking for 24-bit PCM.
+  flacError(e) {
+    if (this.flacFailed) return;
+    this.flacFailed = true;
+    console.warn("Hearth: FLAC decoding failed, switching to PCM", e);
+    try { this.ws?.close(); } catch { /* closed */ }
   }
 
   send(bytes) {
@@ -397,16 +518,18 @@ export class WebEndpoint {
         break;
       case "configure":
         this.sched.configure(m.rate, m.channels);
+        if (this.format === "flac") this.flac?.configure(m.rate, m.channels);
         break;
       case "audio": {
         this.lastAudio = now;
-        const planar = decodeAudio(m.format, m.data, this.sched.channels || 2);
-        this.sched.push(m.playAt, planar);
+        if (m.format === T.AUDIO_FLAC) this.flac?.decode(m.playAt, m.data);
+        else this.sched.push(m.playAt, decodeAudio(m.format, m.data, this.sched.channels || 2));
         if (this.state === "connected" && this.ctx.state === "running") this.set("playing");
         if (this.needsGesture) this.set("blocked");
         break;
       }
       case "flush":
+        this.flac?.flush();
         this.sched.flush();
         break;
       case "ping":

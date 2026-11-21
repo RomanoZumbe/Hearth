@@ -1,6 +1,6 @@
 # Plan: the web app as a Hearth endpoint ("This browser" zone)
 
-Status: **Phases 1–3 and 5 done** (2026-11-21); phase 4 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
+Status: **Phases 1–5 done** (2026-11-21), except the optional AudioWorklet engine (see phase 4) (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
 everything needed to pick this up later is in this file.
 
 **Goal.** Any browser that has the Hearth web app open can become a speaker: it shows up as
@@ -349,12 +349,31 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
   started, none later. Probably the output timestamp settling when the device starts; worth
   ignoring corrections in the first second after an anchor (phase 4).
 
-### Phase 4 (optional): FLAC and AudioWorklet
+### Phase 4: FLAC [done], AudioWorklet [not done, see below]
 - FLAC via WebCodecs `AudioDecoder` (feature-detected; Hello `format:"flac"` only when
   supported). The server's per-sink FLAC encoder (`flac.rs`, used by Android) already
   exists.
 - AudioWorklet engine when `isSecureContext` (localhost or HTTPS): ring buffer, per-sample
   drift correction, lower write-ahead.
+
+- *As built (FLAC):* `FlacStream` in `web/endpoint.js` with WebCodecs `AudioDecoder`. The
+  server sends bare frames, so the browser builds the header (`flacDescription(rate,
+  channels)`: "fLaC" + STREAMINFO, 24 bit, block sizes 16..65535). Outputs are matched to
+  play times **in order** (FIFO): Chrome recomputes output timestamps from durations, so
+  they can't be used as keys (found in real Chrome; the fake decoder now does the same).
+  **WebCodecs needs a secure context**, so FLAC is used on https or localhost only; on
+  plain http the browser asks for s24. A decoder error reconnects with s24.
+  Verified in real Chrome 124 (emulator, localhost, silent): 158 chunks, 0 dropouts, sync
+  0.2–0.4 ms, decoded sine correct.
+- *As built (startup):* the scheduler counts hard corrections as `settled`, not as
+  dropouts, for 2 s after a fresh anchor and for 3 s after the output timestamp mapping
+  jumps by > 5 ms (browsers revise output latency when the device starts).
+- *AudioWorklet: not done, on purpose.* Engine 1 already places buffers sample-accurately
+  (0.02–0.4 ms sync error measured in Chrome), corrects drift inaudibly, and schedules
+  seconds ahead, so main-thread jank doesn't matter. A worklet would mainly replace the
+  ±0.05 % rate glide by sample insert/drop, but it needs its own resampler (it runs at the
+  device rate; buffers resample for free) and a context per rate. Revisit only if real use
+  shows a problem engine 1 can't handle.
 
 ### Phase 5: HTTPS [done]
 - `tls_cert`/`tls_key` in the config, rustls with axum, and a doc section for mkcert. This

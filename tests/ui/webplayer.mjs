@@ -4,8 +4,9 @@
 // Part 1 drives the scheduler with a hand-controlled clock (drift, jumps, late audio).
 // Part 2 runs the real module against a test server in real time and checks that every chunk
 // would be heard within a couple of milliseconds of its play time.
-import { ClockSync, Scheduler, WebEndpoint, decodeAudio, defaultName, newId, parse } from "../../web/endpoint.js";
-import { FakeAudioContext } from "./fakeaudio.mjs";
+import { ClockSync, Scheduler, WebEndpoint, decodeAudio, defaultName, flacDescription, flacSupported, newId, parse } from "../../web/endpoint.js";
+import { FakeAudioContext, FakeAudioDecoder, FakeEncodedAudioChunk } from "./fakeaudio.mjs";
+globalThis.EncodedAudioChunk = FakeEncodedAudioChunk;
 
 const B = process.env.HEARTH_URL || "http://127.0.0.1:9350";
 let failures = 0;
@@ -38,6 +39,16 @@ const exactClock = (offset) => ({ ready: true, toLocal: (s) => s - offset, toSer
     && defaultName({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36" }) === "Chrome on Mac"
     && defaultName({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0" }) === "Edge on Windows");
   check("ids are random and readable", /^web-[0-9a-f]{16}$/.test(newId()) && newId() !== newId());
+}
+
+// --- FLAC stream header for WebCodecs
+{
+  const d = flacDescription(44100, 2);
+  const bits = (byteFrom, bitOff, n) => { let v = 0; for (let i = 0; i < n; i++) { const k = bitOff + i; v = (v << 1) | ((d[byteFrom + (k >> 3)] >> (7 - (k & 7))) & 1); } return v; };
+  check("FLAC header: fLaC + last STREAMINFO block of 34 bytes", String.fromCharCode(...d.slice(0, 4)) === "fLaC" && d[4] === 0x80 && d[7] === 34 && d.length === 42);
+  check("…block sizes 16..65535", bits(8, 0, 16) === 16 && bits(8, 16, 16) === 65535);
+  check("…rate, channels and 24 bits", bits(8, 80, 20) === 44100 && bits(8, 100, 3) + 1 === 2 && bits(8, 103, 5) + 1 === 24, [bits(8, 80, 20), bits(8, 100, 3), bits(8, 103, 5)]);
+  check("FLAC support detection", (await flacSupported(FakeAudioDecoder)) === true && (await flacSupported(undefined)) === false);
 }
 
 // --- clock sync: noisy, asymmetric round trips, 50 ppm drift
@@ -102,11 +113,34 @@ function run({ drift = 0, seconds = 20, chunk = 4800, offset = 3e9, onChunk } = 
 
 // --- a 30 ms jump in the clock: one hard correction, back in sync at once
 {
-  const { errs, s } = run({ seconds: 6, onChunk: (i, x) => { if (i === 20) x.setOffset(3e9 + 30e6); } });
+  const { errs, s } = run({ seconds: 8, onChunk: (i, x) => { if (i === 40) x.setOffset(3e9 + 30e6); } });
   check("30 ms clock jump → one hard correction, counted as a dropout", s.stats.hard === 1 && s.stats.dropouts === 1, JSON.stringify(s.stats));
-  const after = errs.filter((e) => e.i >= 20);
+  const after = errs.filter((e) => e.i >= 40);
   // the scheduler now believes the new clock: heard 30 ms before the old timeline, on the new one
   check("…and the next chunks are on time", after.every((e) => Math.abs(e.ms + 30) < 0.05), after.slice(0, 3).map((e) => e.ms.toFixed(2)).join(","));
+}
+
+// --- the same jump right after the start counts as settling, not as a dropout
+{
+  const { s } = run({ seconds: 4, onChunk: (i, x) => { if (i === 3) x.setOffset(3e9 + 30e6); } });
+  check("jump right after starting: settling, not a dropout", s.stats.hard === 1 && s.stats.settled === 1 && s.stats.dropouts === 0, JSON.stringify(s.stats));
+}
+// --- the output timestamp jumping (browser revises its latency) also opens a settling window
+{
+  let now = 1000, off = 0;
+  const ctx = new FakeAudioContext({ nowMs: () => now });
+  const real = ctx.getOutputTimestamp.bind(ctx);
+  ctx.getOutputTimestamp = () => { const t = real(); return { ...t, contextTime: t.contextTime - off }; };
+  const s = new Scheduler(ctx, exactClock(0), () => now * 1e6);
+  s.configure(48000, 1);
+  let at = (now + 300) * 1e6;
+  for (let k = 0; k < 80; k++) { // 8 s of 100 ms chunks
+    while (at / 1e6 - now > 1000) now += 10;
+    if (k === 50) off = 0.048; // the browser now says the output is 48 ms later
+    s.push(at, [new Float32Array(4800)]);
+    at += 100e6;
+  }
+  check("output timestamp jump: corrected as settling", s.stats.hard === 1 && s.stats.settled === 1 && s.stats.dropouts === 0, JSON.stringify(s.stats));
 }
 
 // --- flush, late audio, suspended context
@@ -200,6 +234,42 @@ function run({ drift = 0, seconds = 20, chunk = 4800, offset = 3e9, onChunk } = 
   for (let i = 0; i < 30 && !gone; i++) { await sleep(100); gone = !(await api("/outputs")).some((o) => o.id === "ep:web-test0000000001"); }
   check("stop: the output disappears", gone);
   check("other outputs untouched", (await api("/outputs")).length === outs0.length);
+}
+
+// ======================================================================= part 3: FLAC
+{
+  let ctx = null;
+  const ep = new WebEndpoint({
+    url: B.replace(/^http/, "ws") + "/api/endpoint", id: "web-test0000000002", name: "Flac Browser", WebSocket,
+    AudioDecoder: FakeAudioDecoder,
+    AudioContext: class extends FakeAudioContext { constructor() { super({ latencyMs: 30 }); ctx = this; } },
+  });
+  ep.start();
+  let out = null;
+  for (let i = 0; i < 40 && !out; i++) { await sleep(100); out = (await api("/outputs")).find((o) => o.id === "ep:web-test0000000002"); }
+  check("FLAC: asks for FLAC when the browser can decode it", ep.format === "flac" && !!out, ep.format);
+  await sleep(1200);
+  const album = (await api("/albums")).find((a) => a.title === "Sync");
+  await api(`/zones/${out.zone_id}/queue`, { method: "POST", body: JSON.stringify({ album_id: album.id, mode: "replace" }) });
+  await sleep(5000);
+  const cfg = FakeAudioDecoder.configs.at(-1);
+  check("FLAC: decoder set up for the stream (48 kHz stereo)", cfg?.sampleRate === 48000 && cfg?.numberOfChannels === 2, JSON.stringify(cfg && { r: cfg.sampleRate, c: cfg.numberOfChannels }));
+  const live = ctx.sources.filter((n) => !n.stopped);
+  check("FLAC: decoded audio scheduled", live.length > 10 && live.every((n) => n.buffer.data[0][0] === 0.25), live.length);
+  const errs = live.map((n) => (ep.clock.toServer(ctx.heardAt(n.when) * 1e6) - n.playAt) / 1e6);
+  check("FLAC: on time like PCM (within 2 ms)", errs.every((e) => Math.abs(e) < 2), errs.slice(-3).map((e) => e.toFixed(2)).join(","));
+  const gaps = live.slice(1).map((n, k) => n.when - (live[k].when + live[k].buffer.length / 48000 / live[k].playbackRate.value));
+  check("FLAC: back to back", gaps.every((g) => Math.abs(g) < 1e-6), Math.max(...gaps.map(Math.abs)));
+  await sleep(2200);
+  const zone = (await api("/zones")).find((z) => z.id === out.zone_id);
+  const steps = zone?.signal_path?.outputs?.find((o) => o.output_id === out.id)?.steps.map((x) => x.label).join(" | ") || "";
+  check("FLAC: signal path says so", steps.includes("Hearth web stream · FLAC"), steps);
+  // a decoder failure falls back to PCM
+  ep.flacError(new Error("test"));
+  await sleep(2500);
+  check("FLAC failure → reconnects with 24-bit PCM", ep.format === "s24" && ep.state !== "off", ep.format);
+  await api(`/zones/${(await api("/outputs")).find((o) => o.id === "ep:web-test0000000002")?.zone_id}/control`, { method: "POST", body: JSON.stringify({ action: "stop" }) }).catch(() => {});
+  ep.stop();
 }
 
 console.log(JSON.stringify({ failures }));

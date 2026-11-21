@@ -198,7 +198,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       20 ms, status reports. Settings → This Browser: switch (selects its zone), name (others
       see it, duplicates numbered), click banner, "waiting for a click" on other devices, one
       playing tab per browser, OS media controls. HTTPS (`https_listen`, own or self-signed
-      certificate, see above). Next: FLAC, AudioWorklet.
+      certificate, see above); on https the browser gets FLAC (WebCodecs; half the traffic).
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

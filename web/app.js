@@ -4093,7 +4093,7 @@ function settingsBrowser() {
         h("div", { class: "rename-row", style: { marginTop: "6px" } }, input, save))));
     rows.push(h("div", { class: "device-row" },
       h("div", { class: "grow small muted" },
-        [`Audio: 24-bit PCM, lossless over the network`, ep?.ctx ? `played at ${fmtRate(ep.ctx.sampleRate)} by the browser` : null, lat ? `output latency ${lat} ms` : null].filter(Boolean).join(" · ")),
+        [ep?.format === "flac" ? "Audio: FLAC, lossless (decoded by the browser)" : "Audio: 24-bit PCM, lossless", ep?.ctx ? `played at ${fmtRate(ep.ctx.sampleRate)} by the browser` : null, lat ? `output latency ${lat} ms` : null].filter(Boolean).join(" · ")),
       h("button", { class: "btn ghost small", onclick: () => selectZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
   }
   if (!window.isSecureContext && S.httpsPort && location.protocol === "http:") {
@@ -4102,7 +4102,7 @@ function settingsBrowser() {
       h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Secure address available"),
         h("div", { class: "small muted", style: { maxWidth: "560px" } },
-          "Browsers allow some audio features only on https pages; Hearth uses them for more precise timing when available. With Hearth's own certificate the browser asks once to confirm. The secure page keeps its own settings, so switch the speaker on there.")),
+          "Browsers decode FLAC only on https pages: there this browser gets the music as FLAC, about half the network traffic, still lossless. With Hearth's own certificate the browser asks once to confirm. The secure page keeps its own settings, so switch the speaker on there.")),
       h("a", { class: "btn ghost small", href: url }, "Open securely")));
   }
   box.append(intro, h("div", { class: "device-list" }, rows),
