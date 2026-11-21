@@ -45,8 +45,7 @@ check("back to Hearth: every symbol exactly as before", await until(() => root.d
 // a theme's own icons (Neon Tokyo Glass) when the browser follows the theme
 btn("").click(); await sleep(300);
 const pick = async (variant) => {
-  const item = $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo"));
-  [...item.querySelectorAll(".theme-variants button")].find((b) => text(b) === variant).click();
+  await pickLook("Neon Tokyo", variant);
   await sleep(600);
 };
 await pick("Glass");

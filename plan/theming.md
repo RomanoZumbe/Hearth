@@ -1,6 +1,6 @@
 # Plan: theming: looks, album display, icons and layout
 
-Status: **phases 1–5 done** (foundations, album display, profiles, icons, layout), phase 6 (editor) open (written 2026-11-21, after commit
+Status: **all six phases done** (foundations, album display, profiles, icons, layout, editor) (written 2026-11-21, after commit
 `8df9f84`; see "As built" at the end). Self-contained:
 everything needed to pick this up later is in this file. **User decisions are in §6; where they
 differ from §3/§4, §6 wins.**
@@ -614,3 +614,23 @@ asks.
   page's list.
 - Tests: unit `layouts_are_checked`, theme suggestion in `variants_override_the_base`; suite
   `layoutgui` (30 checks); zones tab list updated.
+
+### Phase 6 (2026-11-22)
+- Server (`themes.rs`): only `custom-…` ids are writable (`is_custom`; the API returns 403
+  for bundled themes); `save` builds the TOML from the request's checked parts
+  (`build_toml`: known tokens and look keys only), re-parses it with the assets it will have,
+  and only then writes; `from` copies referenced assets (+ `LICENSE-font.txt` with fonts)
+  from the source folder; a theme becomes a folder when it needs assets. `set_wallpaper`
+  (content type → name, magic check, ≤ 8 MB, replaces other wallpapers, sets
+  `background = image`), `delete`, `export`, `import` (single-file themes only, ≤ 64 KB).
+  `custom: true` in the API; event `themes_changed`. Body limit 9 MB on the wallpaper route.
+  `.gitignore` ignores `themes/custom-*`.
+- Client: `themeToolbar` (Customise / Edit theme, Import .toml, Export); `openThemeEditor`
+  (side panel; bottom sheet on phones; on ≥ 1100 px the app moves aside); controls generated
+  from `LOOK_SCHEMA`/`COLOR_TOKENS` with "Default"/"auto"; `applyTheme(theme, persist=false)`
+  for the preview; Cancel restores the active theme; contrast via resolved colours (probe
+  element) against WCAG AA (4.5, hints and accent 3).
+- Neon Tokyo: all 10 looks open in the editor; Save as copy of Hologram copies wallpaper,
+  font (with licence) and icons.
+- Tests: unit `editing_custom_themes`; suite `themeeditorgui` (32 checks, on a copy of the
+  themes folder).

@@ -284,7 +284,7 @@ mod tests {
         let d = update(&s, "default", None, Some(&obj(json!({ "grid_size": "large" })))).unwrap();
         assert_eq!(d.data.len(), 3, "a patch keeps the other keys");
         assert_eq!(update(&s, "default", None, Some(&obj(json!({ "icon_set": "lucide" })))).unwrap().data["icon_set"], "lucide");
-        let d = update(&s, "default", None, Some(&obj(json!({ "icon_set": null })))).unwrap();
+        update(&s, "default", None, Some(&obj(json!({ "icon_set": null })))).unwrap();
         let d = update(&s, "default", None, Some(&obj(json!({ "theme": null, "seek_style": null })))).unwrap();
         assert_eq!(d.data, obj(json!({ "theme": null, "grid_size": "large" })), "theme null = Hearth's look; null elsewhere = not chosen");
 

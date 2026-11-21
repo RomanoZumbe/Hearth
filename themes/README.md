@@ -38,6 +38,14 @@ Values may be hex colours, CSS colour names or colour functions (`rgb()`, `rgba(
 is rejected so a theme can't inject other CSS. Unknown keys are ignored, and missing optional keys
 are derived from the required ones.
 
+## Making themes in the app
+
+Settings → Appearance → **Customise** opens the theme editor with a live preview. Bundled
+themes are never changed: saving makes a copy named `custom-…` in this folder (as a single
+file, or a folder when it has a wallpaper, fonts or icons, which are copied from the source
+theme). Themes made in the app can be edited again, removed, and given your own wallpaper.
+**Import .toml** adds a theme file; **Export** downloads the active theme's file.
+
 ## Look (format v2)
 
 Besides colours, a theme can set its look. All sections and keys are optional; anything left

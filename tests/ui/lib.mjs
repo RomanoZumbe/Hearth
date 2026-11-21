@@ -51,10 +51,20 @@ async function pickZone(name) {
   item.click(); await sleep(200);
   w.document.querySelector(".backdrop")?.click(); await sleep(50);
 }
+/** Pick a theme's look in Settings → Appearance ("Standard" = the theme itself) through the
+ *  card's "N looks" button. The page must be open. */
+async function pickLook(theme, look) {
+  const item = [...$$(".theme-item")].find((i) => text(i.querySelector(".theme-card .meta span")).startsWith(theme));
+  if (!item) { console.log("ABORT: no theme with looks: " + theme); process.exit(2); }
+  item.querySelector(".theme-looks").click(); await sleep(150);
+  const row = [...$$(".popover .theme-look")].find((b) => text(b.querySelector("b")) === look);
+  if (!row) { console.log("ABORT: no look " + look + " in " + theme); process.exit(2); }
+  row.click(); await sleep(150);
+}
 globalThis.failures = 0;
 function check(name, ok, detail = "") {
   if (!ok) globalThis.failures++;
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 }
 
-Object.assign(globalThis, { readFileSync, BASE, WEB, w, errors, nativeFetch, sleep, $, $$, text, go, api, control2, toastText, pickZone, check, authHeaders });
+Object.assign(globalThis, { readFileSync, BASE, WEB, w, errors, nativeFetch, sleep, $, $$, text, go, api, control2, toastText, pickZone, pickLook, check, authHeaders });

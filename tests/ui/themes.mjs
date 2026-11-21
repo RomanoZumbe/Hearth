@@ -28,11 +28,15 @@ check("light theme variant", root.dataset.theme === "light" && root.style.colorS
 // ---- format v2 look + variants (Neon Tokyo: Standard, Compact, Soft)
 const neonApi = (await api("/themes")).find((t) => t.id === "neon-tokyo");
 check("API: look object and variants", neonApi && typeof neonApi.look === "object" && neonApi.variants?.map((v) => v.id).join().startsWith("neon-tokyo:compact,neon-tokyo:soft,neon-tokyo:glass"), JSON.stringify(neonApi?.variants?.map((v) => v.id)));
-const item = $$(".theme-item").find((i) => text(i).includes("Neon Tokyo"));
-const chips = item ? [...item.querySelectorAll(".theme-variants button")] : [];
-check("variant chips under the card", chips.length === neonApi.variants.length + 1 && chips.map(text).join().startsWith("Standard,Compact,Soft,Glass"), chips.map(text).join());
-check("themes without variants have no chips", !$$(".theme-item").some((i) => text(i).includes("Dracula")));
-chips.find((b) => text(b) === "Compact").click(); await sleep(500);
+const item = $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo"));
+check("one card per theme, with a looks button instead of chips", item && item.querySelectorAll(".theme-card").length === 1 && !item.querySelector(".theme-variants") && text(item.querySelector(".theme-looks")) === `${neonApi.variants.length + 1} looks`, text(item?.querySelector(".theme-looks")));
+check("themes without variants have no looks button", !$$(".theme-card").find((c) => text(c).includes("Dracula")).closest(".theme-item"));
+item.querySelector(".theme-looks").click(); await sleep(200);
+const rows = $$(".popover .theme-look");
+check("looks list: Standard first, then the variants", rows.length === neonApi.variants.length + 1 && rows.map((r) => text(r.querySelector("b"))).join().startsWith("Standard,Compact,Soft,Glass"), rows.map((r) => text(r.querySelector("b"))).join());
+check("…each with a colour preview and what sets it apart", rows.every((r) => r.querySelector(".look-swatch i")) && text(rows.find((r) => text(r.querySelector("b")) === "Compact").querySelector(".look-sum")).includes("compact") && text(rows.find((r) => text(r.querySelector("b")) === "Glass").querySelector(".look-sum")).includes("glass cards"));
+rows.find((r) => text(r.querySelector("b")) === "Compact").click(); await sleep(500);
+check("picking closes the list", !$(".popover"));
 const look = () => ({ density: root.dataset.density, font: root.dataset.font, pills: root.dataset.pills, radius: root.style.getPropertyValue("--radius"), rsm: root.style.getPropertyValue("--radius-sm"), scale: root.style.getPropertyValue("--font-scale") });
 let L = look();
 check("Compact: density, font, pills as attributes", L.density === "compact" && L.font === "condensed" && L.pills === "match", JSON.stringify(L));
@@ -40,8 +44,11 @@ check("Compact: radius and font scale as variables", L.radius === "4px" && L.rsm
 check("Compact: base colours kept", root.style.getPropertyValue("--accent") === "#FF3CAC");
 let st = JSON.parse(w.localStorage.getItem("hearth.theme"));
 check("variant id stored with attributes for first paint", st.id === "neon-tokyo:compact" && st.attrs.density === "compact" && st.vars.radius === "4px", JSON.stringify(st));
-const neonItem = () => $$(".theme-item").find((i) => text(i).includes("Neon Tokyo"));
-check("card active, Compact chip on", neonItem()?.querySelector(".theme-card.active") && text(neonItem().querySelector(".theme-variants .on")) === "Compact");
+const neonItem = () => $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo"));
+check("card active and named after the look", neonItem()?.querySelector(".theme-card.active") && text(neonItem().querySelector(".theme-card .meta span")) === "Neon Tokyo · Compact", text(neonItem()?.querySelector(".theme-card .meta span")));
+neonItem().querySelector(".theme-looks").click(); await sleep(200);
+check("the list marks the active look", text($(".popover .theme-look.sel b")) === "Compact");
+w.document.querySelector(".backdrop")?.click(); await sleep(100);
 // the first-paint script applies the stored copy (attributes included)
 for (const a of ["density", "font", "pills"]) root.removeAttribute(`data-${a}`);
 root.removeAttribute("style");
@@ -49,16 +56,16 @@ const inline = [...w.document.querySelectorAll("head script")].map((s) => s.text
 w.eval(inline);
 L = look();
 check("first paint restores attributes and variables", L.density === "compact" && L.font === "condensed" && L.radius === "4px" && root.style.getPropertyValue("--bg") === "#080B16", JSON.stringify(L));
-[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Soft").click(); await sleep(500);
+await pickLook("Neon Tokyo", "Soft"); await sleep(400);
 L = look();
 check("Soft replaces Compact", L.density === "spacious" && L.font === "rounded" && !L.pills && L.radius === "18px" && L.scale === "1.05", JSON.stringify(L));
 // reopening the page keeps the variant selected (stored id → live variant from the API)
 await go("#/albums"); await go("#/settings"); await sleep(600);
-check("variant still active after reopening", text(neonItem()?.querySelector(".theme-variants .on")) === "Soft" && root.dataset.density === "spacious");
-[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Standard").click(); await sleep(500);
+check("variant still active after reopening", text(neonItem()?.querySelector(".theme-card .meta span")) === "Neon Tokyo · Soft" && root.dataset.density === "spacious");
+await pickLook("Neon Tokyo", "Standard"); await sleep(400);
 L = look();
 check("Standard: today's look, no look attributes", !L.density && !L.font && !L.radius && JSON.parse(w.localStorage.getItem("hearth.theme")).id === "neon-tokyo", JSON.stringify(L));
-[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Compact").click(); await sleep(400);
+await pickLook("Neon Tokyo", "Compact"); await sleep(300);
 $$(".theme-card").find((c) => text(c).includes("Dracula")).click(); await sleep(400);
 L = look();
 check("switching to a v1 theme clears the look", !L.density && !L.font && !L.pills && !L.radius && !L.scale && root.style.getPropertyValue("--bg") === "#282a36", JSON.stringify(L));

@@ -102,8 +102,7 @@ check("Power user: all track columns", !$(".tracks td.num").hidden && !!$(".trac
 
 // a theme's suggestion: Night Market suggests Cover wall; offered, not applied
 await go("#/settings/appearance"); await sleep(500);
-const item = $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo"));
-[...item.querySelectorAll(".theme-variants button")].find((b) => text(b) === "Night Market").click(); await sleep(700);
+await pickLook("Neon Tokyo", "Night Market"); await sleep(600);
 const sug = $(".layout-suggest");
 check("theme suggests a layout", sug && text(sug).includes("Cover wall"), text(sug));
 check("…not applied by itself", (await profile()).layout.preset === "power");
@@ -114,7 +113,7 @@ card = $(`.card[data-album="${fl.id}"]`);
 check("cover wall: no lines under the covers, title kept for screen readers", !card.querySelector(".s") && card.querySelector(".t").classList.contains("sr-only"));
 // Compact suggests Power user; No thanks hides the offer
 await go("#/settings/appearance"); await sleep(500);
-[...$$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo")).querySelectorAll(".theme-variants button")].find((b) => text(b) === "Compact").click(); await sleep(700);
+await pickLook("Neon Tokyo", "Compact"); await sleep(700);
 [...$(".layout-suggest").querySelectorAll("button")].find((b) => text(b) === "No thanks").click(); await sleep(200);
 await go("#/albums"); await go("#/settings/appearance"); await sleep(500);
 check("No thanks: not offered again for this theme", !$(".layout-suggest") && (await profile()).layout.preset === "cover-wall");

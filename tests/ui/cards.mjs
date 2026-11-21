@@ -44,8 +44,7 @@ check("Auto → the theme decides", !attr("grid-size") && w.localStorage.getItem
 async function pickTheme(theme, variant) {
   await go("#/settings/appearance"); await sleep(500);
   if (variant) {
-    const item = $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes(theme));
-    [...item.querySelectorAll(".theme-variants button")].find((b) => text(b) === variant).click();
+    await pickLook(theme, variant);
   } else {
     $$(".theme-card").find((c) => text(c).includes(theme)).click();
   }

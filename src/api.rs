@@ -97,7 +97,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/library/scan", post(lib_scan))
         .route("/api/artists", get(artists))
         .route("/api/artists/{id}/image", get(artist_image).delete(artist_image_reject))
-        .route("/api/themes", get(themes))
+        .route("/api/themes", get(themes).post(theme_save))
+        .route("/api/themes/import", post(theme_import))
+        .route("/api/themes/{id}", axum::routing::delete(theme_delete))
+        .route("/api/themes/{id}/export", get(theme_export))
+        .route("/api/themes/{id}/wallpaper", axum::routing::put(theme_wallpaper).layer(axum::extract::DefaultBodyLimit::max(9 << 20)))
         .route("/api/themes/{id}/{asset}", get(theme_asset))
         .route("/api/appearance/profiles", get(profiles).post(profile_create))
         .route("/api/appearance/profiles/{id}", get(profile_get).put(profile_update).delete(profile_delete))
@@ -272,6 +276,63 @@ async fn artist_image_reject(State(s): State<AppState>, Path(id): Path<i64>) -> 
 async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
     let dir = s.themes_dir.clone();
     Ok(Json(json!(blocking(move || Ok(crate::themes::list(&dir))).await?)))
+}
+
+// ---------- theme editor ----------
+
+impl From<crate::themes::EditError> for ApiError {
+    fn from(e: crate::themes::EditError) -> Self {
+        use crate::themes::EditError::*;
+        match e {
+            NotFound => not_found("theme"),
+            Bundled => ApiError(StatusCode::FORBIDDEN, e.to_string()),
+            Bad(m) => ApiError(StatusCode::BAD_REQUEST, m),
+            Io(m) => ApiError(StatusCode::INTERNAL_SERVER_ERROR, m),
+        }
+    }
+}
+
+async fn theme_save(State(s): State<AppState>, Json(req): Json<crate::themes::SaveRequest>) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    let t = tokio::task::spawn_blocking(move || crate::themes::save(&dir, &req)).await.map_err(|e| anyhow::anyhow!(e))??;
+    let _ = s.events.send(Event::ThemesChanged);
+    Ok(Json(json!(t)))
+}
+
+async fn theme_import(State(s): State<AppState>, body: String) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    let t = tokio::task::spawn_blocking(move || crate::themes::import(&dir, &body)).await.map_err(|e| anyhow::anyhow!(e))??;
+    let _ = s.events.send(Event::ThemesChanged);
+    Ok(Json(json!(t)))
+}
+
+async fn theme_delete(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let dir = s.themes_dir.clone();
+    tokio::task::spawn_blocking(move || crate::themes::delete(&dir, &id)).await.map_err(|e| anyhow::anyhow!(e))??;
+    let _ = s.events.send(Event::ThemesChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn theme_export(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
+    let dir = s.themes_dir.clone();
+    let name = id.clone();
+    let text = blocking(move || Ok(crate::themes::export(&dir, &id))).await?.ok_or_else(|| not_found("theme"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\"")),
+        ],
+        text,
+    )
+        .into_response())
+}
+
+async fn theme_wallpaper(State(s): State<AppState>, Path(id): Path<String>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    let ctype = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let t = tokio::task::spawn_blocking(move || crate::themes::set_wallpaper(&dir, &id, &body, &ctype)).await.map_err(|e| anyhow::anyhow!(e))??;
+    let _ = s.events.send(Event::ThemesChanged);
+    Ok(Json(json!(t)))
 }
 
 // ---------- appearance profiles ----------

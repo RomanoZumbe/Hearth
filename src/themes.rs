@@ -104,6 +104,8 @@ pub struct Theme {
     /// Asset files of a folder theme (fixed names, checked), e.g. `wallpaper.webp`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<String>,
+    /// Made in the app (`custom-…`): can be changed and removed there. Bundled themes can't.
+    pub custom: bool,
     /// Variants, fully resolved (base merged with the variant's overrides), in file order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub variants: Vec<Variant>,
@@ -447,11 +449,26 @@ pub fn parse_with_assets(id: &str, text: &str, assets: Vec<String>) -> Result<Th
             });
         }
     }
-    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, layout_preset: preset, assets, variants })
+    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, layout_preset: preset, assets, custom: is_custom(id), variants })
 }
 
 /// All valid themes in `dir` (`<id>.toml` files and `<id>/theme.toml` folders), sorted by
 /// name. Invalid themes and assets are skipped with a warning.
+/// The valid assets in a theme folder (invalid ones are logged and left out).
+fn folder_assets(path: &Path, id: &str) -> Vec<String> {
+    ASSETS
+        .iter()
+        .filter(|a| path.join(a.0).exists())
+        .filter_map(|a| match check_asset(&path.join(a.0), a.0) {
+            Ok(_) => Some(a.0.to_string()),
+            Err(err) => {
+                tracing::warn!("theme {id}: {err}");
+                None
+            }
+        })
+        .collect()
+}
+
 pub fn list(dir: &Path) -> Vec<Theme> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<Theme> = entries
@@ -468,17 +485,7 @@ pub fn list(dir: &Path) -> Vec<Theme> {
                     tracing::warn!("theme folder {}: use letters, digits, - and _ in the name", path.display());
                     return None;
                 }
-                let assets = ASSETS
-                    .iter()
-                    .filter(|a| path.join(a.0).exists())
-                    .filter_map(|a| match check_asset(&path.join(a.0), a.0) {
-                        Ok(_) => Some(a.0.to_string()),
-                        Err(err) => {
-                            tracing::warn!("theme {id}: {err}");
-                            None
-                        }
-                    })
-                    .collect();
+                let assets = folder_assets(&path, &id);
                 (id, file, assets)
             } else if path.extension().is_some_and(|x| x == "toml") {
                 (path.file_stem()?.to_string_lossy().into_owned(), path.clone(), Vec::new())
@@ -497,6 +504,280 @@ pub fn list(dir: &Path) -> Vec<Theme> {
         .collect();
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out
+}
+
+// ---------- editing (the in-app theme editor) ----------
+// Themes made in the app have ids starting with "custom-"; only those can be written or
+// removed, so bundled themes are never touched. Files are always written from validated
+// values (re-parsed before writing), never copied from the request.
+
+pub const CUSTOM_PREFIX: &str = "custom-";
+
+pub fn is_custom(id: &str) -> bool {
+    id.len() > CUSTOM_PREFIX.len() && id.starts_with(CUSTOM_PREFIX) && valid_theme_id(id)
+}
+
+/// What the editor sends.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct SaveRequest {
+    /// An existing custom theme to overwrite; none = a new theme.
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub colors: BTreeMap<String, String>,
+    #[serde(default)]
+    pub look: BTreeMap<String, serde_json::Map<String, Json>>,
+    #[serde(default)]
+    pub layout_preset: Option<String>,
+    /// A theme (or `<theme>:<variant>`) whose wallpaper, fonts and icons the new one uses:
+    /// they're copied into its folder.
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum EditError {
+    Bad(String),
+    NotFound,
+    /// Only themes made in the app can be changed.
+    Bundled,
+    Io(String),
+}
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EditError::Bad(m) | EditError::Io(m) => f.write_str(m),
+            EditError::NotFound => f.write_str("no such theme"),
+            EditError::Bundled => f.write_str("bundled themes can't be changed; save a copy instead"),
+        }
+    }
+}
+
+fn io(e: std::io::Error) -> EditError {
+    EditError::Io(format!("couldn't write to the themes folder: {e}"))
+}
+
+/// `custom-<name as slug>`, unique in `dir`.
+fn new_custom_id(dir: &Path, name: &str) -> String {
+    let mut slug: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    slug.truncate(40);
+    if slug.is_empty() {
+        slug = "theme".into();
+    }
+    let base = format!("{CUSTOM_PREFIX}{slug}");
+    let taken = |id: &str| dir.join(id).exists() || dir.join(format!("{id}.toml")).exists();
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+/// The TOML text for a theme, from checked parts only.
+fn build_toml(req: &SaveRequest) -> Result<String, EditError> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return Err(EditError::Bad("a name of 1 to 60 characters".into()));
+    }
+    let mut t = toml::Table::new();
+    t.insert("name".into(), Value::String(name.into()));
+    t.insert("author".into(), Value::String("Made in Hearth".into()));
+    t.insert("variant".into(), Value::String(if req.variant.as_deref() == Some("light") { "light" } else { "dark" }.into()));
+    t.insert("version".into(), Value::Integer(2));
+    if let Some(p) = &req.layout_preset {
+        t.insert("layout-preset".into(), Value::String(p.clone()));
+    }
+    let mut colors = toml::Table::new();
+    for (k, v) in &req.colors {
+        if TOKENS.contains(&k.as_str()) {
+            colors.insert(k.clone(), Value::String(v.clone()));
+        }
+    }
+    t.insert("colors".into(), Value::Table(colors));
+    for (section, keys) in LOOK {
+        let Some(vals) = req.look.get(*section) else { continue };
+        let mut sec = toml::Table::new();
+        for (key, _) in keys.iter() {
+            let Some(v) = vals.get(*key) else { continue };
+            let tv = match v {
+                Json::String(s) => Value::String(s.clone()),
+                Json::Bool(b) => Value::Boolean(*b),
+                Json::Number(n) => match (n.as_i64(), n.as_f64()) {
+                    (Some(i), _) => Value::Integer(i),
+                    (None, Some(f)) if f.fract() == 0.0 && f.abs() < 1e9 => Value::Integer(f as i64),
+                    (None, Some(f)) => Value::Float((f * 1000.0).round() / 1000.0),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            sec.insert(key.to_string(), tv);
+        }
+        if !sec.is_empty() {
+            t.insert(section.to_string(), Value::Table(sec));
+        }
+    }
+    toml::to_string(&t).map_err(|e| EditError::Bad(e.to_string()))
+}
+
+/// Assets a look refers to (with the extra files that go with them).
+fn referenced_assets(look: &Look) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let s = |sec: &str, key: &str| look.get(sec).and_then(|m| m.get(key)).and_then(Json::as_str).map(str::to_string);
+    if let Some(img) = s("background", "image") {
+        if let Some(a) = ASSETS.iter().find(|a| a.0 == img) {
+            out.push(a.0);
+        }
+    }
+    if s("shape", "font").as_deref() == Some("file") || s("shape", "heading-font").as_deref() == Some("file") {
+        out.extend(["font.woff2", "font-bold.woff2", "LICENSE-font.txt"]);
+    }
+    if s("icons", "set").as_deref() == Some("custom") {
+        out.push("icons.svg");
+    }
+    out
+}
+
+/// Create or overwrite a theme made in the app.
+pub fn save(dir: &Path, req: &SaveRequest) -> Result<Theme, EditError> {
+    let id = match &req.id {
+        Some(id) if !is_custom(id) => return Err(EditError::Bundled),
+        Some(id) if !(dir.join(format!("{id}.toml")).is_file() || dir.join(id).join("theme.toml").is_file()) => return Err(EditError::NotFound),
+        Some(id) => id.clone(),
+        None => new_custom_id(dir, &req.name),
+    };
+    let text = build_toml(req)?;
+    // a first parse (without assets) to learn which assets the look needs
+    let draft: toml::Table = toml::from_str(&text).map_err(|e| EditError::Bad(e.to_string()))?;
+    let wanted = referenced_assets(&look(&draft, "").map_err(EditError::Bad)?);
+    let folder = dir.join(&id);
+    let source = req.from.as_deref().map(|f| f.split(':').next().unwrap_or(f).to_string());
+    if let Some(src) = &source {
+        if !valid_theme_id(src) {
+            return Err(EditError::Bad("from: not a theme id".into()));
+        }
+    }
+    let needs_folder = folder.is_dir() || !wanted.is_empty();
+    // assets the new theme will have: those already in its folder, plus copies from `from`
+    let mut copies = Vec::new();
+    for name in &wanted {
+        if folder.join(name).is_file() {
+            continue;
+        }
+        if let Some(src) = &source {
+            let p = dir.join(src).join(name);
+            if p.is_file() && (name.starts_with("LICENSE") || check_asset(&p, name).is_ok()) {
+                copies.push((p, *name));
+            }
+        }
+    }
+    let mut have: Vec<String> = if folder.is_dir() { folder_assets(&folder, &id) } else { Vec::new() };
+    have.extend(copies.iter().filter(|(_, n)| ASSETS.iter().any(|a| a.0 == *n)).map(|(_, n)| n.to_string()));
+    let theme = parse_with_assets(&id, &text, have).map_err(EditError::Bad)?;
+    if needs_folder {
+        std::fs::create_dir_all(&folder).map_err(io)?;
+        for (from, name) in &copies {
+            std::fs::copy(from, folder.join(name)).map_err(io)?;
+        }
+        std::fs::write(folder.join("theme.toml"), &text).map_err(io)?;
+        let single = dir.join(format!("{id}.toml"));
+        if single.is_file() {
+            std::fs::remove_file(single).map_err(io)?; // it became a folder theme
+        }
+    } else {
+        std::fs::write(dir.join(format!("{id}.toml")), &text).map_err(io)?;
+    }
+    Ok(theme)
+}
+
+/// Remove a theme made in the app (its file or folder).
+pub fn delete(dir: &Path, id: &str) -> Result<(), EditError> {
+    if !is_custom(id) {
+        return Err(EditError::Bundled);
+    }
+    let folder = dir.join(id);
+    let single = dir.join(format!("{id}.toml"));
+    if folder.join("theme.toml").is_file() {
+        std::fs::remove_dir_all(folder).map_err(io)
+    } else if single.is_file() {
+        std::fs::remove_file(single).map_err(io)
+    } else {
+        Err(EditError::NotFound)
+    }
+}
+
+/// Upload a wallpaper for a theme made in the app; the theme then uses it as its background.
+pub fn set_wallpaper(dir: &Path, id: &str, data: &[u8], content_type: &str) -> Result<Theme, EditError> {
+    if !is_custom(id) {
+        return Err(EditError::Bundled);
+    }
+    let ext = match content_type.split(';').next().unwrap_or("").trim() {
+        "image/webp" => "webp",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/avif" => "avif",
+        _ => return Err(EditError::Bad("a WebP, JPEG, PNG or AVIF image".into())),
+    };
+    let name = format!("wallpaper.{ext}");
+    if data.len() as u64 > 8 << 20 {
+        return Err(EditError::Bad("the image is larger than 8 MB".into()));
+    }
+    if !magic_ok(&name, &data[..data.len().min(16)]) {
+        return Err(EditError::Bad(format!("that isn't a {ext} image")));
+    }
+    let folder = dir.join(id);
+    let single = dir.join(format!("{id}.toml"));
+    let text = if folder.join("theme.toml").is_file() {
+        std::fs::read_to_string(folder.join("theme.toml")).map_err(io)?
+    } else if single.is_file() {
+        std::fs::read_to_string(&single).map_err(io)?
+    } else {
+        return Err(EditError::NotFound);
+    };
+    let mut t: toml::Table = toml::from_str(&text).map_err(|e| EditError::Bad(e.to_string()))?;
+    let bg = t.entry("background").or_insert_with(|| Value::Table(toml::Table::new()));
+    if let Value::Table(bg) = bg {
+        bg.insert("style".into(), Value::String("image".into()));
+        bg.insert("image".into(), Value::String(name.clone()));
+    }
+    let new_text = toml::to_string(&t).map_err(|e| EditError::Bad(e.to_string()))?;
+    std::fs::create_dir_all(&folder).map_err(io)?;
+    for a in ASSETS.iter().filter(|a| a.0.starts_with("wallpaper.") && a.0 != name) {
+        let _ = std::fs::remove_file(folder.join(a.0)); // the old wallpaper
+    }
+    std::fs::write(folder.join(&name), data).map_err(io)?;
+    std::fs::write(folder.join("theme.toml"), &new_text).map_err(io)?;
+    if single.is_file() {
+        std::fs::remove_file(single).map_err(io)?;
+    }
+    parse_with_assets(id, &new_text, folder_assets(&folder, id)).map_err(EditError::Bad)
+}
+
+/// A theme's TOML text (for downloading), bundled or not.
+pub fn export(dir: &Path, id: &str) -> Option<String> {
+    if !valid_theme_id(id) {
+        return None;
+    }
+    std::fs::read_to_string(dir.join(id).join("theme.toml")).or_else(|_| std::fs::read_to_string(dir.join(format!("{id}.toml")))).ok()
+}
+
+/// Add a theme from a `.toml` file (as a theme made in the app). Themes that need a folder
+/// (wallpaper, fonts, own icons) can't come as a single file.
+pub fn import(dir: &Path, text: &str) -> Result<Theme, EditError> {
+    if text.len() > 64 << 10 {
+        return Err(EditError::Bad("larger than 64 KB".into()));
+    }
+    let probe = parse("custom-import", text).map_err(|e| EditError::Bad(format!("not a valid theme: {e}")))?;
+    let id = new_custom_id(dir, &probe.name);
+    let theme = parse(&id, text).map_err(EditError::Bad)?;
+    std::fs::write(dir.join(format!("{id}.toml")), text).map_err(io)?;
+    Ok(theme)
 }
 
 #[cfg(test)]
@@ -601,6 +882,80 @@ mod tests {
         let neon = themes.iter().find(|t| t.id == "neon-tokyo").expect("Neon Tokyo");
         assert!(neon.look.is_empty(), "the Neon Tokyo base keeps today's look");
         assert!(neon.variants.len() >= 2, "Neon Tokyo shows off the theme options as variants");
+    }
+
+    #[test]
+    fn editing_custom_themes() {
+        let dir = std::env::temp_dir().join(format!("hearth-themes-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("neon")).unwrap();
+        std::fs::write(dir.join("nord.toml"), BASE).unwrap();
+        std::fs::write(dir.join("neon/theme.toml"), format!("{BASE}[variants.night]\nname = \"Night\"\nbackground = {{ style = \"image\", image = \"wallpaper.png\" }}\nshape = {{ heading-font = \"file\" }}\n")).unwrap();
+        std::fs::write(dir.join("neon/wallpaper.png"), b"\x89PNG\r\n\x1a\n....").unwrap();
+        std::fs::write(dir.join("neon/font.woff2"), b"wOF2....").unwrap();
+        std::fs::write(dir.join("neon/LICENSE-font.txt"), b"OFL").unwrap();
+        let colors: BTreeMap<String, String> = [("bg", "#101010"), ("bg-raised", "#202020"), ("text", "#eeeeee"), ("accent", "#ff3cac"), ("bogus", "#000")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
+        let look = |v: serde_json::Value| serde_json::from_value::<BTreeMap<String, serde_json::Map<String, Json>>>(v).unwrap();
+
+        // new theme
+        let req = SaveRequest { name: "My Look!".into(), colors: colors.clone(), look: look(serde_json::json!({ "shape": { "radius": 12, "font-scale": 1.05 }, "cards": { "style": "vinyl" }, "nope": { "x": 1 } })), ..Default::default() };
+        let t = save(&dir, &req).unwrap();
+        assert_eq!((t.id.as_str(), t.custom, t.author.as_deref()), ("custom-my-look", true, Some("Made in Hearth")));
+        assert_eq!(t.look["shape"]["radius"], serde_json::json!(12.0));
+        assert!(!t.colors.contains_key("bogus"));
+        assert!(dir.join("custom-my-look.toml").is_file());
+        assert_eq!(save(&dir, &req).unwrap().id, "custom-my-look-2", "a second one gets its own id");
+        // overwrite, bundled refused, bad values refused
+        let t = save(&dir, &SaveRequest { id: Some("custom-my-look".into()), name: "Renamed".into(), colors: colors.clone(), ..Default::default() }).unwrap();
+        assert_eq!((t.id.as_str(), t.name.as_str()), ("custom-my-look", "Renamed"));
+        assert_eq!(save(&dir, &SaveRequest { id: Some("nord".into()), name: "X".into(), colors: colors.clone(), ..Default::default() }).unwrap_err(), EditError::Bundled);
+        assert_eq!(save(&dir, &SaveRequest { id: Some("custom-nope".into()), name: "X".into(), colors: colors.clone(), ..Default::default() }).unwrap_err(), EditError::NotFound);
+        let mut evil = colors.clone();
+        evil.insert("bg".into(), "url(//evil.example/x)".into());
+        assert!(matches!(save(&dir, &SaveRequest { name: "E".into(), colors: evil, ..Default::default() }), Err(EditError::Bad(_))));
+        assert!(matches!(save(&dir, &SaveRequest { name: "E".into(), colors: colors.clone(), look: look(serde_json::json!({ "shape": { "radius": 99 } })), ..Default::default() }), Err(EditError::Bad(_))));
+        assert!(matches!(save(&dir, &SaveRequest { name: " ".into(), colors: colors.clone(), ..Default::default() }), Err(EditError::Bad(_))));
+        assert!(!dir.join("custom-e.toml").exists(), "nothing written for refused themes");
+
+        // save a copy of a folder theme's variant: its assets come along
+        let neon = list(&dir).into_iter().find(|t| t.id == "neon").unwrap();
+        let night = &neon.variants[0];
+        let req = SaveRequest {
+            name: "Night copy".into(), colors: night.colors.clone(),
+            look: night.look.iter().map(|(k, v)| (k.clone(), v.clone().into_iter().collect())).collect(),
+            from: Some(night.id.clone()), ..Default::default()
+        };
+        let c = save(&dir, &req).unwrap();
+        assert_eq!(c.id, "custom-night-copy");
+        assert_eq!(c.assets, vec!["wallpaper.png", "font.woff2"]);
+        assert!(dir.join("custom-night-copy/LICENSE-font.txt").is_file(), "the font's licence goes with it");
+        assert!(save(&dir, &SaveRequest { from: None, ..req }).is_err(), "without a source the wallpaper is missing");
+
+        // wallpaper upload turns a single-file theme into a folder theme using it
+        assert!(matches!(set_wallpaper(&dir, "custom-my-look", b"<svg/>", "image/png"), Err(EditError::Bad(_))));
+        assert!(matches!(set_wallpaper(&dir, "custom-my-look", b"x", "text/html"), Err(EditError::Bad(_))));
+        assert_eq!(set_wallpaper(&dir, "nord", b"\x89PNG\r\n\x1a\n", "image/png").unwrap_err(), EditError::Bundled);
+        let w = set_wallpaper(&dir, "custom-my-look", b"\xFF\xD8\xFF\xE0....", "image/jpeg").unwrap();
+        assert_eq!((w.assets.clone(), w.look["background"]["image"].as_str()), (vec!["wallpaper.jpg".to_string()], Some("wallpaper.jpg")));
+        assert!(!dir.join("custom-my-look.toml").exists() && dir.join("custom-my-look/theme.toml").is_file());
+        let w = set_wallpaper(&dir, "custom-my-look", b"\x89PNG\r\n\x1a\n..", "image/png").unwrap();
+        assert_eq!(w.assets, vec!["wallpaper.png"], "the old wallpaper is replaced");
+        assert_eq!(w.name, "Renamed", "the rest of the theme stays");
+
+        // export, import, delete
+        assert!(export(&dir, "nord").unwrap().contains("[colors]"));
+        assert!(export(&dir, "../x").is_none());
+        let imp = import(&dir, &export(&dir, "nord").unwrap()).unwrap();
+        assert_eq!(imp.id, "custom-x");
+        assert!(import(&dir, "name = \"bad\"").is_err());
+        assert!(import(&dir, &std::fs::read_to_string(dir.join("neon/theme.toml")).unwrap()).is_err(), "folder themes need their files");
+        assert_eq!(delete(&dir, "nord").unwrap_err(), EditError::Bundled);
+        delete(&dir, "custom-my-look").unwrap();
+        delete(&dir, "custom-x").unwrap();
+        assert!(!dir.join("custom-my-look").exists() && !dir.join("custom-x.toml").exists());
+        assert_eq!(delete(&dir, "custom-x").unwrap_err(), EditError::NotFound);
+        assert!(dir.join("nord.toml").is_file() && dir.join("neon/theme.toml").is_file(), "bundled themes untouched");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

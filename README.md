@@ -79,6 +79,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
 | GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
 | GET | `/api/themes` | themes from the themes folder (with looks, variants and asset names) |
+| POST | `/api/themes` | save a theme made in the app (`{id?, name, variant, colors, look, layout_preset?, from?}`); bundled themes are refused |
+| POST | `/api/themes/import` | add a theme from TOML text |
+| DELETE | `/api/themes/{id}` | remove a theme made in the app |
+| GET | `/api/themes/{id}/export` | download a theme's TOML file |
+| PUT | `/api/themes/{id}/wallpaper` | upload a wallpaper (WebP/JPEG/PNG/AVIF, ≤ 8 MB) for a theme made in the app |
 | GET | `/api/themes/{id}/{asset}` | a folder theme's wallpaper or font (fixed names, checked) |
 | GET, POST | `/api/appearance/profiles` | appearance profiles (`default` always exists); create `{name, from?}` |
 | GET, PUT, DELETE | `/api/appearance/profiles/{id}` | one profile; PUT `{name?, data?}` changes only the given keys (`theme`, `seek_style`, `grid_size`, `icon_set`, `layout`) |
@@ -303,7 +308,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       artist, quality, tags, duration), Now Playing parts and the start page; presets Classic,
       Minimal, Power user and Cover wall. Stored in the appearance profile. Themes may suggest
       a preset (`layout-preset`), offered but never applied by themselves.
-- [ ] Theming phase 6: in-app theme editor
+- [x] Theme editor (theming phase 6): Settings → Appearance → Customise opens a side panel
+      with a live preview: colours (picker or any CSS colour, optional ones "auto"), every
+      look option, the suggested layout, and a WCAG contrast check. Bundled themes are saved
+      as a copy (`custom-…`, with the source's wallpaper, font and icons); own themes can be
+      saved, removed and given an uploaded wallpaper. Import a `.toml`, export any theme.
 - [x] Custom zone names, saved per set of speakers
 - [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
       credentials: unified search, artist and album pages, link albums and artists into the

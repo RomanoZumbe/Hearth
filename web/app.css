@@ -330,12 +330,23 @@ select.select {
 .profile-section { margin-bottom: 8px; }
 .profile-row { display: flex; align-items: center; gap: calc(8px * var(--space)); flex-wrap: wrap; }
 .profile-row select { min-width: 200px; }
-.theme-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.theme-item { position: relative; min-width: 0; }
 .theme-item .theme-card { width: 100%; }
-.theme-variants { display: flex; flex-wrap: wrap; gap: 4px; }
-.theme-variants button { font: inherit; font-size: calc(11.5px * var(--font-scale)); font-weight: 600; padding: 2px 9px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer; }
-.theme-variants button:hover { border-color: var(--text-3); color: var(--text); }
-.theme-variants button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.theme-looks {
+  position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 2px;
+  font: inherit; font-size: calc(11px * var(--font-scale)); font-weight: 700; padding: 3px 6px 3px 9px;
+  border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, #fff 18%, transparent);
+  background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer; backdrop-filter: blur(4px);
+}
+.theme-looks:hover, .theme-looks:focus-visible { background: rgba(0, 0, 0, .75); }
+.theme-looks svg { width: 14px; height: 14px; }
+.popover.theme-looks-pop { max-width: min(340px, calc(100vw - 24px)); }
+.theme-look { align-items: center; }
+.theme-look .grow { display: flex; flex-direction: column; min-width: 0; }
+.theme-look .look-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-look svg { color: var(--accent); }
+.look-swatch { width: 38px; height: 28px; flex: none; border-radius: var(--radius-sm); border: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3px; padding: 5px; }
+.look-swatch i { border-radius: 2px; }
 .theme-card .meta svg { width: 16px; height: 16px; color: var(--accent); }
 
 /* ---------- artists with pictures ---------- */

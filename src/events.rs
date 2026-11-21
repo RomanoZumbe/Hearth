@@ -21,6 +21,8 @@ pub enum Event {
     AnalysisUpdated { track_id: i64 },
     /// An appearance profile was created or changed (devices on it apply it).
     AppearanceChanged { profile: crate::appearance::Profile },
+    /// A theme was added, changed or removed in the app (theme lists reload).
+    ThemesChanged,
     /// An appearance profile was removed (devices on it fall back to "default").
     AppearanceRemoved { id: String },
 }

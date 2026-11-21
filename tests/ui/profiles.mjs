@@ -39,8 +39,7 @@ await go("#/settings/appearance"); await sleep(600);
 const sel = () => $('select[aria-label="Appearance profile"]');
 check("profile picker: Default + Only this browser", [...sel().options].map((o) => o.textContent).join() === "Default,Only this browser" && sel().value === "default");
 const pickVariant = async (name) => {
-  const item = $$(".theme-item").find((i) => text(i.querySelector(".theme-card")).includes("Neon Tokyo"));
-  [...item.querySelectorAll(".theme-variants button")].find((b) => text(b) === name).click();
+  await pickLook("Neon Tokyo", name);
   await sleep(500);
 };
 await pickVariant("Glass");

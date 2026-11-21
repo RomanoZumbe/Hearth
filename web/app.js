@@ -478,6 +478,10 @@ function onEvent(m) {
     case "appearance_removed":
       onProfileEvent(m);
       break;
+    case "themes_changed":
+      AP.themes = null;
+      if (AP.box?.isConnected && !ED.open) loadThemes(AP.box);
+      break;
     case "zone_changed":
       S.zones.set(m.zone.id, m.zone);
       if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
@@ -3991,14 +3995,14 @@ function loadThemeFonts(fonts) {
   if (fonts?.bold) add(fonts.bold, "550 900");
 }
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
   const r = document.documentElement;
   for (const k of [...ALL_TOKENS, ...LOOK_VARS]) r.style.removeProperty(`--${k}`);
   for (const a of LOOK_ATTRS) r.removeAttribute(`data-${a}`);
   if (!theme) {
     delete r.dataset.theme;
     r.style.colorScheme = "";
-    try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
+    if (persist) try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
   } else {
     const look = lookProps({ ...theme.look, assets: theme.assets }, theme.id);
     const vars = { ...themeVars(theme), ...look.vars };
@@ -4007,7 +4011,7 @@ function applyTheme(theme) {
     r.dataset.theme = theme.variant;
     r.style.colorScheme = theme.variant;
     // The first-paint script in index.html applies this copy before the app loads.
-    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts }));
+    if (persist) store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts }));
   }
   loadThemeFonts(theme ? lookProps({ ...theme.look, assets: theme.assets }, theme.id).fonts : null);
   IC.themeSet = theme?.look?.icons?.set === "custom" && !theme.assets?.includes?.("icons.svg") ? "" : theme?.look?.icons?.set || "";
@@ -4040,16 +4044,52 @@ function themeCard(theme, active, onPick) {
     h("div", { class: "meta" }, h("span", {}, theme ? theme.name : "System (Hearth)"), active ? icon("check") : null));
 }
 
-/** A theme card plus chips for its variants (ids "<theme>:<variant>"). */
+/** What sets a look apart, in a few words ("glass cards · ambient background"). */
+function lookSummary(look = {}) {
+  const words = [];
+  const c = look.cards || {}, su = look.surface || {}, bg = look.background || {}, sh = look.shape || {}, ic = look.icons || {};
+  const CARD = { glass: "glass cards", floating: "floating covers", wall: "cover wall", vinyl: "vinyl sleeves", spotlight: "glowing covers" };
+  const BG = { gradient: "gradient", ambient: "playing cover behind", image: "wallpaper" };
+  const ICONS = { "hearth-bold": "bold icons", "hearth-thin": "thin icons", lucide: "Lucide icons", custom: "own icons" };
+  if (CARD[c.style]) words.push(CARD[c.style]);
+  if (su.style && su.style !== "solid") words.push(`${su.style} panels`);
+  if (BG[bg.style]) words.push(BG[bg.style]);
+  if (sh.density && sh.density !== "comfortable") words.push(sh.density);
+  if (sh.font && sh.font !== "system") words.push(sh.font === "file" ? "own font" : `${sh.font} font`);
+  else if (sh["heading-font"] === "file") words.push("display headings");
+  if (ICONS[ic.set]) words.push(ICONS[ic.set]);
+  return words.slice(0, 4).join(" · ");
+}
+
+/** A theme card. Themes with variants get a "N looks" button on the card that opens a list of
+ *  them; the card shows the chosen one's name and keeps the same size as the others. */
 function themeItem(theme, active, pick) {
-  const mine = active === theme.id || theme.variants?.some((v) => v.id === active);
-  const card = themeCard(theme, mine, () => pick(theme));
+  const current = theme.variants?.find((v) => v.id === active);
+  const mine = active === theme.id || !!current;
+  const card = themeCard(current ? { ...current, name: `${theme.name} · ${current.name}`, author: theme.author } : theme, mine, () => pick(theme));
   if (!theme.variants?.length) return card;
-  return h("div", { class: "theme-item" }, card,
-    h("div", { class: "theme-variants", role: "group", "aria-label": `${theme.name} variants` },
-      h("button", { type: "button", class: active === theme.id ? "on" : "", onclick: () => pick(theme) }, "Standard"),
-      theme.variants.map((v) => h("button", { type: "button", class: active === v.id ? "on" : "", "data-variant": v.id,
-        onclick: () => pick({ ...v, author: theme.author, base: theme.name, assets: theme.assets }) }, v.name))));
+  const looks = h("button", { type: "button", class: "theme-looks", title: `Choose a look of ${theme.name}`, "aria-haspopup": "dialog",
+    onclick: (e) => { e.stopPropagation(); openThemeLooks(e.currentTarget, theme, active, pick); } },
+  `${theme.variants.length + 1} looks`, icon("chevron"));
+  return h("div", { class: "theme-item" }, card, looks);
+}
+
+function openThemeLooks(anchor, theme, active, pick) {
+  const all = [{ ...theme, id: theme.id, name: "Standard", summary: "the original look" },
+    ...theme.variants.map((v) => ({ ...v, author: theme.author, base: theme.name, assets: theme.assets, summary: lookSummary(v.look) }))];
+  popover(anchor, (pop) => {
+    pop.classList.add("theme-looks-pop");
+    pop.append(h("div", { class: "ph" }, `${theme.name}: looks`),
+      ...all.map((t) => {
+        const c = themeVars(t);
+        return h("button", { type: "button", class: `pi theme-look${t.id === active ? " sel" : ""}`, "data-look": t.id,
+          onclick: () => { closePopover(); pick(t.name === "Standard" && t.id === theme.id ? theme : t); } },
+        h("span", { class: "look-swatch", style: { background: c.bg }, "aria-hidden": "true" },
+          h("i", { style: { background: c["bg-raised"] } }), h("i", { style: { background: c.accent } }), h("i", { style: { background: c["accent-2"] } })),
+        h("span", { class: "grow" }, h("b", {}, t.name), t.summary ? h("span", { class: "small muted look-sum" }, t.summary) : null),
+        t.id === active ? icon("check") : null);
+      }));
+  });
 }
 
 async function loadThemes(box) {
@@ -4067,6 +4107,7 @@ async function loadThemes(box) {
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). Some themes come in variants with a different look."),
     live?.layout_preset && layoutData().preset !== live.layout_preset ? layoutSuggestion(live, () => loadThemes(box)) : null,
+    themeToolbar(live),
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
@@ -4252,6 +4293,288 @@ function layoutSuggestion(theme, after) {
     h("button", { class: "btn primary small", onclick: () => { setLayout({ ...structuredClone(preset[3]), preset: preset[0] }); toast(`Layout: ${preset[1]}`); el.remove(); after?.(); } }, "Apply"),
     h("button", { class: "btn ghost small", onclick: () => { store.set("hearth.layoutSuggestDismissed", `${theme.id}:${preset[0]}`); el.remove(); } }, "No thanks"));
   return el;
+}
+
+
+// ---------- theme editor ----------
+// Customise any theme (bundled ones are saved as a copy) with a live preview: the draft is
+// applied to the real UI without being remembered until it's saved. The server writes the
+// file from checked values; only themes made here ("custom-…") can be changed or removed.
+const LOOK_SCHEMA = {
+  shape: { label: "Shape and text", keys: [
+    ["radius", "Corner radius (cards, panels)", { min: 0, max: 28, step: 1, unit: "px", def: 10 }],
+    ["radius-small", "Corner radius (buttons)", { min: 0, max: 16, step: 1, unit: "px", def: 6 }],
+    ["pills", "Pill buttons", ["round", "match"]],
+    ["density", "Spacing", ["compact", "comfortable", "spacious"]],
+    ["font", "Font", ["system", "rounded", "serif", "mono", "condensed", "file"]],
+    ["heading-font", "Heading font", ["system", "rounded", "serif", "mono", "condensed", "file"]],
+    ["font-fallback", "Fallback font", ["system", "rounded", "serif", "mono", "condensed"]],
+    ["font-scale", "Text size", { min: 0.85, max: 1.25, step: 0.01, unit: "×", def: 1 }]] },
+  surface: { label: "Panels", keys: [
+    ["style", "Style", ["solid", "glass", "outline", "soft"]],
+    ["blur", "Glass blur", { min: 0, max: 40, step: 1, unit: "px", def: 18 }],
+    ["opacity", "Panel opacity", { min: 0.2, max: 1, step: 0.01, unit: "", def: 0.62 }],
+    ["border", "Borders", ["none", "subtle", "strong"]],
+    ["shadow", "Shadows", ["none", "soft", "deep", "glow"]],
+    ["noise", "Film grain", { min: 0, max: 0.15, step: 0.01, unit: "", def: 0 }]] },
+  background: { label: "Background", keys: [
+    ["style", "Style", ["plain", "gradient", "ambient", "image"]],
+    ["angle", "Gradient angle", { min: 0, max: 360, step: 5, unit: "°", def: 135 }],
+    ["image", "Wallpaper", ["wallpaper.webp", "wallpaper.jpg", "wallpaper.png", "wallpaper.avif"]],
+    ["dim", "Dim", { min: 0, max: 0.9, step: 0.01, unit: "", def: 0.35 }]] },
+  cards: { label: "Album cards", keys: [
+    ["style", "Style", ["plain", "glass", "floating", "wall", "vinyl", "spotlight"]],
+    ["title", "Title", ["below", "overlay", "hover", "hidden"]],
+    ["hover", "Hover effect", ["none", "lift", "zoom", "tilt", "glow"]],
+    ["size", "Size", ["small", "medium", "large"]],
+    ["cover-radius", "Cover corners", { min: 0, max: 50, step: 1, unit: "px", def: 6 }],
+    ["reflection", "Reflection (floating)", "bool"],
+    ["header", "Album page header", ["classic", "hero", "centred"]]] },
+  icons: { label: "Icons", keys: [["set", "Icon set", ["hearth", "hearth-bold", "hearth-thin", "lucide", "custom"]]] },
+};
+const COLOR_TOKENS = [
+  ["bg", "Background", true], ["bg-raised", "Cards and player", true], ["bg-sunk", "Sidebar"], ["bg-hover", "Hover"], ["line", "Lines"],
+  ["text", "Text", true], ["text-2", "Secondary text"], ["text-3", "Hints"], ["accent", "Accent", true], ["accent-2", "Second accent"],
+  ["accent-ink", "Text on accent"], ["accent-soft", "Accent tint"], ["danger", "Errors"], ["ok", "Success"],
+  ["sp-lossless", "Signal path: lossless"], ["sp-enhanced", "Signal path: enhanced"], ["sp-high", "Signal path: high"], ["sp-low", "Signal path: low"],
+];
+const ED = { open: false, el: null };
+
+function themeToolbar(live) {
+  const importer = h("input", { type: "file", accept: ".toml,text/plain", hidden: true, onchange: async () => {
+    const f = importer.files[0];
+    if (!f) return;
+    const t = await attempt(async () => api("/themes/import", { method: "POST", body: await f.text(), headers: { "content-type": "text/plain" } }), "Theme imported");
+    if (t) { AP.themes = null; applyTheme(t); savePref({ theme: t.id }); if (AP.box?.isConnected) loadThemes(AP.box); }
+  } });
+  const baseId = live ? String(live.id).split(":")[0] : null;
+  return h("div", { class: "theme-toolbar" },
+    h("button", { class: "btn small", onclick: () => openThemeEditor(live) }, icon("pencil"), live?.custom ? "Edit theme" : "Customise"),
+    h("button", { class: "btn ghost small", onclick: () => importer.click() }, icon("plus"), "Import .toml"),
+    baseId ? h("a", { class: "btn ghost small", href: `/api/themes/${encodeURIComponent(baseId)}/export`, download: `${baseId}.toml` }, "Export") : null,
+    importer);
+}
+
+/** Hearth's own palette (the "System" look), read from the stylesheet. */
+function systemColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const out = {};
+  for (const [k] of COLOR_TOKENS) { const v = cs.getPropertyValue(`--${k}`).trim(); if (v) out[k] = v; }
+  return out;
+}
+
+function openThemeEditor(source) {
+  closeThemeEditor(false);
+  const orig = currentThemeId();
+  const src = source || { id: null, name: "Hearth", variant: document.documentElement.dataset.theme || (window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark"), colors: systemColors(), look: {}, assets: [] };
+  const custom = !!src.custom && !String(src.id).includes(":");
+  Object.assign(ED, {
+    open: true, orig, custom,
+    id: custom ? src.id : null,
+    from: src.id || null,
+    assets: [...(src.assets || [])],
+    previewId: custom ? src.id : (src.id ? String(src.id).split(":")[0] : "custom-draft"),
+    draft: {
+      name: custom ? src.name : `${src.base ? `${src.base} ${src.name}` : src.name}`,
+      variant: src.variant || "dark",
+      colors: { ...(src.colors || {}) },
+      look: structuredClone(src.look || {}),
+      layout_preset: src.layout_preset || null,
+    },
+  });
+  ED.el = h("aside", { class: "theme-editor", role: "dialog", "aria-label": "Theme editor" });
+  document.body.append(ED.el);
+  document.documentElement.classList.add("editing-theme");
+  drawThemeEditor();
+  previewDraft();
+}
+
+function closeThemeEditor(restore = true) {
+  if (!ED.open) return;
+  ED.open = false;
+  ED.el?.remove();
+  document.documentElement.classList.remove("editing-theme");
+  if (restore) {
+    const t = ED.orig ? findTheme(AP.themes || [], ED.orig) : null;
+    if (t || !ED.orig) applyTheme(t);
+  }
+  if (AP.box?.isConnected) loadThemes(AP.box);
+}
+
+function draftTheme() {
+  const d = ED.draft;
+  return { id: ED.previewId, name: d.name, variant: d.variant, colors: { ...d.colors }, look: d.look, assets: ED.assets };
+}
+function previewDraft() {
+  applyTheme(draftTheme(), false);
+  const c = ED.el?.querySelector(".te-contrast");
+  if (c) c.replaceWith(contrastReport());
+}
+
+/** A CSS colour as #rrggbb for <input type=color> (null when it can't be resolved). */
+function toHex(css) {
+  const probe = h("span", { style: { color: css, display: "none" } });
+  document.body.append(probe);
+  const rgb = parseColor(getComputedStyle(probe).color);
+  probe.remove();
+  return rgb ? `#${rgb.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, "0")).join("")}` : null;
+}
+/** "rgb(…)", "rgba(…)" or "color(srgb …)" → [r, g, b, a] in 0..255. */
+function parseColor(s) {
+  let m = /rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)(?:[ ,/]+([\d.]+))?/.exec(s || "");
+  if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+  m = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?/.exec(s || "");
+  if (m) return [m[1] * 255, m[2] * 255, m[3] * 255, m[4] === undefined ? 1 : +m[4]];
+  return null;
+}
+/** The colour a token resolves to right now (the preview is applied), as [r, g, b]. */
+function tokenRgb(token) {
+  const probe = h("span", { style: { color: `var(--${token})`, display: "none" } });
+  document.body.append(probe);
+  const c = parseColor(getComputedStyle(probe).color);
+  probe.remove();
+  return c;
+}
+function contrast(a, b) {
+  if (!a || !b) return null;
+  const lum = ([r, g, bl]) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl);
+  };
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+const CONTRAST_PAIRS = [["text", "bg", 4.5, "Text on the background"], ["text", "bg-raised", 4.5, "Text on cards and the player"], ["text-2", "bg", 4.5, "Secondary text"],
+  ["text-3", "bg", 3, "Hints"], ["accent-ink", "accent", 4.5, "Text on accent buttons"], ["accent", "bg", 3, "Accent against the background"]];
+function contrastReport() {
+  const rows = CONTRAST_PAIRS.map(([fg, bg, min, label]) => {
+    const r = contrast(tokenRgb(fg), tokenRgb(bg));
+    return { label, r, ok: r == null || r >= min, min };
+  });
+  const bad = rows.filter((x) => !x.ok).length;
+  return h("div", { class: "te-contrast", "data-warnings": bad },
+    h("div", { class: `te-contrast-head ${bad ? "warn" : "ok"}` }, bad ? `${bad} contrast warning${bad > 1 ? "s" : ""}` : "Contrast OK (WCAG AA)"),
+    rows.map((x) => h("div", { class: `te-contrast-row${x.ok ? "" : " warn"}` }, h("span", { class: "grow" }, x.label),
+      h("b", {}, x.r == null ? "?" : `${x.r.toFixed(1)}:1`), h("span", { class: "small muted" }, ` (min ${x.min})`))));
+}
+
+function drawThemeEditor() {
+  const d = ED.draft;
+  const el = ED.el;
+  // A redraw keeps what the user had: open groups, scroll position and the focused control.
+  const scroll = el.scrollTop;
+  const focusLabel = el.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  ED.openSecs = ED.openSecs || new Set(["colours"]);
+  const sec = (id, summary, ...body) => {
+    const det = h("details", { class: "te-sec", "data-section": id, open: ED.openSecs.has(id) }, h("summary", {}, summary), ...body);
+    det.addEventListener("toggle", () => { if (det.open) ED.openSecs.add(id); else ED.openSecs.delete(id); });
+    return det;
+  };
+  const set = (fn) => { fn(); previewDraft(); };
+  const nameInput = h("input", { class: "rename-input", value: d.name, "aria-label": "Theme name", maxlength: 60, oninput: (e) => { d.name = e.target.value; } });
+
+  const colorRow = ([k, label, required]) => {
+    const has = d.colors[k] != null && d.colors[k] !== "";
+    const text = h("input", { class: "te-text", value: has ? d.colors[k] : "", placeholder: has ? "" : "auto", "aria-label": `${label} colour value`,
+      onchange: (e) => set(() => { const v = e.target.value.trim(); if (v) d.colors[k] = v; else if (!required) delete d.colors[k]; drawThemeEditor(); }) });
+    const pick = h("input", { type: "color", value: (has && toHex(d.colors[k])) || toHex(`var(--${k})`) || "#000000", "aria-label": `${label} colour`,
+      oninput: (e) => set(() => { d.colors[k] = e.target.value; text.value = e.target.value; text.placeholder = ""; }) });
+    return h("div", { class: "te-row", "data-token": k }, h("span", { class: "grow" }, label, required ? null : h("span", { class: "small muted" }, has ? "" : " · auto")),
+      pick, text,
+      !required && has ? h("button", { class: "icon-btn sm", title: "Back to automatic", "aria-label": `${label}: automatic`, onclick: () => set(() => { delete d.colors[k]; drawThemeEditor(); }) }, icon("x")) : null);
+  };
+
+  const lookRow = (section, [key, label, spec]) => {
+    const aria = `${LOOK_SCHEMA[section].label}: ${label}`;
+    const cur = d.look[section]?.[key];
+    const put = (v) => set(() => {
+      d.look[section] = { ...(d.look[section] || {}) };
+      if (v === undefined) delete d.look[section][key]; else d.look[section][key] = v;
+      if (!Object.keys(d.look[section]).length) delete d.look[section];
+    });
+    let control;
+    if (Array.isArray(spec)) {
+      let options = spec;
+      if (key === "image") options = spec.filter((o) => ED.assets.includes(o));
+      if (key === "font" || key === "heading-font") options = spec.filter((o) => o !== "file" || ED.assets.includes("font.woff2"));
+      if (section === "icons") options = spec.filter((o) => o !== "custom" || ED.assets.includes("icons.svg"));
+      control = h("select", { class: "select", "aria-label": aria, onchange: (e) => { put(e.target.value || undefined); drawThemeEditor(); } },
+        h("option", { value: "", selected: cur == null }, "Default"), options.map((o) => h("option", { value: o, selected: cur === o }, o === "file" ? "the theme's font" : o === "custom" ? "the theme's own" : o)));
+    } else if (spec === "bool") {
+      control = h("select", { class: "select", "aria-label": aria, onchange: (e) => { put(e.target.value === "" ? undefined : e.target.value === "yes"); } },
+        h("option", { value: "", selected: cur == null }, "Default"), h("option", { value: "yes", selected: cur === true }, "yes"), h("option", { value: "no", selected: cur === false }, "no"));
+    } else {
+      const out = h("span", { class: "te-val" }, cur == null ? "default" : `${cur}${spec.unit}`);
+      control = h("span", { class: "te-range" },
+        h("input", { type: "range", min: spec.min, max: spec.max, step: spec.step, value: cur ?? spec.def, "aria-label": aria, class: cur == null ? "unset" : "",
+          oninput: (e) => { const v = +e.target.value; out.textContent = `${v}${spec.unit}`; e.target.classList.remove("unset"); put(v); } }),
+        out,
+        cur != null ? h("button", { class: "icon-btn sm", title: "Default", "aria-label": `${aria}: default`, onclick: () => { put(undefined); drawThemeEditor(); } }, icon("x")) : null);
+    }
+    return h("div", { class: "te-row", "data-look": `${section}.${key}` }, h("span", { class: "grow" }, label), control);
+  };
+
+  const wallpaper = h("input", { type: "file", accept: "image/webp,image/jpeg,image/png,image/avif", hidden: true, onchange: async () => {
+    const f = wallpaper.files[0];
+    if (!f || !ED.id) return;
+    const t = await attempt(async () => {
+      const r = await fetch(`/api/themes/${encodeURIComponent(ED.id)}/wallpaper`, { method: "PUT", body: f, headers: { "content-type": f.type } });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      return r.json();
+    }, "Wallpaper added");
+    if (t) { ED.assets = [...(t.assets || [])]; d.look.background = { ...(d.look.background || {}), ...t.look.background }; AP.themes = null; previewDraft(); drawThemeEditor(); }
+  } });
+
+  const save = async (asCopy) => {
+    const body = { ...d, name: d.name.trim() || "My theme", layout_preset: d.layout_preset || undefined };
+    if (asCopy) { body.from = ED.from || undefined; if (ED.custom && body.name === findTheme(AP.themes || [], ED.id)?.name) body.name = `${body.name} (copy)`; }
+    else body.id = ED.id;
+    const t = await attempt(() => post("/themes", body), asCopy ? "Saved as a new theme" : "Theme saved");
+    if (!t) return;
+    AP.themes = null;
+    await themeList(true);
+    applyTheme(t);
+    savePref({ theme: t.id });
+    Object.assign(ED, { custom: true, id: t.id, from: t.id, previewId: t.id, orig: t.id, assets: [...(t.assets || [])] });
+    d.name = t.name;
+    drawThemeEditor();
+  };
+  const remove = async () => {
+    if (!window.confirm(`Remove the theme “${d.name}”?`)) return;
+    const ok = await attempt(() => api(`/themes/${encodeURIComponent(ED.id)}`, { method: "DELETE" }), "Theme removed");
+    if (ok === undefined) return;
+    AP.themes = null;
+    ED.orig = null;
+    closeThemeEditor(true);
+    savePref({ theme: null });
+  };
+
+  el.replaceChildren(...[
+    h("div", { class: "te-head" }, h("b", {}, ED.custom ? "Edit theme" : "Customise"), h("span", { class: "grow" }),
+      h("button", { class: "icon-btn sm", title: "Close without saving", "aria-label": "Close without saving", onclick: () => closeThemeEditor(true) }, icon("x"))),
+    ED.custom ? null : h("p", { class: "small muted te-note" }, "Bundled themes stay as they are: your changes are saved as a new theme."),
+    h("div", { class: "te-row" }, h("span", { class: "grow" }, "Name"), nameInput),
+    h("div", { class: "te-row" }, h("span", { class: "grow" }, "Light or dark"),
+      h("div", { class: "seg", role: "group", "aria-label": "Light or dark" }, [["dark", "Dark"], ["light", "Light"]].map(([v, l]) =>
+        h("button", { type: "button", class: d.variant === v ? "on" : "", onclick: () => set(() => { d.variant = v; drawThemeEditor(); }) }, l)))),
+    contrastReport(),
+    sec("colours", "Colours", COLOR_TOKENS.map(colorRow)),
+    Object.entries(LOOK_SCHEMA).map(([section, def]) => sec(section, def.label,
+      def.keys.map((k) => lookRow(section, k)),
+      section === "background" ? h("div", { class: "te-row" }, h("span", { class: "grow small muted" }, ED.id ? "Your own wallpaper (WebP, JPEG, PNG or AVIF, up to 8 MB)" : "Save the theme first to add your own wallpaper."),
+        ED.id ? h("button", { class: "btn ghost small", onclick: () => wallpaper.click() }, "Upload…") : null, wallpaper) : null)),
+    sec("layout", "Suggested layout",
+      h("div", { class: "te-row" }, h("span", { class: "grow" }, "Offer this layout with the theme"),
+        h("select", { class: "select", "aria-label": "Suggested layout", onchange: (e) => { d.layout_preset = e.target.value || null; } },
+          h("option", { value: "", selected: !d.layout_preset }, "None"), LAYOUT_PRESETS.map(([id, name]) => h("option", { value: id, selected: d.layout_preset === id }, name))))),
+    h("div", { class: "te-foot" },
+      ED.custom ? h("button", { class: "btn primary small", onclick: () => save(false) }, "Save") : null,
+      h("button", { class: `btn ${ED.custom ? "" : "primary "}small`, onclick: () => save(true) }, "Save as copy"),
+      h("button", { class: "btn ghost small", onclick: () => closeThemeEditor(true) }, "Cancel"),
+      ED.custom ? h("button", { class: "btn ghost small te-delete", onclick: remove }, "Remove") : null),
+  ].flat(Infinity).filter((n) => n != null && n !== false));
+  el.scrollTop = scroll;
+  if (focusLabel) [...el.querySelectorAll("[aria-label]")].find((x) => x.getAttribute("aria-label") === focusLabel)?.focus({ preventScroll: true });
 }
 
 // ---------- appearance profiles ----------
