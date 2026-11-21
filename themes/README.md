@@ -136,6 +136,15 @@ images, text, gradients and anything else are dropped. For colours that follow t
 these classes: `a1`/`a2` (stroke in accent / accent-2), `f1`/`f2` (fill in accent /
 accent-2) and `soft` (faded). Neon Tokyo's `icons.svg` is an example.
 
+## Suggesting a layout
+
+A theme (or a variant) may suggest one of the layout presets of Settings → Layout. Hearth
+offers it when the theme is picked; it's never applied without asking.
+
+```toml
+layout-preset = "cover-wall"   # classic | minimal | power | cover-wall
+```
+
 ## Variants
 
 A theme may come in variants. Each `[variants.<id>]` table has a `name` and overrides any of

@@ -98,6 +98,9 @@ pub struct Theme {
     pub variant: String,
     pub colors: BTreeMap<String, String>,
     pub look: Look,
+    /// A layout preset the theme suggests (`layout-preset`); the user decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_preset: Option<String>,
     /// Asset files of a folder theme (fixed names, checked), e.g. `wallpaper.webp`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<String>,
@@ -114,6 +117,8 @@ pub struct Variant {
     pub variant: String,
     pub colors: BTreeMap<String, String>,
     pub look: Look,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_preset: Option<String>,
 }
 
 /// CSS functions a colour (or the shadow token) may use.
@@ -192,6 +197,16 @@ fn look(t: &toml::Table, what: &str) -> Result<Look, String> {
         }
     }
     Ok(out)
+}
+
+fn layout_preset(v: Option<&Value>, what: &str) -> Result<Option<String>, String> {
+    match v {
+        None => Ok(None),
+        Some(v) => match v.as_str() {
+            Some(p) if crate::appearance::PRESETS.contains(&p) => Ok(Some(p.to_string())),
+            _ => Err(format!("`{what}layout-preset` must be one of: {}", crate::appearance::PRESETS.join(", "))),
+        },
+    }
 }
 
 fn light_or_dark(v: Option<&Value>, default: &str) -> String {
@@ -405,6 +420,7 @@ pub fn parse_with_assets(id: &str, text: &str, assets: Vec<String>) -> Result<Th
     }
     let look = look(&t, "")?;
     check_refs(&look, &assets, "")?;
+    let preset = layout_preset(t.get("layout-preset"), "")?;
     let mut variants = Vec::new();
     if let Some(v) = t.get("variants") {
         for (vid, vt) in table(v, "variants")? {
@@ -427,10 +443,11 @@ pub fn parse_with_assets(id: &str, text: &str, assets: Vec<String>) -> Result<Th
                 variant: light_or_dark(vt.get("variant"), &variant),
                 colors: vcolors,
                 look: vlook,
+                layout_preset: layout_preset(vt.get("layout-preset"), &what)?.or_else(|| preset.clone()),
             });
         }
     }
-    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, assets, variants })
+    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, layout_preset: preset, assets, variants })
 }
 
 /// All valid themes in `dir` (`<id>.toml` files and `<id>/theme.toml` folders), sorted by
@@ -548,7 +565,7 @@ mod tests {
             &format!(
                 "{BASE}[shape]\nradius = 10\nfont = \"system\"\n\
                  [variants.compact]\nname = \"Compact\"\nshape = {{ radius = 4, density = \"compact\" }}\n\
-                 [variants.paper]\nname = \"Paper\"\nvariant = \"light\"\ncolors = {{ bg = \"#fff\" }}\n"
+                 [variants.paper]\nname = \"Paper\"\nvariant = \"light\"\ncolors = {{ bg = \"#fff\" }}\nlayout-preset = \"cover-wall\"\n"
             ),
         )
         .unwrap();
@@ -561,6 +578,7 @@ mod tests {
         assert_eq!(c.colors["bg"], "#000");
         assert_eq!((p.variant.as_str(), p.colors["bg"].as_str(), p.colors["accent"].as_str()), ("light", "#fff", "#f00"));
         assert_eq!(t.look["shape"]["radius"], serde_json::json!(10.0), "base unchanged");
+        assert_eq!((c.layout_preset.as_deref(), p.layout_preset.as_deref()), (None, Some("cover-wall")), "layout suggestion per variant");
 
         for bad in [
             "[variants.x]\nshape = { radius = 4 }",               // no name
@@ -568,6 +586,7 @@ mod tests {
             "[variants.\"a:b\"]\nname = \"Colon\"",                // bad id
             "[variants.x]\nname = \"X\"\nshape = { radius = 99 }", // validated like the base
             "[variants.x]\nname = \"X\"\ncolors = { bg = \"url(x)\" }",
+            "[variants.x]\nname = \"X\"\nlayout-preset = \"fancy\"",
         ] {
             assert!(parse("x", &format!("{BASE}{bad}\n")).is_err(), "{bad}");
         }

@@ -21,7 +21,8 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     /// Known keys only: `theme` (theme id, `<theme>:<variant>`, or null = Hearth's own
-    /// look), `seek_style`, `grid_size`, `icon_set`. A missing key means "not chosen yet".
+    /// look), `seek_style`, `grid_size`, `icon_set`, `layout` (what is shown where). A missing
+    /// key means "not chosen yet".
     pub data: Map<String, Value>,
     /// ms since the epoch
     pub updated_at: i64,
@@ -58,6 +59,73 @@ fn valid_theme_ref(s: &str) -> bool {
     theme_ok && variant_ok
 }
 
+/// Layout slots and their item ids (the web app's registry, `LAYOUT_SLOTS` in app.js).
+const NAV: &[&str] = &["albums", "artists", "search", "radio", "playlists", "tags", "queue", "zones", "eq", "settings"];
+const PLAYER: &[&str] = &["cover", "shuffle", "repeat", "signal", "zone", "volume"];
+const CARD: &[&str] = &["title", "artist", "year", "tracks", "length"];
+const TRACKS: &[&str] = &["num", "artist", "quality", "tags", "dur"];
+const NOW: &[&str] = &["background", "glow", "quality", "waveform", "spectrum"];
+const START: &[&str] = &["albums", "artists", "search", "radio", "playlists", "tags", "queue", "zones", "now"];
+pub const PRESETS: &[&str] = &["classic", "minimal", "power", "cover-wall"];
+
+/// Ids from `allowed` in `v` (an array), in order, without duplicates; unknown ids are dropped.
+fn id_list(v: &Value, allowed: &[&str], what: &str) -> Result<Vec<Value>, Error> {
+    let arr = v.as_array().ok_or_else(|| Error::Bad(format!("layout.{what}: a list of ids")))?;
+    let mut out: Vec<Value> = Vec::new();
+    for x in arr {
+        let id = x.as_str().ok_or_else(|| Error::Bad(format!("layout.{what}: a list of ids")))?;
+        if allowed.contains(&id) && !out.iter().any(|o| o == id) {
+            out.push(Value::from(id));
+        }
+    }
+    Ok(out)
+}
+
+/// A layout object with known slots only, each checked. Settings can't be hidden from the
+/// sidebar, and the phone bar holds at most 5 items.
+fn check_layout(v: &Value) -> Result<Value, Error> {
+    let o = v.as_object().ok_or_else(|| Error::Bad("layout: an object".into()))?;
+    let mut out = Map::new();
+    for (k, v) in o {
+        let checked = match k.as_str() {
+            "nav" => {
+                let n = v.as_object().ok_or_else(|| Error::Bad("layout.nav: {order, hidden}".into()))?;
+                let mut m = Map::new();
+                if let Some(order) = n.get("order") {
+                    m.insert("order".into(), Value::Array(id_list(order, NAV, "nav.order")?));
+                }
+                if let Some(hidden) = n.get("hidden") {
+                    let h: Vec<Value> = id_list(hidden, NAV, "nav.hidden")?.into_iter().filter(|x| x != "settings").collect();
+                    m.insert("hidden".into(), Value::Array(h));
+                }
+                Value::Object(m)
+            }
+            "nav.mobile" => {
+                let l = id_list(v, NAV, "nav.mobile")?;
+                if l.len() > 5 {
+                    return bad("layout.nav.mobile: at most 5 items");
+                }
+                Value::Array(l)
+            }
+            "player" => Value::Array(id_list(v, PLAYER, "player")?),
+            "card" => Value::Array(id_list(v, CARD, "card")?),
+            "tracks" => Value::Array(id_list(v, TRACKS, "tracks")?),
+            "now" => Value::Array(id_list(v, NOW, "now")?),
+            "start" => match v.as_str() {
+                Some(s) if START.contains(&s) => v.clone(),
+                _ => return bad(format!("layout.start: one of {}", START.join(", "))),
+            },
+            "preset" => match v.as_str() {
+                Some(s) if PRESETS.contains(&s) => v.clone(),
+                _ => return bad(format!("layout.preset: one of {}", PRESETS.join(", "))),
+            },
+            _ => continue,
+        };
+        out.insert(k.clone(), checked);
+    }
+    Ok(Value::Object(out))
+}
+
 /// Check a data patch. `Some(None)` for a key means "remove it" (back to not chosen); the
 /// theme's null is a real choice (Hearth's own look) and is kept.
 fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)>, Error> {
@@ -70,6 +138,8 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("seek_style", Value::String(s)) if ["waveform", "scope", "plain"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("grid_size", Value::String(s)) if ["", "small", "medium", "large"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("layout", Value::Null) => Some(None),
+            ("layout", l) => Some(Some(check_layout(l)?)),
             ("seek_style" | "grid_size" | "icon_set", Value::Null) => Some(None),
             ("icon_set", _) => return bad("icon_set: \"\" (from the theme), hearth, hearth-bold, hearth-thin or lucide"),
             ("seek_style", _) => return bad("seek_style: waveform, scope or plain"),
@@ -235,6 +305,32 @@ mod tests {
         assert_eq!(delete(&s, "kitchen-tablet-2").unwrap_err(), Error::NotFound);
         assert!(delete(&s, "default").is_err());
         assert_eq!(get(&s, "kitchen-tablet").unwrap().data["grid_size"], "large", "stored");
+    }
+
+    #[test]
+    fn layouts_are_checked() {
+        let s = Settings::in_memory();
+        let l = json!({
+            "nav": { "order": ["queue", "albums", "bogus", "albums"], "hidden": ["eq", "settings"] },
+            "nav.mobile": ["albums", "search", "queue", "zones", "settings"],
+            "player": ["cover", "zone", "nope"], "card": [], "tracks": ["num", "dur"], "now": ["glow"],
+            "start": "queue", "preset": "minimal", "future": 1
+        });
+        let p = update(&s, "default", None, Some(&obj(json!({ "layout": l })))).unwrap();
+        assert_eq!(p.data["layout"], json!({
+            "nav": { "order": ["queue", "albums"], "hidden": ["eq"] },
+            "nav.mobile": ["albums", "search", "queue", "zones", "settings"],
+            "player": ["cover", "zone"], "card": [], "tracks": ["num", "dur"], "now": ["glow"],
+            "start": "queue", "preset": "minimal"
+        }), "unknown and duplicate ids dropped, Settings can't be hidden");
+        for bad_layout in [
+            json!("classic"), json!({ "nav": [] }), json!({ "player": "cover" }), json!({ "card": [1] }),
+            json!({ "nav.mobile": ["albums", "artists", "search", "radio", "queue", "zones"] }),
+            json!({ "start": "eq" }), json!({ "preset": "fancy" }),
+        ] {
+            assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
+        }
+        assert!(!update(&s, "default", None, Some(&obj(json!({ "layout": null })))).unwrap().data.contains_key("layout"));
     }
 
     #[test]

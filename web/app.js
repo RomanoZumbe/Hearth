@@ -1258,14 +1258,14 @@ function buildPlayer() {
   P.play = h("button", { class: "play", title: "Play/Pause (space)", onclick: () => control("play_pause") }, icon("play"));
   P.prev = h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev"));
   P.next = h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next"));
-  P.shuffle = h("button", { class: "icon-btn sm", title: "Shuffle", onclick: () => {
+  P.shuffle = h("button", { class: "icon-btn sm p-shuffle", title: "Shuffle", onclick: () => {
     const z = currentZone(); if (z) control("shuffle", { enabled: !z.shuffle });
   } }, icon("shuffle"));
-  P.repeat = h("button", { class: "icon-btn sm", title: "Repeat", onclick: () => {
+  P.repeat = h("button", { class: "icon-btn sm p-repeat", title: "Repeat", onclick: () => {
     const z = currentZone(); if (!z) return;
     control("repeat", { mode: { off: "all", all: "one", one: "off" }[z.repeat] });
   } }, icon("repeat"));
-  P.repeatOne = h("span", { class: "small", style: { marginLeft: "-8px", fontWeight: 700, color: "var(--accent)" } });
+  P.repeatOne = h("span", { class: "small p-repeat", style: { marginLeft: "-8px", fontWeight: 700, color: "var(--accent)" } });
   P.cur = h("span", {}, "0:00");
   P.dur = h("span", {}, "0:00");
   P.seek = h("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Seek" });
@@ -1440,9 +1440,24 @@ function albumCard(a) {
   const card = cardShell(`album:${a.id}`, a.title, `#/album/${a.id}`, { "data-album": a.id });
   const cover = art(a.id, a.title);
   cover.append(h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playAlbum(a.id); } }, icon("play")));
-  card.append(sleeve(cover), h("div", { class: "t ellipsis", title: a.title }, a.title), h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
+  card.append(sleeve(cover), ...cardInfo(a));
   if (playingAlbum === a.id) card.classList.add("playing");
   return card;
+}
+
+/** The lines under a cover, as the layout says (card slot). The title stays for screen readers. */
+function cardInfo(a) {
+  const v = layoutVisible("card");
+  const parts = [
+    v.has("artist") && a.artist,
+    v.has("year") && a.year,
+    v.has("tracks") && a.track_count && `${a.track_count} track${a.track_count === 1 ? "" : "s"}`,
+    v.has("length") && a.duration_ms && fmtLong(a.duration_ms),
+  ].filter(Boolean);
+  return [
+    h("div", { class: `t ellipsis${v.has("title") ? "" : " sr-only"}`, title: a.title }, a.title),
+    parts.length ? h("div", { class: "s ellipsis" }, parts.join(" · ")) : null,
+  ].filter(Boolean);
 }
 
 function streamingAlbumCard(a) {
@@ -1460,8 +1475,7 @@ function streamingAlbumCard(a) {
     } }, icon(linked ? "check" : "plus"));
   cover.append(srcBadge(a.service), add,
     h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playService(a.service, "album", a.id); } }, icon("play")));
-  card.append(sleeve(cover), h("div", { class: "t ellipsis", title: a.title }, a.title),
-    h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
+  card.append(sleeve(cover), ...cardInfo(a));
   return card;
 }
 
@@ -1561,6 +1575,7 @@ async function renderAlbum(id, token) {
   const albumTags = tagLine("album", album.id, (r) => { albumTagList = r.tags; if (r.tracks) fillTrackTags(r, albumTagList); else refreshTags(); });
 
   const tbody = h("tbody");
+  const cols = layoutVisible("tracks");
   let lastDisc = null;
   tracks.forEach((t, i) => {
     if (multiDisc && (t.disc_no || 1) !== lastDisc) {
@@ -1569,8 +1584,11 @@ async function renderAlbum(id, token) {
     }
     tbody.append(h("tr", { "data-track": t.id, tabindex: 0, onclick: () => playAlbum(album.id, i),
       onkeydown: (e) => { if (e.key === "Enter") playAlbum(album.id, i); } },
-    h("td", { class: "num" }, t.track_no ?? i + 1),
-    h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), variousArtists ? h("div", { class: "sub" }, t.artist) : null),
+    h("td", { class: "num", hidden: !cols.has("num") }, t.track_no ?? i + 1),
+    h("td", {}, h("div", { class: "title" }, t.title,
+      cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
+      h("span", { class: "ttags", hidden: !cols.has("tags") })),
+    variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
     h("td", { class: "row-actions" },
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
@@ -1578,7 +1596,7 @@ async function renderAlbum(id, token) {
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
-    h("td", { class: "dur" }, fmtTime(t.duration_ms))));
+    h("td", { class: "dur", hidden: !cols.has("dur") }, fmtTime(t.duration_ms))));
   });
 
   show(
@@ -2785,7 +2803,7 @@ function renderNow() {
   const z = currentZone();
   const np = z?.now_playing;
   NP.key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
-  const root = h("div", { class: "np-view" });
+  const root = h("div", { class: "np-view", "data-hide": LAYOUT_SLOTS.now.items.map(([id]) => id).filter((id) => !layoutHas("now", id)).join(" ") });
   const bg = h("div", { class: "np-bg" });
   root.append(bg, h("div", { class: "np-shade" }));
   if (!z || !np) {
@@ -3695,6 +3713,7 @@ const DEVICE_GROUPS = [
 
 const SETTINGS_TABS = [
   ["appearance", "Appearance"],
+  ["layout", "Layout"],
   ["zones", "Zones"],
   ["playback", "Playback"],
   ["alarms", "Alarms"],
@@ -3714,7 +3733,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
   const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
 }
@@ -4042,11 +4061,12 @@ async function loadThemes(box) {
   const live = all.find((t) => t.id === active);
   if (live) applyTheme(live);
   const pick = (t) => { applyTheme(t); savePref({ theme: t ? t.id : null }); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
-  box.replaceChildren(
+  box.replaceChildren(...[
     profileSection(),
     h("div", { class: "section-title" }, "Theme"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). Some themes come in variants with a different look."),
+    live?.layout_preset && layoutData().preset !== live.layout_preset ? layoutSuggestion(live, () => loadThemes(box)) : null,
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
@@ -4055,7 +4075,7 @@ async function loadThemes(box) {
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
     h("div", { class: "seg seek-style", role: "group" }, SEEK_STYLES.map(([v, l]) =>
-      h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l))));
+      h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l)))].flat(Infinity).filter((n) => n != null && n !== false));
 }
 
 function iconSection(themes) {
@@ -4072,6 +4092,166 @@ function iconSection(themes) {
       h("button", { type: "button", class: iconChoice() === v ? "on" : "", "data-set": v, onclick: () => { setIconChoice(v); if (AP.box?.isConnected) loadThemes(AP.box); } }, label(v)))),
     h("div", { class: "icon-preview", "aria-hidden": "true" }, preview.map((n) => icon(n))),
   ];
+}
+
+// ---------- layout: what is shown where ----------
+// Slots and their items; the server checks the same ids (crate::appearance). A layout stores
+// only what differs from the defaults: nav {order, hidden}, "nav.mobile" (up to 5 ids; none =
+// all items), player / card / tracks / now (lists of visible items), start (first page).
+const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
+const LAYOUT_SLOTS = {
+  player: { label: "Player bar", help: "Controls next to play/pause and the seek bar.", items: [["cover", "Cover"], ["shuffle", "Shuffle"], ["repeat", "Repeat"], ["signal", "Signal path (format and quality)"], ["zone", "Zone button"], ["volume", "Volume"]] },
+  card: { label: "Album cards", help: "The lines under each cover.", items: [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["tracks", "Number of tracks"], ["length", "Length"]], off: ["tracks", "length"] },
+  tracks: { label: "Track lists", help: "Columns of an album's track list.", items: [["num", "Track number"], ["artist", "Artist on every track"], ["quality", "Quality (bit depth / sample rate)"], ["tags", "Tags"], ["dur", "Duration"]], off: ["artist", "quality"] },
+  now: { label: "Now Playing", help: "Parts of the Now Playing view.", items: [["background", "Artist picture behind it"], ["glow", "Glow around the cover"], ["quality", "Format and quality chips"], ["waveform", "Waveform seek bar"], ["spectrum", "Spectrum"]] },
+};
+const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
+const LAYOUT_PRESETS = [
+  ["classic", "Classic", "Hearth as it comes.", {}],
+  ["minimal", "Minimal", "Fewer controls and links, covers with titles only.",
+    { nav: { hidden: ["radio", "tags", "eq"] }, "nav.mobile": ["albums", "search", "queue", "zones", "settings"], player: ["cover", "zone", "volume"], card: ["title"], tracks: ["num", "dur"], now: ["background", "glow"] }],
+  ["power", "Power user", "Everything shown, with quality details.",
+    { "nav.mobile": ["albums", "search", "queue", "zones", "settings"], card: ["title", "artist", "year", "tracks", "length"], tracks: ["num", "artist", "quality", "tags", "dur"] }],
+  ["cover-wall", "Cover wall", "Covers without text; the albums are the page.",
+    { card: [], "nav.mobile": ["albums", "artists", "search", "queue", "settings"] }],
+];
+const LAYOUT_KEY = "hearth.layout";
+function layoutData() {
+  try { const v = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+function layoutVisible(slot) {
+  const d = layoutData()[slot];
+  const def = LAYOUT_SLOTS[slot];
+  return new Set(Array.isArray(d) ? d : def.items.map(([id]) => id).filter((id) => !(def.off || []).includes(id)));
+}
+const layoutHas = (slot, id) => layoutVisible(slot).has(id);
+function navOrder() {
+  const order = (layoutData().nav?.order || []).filter((id) => NAV_ITEMS.some(([k]) => k === id));
+  return [...order, ...NAV_ITEMS.map(([id]) => id).filter((id) => !order.includes(id))];
+}
+const navHidden = () => new Set((layoutData().nav?.hidden || []).filter((id) => id !== "settings"));
+function startPage() { const s = layoutData().start; return START_PAGES.some(([k]) => k === s) ? s : "albums"; }
+
+/** Apply the layout to the persistent parts (sidebar, phone bar, player); views read it when
+ *  they render. */
+function applyLayout(rerender = false) {
+  const nav = $("#nav");
+  if (nav) {
+    const hidden = navHidden();
+    const links = new Map([...nav.querySelectorAll("a[data-route]")].map((a) => [a.dataset.route, a]));
+    for (const id of navOrder()) { const a = links.get(id); if (a) { nav.append(a); a.hidden = hidden.has(id); } }
+    const mobile = layoutData()["nav.mobile"];
+    const inBar = Array.isArray(mobile) && mobile.length ? new Set(mobile) : null;
+    for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id));
+    let more = $("#nav-more");
+    const extras = inBar ? navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)) : [];
+    if (extras.length && !more) {
+      more = h("a", { id: "nav-more", href: "#", class: "nav-more", title: "More", onclick: (e) => { e.preventDefault(); openNavMore(e.currentTarget); } }, icon("list"), h("span", {}, "More"));
+    }
+    if (more) { if (extras.length) nav.append(more); else more.remove(); }
+  }
+  const pl = $("#player");
+  if (pl) pl.dataset.hide = PLAYER_ITEMS().filter((id) => !layoutHas("player", id)).join(" ");
+  if (rerender) render();
+}
+const PLAYER_ITEMS = () => LAYOUT_SLOTS.player.items.map(([id]) => id);
+function openNavMore(anchor) {
+  const inBar = new Set(layoutData()["nav.mobile"] || []);
+  const hidden = navHidden();
+  popover(anchor, (pop) => {
+    pop.append(h("div", { class: "ph" }, "More"),
+      ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)).map((id) =>
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", playlists: "list", tags: "tag", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+  });
+}
+
+/** Change the layout (saved per browser and to the appearance profile). */
+function setLayout(next, fromProfile = false) {
+  store.set(LAYOUT_KEY, JSON.stringify(next || {}));
+  if (!fromProfile) savePref({ layout: next || null });
+  applyLayout(true);
+}
+function editLayout(fn) {
+  const next = structuredClone(layoutData());
+  fn(next);
+  delete next.preset; // edited by hand
+  setLayout(next);
+}
+
+function settingsLayout() {
+  const box = h("div", { class: "settings-group", id: "layout" });
+  const draw = () => {
+    const d = layoutData();
+    const order = navOrder(), hidden = navHidden();
+    const mobile = Array.isArray(d["nav.mobile"]) ? d["nav.mobile"] : [];
+    const theme = findTheme(AP.themes || [], currentThemeId() || "");
+    const move = (id, dir) => editLayout((l) => {
+      const o = navOrder(); const i = o.indexOf(id); const j = i + dir;
+      if (j < 0 || j >= o.length) return;
+      [o[i], o[j]] = [o[j], o[i]];
+      l.nav = { ...(l.nav || {}), order: o };
+    });
+    const sw = (checked, label, onchange, disabled = false) => {
+      const input = h("input", { type: "checkbox", checked, disabled, "aria-label": label, onchange: () => onchange(input.checked) });
+      return h("label", { class: "switch" }, input, h("span", { class: "track" }));
+    };
+    box.replaceChildren(...[
+      h("div", { class: "section-title", style: { marginTop: 0 } }, "Layout"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
+        "Choose what is shown where. The layout belongs to this browser's appearance profile, so devices on the same profile share it."),
+      theme?.layout_preset && d.preset !== theme.layout_preset ? layoutSuggestion(theme, draw) : null,
+      h("div", { class: "layout-presets" }, LAYOUT_PRESETS.map(([id, name, help, l]) =>
+        h("button", { class: `layout-preset${d.preset === id || (id === "classic" && !Object.keys(d).length) ? " on" : ""}`, "data-preset": id, title: help,
+          onclick: () => { setLayout({ ...structuredClone(l), preset: id }); toast(`Layout: ${name}`); draw(); } },
+        h("b", {}, name), h("span", { class: "small muted" }, help)))),
+
+      h("div", { class: "section-title" }, "Sidebar"),
+      h("div", { class: "device-list layout-list", "data-slot": "nav" }, order.map((id, i) => h("div", { class: "device-row", "data-item": id },
+        h("div", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1], id === "settings" ? h("span", { class: "small muted" }, "  · always shown") : null),
+        h("button", { class: "icon-btn sm", title: "Move up", "aria-label": `Move ${id} up`, disabled: i === 0, onclick: () => { move(id, -1); draw(); } }, h("svg", { style: { transform: "rotate(180deg)" } }, h("use", { href: "#i-chevron" }))),
+        h("button", { class: "icon-btn sm", title: "Move down", "aria-label": `Move ${id} down`, disabled: i === order.length - 1, onclick: () => { move(id, 1); draw(); } }, icon("chevron")),
+        sw(!hidden.has(id), `Show ${id}`, (on) => { editLayout((l) => { const hs = new Set(navHidden()); on ? hs.delete(id) : hs.add(id); l.nav = { ...(l.nav || {}), hidden: [...hs] }; }); draw(); }, id === "settings")))),
+
+      h("div", { class: "section-title" }, "Phone bottom bar"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "Up to five links in the bar at the bottom of a phone screen; the rest go under More. None chosen: all links, as small as needed."),
+      h("div", { class: "layout-chips", "data-slot": "nav.mobile" }, order.filter((id) => !hidden.has(id)).map((id) =>
+        h("button", { class: `chip-toggle${mobile.includes(id) ? " on" : ""}`, "data-item": id, disabled: !mobile.includes(id) && mobile.length >= 5,
+          onclick: () => { editLayout((l) => { const m = new Set(mobile); m.has(id) ? m.delete(id) : m.add(id); l["nav.mobile"] = navOrder().filter((x) => m.has(x)); }); draw(); } },
+        NAV_ITEMS.find(([k]) => k === id)[1]))),
+
+      Object.entries(LAYOUT_SLOTS).map(([slot, def]) => {
+        const vis = layoutVisible(slot);
+        return [
+          h("div", { class: "section-title" }, def.label),
+          h("div", { class: "device-list layout-list", "data-slot": slot },
+            def.items.map(([id, label]) => h("div", { class: "device-row", "data-item": id }, h("div", { class: "grow" }, label),
+              sw(vis.has(id), `${def.label}: ${label}`, (on) => { editLayout((l) => { const v = layoutVisible(slot); on ? v.add(id) : v.delete(id); l[slot] = def.items.map(([k]) => k).filter((k) => v.has(k)); }); draw(); })))),
+        ];
+      }),
+
+      h("div", { class: "section-title" }, "Start page"),
+      h("select", { class: "select", "aria-label": "Start page", onchange: (e) => { const v = e.target.value; editLayout((l) => { l.start = v; }); } },
+        START_PAGES.map(([id, label]) => h("option", { value: id, selected: id === startPage() }, label))),
+
+      h("div", { style: { marginTop: "22px" } },
+        h("button", { class: "btn ghost small", onclick: () => { setLayout({}); toast("Layout reset"); draw(); } }, "Reset to Hearth's layout"))].flat(Infinity).filter((n) => n != null && n !== false));
+  };
+  if (!AP.themes) themeList().then(draw);
+  draw();
+  return box;
+}
+
+/** "This theme suggests a layout": offered, never forced. */
+function layoutSuggestion(theme, after) {
+  const preset = LAYOUT_PRESETS.find(([id]) => id === theme.layout_preset);
+  if (!preset) return null;
+  try { if (localStorage.getItem("hearth.layoutSuggestDismissed") === `${theme.id}:${preset[0]}`) return null; } catch { /* ignore */ }
+  const el = h("div", { class: "layout-suggest" },
+    icon("info"),
+    h("div", { class: "grow" }, h("b", {}, `${theme.base ? `${theme.base} · ` : ""}${theme.name}`), ` suggests the ${preset[1]} layout: ${preset[2].toLowerCase()}`),
+    h("button", { class: "btn primary small", onclick: () => { setLayout({ ...structuredClone(preset[3]), preset: preset[0] }); toast(`Layout: ${preset[1]}`); el.remove(); after?.(); } }, "Apply"),
+    h("button", { class: "btn ghost small", onclick: () => { store.set("hearth.layoutSuggestDismissed", `${theme.id}:${preset[0]}`); el.remove(); } }, "No thanks"));
+  return el;
 }
 
 // ---------- appearance profiles ----------
@@ -4125,6 +4305,11 @@ async function applyProfileData(data = {}) {
   }
   if (data.seek_style && data.seek_style !== seekStyle()) { setSeekStyle(data.seek_style, true); changed = true; }
   if (typeof data.icon_set === "string" && data.icon_set !== iconChoice()) { setIconChoice(data.icon_set, true); changed = true; }
+  if ("layout" in data && JSON.stringify(data.layout || {}) !== JSON.stringify(layoutData())) {
+    setLayout(data.layout || {}, true);
+    const lb = $("#layout");
+    if (lb?.isConnected) lb.replaceWith(settingsLayout());
+  }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
     store.set("hearth.gridSize", data.grid_size);
     applyGridSize(data.grid_size);
@@ -4142,6 +4327,7 @@ function localPrefs() {
     if (localStorage.getItem(SEEK_KEY) !== null) out.seek_style = seekStyle();
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
+    if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();
   } catch { /* storage unavailable */ }
   return out;
 }
@@ -4196,7 +4382,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize(), icon_set: iconChoice() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };
@@ -4217,7 +4403,7 @@ function profileSection() {
   return h("div", { class: "profile-section" },
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance profile"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Devices on the same profile share the theme, the icons, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
+      "Devices on the same profile share the theme, the icons, the layout, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
     h("div", { class: "profile-row" }, sel,
       h("button", { class: "btn ghost small", onclick: create }, icon("plus"), "New profile"),
       p ? h("button", { class: "btn ghost small", onclick: rename }, "Rename") : null,
@@ -4427,6 +4613,8 @@ buildPlayer();
 wire();
 renderPlayer();
 applyGridSize();
+applyLayout();
+if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", `#/${startPage()}`);
 (() => { // icons of the stored theme, before the theme list is loaded
   try {
     const t = JSON.parse(localStorage.getItem(THEME_KEY) || "null");

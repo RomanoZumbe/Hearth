@@ -21,6 +21,7 @@ ok         = "#5CFFB0"
 [variants.compact]
 name = "Compact"
 shape = { density = "compact", radius = 4, radius-small = 2, pills = "match", font = "condensed", font-scale = 0.95 }
+layout-preset = "power"
 
 [variants.soft]
 name = "Soft"
@@ -63,6 +64,7 @@ name = "Night Market"
 surface = { style = "glass", blur = 16, opacity = 0.7 }
 background = { style = "image", image = "wallpaper.webp", dim = 0.3 }
 cards = { style = "wall", size = "small", cover-radius = 0 }
+layout-preset = "cover-wall"
 
 # Phase 4: icons. Glass and Hologram use the folder's own duotone icons.svg.
 [variants.thin-lines]

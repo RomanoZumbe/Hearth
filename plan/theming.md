@@ -1,6 +1,6 @@
 # Plan: theming: looks, album display, icons and layout
 
-Status: **phases 1–4 done** (foundations, album display, profiles, icons), phases 5–6 open (written 2026-11-21, after commit
+Status: **phases 1–5 done** (foundations, album display, profiles, icons, layout), phase 6 (editor) open (written 2026-11-21, after commit
 `8df9f84`; see "As built" at the end). Self-contained:
 everything needed to pick this up later is in this file. **User decisions are in §6; where they
 differ from §3/§4, §6 wins.**
@@ -594,3 +594,23 @@ asks.
   Thin Lines and Lucide.
 - Tests: unit `icon_sanitiser_keeps_shapes_only`; suite `iconsgui` (24 checks); `themeassets`
   extended; `tests/ui/lib.mjs` exposes `DOMParser`.
+
+### Phase 5 (2026-11-21)
+- No separate `web/layout.js`: the registry lives in `app.js` (`NAV_ITEMS`, `LAYOUT_SLOTS`
+  player/card/tracks/now, `START_PAGES`, `LAYOUT_PRESETS`). A layout stores only differences:
+  `nav {order, hidden}`, `nav.mobile` (≤ 5 ids; none = all links as before), `player` / `card`
+  / `tracks` / `now` (visible items), `start`, `preset` (last preset applied, cleared by hand
+  edits). Local copy `hearth.layout`; profile data key `layout`, checked by
+  `appearance::check_layout` (unknown ids dropped, Settings never hidden, ≤ 5 phone items).
+- `applyLayout`: reorders/hides the static nav links, marks `.nav-extra` + a `#nav-more` link
+  (phones only, popover with the rest), `#player[data-hide]`; views read the layout when they
+  render (`cardInfo`, album track list, `.np-view[data-hide]`), so a change re-renders. Start
+  page used when the app opens without a route. Reordering uses up/down buttons (accessible,
+  no drag-and-drop library); the in-place edit mode was left out.
+- Themes: `layout-preset` (top level or per variant, inherited); Neon Tokyo Night Market →
+  cover-wall, Compact → power. Offered in Settings → Appearance and → Layout ("Apply" / "No
+  thanks", remembered per theme in `hearth.layoutSuggestDismissed`).
+- Scope per §6.6: row actions and context menus untouched; track columns apply to the album
+  page's list.
+- Tests: unit `layouts_are_checked`, theme suggestion in `variants_override_the_base`; suite
+  `layoutgui` (30 checks); zones tab list updated.
