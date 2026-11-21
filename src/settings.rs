@@ -39,6 +39,12 @@ impl Settings {
              CREATE TABLE IF NOT EXISTS zone_icons (
                  key  TEXT PRIMARY KEY,   -- same keys as zone_names
                  icon TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS appearance_profiles (
+                 id         TEXT PRIMARY KEY,
+                 name       TEXT NOT NULL,
+                 data       TEXT NOT NULL,     -- JSON, see crate::appearance
+                 updated_at INTEGER NOT NULL   -- ms since the epoch
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
@@ -81,6 +87,28 @@ impl Settings {
             None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
         };
         Ok(())
+    }
+
+    /// Appearance profiles as stored: (id, name, JSON data, updated_at ms), oldest first.
+    pub fn appearance_profiles(&self) -> Vec<(String, String, String, i64)> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT id, name, data, updated_at FROM appearance_profiles ORDER BY rowid") else { return Vec::new() };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn put_appearance_profile(&self, id: &str, name: &str, data: &str, updated_at: i64) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO appearance_profiles(id, name, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, data = excluded.data, updated_at = excluded.updated_at",
+            params![id, name, data, updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_appearance_profile(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM appearance_profiles WHERE id = ?1", [id])? > 0)
     }
 
     /// Small key/value store for server state (e.g. saved zones).

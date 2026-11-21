@@ -99,6 +99,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/artists/{id}/image", get(artist_image).delete(artist_image_reject))
         .route("/api/themes", get(themes))
         .route("/api/themes/{id}/{asset}", get(theme_asset))
+        .route("/api/appearance/profiles", get(profiles).post(profile_create))
+        .route("/api/appearance/profiles/{id}", get(profile_get).put(profile_update).delete(profile_delete))
         .route("/api/albums", get(albums))
         .route("/api/albums/{id}", get(album))
         .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
@@ -270,6 +272,60 @@ async fn artist_image_reject(State(s): State<AppState>, Path(id): Path<i64>) -> 
 async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
     let dir = s.themes_dir.clone();
     Ok(Json(json!(blocking(move || Ok(crate::themes::list(&dir))).await?)))
+}
+
+// ---------- appearance profiles ----------
+
+impl From<crate::appearance::Error> for ApiError {
+    fn from(e: crate::appearance::Error) -> Self {
+        match e {
+            crate::appearance::Error::NotFound => not_found("appearance profile"),
+            crate::appearance::Error::Bad(m) => ApiError(StatusCode::BAD_REQUEST, m),
+        }
+    }
+}
+
+async fn profiles(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::appearance::list(s.zones.settings()))))
+}
+
+async fn profile_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::appearance::get(s.zones.settings(), &id).ok_or_else(|| not_found("appearance profile"))?)))
+}
+
+#[derive(Deserialize)]
+struct ProfileCreate {
+    name: String,
+    /// Copy the data of this profile.
+    #[serde(default)]
+    from: Option<String>,
+}
+
+async fn profile_create(State(s): State<AppState>, Json(b): Json<ProfileCreate>) -> ApiResult<Value> {
+    let p = crate::appearance::create(s.zones.settings(), &b.name, b.from.as_deref())?;
+    let _ = s.events.send(Event::AppearanceChanged { profile: p.clone() });
+    Ok(Json(json!(p)))
+}
+
+#[derive(Deserialize)]
+struct ProfileUpdate {
+    #[serde(default)]
+    name: Option<String>,
+    /// Keys to change; the others stay.
+    #[serde(default)]
+    data: Option<serde_json::Map<String, Value>>,
+}
+
+async fn profile_update(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<ProfileUpdate>) -> ApiResult<Value> {
+    let p = crate::appearance::update(s.zones.settings(), &id, b.name.as_deref(), b.data.as_ref())?;
+    let _ = s.events.send(Event::AppearanceChanged { profile: p.clone() });
+    Ok(Json(json!(p)))
+}
+
+async fn profile_delete(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    crate::appearance::delete(s.zones.settings(), &id)?;
+    let _ = s.events.send(Event::AppearanceRemoved { id });
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// A wallpaper or font of a folder theme (fixed names, checked type and size).

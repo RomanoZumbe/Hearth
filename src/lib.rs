@@ -28,6 +28,7 @@ pub mod services;
 pub mod settings;
 pub mod signalpath;
 pub mod stream;
+pub mod appearance;
 pub mod themes;
 pub mod upnp;
 pub mod watch;

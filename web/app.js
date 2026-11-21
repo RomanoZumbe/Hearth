@@ -133,7 +133,7 @@ function applyGridSize(v = gridSize()) {
 function gridSizeControl() {
   const seg = h("div", { class: "seg grid-size", role: "group", "aria-label": "Cover size" });
   const draw = () => seg.replaceChildren(...GRID_SIZES.map(([v, l]) => h("button", { type: "button", class: gridSize() === v ? "on" : "", title: v ? `${v[0].toUpperCase()}${v.slice(1)} covers` : "Size from the theme",
-    onclick: () => { store.set("hearth.gridSize", v); applyGridSize(v); draw(); } }, l)));
+    onclick: () => { store.set("hearth.gridSize", v); applyGridSize(v); savePref({ grid_size: v }); draw(); } }, l)));
   draw();
   return seg;
 }
@@ -381,6 +381,7 @@ function connect() {
     loadOutputs();
     loadServices();
     loadLinked();
+    initProfiles();
   };
   ws.onmessage = (ev) => {
     let m;
@@ -398,6 +399,10 @@ function connect() {
 let zoneRenderQueued = false;
 function onEvent(m) {
   switch (m.type) {
+    case "appearance_changed":
+    case "appearance_removed":
+      onProfileEvent(m);
+      break;
     case "zone_changed":
       S.zones.set(m.zone.id, m.zone);
       if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
@@ -997,8 +1002,9 @@ function seekColors(el, nowPlaying = false) {
 const SEEK_KEY = "hearth.seekStyle";
 const SEEK_STYLES = [["waveform", "Waveform"], ["scope", "Live wave"], ["plain", "Plain"]];
 function seekStyle() { const v = store.get(SEEK_KEY, "waveform"); return SEEK_STYLES.some(([k]) => k === v) ? v : "waveform"; }
-function setSeekStyle(v) {
+function setSeekStyle(v, fromProfile = false) {
   store.set(SEEK_KEY, v);
+  if (!fromProfile) savePref({ seek_style: v });
   tick();
   if (NP.ui) NP.wfAt = 0;
   const old = NP.ui?.root.querySelector(".np-view-btns");
@@ -3950,18 +3956,19 @@ function themeItem(theme, active, pick) {
 }
 
 async function loadThemes(box) {
-  let themes = [];
-  try { themes = await api("/themes"); } catch { /* offline: only system theme */ }
+  AP.box = box;
+  const themes = await themeList(true);
   const active = currentThemeId();
   // Keep the stored copy in sync if the theme file was edited on the server.
   const all = themes.flatMap((t) => [t, ...(t.variants || []).map((v) => ({ ...v, base: t.name, assets: t.assets }))]);
   const live = all.find((t) => t.id === active);
   if (live) applyTheme(live);
-  const pick = (t) => { applyTheme(t); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
+  const pick = (t) => { applyTheme(t); savePref({ theme: t ? t.id : null }); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
   box.replaceChildren(
-    h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance"),
+    profileSection(),
+    h("div", { class: "section-title" }, "Theme"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
-      "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). Some themes come in variants with a different look. The choice is remembered per browser."),
+      "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). Some themes come in variants with a different look."),
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
@@ -3970,6 +3977,156 @@ async function loadThemes(box) {
       "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
     h("div", { class: "seg seek-style", role: "group" }, SEEK_STYLES.map(([v, l]) =>
       h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l))));
+}
+
+// ---------- appearance profiles ----------
+// A browser follows one profile on the server (theme, seek bar style, cover size), or none
+// ("local": only this browser). Choices made here are saved to the profile; changes from other
+// devices arrive as "appearance_changed" events and are applied right away.
+const PROFILE_KEY = "hearth.profile";
+const AP = { list: [], themes: null, box: null, ready: false };
+const profileId = () => store.get(PROFILE_KEY, "default");
+const currentProfile = () => AP.list.find((p) => p.id === profileId()) || null;
+
+async function themeList(force = false) {
+  if (!AP.themes || force) {
+    try { AP.themes = await api("/themes"); } catch { AP.themes = AP.themes || []; }
+  }
+  return AP.themes;
+}
+function findTheme(themes, id) {
+  for (const t of themes) {
+    if (t.id === id) return t;
+    const v = (t.variants || []).find((x) => x.id === id);
+    if (v) return { ...v, base: t.name, author: t.author, assets: t.assets };
+  }
+  return null;
+}
+
+/** Save choices to this browser's profile (nothing when it follows none). */
+async function savePref(patch) {
+  const id = profileId();
+  if (id === "local" || !AP.ready) return;
+  try {
+    const p = await api(`/appearance/profiles/${encodeURIComponent(id)}`, { method: "PUT", body: { data: patch } });
+    upsertProfile(p);
+  } catch (e) { toast(`Couldn't save to the profile: ${e.message}`, true); }
+}
+function upsertProfile(p) {
+  const i = AP.list.findIndex((x) => x.id === p.id);
+  if (i >= 0) AP.list[i] = p; else AP.list.push(p);
+}
+
+/** Apply a profile's choices here (keys it doesn't have are left as they are). */
+async function applyProfileData(data = {}) {
+  let changed = false;
+  if ("theme" in data && data.theme !== currentThemeId()) {
+    if (data.theme === null) { applyTheme(null); changed = true; }
+    else {
+      let t = findTheme(await themeList(), data.theme);
+      if (!t) t = findTheme(await themeList(true), data.theme); // a theme added since
+      if (t) { applyTheme(t); changed = true; } // a removed theme: keep the current look
+    }
+  }
+  if (data.seek_style && data.seek_style !== seekStyle()) { setSeekStyle(data.seek_style, true); changed = true; }
+  if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
+    store.set("hearth.gridSize", data.grid_size);
+    applyGridSize(data.grid_size);
+    for (const b of document.querySelectorAll(".seg.grid-size button")) b.classList.toggle("on", (GRID_SIZES.find(([, l]) => l === b.textContent)?.[0] ?? null) === data.grid_size);
+    changed = true;
+  }
+  if (changed && AP.box?.isConnected) loadThemes(AP.box);
+}
+
+/** What this browser has chosen itself (used to fill a profile that has nothing yet). */
+function localPrefs() {
+  const out = {};
+  try {
+    if (localStorage.getItem(THEME_KEY) !== null) out.theme = currentThemeId();
+    if (localStorage.getItem(SEEK_KEY) !== null) out.seek_style = seekStyle();
+    if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
+  } catch { /* storage unavailable */ }
+  return out;
+}
+
+/** Load the profiles and follow this browser's one. A profile without a choice yet takes
+ *  this browser's, so nobody's look changes when profiles first appear. */
+async function initProfiles() {
+  try { AP.list = await api("/appearance/profiles"); } catch { return; }
+  AP.ready = true;
+  if (profileId() !== "local" && !currentProfile()) store.set(PROFILE_KEY, "default");
+  await followProfile();
+}
+async function followProfile() {
+  const p = currentProfile();
+  if (!p) { if (AP.box?.isConnected) loadThemes(AP.box); return; }
+  const seed = Object.fromEntries(Object.entries(localPrefs()).filter(([k]) => !(k in p.data)));
+  if (Object.keys(seed).length) await savePref(seed);
+  await applyProfileData(currentProfile().data);
+}
+function onProfileEvent(m) {
+  if (m.type === "appearance_changed") {
+    upsertProfile(m.profile);
+    if (m.profile.id === profileId()) applyProfileData(m.profile.data);
+    else if (AP.box?.isConnected) loadThemes(AP.box);
+  } else if (m.type === "appearance_removed") {
+    AP.list = AP.list.filter((p) => p.id !== m.id);
+    if (m.id === profileId()) {
+      store.set(PROFILE_KEY, "default");
+      toast("This browser's appearance profile was removed: back to Default");
+      followProfile();
+    } else if (AP.box?.isConnected) loadThemes(AP.box);
+  }
+}
+
+async function switchProfile(id) {
+  store.set(PROFILE_KEY, id);
+  if (id === "local") { if (AP.box?.isConnected) loadThemes(AP.box); return; }
+  await followProfile();
+  toast(`Appearance profile: ${currentProfile()?.name || id}`);
+}
+
+function profileSection() {
+  const id = profileId();
+  const sel = h("select", { class: "select", "aria-label": "Appearance profile", onchange: () => switchProfile(sel.value) },
+    AP.list.map((p) => h("option", { value: p.id, selected: p.id === id }, p.name)),
+    h("option", { value: "local", selected: id === "local" }, "Only this browser"));
+  const p = currentProfile();
+  const create = async () => {
+    const name = window.prompt("Name of the new profile (e.g. Phone, Kitchen tablet)");
+    if (!name?.trim()) return;
+    const np = await attempt(() => post("/appearance/profiles", p ? { name: name.trim(), from: p.id } : { name: name.trim() }));
+    if (!np) return;
+    upsertProfile(np);
+    store.set(PROFILE_KEY, np.id);
+    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize() }); // from "only this browser"
+    if (AP.box?.isConnected) loadThemes(AP.box);
+    toast(`Appearance profile: ${np.name}`);
+  };
+  const rename = async () => {
+    const name = window.prompt("New name", p.name);
+    if (!name?.trim() || name.trim() === p.name) return;
+    const r = await attempt(() => api(`/appearance/profiles/${encodeURIComponent(p.id)}`, { method: "PUT", body: { name: name.trim() } }));
+    if (r) { upsertProfile(r); if (AP.box?.isConnected) loadThemes(AP.box); }
+  };
+  const remove = async () => {
+    if (!window.confirm(`Remove the profile “${p.name}”? Devices using it switch to Default.`)) return;
+    const r = await attempt(() => api(`/appearance/profiles/${encodeURIComponent(p.id)}`, { method: "DELETE" }), "Profile removed");
+    if (r === undefined) return;
+    AP.list = AP.list.filter((x) => x.id !== p.id);
+    await switchProfile("default");
+  };
+  const others = p ? AP.list.length > 1 : false;
+  return h("div", { class: "profile-section" },
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance profile"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
+      "Devices on the same profile share the theme, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
+    h("div", { class: "profile-row" }, sel,
+      h("button", { class: "btn ghost small", onclick: create }, icon("plus"), "New profile"),
+      p ? h("button", { class: "btn ghost small", onclick: rename }, "Rename") : null,
+      p && p.id !== "default" ? h("button", { class: "btn ghost small", onclick: remove }, "Remove") : null,
+      others ? h("span", { class: "small muted" }, `${AP.list.length} profiles`) : null),
+    AP.ready ? null : h("p", { class: "small muted" }, "Profiles are unavailable while the server can't be reached; changes stay in this browser."));
 }
 
 // ---------- Sonos stereo pairs ----------

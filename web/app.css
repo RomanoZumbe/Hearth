@@ -327,6 +327,9 @@ select.select {
 .theme-card .preview .main .pill { width: 38%; height: 12px; border-radius: var(--radius-pill); margin-top: auto; }
 .theme-card .meta { padding: calc(8px * var(--space)) calc(10px * var(--space)); font-size: calc(13px * var(--font-scale)); font-weight: 600; display: flex; align-items: center; gap: calc(6px * var(--space)); }
 .theme-card .meta span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-section { margin-bottom: 8px; }
+.profile-row { display: flex; align-items: center; gap: calc(8px * var(--space)); flex-wrap: wrap; }
+.profile-row select { min-width: 200px; }
 .theme-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .theme-item .theme-card { width: 100%; }
 .theme-variants { display: flex; flex-wrap: wrap; gap: 4px; }

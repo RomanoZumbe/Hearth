@@ -19,6 +19,10 @@ pub enum Event {
     TagsChanged,
     /// A track's audio analysis (waveform, loudness) is available.
     AnalysisUpdated { track_id: i64 },
+    /// An appearance profile was created or changed (devices on it apply it).
+    AppearanceChanged { profile: crate::appearance::Profile },
+    /// An appearance profile was removed (devices on it fall back to "default").
+    AppearanceRemoved { id: String },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

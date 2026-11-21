@@ -1,6 +1,6 @@
 # Plan: theming: looks, album display, icons and layout
 
-Status: **phases 1 (foundations) and 2 (album display) done**, phases 3–6 open (written 2026-11-21, after commit
+Status: **phases 1 (foundations), 2 (album display) and 3 (profiles) done**, phases 4–6 open (written 2026-11-21, after commit
 `8df9f84`; see "As built" at the end). Self-contained:
 everything needed to pick this up later is in this file. **User decisions are in §6; where they
 differ from §3/§4, §6 wins.**
@@ -561,3 +561,18 @@ asks.
   folder with `tools/neon_wallpaper.py` output and Orbitron (OFL, `LICENSE-font.txt`);
   variants Glass, Arcade, Hologram, Vinyl Bar, Night Market (base unchanged).
 - Tests: unit `folder_themes_and_assets`; suites `cardsgui` (29 checks) and `themeassets`.
+
+### Phase 3 (2026-11-21)
+- Server `src/appearance.rs`: table `appearance_profiles(id, name, data JSON, updated_at)` in the
+  settings DB; `default` always exists (created on first use, can't be removed); ids are slugs
+  of the name, names unique (case-insensitive), max 50 profiles, 40 characters. Data keys:
+  `theme` (theme or `<theme>:<variant>` id, or null = Hearth's look; needn't exist),
+  `seek_style`, `grid_size`; PUT is a patch, null removes `seek_style`/`grid_size`, unknown keys
+  are dropped. Events `appearance_changed {profile}` / `appearance_removed {id}`.
+- Client: `hearth.profile` (default `default`, `local` = only this browser); `initProfiles` on
+  every WebSocket (re)connect; `savePref` from the theme picker, seek bar style (W key, button,
+  settings) and the cover size control; `applyProfileData` (unknown theme → keep the current
+  look); seeding: keys the profile lacks are filled from this browser's stored choices.
+  The layout (phase 5) will be another data key.
+- Neon Tokyo check: all 8 looks (base + 7 variants) sync from another device (`profilesgui`).
+- Tests: 2 unit tests; suite `profilesgui` (30 checks).
