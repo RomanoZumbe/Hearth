@@ -162,6 +162,7 @@ pub fn health(
     let warning = if recent_dropouts >= 3 {
         Some(match kind {
             OutputKind::Endpoint => "Frequent dropouts on this endpoint. On Wi-Fi, a larger lead_ms in hearth.toml gives it more buffer.".to_string(),
+            OutputKind::Browser => "Frequent dropouts in this browser. Keep its tab open (background tabs get less time), or check the Wi-Fi.".to_string(),
             OutputKind::Local => "Frequent dropouts on this sound card. The computer may be too busy, or the device's buffer too small.".to_string(),
             _ => "Frequent dropouts on this output.".to_string(),
         })

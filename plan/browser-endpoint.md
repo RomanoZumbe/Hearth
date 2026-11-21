@@ -1,6 +1,6 @@
 # Plan: the web app as a Hearth endpoint ("This browser" zone)
 
-Status: **planned, not started** (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
+Status: **Phase 1 done** (2026-11-21); phases 2–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
 everything needed to pick this up later is in this file.
 
 **Goal.** Any browser that has the Hearth web app open can become a speaker: it shows up as
@@ -257,7 +257,7 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
 
 ## 4. Phases
 
-### Phase 1: server: HEP over WebSocket (no browser audio yet)
+### Phase 1: server: HEP over WebSocket (no browser audio yet) [done]
 - `proto.rs`: `encode_body`/`decode_body` (frame without length prefix), Hello `kind`
   (optional, serde default), Status `needs_gesture` (optional).
 - `endpoint.rs`: refactor `connection()` into `run_endpoint(...)` with channels; TCP path on
@@ -268,7 +268,14 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
   replaces the old one.
 - `zone/player.rs`: browser outputs get a deeper write-ahead (new config
   `browser_buffer_ms`, default 3000; same mechanism as `network_buffer_ms`, applied when a
-  zone contains a browser output).
+  zone has **only** browser outputs; in mixed groups the normal 0.5 s applies, so the
+  browser's scheduler must work from WebSocket message events, not timers).
+- *As built:* `endpoint::serve()` is the shared core (TCP `connection()` and the WS session
+  in `api.rs` `browser_endpoint_session` both call it), `endpoint::new_conn`/`next_outgoing`
+  are used by both transports, `ZoneManager::remove_output_if` only removes the exact
+  output (so a replaced connection's cleanup can't remove the new one). Status JSON gained
+  `needs_gesture` (optional). Web UI: "Browsers" group in Settings → Devices, health line in
+  the signal path. Suite `webendpoint` (`tests/api/webendpoint.mjs`, 21 checks).
 - **Tests**: new suite `webendpoint` (Node script with the global `WebSocket`):
   - connects, sends Hello `{kind:"browser", format:"s24"}`;
   - checks the output appears with kind `browser`;

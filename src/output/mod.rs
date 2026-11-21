@@ -67,6 +67,9 @@ pub struct SinkStats {
     /// Audio waiting in the device buffer.
     #[serde(default)]
     pub buffered_ms: Option<f64>,
+    /// Browser endpoints: audio is blocked until someone clicks or presses a key there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_gesture: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -74,6 +77,8 @@ pub struct SinkStats {
 pub enum OutputKind {
     Local,
     Endpoint,
+    /// The web app in a browser, speaking HEP over a WebSocket.
+    Browser,
     Upnp,
     Mpd,
     Cast,

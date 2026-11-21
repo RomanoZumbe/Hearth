@@ -33,6 +33,10 @@ pub struct Config {
     /// so their buffer covers Wi-Fi stalls (ms). EQ changes on them are heard this much later.
     #[serde(default = "default_network_buffer")]
     pub network_buffer_ms: u64,
+    /// Audio sent ahead to browsers playing as speakers (the web app's "This Browser"), when a
+    /// zone has only those: covers background tabs that get less time (ms).
+    #[serde(default = "default_browser_buffer")]
+    pub browser_buffer_ms: u64,
     /// Delay between decoding and playback (ms). Covers network and device latency for sync.
     #[serde(default = "default_lead")]
     pub lead_ms: u64,
@@ -133,6 +137,10 @@ fn default_rescan() -> u64 {
 }
 fn default_network_buffer() -> u64 {
     8000
+}
+
+fn default_browser_buffer() -> u64 {
+    3000
 }
 
 fn default_true() -> bool {

@@ -26,6 +26,14 @@ pub fn set_network_buffer_ms(ms: u64) {
     DEVICE_AHEAD_NS.store((ms.min(60_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Write-ahead for zones made only of browsers (`browser_buffer_ms`): a background tab gets
+/// less time, so it holds more audio.
+static BROWSER_AHEAD_NS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(3_000_000_000);
+
+pub fn set_browser_buffer_ms(ms: u64) {
+    BROWSER_AHEAD_NS.store((ms.min(30_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// A fade, timed by the audio's play time (not by when it is decoded, which can be well ahead).
 #[derive(Clone, Copy)]
 struct Fade {
@@ -814,12 +822,15 @@ impl Player {
             } else if tune != 0 {
                 steps.push(Step::new("delay", None, format!("Sync fine-tuned {tune:+} ms")).detail("applies when this speaker plays together with others"));
             }
-            if !o.synced && ahead > AHEAD_NS {
-                steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail("the speaker's buffer rides out Wi-Fi hiccups"));
+            let browser = o.kind == crate::output::OutputKind::Browser;
+            if (!o.synced || browser) && ahead > AHEAD_NS {
+                let why = if browser { "so the browser keeps playing when its tab is in the background" } else { "the speaker's buffer rides out Wi-Fi hiccups" };
+                steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail(why));
             }
             let kind = match o.kind {
                 crate::output::OutputKind::Local => "Sound card",
                 crate::output::OutputKind::Endpoint => "Hearth endpoint",
+                crate::output::OutputKind::Browser => "Web browser (Hearth web app)",
                 crate::output::OutputKind::Upnp => "Network speaker",
                 crate::output::OutputKind::Mpd => "MPD player",
                 crate::output::OutputKind::Cast => "Google Cast",
@@ -953,8 +964,12 @@ impl Player {
     /// How far ahead of play time audio may be written: far for network speakers only.
     fn ahead_ns(&self) -> i64 {
         let devices_only = !self.sinks.is_empty() && self.sinks.iter().filter(|s| !s.failed).all(|s| !s.output.synced);
+        let browsers_only = !self.sinks.is_empty()
+            && self.sinks.iter().filter(|s| !s.failed).all(|s| s.output.kind == crate::output::OutputKind::Browser);
         if devices_only {
             DEVICE_AHEAD_NS.load(std::sync::atomic::Ordering::Relaxed)
+        } else if browsers_only {
+            BROWSER_AHEAD_NS.load(std::sync::atomic::Ordering::Relaxed)
         } else {
             AHEAD_NS
         }

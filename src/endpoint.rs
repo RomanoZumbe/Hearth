@@ -4,11 +4,12 @@
 use std::io::{BufReader, BufWriter, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use crossbeam_channel::{bounded, RecvTimeoutError};
+use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
 
 use crate::capture::{self, Backend, LoopRule, Source};
 use crate::clock;
@@ -82,16 +83,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
     // Keepalives arrive at least every few seconds; 15 s of silence means the endpoint is gone.
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
 
-    let (tx, rx) = bounded::<Outgoing>(1024);
-    let conn = Arc::new(EndpointConn {
-        id: hello.id.clone(),
-        name: hello.name.clone(),
-        max_rate: hello.max_rate,
-        format: proto::SampleFormat::parse(hello.format.as_deref()),
-        tx,
-        alive: AtomicBool::new(true),
-        status: parking_lot::Mutex::new(None),
-    });
+    let (conn, rx) = new_conn(&hello);
 
     // Writer thread: serializes queued messages; stamps time responses at send time.
     let wstream = stream.try_clone()?;
@@ -99,24 +91,13 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
     let writer = std::thread::Builder::new().name(format!("ep-w-{}", hello.id)).spawn(move || {
         let mut w = BufWriter::new(wstream);
         let ok = (|| -> std::io::Result<()> {
-            loop {
-                let item = match rx.recv_timeout(Duration::from_secs(5)) {
-                    Ok(i) => i,
-                    Err(RecvTimeoutError::Timeout) => Outgoing::Msg(Msg::Ping),
-                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                };
-                let msg = match item {
-                    Outgoing::Msg(m) => m,
-                    Outgoing::TimeResp { t1, t2 } => Msg::TimeResp { t1, t2, t3: clock::now_ns() },
-                };
+            while let Some(msg) = next_outgoing(&rx, &wconn) {
                 proto::write_msg(&mut w, &msg)?;
                 if rx.is_empty() {
                     w.flush()?;
                 }
-                if !wconn.alive.load(Ordering::Relaxed) {
-                    return Ok(());
-                }
             }
+            Ok(())
         })();
         if let Err(e) = ok {
             tracing::debug!("endpoint writer: {e}");
@@ -124,18 +105,80 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
         wconn.alive.store(false, Ordering::Relaxed);
     })?;
 
+    let result = serve(hello, conn.clone(), &zones, server_name, &peer.to_string(), || Ok(proto::read_msg(&mut reader)?));
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+    let _ = conn.tx.try_send(Outgoing::Msg(Msg::Ping)); // wake the writer so it notices
+    let _ = writer.join();
+    result
+}
+
+/// Connection state for an endpoint and the queue its transport sends from.
+pub fn new_conn(hello: &proto::Hello) -> (Arc<EndpointConn>, Receiver<Outgoing>) {
+    let (tx, rx) = bounded::<Outgoing>(1024);
+    let conn = Arc::new(EndpointConn {
+        id: hello.id.clone(),
+        name: hello.name.clone(),
+        max_rate: hello.max_rate,
+        format: proto::SampleFormat::parse(hello.format.as_deref()),
+        browser: hello.kind.as_deref() == Some("browser"),
+        tx,
+        alive: AtomicBool::new(true),
+        status: parking_lot::Mutex::new(None),
+    });
+    (conn, rx)
+}
+
+/// The next message for a transport to send: queued messages (time responses stamped now),
+/// a Ping after 5 s of nothing, `None` once the connection is closed.
+pub fn next_outgoing(rx: &Receiver<Outgoing>, conn: &EndpointConn) -> Option<Msg> {
+    if !conn.alive.load(Ordering::Relaxed) {
+        return None;
+    }
+    let item = match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(i) => i,
+        Err(RecvTimeoutError::Timeout) => Outgoing::Msg(Msg::Ping),
+        Err(RecvTimeoutError::Disconnected) => return None,
+    };
+    if !conn.alive.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(match item {
+        Outgoing::Msg(m) => m,
+        Outgoing::TimeResp { t1, t2 } => Msg::TimeResp { t1, t2, t3: clock::now_ns() },
+    })
+}
+
+/// Live connections by endpoint id: a reconnect with the same id replaces the old one.
+fn live() -> &'static parking_lot::Mutex<HashMap<String, Arc<EndpointConn>>> {
+    static L: OnceLock<parking_lot::Mutex<HashMap<String, Arc<EndpointConn>>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+/// Run an endpoint after its Hello, whatever the transport: registers its output (and system
+/// audio source), answers time requests and status, and cleans up when `next` fails (the
+/// transport closed) or the connection was replaced.
+pub fn serve(
+    hello: proto::Hello,
+    conn: Arc<EndpointConn>,
+    zones: &ZoneManager,
+    server_name: &str,
+    peer: &str,
+    mut next: impl FnMut() -> Result<Msg>,
+) -> Result<()> {
+    if let Some(old) = live().lock().insert(hello.id.clone(), conn.clone()) {
+        tracing::info!("endpoint {} reconnected; closing its old connection", hello.name);
+        old.alive.store(false, Ordering::Relaxed);
+        let _ = old.tx.try_send(Outgoing::Msg(Msg::Ping));
+    }
     conn.send(Msg::Welcome { server: server_name.to_string() })?;
 
     let output_id = format!("ep:{}", url_safe(&hello.id));
     let sink_conn = conn.clone();
-    let output = Output::new(
-        output_id.clone(),
-        hello.name.clone(),
-        OutputKind::Endpoint,
-        Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)),
-    );
+    let kind = if conn.browser { OutputKind::Browser } else { OutputKind::Endpoint };
+    let output = Output::new(output_id.clone(), hello.name.clone(), kind, Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)));
     tracing::info!(
-        "endpoint connected: {} ({}) from {peer}{}{}",
+        "{} connected: {} ({}) from {peer}{}{}",
+        if conn.browser { "browser endpoint" } else { "endpoint" },
         hello.name,
         hello.id,
         if hello.capture { ", offers system audio" } else { "" },
@@ -146,9 +189,9 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
         }
     );
     if hello.playback {
-        zones.add_output(output);
+        zones.add_output(output.clone());
     }
-    let capture_id = format!("ep:{}", url_safe(&hello.id));
+    let capture_id = output_id.clone();
     let capture = hello.capture.then(|| {
         let src = Source::new(
             capture_id.clone(),
@@ -163,10 +206,11 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
 
     let result = (|| -> Result<()> {
         loop {
+            let msg = next()?;
             if !conn.alive.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            match proto::read_msg(&mut reader)? {
+            match msg {
                 Msg::TimeReq { t1 } => {
                     let t2 = clock::now_ns();
                     let _ = conn.tx.try_send(Outgoing::TimeResp { t1, t2 });
@@ -184,15 +228,21 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
         }
     })();
 
-    if capture.is_some() {
+    conn.alive.store(false, Ordering::Relaxed);
+    let replaced = {
+        let mut l = live().lock();
+        let ours = l.get(&hello.id).is_some_and(|c| Arc::ptr_eq(c, &conn));
+        if ours {
+            l.remove(&hello.id);
+        }
+        !ours
+    };
+    if capture.is_some() && !replaced {
         capture::unregister(&capture_id);
     }
-    conn.alive.store(false, Ordering::Relaxed);
-    let _ = stream.shutdown(std::net::Shutdown::Both);
-    zones.remove_output(&output_id);
-    let _ = conn.tx.try_send(Outgoing::Msg(Msg::Ping)); // wake the writer so it notices
-    let _ = writer.join();
-    tracing::info!("endpoint disconnected: {}", hello.name);
+    // A newer connection with the same id already registered its own output; leave it.
+    zones.remove_output_if(&output);
+    tracing::info!("endpoint disconnected: {}{}", hello.name, if replaced { " (replaced)" } else { "" });
     result
 }
 
@@ -213,6 +263,6 @@ impl Backend for EndpointCapture {
 }
 
 /// Output ids appear in URL paths; keep them to a safe character set.
-fn url_safe(id: &str) -> String {
+pub fn url_safe(id: &str) -> String {
     id.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.:".contains(c) { c } else { '-' }).collect()
 }

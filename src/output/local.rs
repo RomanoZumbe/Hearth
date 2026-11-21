@@ -584,6 +584,7 @@ impl Sink for LocalSink {
             latency_ms: (open && lat >= 0).then(|| lat as f64 / 1e6),
             sync_error_ms: open.then(|| sh.sync_err_ns.load(Ordering::Relaxed) as f64 / 1e6),
             buffered_ms: open.then(|| sh.buffered_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate),
+            needs_gesture: false,
         }
     }
 }

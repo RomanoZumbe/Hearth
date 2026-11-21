@@ -607,6 +607,15 @@ impl ZoneManager {
         }
     }
 
+    /// Unregister this exact output, unless it was already replaced by a newer one with the
+    /// same id (an endpoint that reconnected before its old connection timed out).
+    pub fn remove_output_if(&self, output: &Arc<Output>) {
+        let current = self.outputs.lock().iter().any(|o| Arc::ptr_eq(o, output));
+        if current {
+            self.remove_output(&output.id);
+        }
+    }
+
     /// Unregister an output; its zone shrinks, or disappears if it was the only output.
     pub fn remove_output(&self, output_id: &str) {
         let existed = {

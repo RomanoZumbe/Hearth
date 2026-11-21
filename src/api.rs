@@ -32,6 +32,8 @@ pub struct AppState {
     pub access_key: Option<Arc<str>>,
     /// Where the Android APK lives (see `Config::app_dir`).
     pub app_dir: std::path::PathBuf,
+    /// Server name (Welcome message to endpoints).
+    pub server_name: String,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -144,6 +146,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/name", post(zone_rename))
         .route("/api/zones/{id}/icon", post(zone_icon))
         .route("/api/ws", get(ws))
+        .route("/api/endpoint", get(browser_endpoint))
         .route("/api/settings/playback", get(playback_get).put(playback_put))
         .route("/api/zones/{id}/sleep", post(zone_sleep))
         .route("/api/outputs/{id}/calibration", post(calibration_start).delete(calibration_forget))
@@ -730,6 +733,74 @@ async fn output_eq_delete(State(s): State<AppState>, Path(id): Path<String>) -> 
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     output_eq_get(State(s), Path(id)).await
+}
+
+/// The web app as a speaker: the Hearth endpoint protocol over a WebSocket, one binary message
+/// per frame without the length prefix (see `proto`). The session already authorised the
+/// browser, so the Hello's access key isn't checked here.
+async fn browser_endpoint(State(s): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.max_message_size(1 << 20).on_upgrade(move |socket| browser_endpoint_session(s, socket))
+}
+
+async fn browser_endpoint_session(s: AppState, mut socket: WebSocket) {
+    use crate::proto::{self, Msg};
+    use std::time::Duration;
+    let first = tokio::time::timeout(Duration::from_secs(10), socket.recv()).await;
+    let hello = match first {
+        Ok(Some(Ok(Message::Binary(b)))) => match proto::decode_body(&b) {
+            Ok(Msg::Hello(h)) if h.protocol == proto::VERSION => h,
+            _ => return,
+        },
+        _ => return,
+    };
+    let (conn, rx) = crate::endpoint::new_conn(&hello);
+    // Endpoint core on its own thread: messages from the browser come in through `in_tx`.
+    let (in_tx, in_rx) = crossbeam_channel::bounded::<Msg>(256);
+    let (zones, name) = (s.zones.clone(), s.server_name.clone());
+    let core_conn = conn.clone();
+    let _ = std::thread::Builder::new().name(format!("ep-ws-{}", hello.id)).spawn(move || {
+        let _ = crate::endpoint::serve(hello, core_conn, &zones, &name, "browser", || {
+            in_rx.recv_timeout(Duration::from_secs(15)).map_err(|_| anyhow::anyhow!("browser endpoint went quiet"))
+        });
+    });
+    // Outgoing queue → async: a small thread blocks on the crossbeam queue.
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Msg>(64);
+    let fwd_conn = conn.clone();
+    let _ = std::thread::Builder::new().name("ep-ws-out".into()).spawn(move || {
+        while let Some(m) = crate::endpoint::next_outgoing(&rx, &fwd_conn) {
+            if out_tx.blocking_send(m).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            m = out_rx.recv() => {
+                let Some(mut m) = m else { break };
+                if let Msg::TimeResp { t3, .. } = &mut m {
+                    *t3 = crate::clock::now_ns(); // stamp as late as possible
+                }
+                if socket.send(Message::Binary(m.encode_body().into())).await.is_err() {
+                    break;
+                }
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Binary(b))) => match proto::decode_body(&b) {
+                    Ok(m) => {
+                        if in_tx.send_timeout(m, Duration::from_secs(1)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                },
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+    conn.alive.store(false, std::sync::atomic::Ordering::Relaxed);
+    let _ = conn.tx.try_send(crate::output::net::Outgoing::Msg(Msg::Ping));
+    drop(in_tx); // the core sees the transport closed and unregisters the output
 }
 
 /// Live spectrum of a zone (WebSocket). Analysis only runs while at least one client listens.

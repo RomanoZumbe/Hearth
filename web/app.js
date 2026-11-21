@@ -504,7 +504,7 @@ function spHealth(o) {
   let line = null;
   if (["upnp", "cast", "mpd"].includes(kind)) {
     line = hl.interruptions ? `${plural(hl.interruptions, "stream restart")} since playback started${hl.recent_interruptions ? `, ${hl.recent_interruptions} in the last 30 s` : ""}` : "No stream restarts";
-  } else if (kind === "local" || kind === "endpoint") {
+  } else if (kind === "local" || kind === "endpoint" || kind === "browser") {
     line = hl.dropouts
       ? `${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s) since playback started${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`
       : "No dropouts";
@@ -3450,6 +3450,7 @@ const DEVICE_GROUPS = [
   ["cast", "Google Cast", "Chromecast, Nest speakers and Cast-enabled TVs or receivers. They buffer on their own; calibrate them in the app to group them with other speakers."],
   ["mpd", "MPD players", "Music Player Daemon on HiFiBerry OS, Volumio, moOde and similar players."],
   ["endpoint", "Hearth endpoints", "Machines running hearth-endpoint. These stay sample-synced with each other."],
+  ["browser", "Browsers", "Web browsers playing as speakers while Hearth is open in them. They stay in sync with the other Hearth speakers."],
   ["local", "Sound cards", "Outputs of this server. hw: devices bypass the system mixer for bit-perfect playback."],
   ["null", "Virtual outputs", "Silent test outputs."],
 ];

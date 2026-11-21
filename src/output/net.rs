@@ -25,6 +25,8 @@ pub struct EndpointConn {
     pub max_rate: u32,
     /// Sample encoding the endpoint asked for.
     pub format: crate::proto::SampleFormat,
+    /// The web app playing in a browser (Hello `kind: "browser"`).
+    pub browser: bool,
     pub tx: Sender<Outgoing>,
     pub alive: AtomicBool,
     /// Latest playback health reported by the endpoint (HEP Status), if it sends any.
@@ -107,7 +109,11 @@ impl Sink for NetSink {
             SampleFormat::S16 => "16-bit PCM",
             SampleFormat::Flac => "FLAC, lossless 24-bit",
         };
-        v.push(Step::new("transport", None, format!("Hearth network stream · {fmt}")).detail("timestamped audio, played in sync by the endpoint"));
+        if self.conn.browser {
+            v.push(Step::new("transport", None, format!("Hearth web stream · {fmt}")).detail("timestamped audio over a WebSocket, played in sync by the browser"));
+        } else {
+            v.push(Step::new("transport", None, format!("Hearth network stream · {fmt}")).detail("timestamped audio, played in sync by the endpoint"));
+        }
         v
     }
 

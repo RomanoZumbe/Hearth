@@ -23,6 +23,9 @@
 //! | 14 AudioFlac | srv→ep | `i64 play_at, FLAC frames` (Hello `format: "flac"`, see `flac.rs`) |
 //! | 15 Status    | ep→srv | JSON [`crate::output::SinkStats`]: latency, buffer, sync error, dropout totals (every ~2 s; optional) |
 //!
+//! Browsers use the same messages over a WebSocket (`/api/endpoint`): one binary message per
+//! frame, without the `u32 len` prefix.
+//!
 //! Capture messages are only sent to endpoints whose Hello has `capture: true`. The audio
 //! format is what the endpoint asks for in its Hello (`f32` by default).
 
@@ -58,6 +61,10 @@ pub struct Hello {
     /// Sample format for audio sent to this endpoint: "f32" (default), "s24" or "s16".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// What kind of endpoint this is: `"browser"` for the web app (shown as such), absent for
+    /// the Linux daemon and the Android app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Access key, when the server requires one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -227,6 +234,13 @@ impl Msg {
         out.extend(p);
         out
     }
+
+    /// The frame without its length prefix (`u8 type | payload`): one WebSocket message.
+    pub fn encode_body(&self) -> Vec<u8> {
+        let mut v = self.encode();
+        v.drain(..4);
+        v
+    }
 }
 
 fn bad(msg: &str) -> io::Error {
@@ -246,6 +260,14 @@ pub fn read_msg(r: &mut impl Read) -> io::Result<Msg> {
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf)?;
+    decode_body(&buf)
+}
+
+/// Decode a frame without its length prefix (`u8 type | payload`), e.g. a WebSocket message.
+pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
+    if buf.is_empty() || buf.len() > MAX_FRAME {
+        return Err(bad("bad frame length"));
+    }
     let (ty, p) = (buf[0], &buf[1..]);
     Ok(match ty {
         1 => Msg::Hello(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
@@ -316,7 +338,11 @@ mod tests {
             let enc = m.encode();
             let dec = read_msg(&mut &enc[..]).unwrap();
             assert_eq!(format!("{m:?}"), format!("{dec:?}"));
+            let body = decode_body(&m.encode_body()).unwrap();
+            assert_eq!(format!("{m:?}"), format!("{body:?}"));
         }
+        assert!(decode_body(&[]).is_err());
+        assert!(decode_body(&[6, 1, 2]).is_err(), "short audio frame");
     }
 
     #[test]

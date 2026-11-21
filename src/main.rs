@@ -58,6 +58,7 @@ async fn main() -> Result<()> {
         hearth::replaygain::set(rg);
     }
     hearth::zone::player::set_network_buffer_ms(cfg.network_buffer_ms);
+    hearth::zone::player::set_browser_buffer_ms(cfg.browser_buffer_ms);
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
     let access_key: Option<Arc<str>> = cfg.access_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(Arc::from);
@@ -89,7 +90,7 @@ async fn main() -> Result<()> {
         hearth::capture::register_local(&cfg.name);
     }
     let services = hearth::services::Services::new(settings.clone());
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone() };
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone() };
     api::start_scan(&state);
     hearth::alarms::start(state.clone());
     hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());

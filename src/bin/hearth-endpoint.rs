@@ -267,6 +267,7 @@ fn main() -> Result<()> {
         capture: args.capture,
         playback: true,
         key: args.key.clone(),
+        kind: None,
         format: (args.format != "f32").then(|| args.format.clone()),
     };
     loop {
