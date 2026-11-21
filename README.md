@@ -81,7 +81,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/themes` | themes from the themes folder (with looks, variants and asset names) |
 | GET | `/api/themes/{id}/{asset}` | a folder theme's wallpaper or font (fixed names, checked) |
 | GET, POST | `/api/appearance/profiles` | appearance profiles (`default` always exists); create `{name, from?}` |
-| GET, PUT, DELETE | `/api/appearance/profiles/{id}` | one profile; PUT `{name?, data?}` changes only the given keys (`theme`, `seek_style`, `grid_size`) |
+| GET, PUT, DELETE | `/api/appearance/profiles/{id}` | one profile; PUT `{name?, data?}` changes only the given keys (`theme`, `seek_style`, `grid_size`, `icon_set`) |
 | GET / POST / DELETE | `/api/services`, `/api/services/{tidal\|spotify}` | status; `{client_id, client_secret, country}` (validated; secret never returned) |
 | GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
@@ -291,7 +291,13 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       variant, seek bar style and cover size; each browser follows one (Settings → Appearance)
       or keeps its look to itself, and changes reach every device on the profile live. A
       profile without choices takes the first browser's, so nothing changes on upgrade.
-- [ ] Theming phases 4–6: icon sets, layout (stored in profiles), in-app editor
+- [x] Icon sets (theming phase 4): Hearth's icons, generated bold and thin versions, Lucide
+      (ISC, built into `web/icons/lucide.svg` by `tools/build_lucide.py`) and a theme's own
+      `icons.svg` (rebuilt by the server from allowed shapes and attributes only). Themes set
+      one (`[icons] set`), each browser or profile can override it (Settings → Appearance →
+      Icons); icons a set lacks stay Hearth's. Neon Tokyo: duotone icons, Thin Lines and
+      Lucide variants.
+- [ ] Theming phases 5–6: layout (stored in profiles), in-app editor
 - [x] Custom zone names, saved per set of speakers
 - [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
       credentials: unified search, artist and album pages, link albums and artists into the

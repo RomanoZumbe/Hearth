@@ -95,7 +95,13 @@ Card styles:
 
 Each style brings its own `title` and `hover` defaults, which a theme can change.
 
-`[icons]` (set) is accepted already and takes effect in a later version.
+```toml
+[icons]
+set = "hearth"         # hearth | hearth-bold | hearth-thin | lucide | custom (the folder's icons.svg)
+```
+
+Each browser (or its appearance profile) can pick another set in Settings → Appearance → Icons;
+"From the theme" follows the theme.
 
 Accessibility settings of the device win over themes: reduced motion turns off animations,
 reduced transparency turns off see-through surfaces, and higher contrast strengthens text and
@@ -110,12 +116,25 @@ A folder `themes/<id>/` with a `theme.toml` may hold these files, and only these
 | `wallpaper.webp`, `.jpg`, `.png` or `.avif` | used by `[background] image` | 8 MB |
 | `font.woff2` | used by `font = "file"` / `heading-font = "file"` | 1 MB |
 | `font-bold.woff2` | optional bold cut (otherwise `font.woff2` serves all weights) | 1 MB |
+| `icons.svg` | the theme's own icons, used by `[icons] set = "custom"` | 256 KB |
 
 Hearth checks each file's type by its first bytes and its size; anything else in the folder
 (licence files, notes) is never served. Themes name these files, never URLs. Only use fonts
 whose licence allows redistribution (e.g. the SIL Open Font License) and keep the licence file
 next to them. Neon Tokyo is an example: an original wallpaper made by
 `tools/neon_wallpaper.py` and Orbitron (OFL) for headings in some variants.
+
+### Own icons (`icons.svg`)
+
+An SVG file with `<symbol>` elements whose ids are Hearth's icon names (`i-play`, `i-album`,
+`z-sofa`, …; see `web/index.html` for all of them, or `web/icons/lucide.svg` for a complete
+set). Icons the file doesn't have stay Hearth's. Hearth rebuilds the file from allowed parts
+only before serving it: shapes (`path`, `circle`, `ellipse`, `rect`, `line`, `polyline`,
+`polygon`) and groups (`g`), their geometry, `transform`, and paint (`fill`/`stroke` as
+`none`, `currentColor` or a hex colour, widths, caps, joins, opacity). Scripts, styles, links,
+images, text, gradients and anything else are dropped. For colours that follow the theme, use
+these classes: `a1`/`a2` (stroke in accent / accent-2), `f1`/`f2` (fill in accent /
+accent-2) and `soft` (faded). Neon Tokyo's `icons.svg` is an example.
 
 ## Variants
 

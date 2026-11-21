@@ -19,7 +19,7 @@ process.on("unhandledRejection", (e) => errors.push(`rejection: ${e?.stack || e}
 
 const nativeFetch = globalThis.fetch;
 for (const k of ["window", "document", "location", "history", "localStorage", "navigator", "HTMLElement", "Node",
-  "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle"]) {
+  "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle", "DOMParser"]) {
   Object.defineProperty(globalThis, k, { value: k === "window" ? w : w[k], configurable: true, writable: true });
 }
 globalThis.addEventListener = w.addEventListener.bind(w);

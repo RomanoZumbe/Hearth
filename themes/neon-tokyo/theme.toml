@@ -33,6 +33,7 @@ name = "Glass"
 surface = { style = "glass", blur = 22, opacity = 0.5, border = "subtle", noise = 0.05 }
 background = { style = "ambient", dim = 0.4 }
 cards = { style = "glass", hover = "glow", cover-radius = 8, header = "hero" }
+icons = { set = "custom" }
 
 [variants.arcade]
 name = "Arcade"
@@ -47,6 +48,7 @@ shape = { heading-font = "file", font-scale = 0.98 }
 surface = { style = "outline", opacity = 0.35, border = "subtle" }
 background = { style = "image", image = "wallpaper.webp", dim = 0.55 }
 cards = { style = "floating", hover = "tilt", reflection = true, header = "centred" }
+icons = { set = "custom" }
 
 [variants.vinyl-bar]
 name = "Vinyl Bar"
@@ -61,3 +63,15 @@ name = "Night Market"
 surface = { style = "glass", blur = 16, opacity = 0.7 }
 background = { style = "image", image = "wallpaper.webp", dim = 0.3 }
 cards = { style = "wall", size = "small", cover-radius = 0 }
+
+# Phase 4: icons. Glass and Hologram use the folder's own duotone icons.svg.
+[variants.thin-lines]
+name = "Thin Lines"
+icons = { set = "hearth-thin" }
+shape = { radius = 14, font = "system" }
+surface = { border = "subtle" }
+
+[variants.lucide]
+name = "Lucide"
+icons = { set = "lucide" }
+cards = { hover = "zoom", cover-radius = 12 }

@@ -1,6 +1,6 @@
 # Plan: theming: looks, album display, icons and layout
 
-Status: **phases 1 (foundations), 2 (album display) and 3 (profiles) done**, phases 4–6 open (written 2026-11-21, after commit
+Status: **phases 1–4 done** (foundations, album display, profiles, icons), phases 5–6 open (written 2026-11-21, after commit
 `8df9f84`; see "As built" at the end). Self-contained:
 everything needed to pick this up later is in this file. **User decisions are in §6; where they
 differ from §3/§4, §6 wins.**
@@ -576,3 +576,21 @@ asks.
   The layout (phase 5) will be another data key.
 - Neon Tokyo check: all 8 looks (base + 7 variants) sync from another device (`profilesgui`).
 - Tests: 2 unit tests; suite `profilesgui` (30 checks).
+
+### Phase 4 (2026-11-21)
+- The sprite stayed inline in `index.html` (`#icon-sprite`, id added) as Hearth's set and the
+  fallback; `refreshIcons` restores it from a snapshot, then scales strokes (bold ×1.3, thin
+  ×0.65; `i-flame`, the brand, never changes) or swaps in the symbols of `/icons/lucide.svg` or
+  `/api/themes/<id>/icons.svg`. `data-icon-set` on `<html>` = the set in effect.
+- Effective set: the browser's / profile's `icon_set` (`hearth.iconSet`; "" = from the theme),
+  else the theme's `[icons] set`, else Hearth's. Profile data key `icon_set` (not `custom`).
+- Lucide 1.67.0 (npm `lucide-static`, integrity checked): `tools/build_lucide.py` maps 58 ids,
+  copies shapes and geometry only, writes `web/icons/lucide.svg` + `LICENSE-lucide`.
+- Server: asset `icons.svg` (≤ 256 KB) sanitised by `themes::sanitize_icons` (roxmltree, DTDs
+  refused; symbols `i-…`/`z-…` only; elements g/path/circle/ellipse/rect/line/polyline/polygon;
+  attribute allow-list with value checks; classes a1/a2/f1/f2/soft) at listing and when served.
+  `[icons] set = "custom"` needs the file.
+- Neon Tokyo: `icons.svg` (14 original duotone icons), used by Glass and Hologram; variants
+  Thin Lines and Lucide.
+- Tests: unit `icon_sanitiser_keeps_shapes_only`; suite `iconsgui` (24 checks); `themeassets`
+  extended; `tests/ui/lib.mjs` exposes `DOMParser`.

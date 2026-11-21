@@ -67,6 +67,81 @@ function attachImage(box, kind, id, bust = "") {
   box.append(img);
 }
 
+// ---------- icon sets ----------
+// The inline sprite in index.html is Hearth's own set. Another set replaces the content of the
+// symbols it has (same ids); the rest stay Hearth's, so partial sets work. <use href="#i-…">
+// everywhere updates by itself. Bold and thin are made from Hearth's set by scaling strokes.
+const ICON_SETS = [["", "From the theme"], ["hearth", "Hearth"], ["hearth-bold", "Bold"], ["hearth-thin", "Thin"], ["lucide", "Lucide"]];
+const ICON_KEY = "hearth.iconSet";
+const IC = { base: null, applied: null, themeSet: "", themeId: "", files: new Map(), seq: 0 };
+const iconChoice = () => store.get(ICON_KEY, "");
+function iconSprite() { return document.getElementById("icon-sprite"); }
+function iconBase() {
+  if (!IC.base) {
+    IC.base = new Map();
+    for (const sym of iconSprite()?.querySelectorAll("symbol[id]") || []) IC.base.set(sym.id, sym.cloneNode(true));
+  }
+  return IC.base;
+}
+/** The set in effect: this browser's (or its profile's) choice, else the theme's. */
+function effectiveIconSet() {
+  const v = iconChoice() || IC.themeSet || "hearth";
+  return v === "custom" && !IC.themeId ? "hearth" : v;
+}
+async function iconFile(url) {
+  if (!IC.files.has(url)) {
+    IC.files.set(url, fetch(url).then((r) => (r.ok ? r.text() : "")).catch(() => ""));
+  }
+  return IC.files.get(url);
+}
+async function refreshIcons() {
+  const set = effectiveIconSet();
+  const key = set === "custom" ? `custom:${IC.themeId}` : set;
+  if (key === IC.applied) return;
+  const seq = ++IC.seq;
+  let extra = null;
+  if (set === "lucide" || set === "custom") {
+    const url = set === "lucide" ? "/icons/lucide.svg" : `/api/themes/${encodeURIComponent(IC.themeId)}/icons.svg`;
+    const text = await iconFile(url);
+    if (seq !== IC.seq) return; // a newer choice won
+    extra = text ? new DOMParser().parseFromString(text, "image/svg+xml") : null;
+  }
+  const sprite = iconSprite();
+  if (!sprite) return;
+  // back to Hearth's set first
+  for (const [id, sym] of iconBase()) {
+    const cur = sprite.querySelector(`symbol[id="${id}"]`);
+    const fresh = sym.cloneNode(true);
+    if (cur) cur.replaceWith(fresh); else sprite.append(fresh);
+  }
+  for (const sym of [...sprite.querySelectorAll("symbol[id]")]) if (!iconBase().has(sym.id)) sym.remove();
+  if (set === "hearth-bold" || set === "hearth-thin") {
+    const f = set === "hearth-bold" ? 1.3 : 0.65;
+    for (const sym of sprite.querySelectorAll("symbol[id]")) {
+      if (sym.id === "i-flame") continue; // the brand mark stays as it is
+      for (const el of [sym, ...sym.querySelectorAll("[stroke-width]")]) {
+        const w = parseFloat(el.getAttribute("stroke-width"));
+        if (w > 0) el.setAttribute("stroke-width", (w * f).toFixed(2));
+      }
+    }
+  }
+  if (extra) {
+    for (const sym of extra.querySelectorAll("symbol[id]")) {
+      if (!/^[iz]-[a-z0-9-]+$/.test(sym.id) || sym.id === "i-flame") continue;
+      const node = document.importNode(sym, true);
+      const cur = sprite.querySelector(`symbol[id="${sym.id}"]`);
+      if (cur) cur.replaceWith(node); else sprite.append(node);
+    }
+  }
+  IC.applied = key;
+  document.documentElement.dataset.iconSet = set;
+}
+function setIconChoice(v, fromProfile = false) {
+  store.set(ICON_KEY, v);
+  if (!fromProfile) savePref({ icon_set: v });
+  refreshIcons();
+}
+
 // ---------- theme backgrounds ----------
 /** The "ambient" background: the playing cover, blurred, cross-fading between two layers when
  *  the track's cover changes. Other background styles are pure CSS. */
@@ -3916,6 +3991,9 @@ function applyTheme(theme) {
     store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts }));
   }
   loadThemeFonts(theme ? lookProps({ ...theme.look, assets: theme.assets }, theme.id).fonts : null);
+  IC.themeSet = theme?.look?.icons?.set === "custom" && !theme.assets?.includes?.("icons.svg") ? "" : theme?.look?.icons?.set || "";
+  IC.themeId = theme ? String(theme.id).split(":")[0] : "";
+  refreshIcons();
   updateBackdrop(true);
   for (const g of document.querySelectorAll(".card[data-tint-key]")) applyTint(g);
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -3972,11 +4050,28 @@ async function loadThemes(box) {
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
+    ...iconSection(themes),
     h("div", { class: "section-title" }, "Seek bar"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
     h("div", { class: "seg seek-style", role: "group" }, SEEK_STYLES.map(([v, l]) =>
       h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l))));
+}
+
+function iconSection(themes) {
+  const theme = findTheme(themes, currentThemeId() || "");
+  const themeSet = theme?.look?.icons?.set;
+  const names = Object.fromEntries(ICON_SETS);
+  const label = (v) => v === "" ? `From the theme (${themeSet === "custom" ? "its own icons" : names[themeSet || "hearth"] || "Hearth"})` : names[v];
+  const preview = ["play", "pause", "prev", "next", "shuffle", "repeat", "album", "artist", "search", "radio", "heart", "queue", "gear", "speaker"];
+  return [
+    h("div", { class: "section-title" }, "Icons"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
+      "Hearth's own line icons, bolder or thinner, or Lucide (an open icon set). Some themes bring their own; icons a set doesn't have stay Hearth's."),
+    h("div", { class: "seg icon-set", role: "group", "aria-label": "Icon set" }, ICON_SETS.map(([v]) =>
+      h("button", { type: "button", class: iconChoice() === v ? "on" : "", "data-set": v, onclick: () => { setIconChoice(v); if (AP.box?.isConnected) loadThemes(AP.box); } }, label(v)))),
+    h("div", { class: "icon-preview", "aria-hidden": "true" }, preview.map((n) => icon(n))),
+  ];
 }
 
 // ---------- appearance profiles ----------
@@ -4029,6 +4124,7 @@ async function applyProfileData(data = {}) {
     }
   }
   if (data.seek_style && data.seek_style !== seekStyle()) { setSeekStyle(data.seek_style, true); changed = true; }
+  if (typeof data.icon_set === "string" && data.icon_set !== iconChoice()) { setIconChoice(data.icon_set, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
     store.set("hearth.gridSize", data.grid_size);
     applyGridSize(data.grid_size);
@@ -4045,6 +4141,7 @@ function localPrefs() {
     if (localStorage.getItem(THEME_KEY) !== null) out.theme = currentThemeId();
     if (localStorage.getItem(SEEK_KEY) !== null) out.seek_style = seekStyle();
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
+    if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
   } catch { /* storage unavailable */ }
   return out;
 }
@@ -4099,7 +4196,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize(), icon_set: iconChoice() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };
@@ -4120,7 +4217,7 @@ function profileSection() {
   return h("div", { class: "profile-section" },
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance profile"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Devices on the same profile share the theme, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
+      "Devices on the same profile share the theme, the icons, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
     h("div", { class: "profile-row" }, sel,
       h("button", { class: "btn ghost small", onclick: create }, icon("plus"), "New profile"),
       p ? h("button", { class: "btn ghost small", onclick: rename }, "Rename") : null,
@@ -4330,6 +4427,14 @@ buildPlayer();
 wire();
 renderPlayer();
 applyGridSize();
+(() => { // icons of the stored theme, before the theme list is loaded
+  try {
+    const t = JSON.parse(localStorage.getItem(THEME_KEY) || "null");
+    IC.themeSet = t?.attrs?.icons || "";
+    IC.themeId = t?.id ? String(t.id).split(":")[0] : "";
+  } catch { /* no stored theme */ }
+  refreshIcons();
+})();
 render();
 connect();
 

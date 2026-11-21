@@ -21,7 +21,7 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     /// Known keys only: `theme` (theme id, `<theme>:<variant>`, or null = Hearth's own
-    /// look), `seek_style`, `grid_size`. A missing key means "not chosen yet".
+    /// look), `seek_style`, `grid_size`, `icon_set`. A missing key means "not chosen yet".
     pub data: Map<String, Value>,
     /// ms since the epoch
     pub updated_at: i64,
@@ -69,7 +69,9 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("theme", _) => return bad("theme: a theme id like \"nord\" or \"neon-tokyo:glass\", or null"),
             ("seek_style", Value::String(s)) if ["waveform", "scope", "plain"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("grid_size", Value::String(s)) if ["", "small", "medium", "large"].contains(&s.as_str()) => Some(Some(v.clone())),
-            ("seek_style" | "grid_size", Value::Null) => Some(None),
+            ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("seek_style" | "grid_size" | "icon_set", Value::Null) => Some(None),
+            ("icon_set", _) => return bad("icon_set: \"\" (from the theme), hearth, hearth-bold, hearth-thin or lucide"),
             ("seek_style", _) => return bad("seek_style: waveform, scope or plain"),
             ("grid_size", _) => return bad("grid_size: \"\", small, medium or large"),
             _ => None, // unknown keys are dropped (forward compatible)
@@ -211,6 +213,8 @@ mod tests {
         assert_eq!(d.data, obj(json!({ "theme": "neon-tokyo:glass", "seek_style": "scope" })), "unknown keys dropped");
         let d = update(&s, "default", None, Some(&obj(json!({ "grid_size": "large" })))).unwrap();
         assert_eq!(d.data.len(), 3, "a patch keeps the other keys");
+        assert_eq!(update(&s, "default", None, Some(&obj(json!({ "icon_set": "lucide" })))).unwrap().data["icon_set"], "lucide");
+        let d = update(&s, "default", None, Some(&obj(json!({ "icon_set": null })))).unwrap();
         let d = update(&s, "default", None, Some(&obj(json!({ "theme": null, "seek_style": null })))).unwrap();
         assert_eq!(d.data, obj(json!({ "theme": null, "grid_size": "large" })), "theme null = Hearth's look; null elsewhere = not chosen");
 
@@ -245,6 +249,7 @@ mod tests {
             json!({ "seek_style": "fancy" }),
             json!({ "grid_size": "huge" }),
             json!({ "grid_size": 2 }),
+            json!({ "icon_set": "custom" }),
         ] {
             assert!(matches!(update(&s, "default", None, Some(&obj(bad_patch.clone()))), Err(Error::Bad(_))), "{bad_patch}");
         }

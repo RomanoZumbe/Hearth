@@ -251,3 +251,16 @@
   :root[data-card="floating"][data-reflection="true"] .card .art { -webkit-box-reflect: unset; }
   :root[data-card="floating"][data-reflection="true"] .card .sleeve { margin-bottom: 0; }
 }
+
+/* ---------- icons ---------- */
+/* Classes a theme's own icons.svg may use (checked by the server): accent colours, faded parts. */
+#icon-sprite .a1 { stroke: var(--accent); }
+#icon-sprite .a2 { stroke: var(--accent-2); }
+#icon-sprite .f1 { fill: var(--accent); }
+#icon-sprite .f2 { fill: var(--accent-2); }
+#icon-sprite .soft { opacity: .38; }
+.icon-preview { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--text-2); max-width: 640px; }
+.icon-preview svg { width: 24px; height: 24px; }
+.seg.icon-set { flex-wrap: wrap; gap: 6px; border: 0; border-radius: 0; overflow: visible; }
+.seg.icon-set button { border: 1px solid var(--line); border-radius: var(--radius-pill); }
+.seg.icon-set button.on { border-color: var(--accent); }

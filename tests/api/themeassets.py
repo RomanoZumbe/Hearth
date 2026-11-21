@@ -26,7 +26,7 @@ _, _, body = get("/api/themes")
 themes = {t["id"]: t for t in json.loads(body)}
 neon = themes.get("neon-tokyo")
 check("folder theme listed under its folder name", neon is not None and neon["name"] == "Neon Tokyo")
-check("assets listed (only the valid fixed names)", neon and neon.get("assets") == ["wallpaper.webp", "font.woff2"], neon and neon.get("assets"))
+check("assets listed (only the valid fixed names)", neon and neon.get("assets") == ["wallpaper.webp", "font.woff2", "icons.svg"], neon and neon.get("assets"))
 check("single-file themes list no assets", "assets" not in themes["dracula"])
 check("variants refer to the wallpaper by name", any(v["look"].get("background", {}).get("image") == "wallpaper.webp" for v in neon["variants"]))
 
@@ -37,6 +37,15 @@ code, _, _ = get("/api/themes/neon-tokyo/wallpaper.webp", {"If-None-Match": h.ge
 check("…304 when unchanged", code == 304, code)
 code, h, data = get("/api/themes/neon-tokyo/font.woff2")
 check("font served as woff2", code == 200 and h.get("content-type") == "font/woff2" and data[:4] == b"wOF2", (code, h.get("content-type")))
+
+code, h, data = get("/api/themes/neon-tokyo/icons.svg")
+svg = data.decode()
+check("icons served sanitised as SVG", code == 200 and h.get("content-type") == "image/svg+xml" and svg.startswith('<svg xmlns="http://www.w3.org/2000/svg">') and "<!--" not in svg, (code, h.get("content-type"), svg[:80]))
+check("…with the theme's symbols and colour classes", svg.count("<symbol ") == 14 and 'class="a1"' in svg and 'class="f2 soft"' in svg, svg.count("<symbol "))
+code, _, data = get("/icons/lucide.svg")
+check("Lucide sprite shipped with the web app", code == 200 and data.count(b"<symbol ") == 58)
+code, _, data = get("/icons/LICENSE-lucide")
+check("…with its licence", code == 200 and b"ISC" in data)
 
 for path, why in [
     ("/api/themes/neon-tokyo/theme.toml", "the theme file itself"),

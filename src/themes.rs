@@ -215,6 +215,7 @@ pub const ASSETS: &[(&str, &str, u64)] = &[
     ("wallpaper.avif", "image/avif", 8 << 20),
     ("font.woff2", "font/woff2", 1 << 20),
     ("font-bold.woff2", "font/woff2", 1 << 20),
+    ("icons.svg", "image/svg+xml", 256 << 10),
 ];
 
 /// Does the start of the file match the asset's type?
@@ -225,6 +226,7 @@ fn magic_ok(name: &str, head: &[u8]) -> bool {
         Some("png") => head.starts_with(b"\x89PNG\r\n\x1a\n"),
         Some("avif") => head.len() >= 12 && &head[4..8] == b"ftyp" && (&head[8..12] == b"avif" || &head[8..12] == b"avis"),
         Some("woff2") => head.starts_with(b"wOF2"),
+        Some("svg") => head.iter().find(|b| !b.is_ascii_whitespace() && **b != 0xEF && **b != 0xBB && **b != 0xBF) == Some(&b'<'),
         _ => false,
     }
 }
@@ -240,6 +242,10 @@ fn check_asset(path: &Path, name: &str) -> Result<&'static str, String> {
     let n = std::io::Read::read(&mut std::fs::File::open(path).map_err(|e| format!("{name}: {e}"))?, &mut head).unwrap_or(0);
     if !magic_ok(name, &head[..n]) {
         return Err(format!("{name} isn't a valid {} file", name.rsplit('.').next().unwrap_or("")));
+    }
+    if name == "icons.svg" {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+        sanitize_icons(&text).map_err(|e| format!("{name}: {e}"))?;
     }
     Ok(ctype)
 }
@@ -259,8 +265,109 @@ pub fn asset(dir: &Path, id: &str, name: &str) -> Option<(Vec<u8>, &'static str,
     let ctype = check_asset(&path, name).ok()?; // name must be in ASSETS, so no path tricks
     let meta = std::fs::metadata(&path).ok()?;
     let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    let data = std::fs::read(&path).ok()?;
+    let mut data = std::fs::read(&path).ok()?;
+    if name == "icons.svg" {
+        data = sanitize_icons(&String::from_utf8(data).ok()?).ok()?.into_bytes();
+    }
     Some((data, ctype, format!("\"{:x}-{:x}\"", meta.len(), mtime)))
+}
+
+/// Elements an icon may use (SVG shapes and groups; no text, images, links, scripts, styles,
+/// gradients or references).
+const ICON_ELEMENTS: &[&str] = &["g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon"];
+/// Classes the web app colours: a1/a2 stroke in accent/accent-2, f1/f2 fill, soft = faded.
+const ICON_CLASSES: &[&str] = &["a1", "a2", "f1", "f2", "soft"];
+
+/// Is `v` a safe value for icon attribute `k`? Unknown attributes are dropped, not refused.
+fn icon_attr_ok(k: &str, v: &str) -> Option<bool> {
+    let chars = |extra: &str| v.len() <= 8192 && v.chars().all(|c| c.is_ascii_digit() || " .,-+eE".contains(c) || extra.contains(c));
+    Some(match k {
+        "d" => v.len() <= 8192 && v.chars().all(|c| c.is_ascii_digit() || " .,-+eEMmLlHhVvCcSsQqTtAaZz\n\t".contains(c)),
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" | "x1" | "y1" | "x2" | "y2" | "width" | "height" | "stroke-width" | "opacity"
+        | "fill-opacity" | "stroke-opacity" | "stroke-dashoffset" | "points" | "stroke-dasharray" => chars("%"),
+        "viewBox" => chars(""),
+        "transform" => {
+            chars("()abcdefghijklmnopqrstuvwxyzXY")
+                && v.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty() && *w != "e" && *w != "E").all(|w| ["matrix", "translate", "scale", "rotate", "skewX", "skewY"].contains(&w))
+        }
+        "fill" | "stroke" => {
+            ["none", "currentColor", "transparent"].contains(&v)
+                || (v.starts_with('#') && (4..=9).contains(&v.len()) && v[1..].chars().all(|c| c.is_ascii_hexdigit()))
+        }
+        "stroke-linecap" => ["butt", "round", "square"].contains(&v),
+        "stroke-linejoin" => ["miter", "round", "bevel"].contains(&v),
+        "fill-rule" | "clip-rule" => ["nonzero", "evenodd"].contains(&v),
+        "class" => v.split_whitespace().all(|c| ICON_CLASSES.contains(&c)),
+        _ => return None,
+    })
+}
+
+fn xml_escape(v: &str) -> String {
+    v.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+
+/// Rebuild a theme's `icons.svg` from allowed parts only: `<symbol id="i-…|z-…">` elements
+/// (anywhere in the file) with shapes and groups, geometry and paint attributes with checked
+/// values, and the classes above. Everything else (scripts, event handlers, styles, links,
+/// `href`s, foreign content, text, entities) is left out. Fails on files that aren't SVG or
+/// hold no usable symbol.
+pub fn sanitize_icons(text: &str) -> Result<String, String> {
+    if text.len() > 256 << 10 {
+        return Err("larger than 256 KB".into());
+    }
+    let doc = roxmltree::Document::parse(text).map_err(|e| format!("not valid XML: {e}"))?; // DTDs (entities) are refused
+    let root = doc.root_element();
+    if root.tag_name().name() != "svg" {
+        return Err("not an SVG file".into());
+    }
+    let svg_ns = |n: &roxmltree::Node| matches!(n.tag_name().namespace(), None | Some("http://www.w3.org/2000/svg"));
+    fn attrs(n: &roxmltree::Node, out: &mut String) {
+        for a in n.attributes() {
+            if a.namespace().is_some() {
+                continue; // xlink:href and friends
+            }
+            if icon_attr_ok(a.name(), a.value()) == Some(true) {
+                out.push_str(&format!(" {}=\"{}\"", a.name(), xml_escape(a.value())));
+            }
+        }
+    }
+    fn children(n: roxmltree::Node, depth: usize, count: &mut usize, out: &mut String) {
+        for c in n.children().filter(|c| c.is_element()) {
+            let name = c.tag_name().name();
+            *count += 1;
+            if depth > 8 || *count > 20_000 || !ICON_ELEMENTS.contains(&name) || !matches!(c.tag_name().namespace(), None | Some("http://www.w3.org/2000/svg")) {
+                continue;
+            }
+            out.push('<');
+            out.push_str(name);
+            attrs(&c, out);
+            out.push('>');
+            children(c, depth + 1, count, out);
+            out.push_str(&format!("</{name}>"));
+        }
+    }
+    let mut out = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
+    let (mut symbols, mut count) = (0, 0);
+    for sym in root.descendants().filter(|n| n.is_element() && n.tag_name().name() == "symbol" && svg_ns(n)) {
+        let Some(id) = sym.attribute("id") else { continue };
+        let id_ok = (id.starts_with("i-") || id.starts_with("z-")) && id.len() <= 42 && id[2..].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && id.len() > 2;
+        if !id_ok || symbols >= 500 {
+            continue;
+        }
+        out.push_str(&format!("<symbol id=\"{id}\""));
+        let mut a = String::new();
+        attrs(&sym, &mut a);
+        out.push_str(&a);
+        out.push('>');
+        children(sym, 0, &mut count, &mut out);
+        out.push_str("</symbol>");
+        symbols += 1;
+    }
+    out.push_str("</svg>");
+    if symbols == 0 {
+        return Err("no <symbol id=\"i-…\"> or <symbol id=\"z-…\"> in it".into());
+    }
+    Ok(out)
 }
 
 /// Asset references must point at files the theme has.
@@ -269,6 +376,9 @@ fn check_refs(look: &Look, assets: &[String], what: &str) -> Result<(), String> 
         if !assets.iter().any(|a| a == img) {
             return Err(format!("{what}background.image: `{img}` isn't in the theme's folder"));
         }
+    }
+    if look.get("icons").and_then(|i| i.get("set")).and_then(Json::as_str) == Some("custom") && !assets.iter().any(|a| a == "icons.svg") {
+        return Err(format!("{what}icons.set = \"custom\" needs icons.svg in the theme's folder"));
     }
     for key in ["font", "heading-font"] {
         if look.get("shape").and_then(|s| s.get(key)).and_then(Json::as_str) == Some("file") && !assets.iter().any(|a| a == "font.woff2") {
@@ -472,6 +582,43 @@ mod tests {
         let neon = themes.iter().find(|t| t.id == "neon-tokyo").expect("Neon Tokyo");
         assert!(neon.look.is_empty(), "the Neon Tokyo base keeps today's look");
         assert!(neon.variants.len() >= 2, "Neon Tokyo shows off the theme options as variants");
+    }
+
+    #[test]
+    fn icon_sanitiser_keeps_shapes_only() {
+        let evil = r##"<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" onload="alert(1)">
+  <style>svg{display:none}</style>
+  <script>alert(1)</script>
+  <defs><symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" onclick="x()" style="color:red">
+    <path d="M5 5l14 7-14 7z" class="f1 soft" fill="url(#g)" stroke="javascript:alert(1)"/>
+    <circle cx="12" cy="12" r="3" class="evil a1" transform="rotate(45 12 12)"/>
+    <rect x="1" y="1" width="4" height="4" transform="url(x)"/>
+    <use xlink:href="https://example.com/x.svg#a"/>
+    <image href="https://example.com/a.png"/>
+    <foreignObject><div xmlns="http://www.w3.org/1999/xhtml">hi</div></foreignObject>
+    <a href="javascript:alert(1)"><path d="M0 0h1"/></a>
+    <g opacity=".5"><line x1="0" y1="0" x2="24" y2="24" stroke="#ff3cac"/></g>
+    text
+  </symbol></defs>
+  <symbol id="evil"><path d="M0 0"/></symbol>
+  <symbol id="z-home" viewBox="0 0 24 24"><polyline points="3 12 12 3 21 12"/></symbol>
+</svg>"##;
+        let out = sanitize_icons(evil).unwrap();
+        for bad in ["script", "style", "onload", "onclick", "alert", "url(", "javascript", "href", "image", "foreignObject", "<a", "<use", "evil", "div", "text", "rotate(45 12 12)\" class"] {
+            assert!(!out.contains(bad), "{bad} left in: {out}");
+        }
+        for good in ["<symbol id=\"i-play\" viewBox=\"0 0 24 24\" fill=\"none\"", "d=\"M5 5l14 7-14 7z\" class=\"f1 soft\"", "transform=\"rotate(45 12 12)\"",
+                     "<g opacity=\".5\"><line", "stroke=\"#ff3cac\"", "<symbol id=\"z-home\"", "points=\"3 12 12 3 21 12\""] {
+            assert!(out.contains(good), "{good} missing in: {out}");
+        }
+        assert!(out.contains("<circle cx=\"12\" cy=\"12\" r=\"3\" transform"), "a class list with an unknown class is dropped, the shape kept: {out}");
+        assert!(roxmltree::Document::parse(&out).is_ok(), "output is well-formed");
+
+        assert!(sanitize_icons("<!DOCTYPE svg [<!ENTITY a \"aaaa\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><symbol id=\"i-x\"><path d=\"M0 0\"/></symbol></svg>").is_err(), "DTDs refused");
+        assert!(sanitize_icons("<html><symbol id=\"i-x\"/></html>").is_err(), "not SVG");
+        assert!(sanitize_icons("<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0\"/></svg>").is_err(), "no symbols");
+        assert!(sanitize_icons(&format!("<svg>{}</svg>", " ".repeat(300 << 10))).is_err(), "size limit");
     }
 
     #[test]

@@ -78,6 +78,7 @@ SONOS_DEVICES='upnp_devices = ["http://127.0.0.1:18501/xml/device_description.xm
 
 suite_client()   { server basic "null_outputs = 3"; run node tests/ui/client.mjs web; }
 suite_themes()   { server basic "null_outputs = 3"; run node tests/ui/themes.mjs web; }
+suite_iconsgui() { server basic "null_outputs = 1"; run node tests/ui/icons.mjs web; }
 suite_profilesgui() { server basic "null_outputs = 1"; run node tests/ui/profiles.mjs web; }
 suite_cardsgui() { server basic "null_outputs = 1"; run node tests/ui/cards.mjs web; }
 suite_themeassets() { server basic "null_outputs = 1"; run python3 tests/api/themeassets.py; }
@@ -225,7 +226,7 @@ suite_httpsbad() {
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture services pair"
+ALL="client themes cardsgui profilesgui iconsgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 
