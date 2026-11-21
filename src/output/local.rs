@@ -138,6 +138,8 @@ pub struct LocalSink {
     scratch: Vec<f32>,
     mapped: Vec<f32>,
     end_at: i64,
+    /// Integer sample format of the open device stream (None: float).
+    out_bits: Option<u16>,
 }
 
 impl LocalSink {
@@ -154,6 +156,7 @@ impl LocalSink {
             scratch: Vec::new(),
             mapped: Vec::new(),
             end_at: 0,
+            out_bits: None,
         }
     }
 
@@ -185,6 +188,12 @@ impl LocalSink {
             None => device.default_output_config().context("no default output config")?,
         };
         let sample_format = supported.sample_format();
+        self.out_bits = match sample_format {
+            SampleFormat::I32 => Some(32),
+            SampleFormat::I24 => Some(24),
+            SampleFormat::I16 | SampleFormat::U16 => Some(16),
+            _ => None,
+        };
         let mut config: StreamConfig = supported.into();
         config.buffer_size = cpal::BufferSize::Default;
         let dev = Format { rate: config.sample_rate, channels: config.channels };
@@ -454,5 +463,31 @@ impl Sink for LocalSink {
 
     fn bit_perfect(&self) -> bool {
         self.resampler.is_none() && self.src.map(|s| s.channels) == self.dev.map(|d| d.channels)
+    }
+
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        use crate::signalpath::{channels_step, resample_step, Quality, Step};
+        let mut v = Vec::new();
+        if let (Some(src), Some(dev)) = (self.src, self.dev) {
+            if src.channels != dev.channels {
+                v.push(channels_step(src.channels, dev.channels));
+            }
+            if self.resampler.is_some() {
+                v.push(resample_step(src.rate, dev.rate));
+            }
+        }
+        if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
+            v.push(Step::new("mixer", None, "Direct hardware access").detail("exclusive: no system mixer in between"));
+        } else {
+            v.push(
+                Step::new("mixer", Some(Quality::High), "System mixer")
+                    .detail("shared output (PipeWire, PulseAudio or an ALSA plugin) may resample or mix; Hearth can't guarantee it's unchanged"),
+            );
+        }
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        self.out_bits
     }
 }

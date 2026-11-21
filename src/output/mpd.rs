@@ -90,6 +90,22 @@ impl Sink for MpdSink {
     fn bit_perfect(&self) -> bool {
         self.src.is_some_and(|s| s.channels == OUT_CHANNELS)
     }
+
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        use crate::signalpath::{channels_step, Step};
+        let mut v = Vec::new();
+        if let Some(src) = self.src {
+            if src.channels != OUT_CHANNELS {
+                v.push(channels_step(src.channels, OUT_CHANNELS));
+            }
+        }
+        v.push(Step::new("transport", None, format!("MPD stream · WAV {BITS}-bit")).detail("the player buffers the stream; its DAC settles the rate"));
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        Some(BITS)
+    }
 }
 
 impl Drop for MpdSink {

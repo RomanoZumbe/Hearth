@@ -25,6 +25,11 @@ accent-soft = "rgba(203, 166, 247, 0.15)"  # tinted backgrounds (default: accent
 danger     = "#f38ba8"     # errors
 ok         = "#a6e3a1"     # success, "bit-perfect"
 shadow     = "0 10px 30px rgba(0,0,0,.45)"  # popover shadow
+# Signal path quality colours (optional; defaults: purple, blue, green, amber)
+sp-lossless = "#a875ff"
+sp-enhanced = "#3fa7ff"
+sp-high     = "#3fc07f"
+sp-low      = "#e2b33a"
 ```
 
 Values may be hex colours, `rgb()`/`rgba()`/`hsl()` or CSS colour names. Anything else is

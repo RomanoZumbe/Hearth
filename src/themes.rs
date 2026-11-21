@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Colour tokens a theme may set (CSS custom properties `--<name>` in the web client).
 pub const TOKENS: &[&str] = &[
     "bg", "bg-raised", "bg-sunk", "bg-hover", "line", "text", "text-2", "text-3", "accent", "accent-2",
-    "accent-ink", "accent-soft", "danger", "ok", "shadow",
+    "accent-ink", "accent-soft", "danger", "ok", "shadow", "sp-lossless", "sp-enhanced", "sp-high", "sp-low",
 ];
 /// Tokens a theme must define; the rest have sensible derivations in the client.
 const REQUIRED: &[&str] = &["bg", "bg-raised", "text", "accent"];

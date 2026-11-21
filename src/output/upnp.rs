@@ -213,6 +213,30 @@ impl Sink for UpnpSink {
     fn bit_perfect(&self) -> bool {
         self.resampler.is_none() && self.src.is_some_and(|s| s.channels == OUT_CHANNELS)
     }
+
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        use crate::signalpath::{channels_step, resample_step, Step};
+        let mut v = Vec::new();
+        if let Some(src) = self.src {
+            if src.channels != OUT_CHANNELS {
+                v.push(channels_step(src.channels, OUT_CHANNELS));
+            }
+            if self.resampler.is_some() {
+                v.push(resample_step(src.rate, self.out_rate));
+            }
+        }
+        let kind = if self.ctl.renderer.is_sonos { "Sonos stream" } else { "UPnP/DLNA stream" };
+        let mut t = Step::new("transport", None, format!("{kind} · WAV {}-bit", self.bits)).detail("the speaker buffers the stream and plays it on its own clock");
+        if !self.followers.is_empty() {
+            t = t.detail(format!("the speaker buffers the stream and plays it on its own clock; {} more speaker(s) join it", self.followers.len()));
+        }
+        v.push(t);
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        Some(self.bits)
+    }
 }
 
 impl Drop for UpnpSink {
@@ -228,6 +252,9 @@ struct FollowerSink {
 }
 
 impl Sink for FollowerSink {
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        vec![crate::signalpath::Step::new("transport", None, "Joined to the group coordinator").detail("receives the coordinator's stream; Sonos keeps grouped speakers in sync")]
+    }
     fn configure(&mut self, _fmt: Format) -> Result<()> {
         Ok(())
     }

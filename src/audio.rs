@@ -29,6 +29,20 @@ pub struct Decoder {
     buf: Vec<f32>,
     /// Live streams: current title from ICY metadata ("Artist - Title").
     pub live_title: Option<Arc<Mutex<Option<String>>>>,
+    /// What is being decoded, for the signal path.
+    pub source: SourceInfo,
+}
+
+/// The source as decoded: codec, bit depth, kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceInfo {
+    /// Codec short name ("flac", "mp3", "aac", "pcm_s16le", ...), or "capture" for live inputs.
+    pub codec: String,
+    pub bits: Option<u32>,
+    /// Internet radio stream.
+    pub radio: bool,
+    /// Live input (system audio of a device).
+    pub capture: bool,
 }
 
 enum Inner {
@@ -241,7 +255,8 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported codec")?;
         let track_id = track.id;
-        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None })
+        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false };
+        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None, source })
     }
 
     /// Open an internet radio stream.
@@ -265,13 +280,15 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported stream codec")?;
         let track_id = track.id;
-        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title) })
+        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: true, capture: false };
+        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title), source })
     }
 
     /// Open a live input (a device's system audio).
     pub fn open_capture(id: &str) -> Result<Self> {
         let (rx, format) = crate::capture::open(id)?;
-        Ok(Self { inner: Inner::Pcm { rx, format, started: false }, buf: Vec::new(), live_title: None })
+        let source = SourceInfo { codec: "capture".into(), bits: Some(16), radio: false, capture: true };
+        Ok(Self { inner: Inner::Pcm { rx, format, started: false }, buf: Vec::new(), live_title: None, source })
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.

@@ -569,6 +569,25 @@ impl Sink for CastSink {
     fn bit_perfect(&self) -> bool {
         self.resampler.is_none() && self.src.is_some_and(|s| s.channels == OUT_CHANNELS)
     }
+
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        use crate::signalpath::{channels_step, resample_step, Step};
+        let mut v = Vec::new();
+        if let Some(src) = self.src {
+            if src.channels != OUT_CHANNELS {
+                v.push(channels_step(src.channels, OUT_CHANNELS));
+            }
+            if self.resampler.is_some() {
+                v.push(resample_step(src.rate, self.out_rate));
+            }
+        }
+        v.push(Step::new("transport", None, "Google Cast stream · WAV 16-bit").detail("the device buffers the stream and plays it on its own clock"));
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        Some(16)
+    }
 }
 
 impl Drop for CastSink {

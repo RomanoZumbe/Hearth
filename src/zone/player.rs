@@ -50,6 +50,16 @@ struct Segment {
     base_secs: f64,
     /// File of the queue item, to notice queue edits that change what's at `index`.
     path: std::path::PathBuf,
+    /// Source and ReplayGain of this item (signal path follows what is heard).
+    info: Arc<TrackInfo>,
+}
+
+/// What the signal path shows about the decoded item.
+#[derive(Debug, Default)]
+struct TrackInfo {
+    source: Option<crate::audio::SourceInfo>,
+    /// ReplayGain applied: (dB, "track" | "album").
+    replaygain: Option<(f64, &'static str)>,
 }
 
 pub(super) struct Player {
@@ -80,6 +90,13 @@ pub(super) struct Player {
     /// End of the queue reached far ahead of play time: drain (and stop) once the clock gets
     /// here, handling commands meanwhile.
     drain_at: Option<i64>,
+    /// Info about the item the decoder is on, attached to its segment once it's written.
+    decode_info: Arc<TrackInfo>,
+    /// Play-time window (ns) of the last audio that went over full scale after volume/EQ,
+    /// extended by 450 ms so the "clipping" badge is visible while it's heard.
+    clip_window: Option<(i64, i64)>,
+    /// Last signal path rebuild.
+    path_checked: Instant,
     /// The queue changed after later tracks were already decoded: at this clock time (the end
     /// of the last still-valid track, as heard), start a fresh stream at the given index
     /// (`None`: the queue ends there).
@@ -118,6 +135,9 @@ impl Player {
             pause_at: None,
             drain_at: None,
             switch_at: None,
+            decode_info: Arc::new(TrackInfo::default()),
+            clip_window: None,
+            path_checked: Instant::now(),
             last_emit: Instant::now(),
         }
     }
@@ -618,6 +638,123 @@ impl Player {
         let mut st = self.state.lock();
         st.play_state = PlayState::Stopped;
         st.stream = None;
+        st.signal_path = None;
+    }
+
+    /// Rebuild the signal path; publish it when it changed.
+    fn refresh_signal_path(&mut self) {
+        let path = self.build_signal_path();
+        let changed = {
+            let mut st = self.state.lock();
+            if st.signal_path != path {
+                st.signal_path = path;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.emit_zone();
+        }
+    }
+
+    /// Steps from the source being heard to each output.
+    fn build_signal_path(&self) -> Option<crate::signalpath::ZonePath> {
+        use crate::signalpath::{channels_label, codec_label, is_lossless_codec, rate_label, Quality, Step, ZonePath};
+        let seg = self.segments.front()?;
+        let fmt = self.format?;
+        let info = &seg.info;
+        let src = info.source.as_ref();
+        let lossless_src = src.is_some_and(|s| is_lossless_codec(&s.codec));
+        let mut source = Vec::new();
+        let mut parts = vec![rate_label(fmt.rate)];
+        if let Some(b) = src.and_then(|s| s.bits).filter(|_| lossless_src) {
+            parts.push(format!("{b}-bit"));
+        }
+        parts.push(channels_label(fmt.channels));
+        source.push(match src {
+            Some(s) if s.capture => Step::new("source", Some(Quality::High), "Live input")
+                .detail(format!("system audio captured from a device · {} · 16-bit", rate_label(fmt.rate))),
+            Some(s) => {
+                let label = if s.radio { format!("Internet radio · {}", codec_label(&s.codec)) } else { codec_label(&s.codec) };
+                let q = if lossless_src { Quality::Lossless } else { Quality::Low };
+                let mut d = parts.join(" · ");
+                if !lossless_src {
+                    d.push_str(" · lossy compression");
+                }
+                Step::new("source", Some(q), label).detail(d)
+            }
+            None => Step::new("source", None, "Audio").detail(parts.join(" · ")),
+        });
+        if let Some((db, mode)) = info.replaygain {
+            source.push(Step::new("replaygain", Some(Quality::Enhanced), format!("ReplayGain {db:+.1} dB")).detail(format!("{mode} gain, limited to the peak")));
+        }
+        if let Some(f) = self.fade {
+            source.push(Step::new("fade", Some(Quality::Enhanced), if f.out { "Fading out" } else { "Fading in" }).detail(format!("over {:.0} s", f.dur as f64 / 1e9)));
+        } else if self.pause_at.is_some() {
+            source.push(Step::new("fade", Some(Quality::Enhanced), "Faded out").detail("pausing once it has been heard"));
+        }
+        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
+        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        let ahead = self.ahead_ns();
+        let mut outs = Vec::new();
+        for (s, delay) in self.sinks.iter().zip(delays).filter(|(s, _)| !s.failed) {
+            let o = &s.output;
+            let mut steps = Vec::new();
+            if o.has_device_volume() {
+                steps.push(Step::new("volume", None, format!("Volume {} on the device", o.volume())).detail("the speaker sets the level; Hearth sends full scale"));
+            } else if o.muted() {
+                steps.push(Step::new("volume", Some(Quality::High), "Muted"));
+            } else {
+                let g = o.gain();
+                if g < 1.0 {
+                    steps.push(Step::new("volume", Some(Quality::High), format!("Volume {:.1} dB", 20.0 * (g as f64).log10())).detail("software volume in Hearth"));
+                }
+            }
+            if s.eq.active() {
+                if let Some(eq) = o.eq() {
+                    let n = eq.bands.iter().filter(|b| b.enabled).count();
+                    let mut st = Step::new("eq", Some(Quality::Enhanced), format!("EQ · {n} band{}", if n == 1 { "" } else { "s" }));
+                    if eq.preamp_db != 0.0 {
+                        st = st.detail(format!("preamp {:+.1} dB", eq.preamp_db));
+                    }
+                    steps.push(st);
+                }
+            }
+            let mut sink_steps = s.sink.signal_steps();
+            if let (Some(sb), Some(ob)) = (src.and_then(|s| s.bits).filter(|_| lossless_src), s.sink.output_bits()) {
+                if (ob as u32) < sb {
+                    let at = sink_steps.iter().position(|x| x.kind == "transport" || x.kind == "mixer").unwrap_or(sink_steps.len());
+                    sink_steps.insert(at, Step::new("bits", Some(Quality::High), format!("{sb} → {ob}-bit")).detail("the device takes fewer bits; samples are rounded"));
+                }
+            }
+            steps.extend(sink_steps);
+            if delay.abs() >= 1_000_000 {
+                let ms = delay.abs() / 1_000_000;
+                let label = if delay > 0 { format!("Delayed {ms} ms") } else { format!("Played {ms} ms early") };
+                steps.push(Step::new("delay", None, label).detail("lines up with the other speakers (measured delays)"));
+            }
+            if !o.synced && ahead > AHEAD_NS {
+                steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail("the speaker's buffer rides out Wi-Fi hiccups"));
+            }
+            let kind = match o.kind {
+                crate::output::OutputKind::Local => "Sound card",
+                crate::output::OutputKind::Endpoint => "Hearth endpoint",
+                crate::output::OutputKind::Upnp => "Network speaker",
+                crate::output::OutputKind::Mpd => "MPD player",
+                crate::output::OutputKind::Cast => "Google Cast",
+                crate::output::OutputKind::Null => "Virtual output (discards audio)",
+            };
+            let detail = match &o.model {
+                Some(m) if !m.is_empty() => format!("{kind} · {m}"),
+                _ => kind.to_string(),
+            };
+            steps.push(Step::new("output", None, o.name.clone()).detail(detail));
+            outs.push((o.id.clone(), o.name.clone(), steps));
+        }
+        let now = clock::now_ns();
+        let clipping = self.clip_window.is_some_and(|(a, b)| now >= a && now <= b);
+        Some(ZonePath::new(source, outs, clipping))
     }
 
     fn stop(&mut self) {
@@ -649,6 +786,7 @@ impl Player {
             };
             return match opened {
                 Ok(d) => {
+                    self.decode_info = Arc::new(TrackInfo { source: Some(d.source.clone()), replaygain: None });
                     self.decoder = Some(d);
                     self.rg_gain = 1.0;
                     self.pending_segment = Some(0.0);
@@ -670,15 +808,27 @@ impl Player {
                 } else {
                     0.0
                 };
+                let source = d.source.clone();
                 self.decoder = Some(d);
                 self.pending_segment = Some(base);
-                self.rg_gain = {
+                let album = {
                     // "Album context": a neighbour in the queue is from the same album and shuffle is off.
                     let st = self.state.lock();
                     let same = |j: Option<usize>| j.and_then(|j| st.queue.get(j)).is_some_and(|q| q.album_id == item.album_id && item.album_id > 0);
-                    let album = !st.shuffle && (same(i.checked_sub(1)) || same(Some(i + 1)));
-                    crate::replaygain::gain(item.replaygain.as_ref(), album)
+                    !st.shuffle && (same(i.checked_sub(1)) || same(Some(i + 1)))
                 };
+                self.rg_gain = crate::replaygain::gain(item.replaygain.as_ref(), album);
+                let replaygain = (self.rg_gain != 1.0).then(|| {
+                    use crate::replaygain::Mode;
+                    let has_album = item.replaygain.is_some_and(|r| r[2].is_some());
+                    let album_used = has_album && match crate::replaygain::config().mode {
+                        Mode::Album => true,
+                        Mode::Auto => album,
+                        _ => false,
+                    };
+                    (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" })
+                });
+                self.decode_info = Arc::new(TrackInfo { source: Some(source), replaygain });
                 true
             }
             Err(e) => {
@@ -873,7 +1023,8 @@ impl Player {
         if let Some(base) = self.pending_segment.take() {
             let index = self.decode_index.unwrap_or(0);
             let path = self.state.lock().queue.get(index).map(|q| q.path.clone()).unwrap_or_default();
-            self.segments.push_back(Segment { index, start_frame: self.written, base_secs: base, path });
+            let info = self.decode_info.clone();
+            self.segments.push_back(Segment { index, start_frame: self.written, base_secs: base, path, info });
             self.state.lock().item_started_at = self.play_time(self.written);
         }
 
@@ -884,6 +1035,7 @@ impl Player {
             self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
         }
         let mut eq_changed = false;
+        let (mut clipped, mut pcm_checked) = (false, false);
         let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
         let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
         for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
@@ -893,11 +1045,16 @@ impl Player {
             s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
             eq_changed |= was != s.eq.active();
             let res = if gain == 1.0 && !s.eq.active() {
+                if !pcm_checked {
+                    pcm_checked = true;
+                    clipped |= self.pcm.iter().any(|x| x.abs() > 1.0);
+                }
                 s.sink.write(play_at, &self.pcm)
             } else {
                 self.scaled.clear();
                 self.scaled.extend(self.pcm.iter().map(|x| x * gain));
                 s.eq.process(&mut self.scaled);
+                clipped |= self.scaled.iter().any(|x| x.abs() > 1.0);
                 s.sink.write(play_at, &self.scaled)
             };
             if let Err(e) = res {
@@ -905,7 +1062,21 @@ impl Player {
                 s.failed = true;
             }
         }
-        self.written += (self.pcm.len() / fmt.channels as usize) as u64;
+        let frames = (self.pcm.len() / fmt.channels as usize) as u64;
+        self.written += frames;
+        if clipped {
+            // Consecutive clipped chunks extend one window (audio is written ahead of play time,
+            // so a window starting at the newest chunk would always lie in the future).
+            let end = play_at + clock::frames_to_ns(frames, fmt.rate) + 450_000_000;
+            self.clip_window = Some(match self.clip_window {
+                Some((start, until)) if play_at <= until => (start, end),
+                _ => (play_at, end),
+            });
+        }
+        if eq_changed || self.path_checked.elapsed() >= Duration::from_millis(250) {
+            self.path_checked = Instant::now();
+            self.refresh_signal_path();
+        }
         if eq_changed {
             // An equalizer means the samples are altered: no longer bit-perfect.
             let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());

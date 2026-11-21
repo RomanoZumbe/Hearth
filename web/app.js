@@ -450,6 +450,56 @@ function placePopover(pop, anchor) {
 function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopover(); });
 
+// ---------- signal path ----------
+const SP_LABEL = { lossless: "Lossless", enhanced: "Enhanced", high: "High quality", low: "Low quality" };
+const SP_TEXT = {
+  lossless: "Nothing changes the audio on its way from the file to the speaker.",
+  enhanced: "Changed by processing you chose (EQ, ReplayGain, fades), otherwise lossless.",
+  high: "Converted because a device needs it (resampling, fewer bits, a shared mixer, software volume).",
+  low: "The source itself is lossy (MP3, AAC, Ogg …).",
+};
+const SP = { zoneId: null, pop: null, anchor: null };
+const spDot = (q) => h("span", { class: `sp-dot ${q ? "sp-" + q : "sp-neutral"}`, "aria-hidden": "true" });
+
+function spStepRow(s) {
+  return h("li", { class: "sp-step" }, spDot(s.quality),
+    h("div", { class: "sp-text" }, h("div", { class: "sp-label" }, s.label), s.detail ? h("div", { class: "sp-detail" }, s.detail) : null),
+    s.quality ? h("span", { class: `sp-tag sp-${s.quality}` }, SP_LABEL[s.quality]) : null);
+}
+
+/// The signal path of a zone: shared source steps, then one branch per output.
+function signalPathView(p) {
+  const many = p.outputs.length > 1;
+  return [
+    h("div", { class: "sp-head" }, h("span", { class: "sp-title" }, "Signal path"),
+      p.quality ? h("span", { class: `sp-badge sp-${p.quality}` }, spDot(p.quality), SP_LABEL[p.quality]) : null),
+    p.quality ? h("div", { class: "sp-summary small muted" }, SP_TEXT[p.quality]) : null,
+    p.clipping ? h("div", { class: "sp-clipping" }, "Clipping: the signal goes over full scale. Lower the volume or the EQ preamp.") : null,
+    h("ol", { class: "sp-chain" }, p.source.map(spStepRow)),
+    p.outputs.map((o) => h("div", { class: `sp-branch${many ? " many" : ""}` },
+      many ? h("div", { class: "sp-branch-head" }, spDot(o.quality), h("span", { class: "grow" }, o.name), o.quality ? h("span", { class: "small muted" }, SP_LABEL[o.quality]) : null) : null,
+      h("ol", { class: "sp-chain" }, o.steps.map(spStepRow)))),
+    h("div", { class: "sp-legend" }, ["lossless", "enhanced", "high", "low"].map((q) => h("span", { title: SP_TEXT[q] }, spDot(q), SP_LABEL[q])),
+      h("span", {}, spDot(null), "information")),
+  ];
+}
+
+function openSignalPath(anchor, zoneId) {
+  popover(anchor, (pop) => {
+    pop.classList.add("sp-pop");
+    SP.zoneId = zoneId; SP.pop = pop; SP.anchor = anchor;
+    refreshSignalPath();
+  });
+}
+
+/// Keep an open signal path popover up to date (zone updates arrive over the WebSocket).
+function refreshSignalPath() {
+  if (!SP.pop?.isConnected) { SP.zoneId = null; SP.pop = null; return; }
+  const p = S.zones.get(SP.zoneId)?.signal_path;
+  SP.pop.replaceChildren(...(p ? signalPathView(p) : [h("div", { class: "sp-head" }, h("span", { class: "sp-title" }, "Signal path")), h("p", { class: "muted small" }, "Nothing is playing.")]).flat(Infinity).filter(Boolean));
+  if (SP.anchor?.isConnected) placePopover(SP.pop, SP.anchor);
+}
+
 // ---------- zone icons ----------
 const ZONE_ICONS = [
   ["speaker", "Speaker"], ["sofa", "Living room"], ["tv", "TV"], ["kitchen", "Kitchen"], ["dining", "Dining"],
@@ -712,7 +762,7 @@ function buildPlayer() {
     P.seeking = false;
     if (z?.now_playing) control("seek", { position_ms: Math.round((+P.seek.value / 1000) * z.now_playing.duration_ms) });
   });
-  P.fmt = h("span", { class: "fmt" });
+  P.fmt = h("button", { class: "fmt", type: "button", onclick: (e) => { const z = currentZone(); if (z?.signal_path) openSignalPath(e.currentTarget, z.id); } });
   P.zoneBtn = h("button", { class: "zone-btn", title: "Zones: select, volume, group, transfer", onclick: (e) => openZonePanel(e.currentTarget) },
     zoneIcon(null), h("span", { class: "zn" }), icon("chevron"));
   P.volIcon = h("button", { class: "icon-btn sm", title: "Volume per output" }, icon("volume"));
@@ -764,11 +814,19 @@ function renderPlayer() {
     P.fmt.className = "fmt";
     P.fmt.title = "The speakers stream this themselves; Hearth controls playback";
   } else if (z?.stream) {
-    const s = z.stream;
-    P.fmt.textContent = `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`;
-    P.fmt.className = `fmt${s.bit_perfect ? " bp" : ""}`;
-    P.fmt.title = s.bit_perfect ? "Every output receives the source rate unmodified" : "Resampled for at least one output";
+    const s = z.stream, q = z.signal_path?.quality;
+    if (q) {
+      P.fmt.replaceChildren(spDot(q), h("span", { class: "sp-fmt-text" }, `${fmtRate(s.sample_rate)} · ${SP_LABEL[q]}`), z.signal_path.clipping ? h("span", { class: "sp-clip-mini", title: "Clipping" }, "!") : "");
+      P.fmt.setAttribute("aria-label", `Signal path: ${SP_LABEL[q]}, ${fmtRate(s.sample_rate)}`);
+      P.fmt.className = `fmt sp sp-${q}`;
+      P.fmt.title = "Signal path: what happens to the audio on its way to the speakers";
+    } else {
+      P.fmt.textContent = `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`;
+      P.fmt.className = `fmt${s.bit_perfect ? " bp" : ""}`;
+      P.fmt.title = s.bit_perfect ? "Every output receives the source rate unmodified" : "Resampled for at least one output";
+    }
   } else P.fmt.textContent = "";
+  if (SP.zoneId) refreshSignalPath();
   // Don't fight the user's drag with server echoes.
   if (!P.volDragging || Date.now() - P.volDragging > 800) {
     P.vol.value = zoneVolume(z);
@@ -2194,7 +2252,10 @@ function renderNow() {
   const quality = [
     live ? h("span", { class: "live-pill" }, "LIVE") : null,
     z.external ? h("span", { class: "np-chip" }, z.external) : null,
-    s ? h("span", { class: `np-chip${s.bit_perfect ? " bp" : ""}` }, `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`) : null,
+    s && z.signal_path?.quality
+      ? h("button", { class: `np-chip sp sp-${z.signal_path.quality}`, type: "button", title: "Signal path", onclick: (e) => openSignalPath(e.currentTarget, z.id) },
+        spDot(z.signal_path.quality), `${fmtRate(s.sample_rate)} · ${SP_LABEL[z.signal_path.quality]}`)
+      : s ? h("span", { class: `np-chip${s.bit_perfect ? " bp" : ""}` }, `${fmtRate(s.sample_rate)}${s.bit_perfect ? " · bit-perfect" : ""}`) : null,
     eqOn ? h("a", { class: "np-chip eq", href: `#/eq/${encodeURIComponent(z.outputs[0].id)}` }, "EQ on") : null,
   ];
   NP.ui = {

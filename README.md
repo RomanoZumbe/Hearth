@@ -147,6 +147,14 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       the upcoming track, shuffle, repeat) let the current track finish, then start a fresh
       stream with the right track (about a second of rebuffering on network speakers).
       Tested with a fake renderer that models a device buffer and simulated stalls.
+- [x] Signal path (`src/signalpath.rs`): per zone and output, every step from the source to
+      the speaker with a quality rating (lossy source = low; conversions a device needs =
+      high quality; untouched = lossless; processing you chose = enhanced; the path takes the
+      worst step, lossless plus chosen processing shows as enhanced). Steps: source (codec,
+      rate, bits), ReplayGain, fade, volume (software or on the device), EQ, channel mapping,
+      resampling, bit depth, system mixer vs direct hardware, transport (HEP format, Sonos/
+      UPnP/Cast/MPD WAV), sync delay, network buffer, output. Clipping badge (follows play
+      time). Player-bar dot opens a live popover; Now Playing chip; colours are theme keys.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

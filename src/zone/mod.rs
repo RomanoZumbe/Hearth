@@ -217,6 +217,8 @@ pub struct Sleep {
 }
 
 pub struct ZoneState {
+    /// Processing steps from the source to each output, with quality ratings.
+    pub signal_path: Option<crate::signalpath::ZonePath>,
     /// Play-at time (server ns) of the first frame of the most recently started item.
     pub item_started_at: Option<i64>,
     pub sleep: Option<Sleep>,
@@ -247,6 +249,8 @@ pub struct ZoneSnapshot {
     pub repeat: Repeat,
     pub shuffle: bool,
     pub stream: Option<StreamInfo>,
+    /// Signal path (source → each output) with quality ratings; absent when idle.
+    pub signal_path: Option<crate::signalpath::ZonePath>,
     /// Generated name, shown as the placeholder when renaming (and used when reset).
     pub default_name: String,
     /// Speaker-side playback (e.g. "TIDAL via Sonos"); Hearth only controls it.
@@ -270,6 +274,7 @@ pub struct ZoneSnapshot {
 impl ZoneState {
     fn new(outputs: Vec<Arc<Output>>, names: Arc<Names>) -> Self {
         Self {
+            signal_path: None,
             item_started_at: None,
             sleep: None,
             external: None,
@@ -307,6 +312,7 @@ impl ZoneState {
             repeat: self.repeat,
             shuffle: self.shuffle,
             stream: self.stream,
+            signal_path: self.signal_path.clone(),
             in_sync: crate::output::in_sync(&self.outputs),
         }
     }

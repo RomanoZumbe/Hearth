@@ -25,6 +25,7 @@ pub mod proto;
 pub mod replaygain;
 pub mod services;
 pub mod settings;
+pub mod signalpath;
 pub mod stream;
 pub mod themes;
 pub mod upnp;

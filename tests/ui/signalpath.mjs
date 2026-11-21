@@ -1,0 +1,54 @@
+// UI test "signalpathgui": quality indicator in the player bar, signal path popover with
+// live updates, Now Playing chip (run via tests/run.sh).
+import "./lib.mjs";
+
+w.prompt = () => null;
+w.confirm = () => true;
+const zone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
+w.localStorage.setItem("hearth.zone", zone.id);
+await import(`${WEB}/app.js`);
+await sleep(1200);
+const post = (p, b, m = "POST") => nativeFetch(BASE + "/api" + p, { method: m, headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify(b) });
+const fl = (await api("/albums")).find((a) => a.title === "First Light");
+await post(`/zones/${zone.id}/queue`, { album_id: fl.id, mode: "replace" });
+await sleep(2500);
+
+const fmt = $(".player .fmt") || $(".fmt");
+check("quality indicator in the player bar", fmt.classList.contains("sp-lossless") && text(fmt).includes("Lossless") && !!fmt.querySelector(".sp-dot"), `${fmt.className} ${text(fmt)}`);
+fmt.click(); await sleep(300);
+const pop = () => $(".popover.sp-pop");
+check("popover opens", !!pop() && text(pop().querySelector(".sp-title")) === "Signal path");
+check("overall badge", text(pop().querySelector(".sp-badge")) === "Lossless");
+const labels = () => [...pop().querySelectorAll(".sp-label")].map(text);
+check("chain: source then output", labels().join("|") === "FLAC|Virtual Output 1", labels().join("|"));
+check("legend", [...pop().querySelectorAll(".sp-legend > span")].map(text).join(",") === "Lossless,Enhanced,High quality,Low quality,information");
+
+// live update while open: EQ → Enhanced
+await post(`/outputs/null-1/eq`, { enabled: true, preamp_db: 0, auto_preamp: false, bands: [{ kind: "peak", freq: 1000, gain_db: 3, q: 1 }] }, "PUT");
+await sleep(2000);
+check("popover updates live", !!pop() && text(pop().querySelector(".sp-badge")) === "Enhanced" && labels().includes("EQ · 1 band"), pop() && labels().join("|"));
+check("indicator follows", fmt.classList.contains("sp-enhanced"));
+await nativeFetch(BASE + "/api/outputs/null-1/eq", { method: "DELETE", headers: authHeaders });
+
+// clipping warning
+await post(`/outputs/null-1/eq`, { enabled: true, preamp_db: 24, auto_preamp: false, bands: [] }, "PUT");
+await sleep(2500);
+check("clipping warning in the popover", !!pop()?.querySelector(".sp-clipping") && !!fmt.querySelector(".sp-clip-mini"));
+await nativeFetch(BASE + "/api/outputs/null-1/eq", { method: "DELETE", headers: authHeaders });
+w.document.querySelector(".backdrop")?.click(); await sleep(200);
+
+// Now Playing chip opens the same view
+await go("#/now"); await sleep(1500);
+const chip = $(".np-chip.sp");
+check("Now Playing quality chip", !!chip && text(chip).includes("Lossless"), chip && text(chip));
+chip?.click(); await sleep(300);
+check("chip opens the signal path", !!pop() && labels()[0] === "FLAC");
+
+await control2("stop"); await sleep(1500);
+check("stopped: popover says nothing is playing", !!pop() && text(pop()).includes("Nothing is playing"));
+check("indicator cleared", text(fmt) === "");
+
+check("no JS errors", errors.length === 0, errors.join("\n"));
+console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");
+console.log(JSON.stringify({ failures }));
+process.exit(0);

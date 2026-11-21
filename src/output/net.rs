@@ -92,6 +92,32 @@ impl Sink for NetSink {
         self.resampler.is_none()
     }
 
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        use crate::proto::SampleFormat;
+        use crate::signalpath::{resample_step, Step};
+        let mut v = Vec::new();
+        if let (Some(f), true) = (self.fmt, self.resampler.is_some()) {
+            v.push(resample_step(f.rate, self.out_rate));
+        }
+        let fmt = match self.conn.format {
+            SampleFormat::F32 => "32-bit float",
+            SampleFormat::S24 => "24-bit PCM",
+            SampleFormat::S16 => "16-bit PCM",
+            SampleFormat::Flac => "FLAC, lossless 24-bit",
+        };
+        v.push(Step::new("transport", None, format!("Hearth network stream · {fmt}")).detail("timestamped audio, played in sync by the endpoint"));
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        use crate::proto::SampleFormat;
+        match self.conn.format {
+            SampleFormat::F32 => None,
+            SampleFormat::S24 | SampleFormat::Flac => Some(24),
+            SampleFormat::S16 => Some(16),
+        }
+    }
+
     fn flush(&mut self) {
         self.end_at = 0;
         let _ = self.conn.send(Msg::Flush);

@@ -32,6 +32,15 @@ pub trait Sink: Send {
     fn bit_perfect(&self) -> bool {
         true
     }
+    /// What this sink does to the audio (resampling, channel layout, mixer, transport), for
+    /// the signal path. Volume and EQ are added by the player.
+    fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
+        Vec::new()
+    }
+    /// Bit depth delivered to the device; `None` for float or unknown.
+    fn output_bits(&self) -> Option<u16> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -283,6 +292,11 @@ impl Output {
     }
 
     /// Linear gain for software volume. Uses a 60 dB range curve so the slider feels even.
+    /// The device sets its own volume (UPnP/Sonos, MPD, Cast); Hearth sends full scale.
+    pub fn has_device_volume(&self) -> bool {
+        self.volume_ctl.is_some()
+    }
+
     pub fn gain(&self) -> f32 {
         if self.volume_ctl.is_some() {
             return 1.0; // the device applies volume itself
