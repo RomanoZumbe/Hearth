@@ -113,6 +113,14 @@ check("still exactly one output, with the new name", outs.length === 1 && outs[0
 await sleep(1500);
 check("the old connection's cleanup left the new output alone", !!(await mine()));
 
+// 6b. Another browser with the same default name gets a number.
+const other = client(hello({ id: "test-browser-2", name: "Test Browser (new tab)" }));
+await other.open; await other.wait((m) => m.type === "welcome"); await sleep(300);
+const o2 = (await outputs()).find((o) => o.id === "ep:test-browser-2");
+check("same name from another browser → numbered", o2?.name === "Test Browser (new tab) 2", JSON.stringify(o2));
+other.ws.close();
+await sleep(500);
+
 // 7. Closing the tab removes the output and its zone.
 await api(`/zones/${out.zone_id}/control`, { method: "POST", body: JSON.stringify({ action: "stop" }) }).catch(() => {});
 b.ws.close();

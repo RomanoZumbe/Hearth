@@ -1,6 +1,6 @@
 # Plan: the web app as a Hearth endpoint ("This browser" zone)
 
-Status: **Phases 1–2 done** (2026-11-21); phases 3–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
+Status: **Phases 1–3 done** (2026-11-21); phases 4–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
 everything needed to pick this up later is in this file.
 
 **Goal.** Any browser that has the Hearth web app open can become a speaker: it shows up as
@@ -324,7 +324,7 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
 - Not done yet (moved to phase 3): `needs_gesture` isn't shown anywhere on the server side
   yet (it's stored in `SinkStats` but not part of the signal-path `Health`).
 
-### Phase 3: UI and integration
+### Phase 3: UI and integration [done]
 - Settings section, unlock banner, "This browser" in the zone picker, Media Session, tab lock,
   `needs_gesture` shown on other controllers, mute button.
 - README and `hearth.example.toml` (`browser_buffer_ms`).
@@ -332,6 +332,22 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
   switching on creates the zone and labels it "This browser"; the banner appears while
   suspended and disappears after a click; the setting is hidden when `window.HearthApp`
   exists; renaming updates the output name.
+- *As built:* Settings tab "This Browser" (`settingsBrowser()` in `app.js`): switch, status,
+  name field (renames the browser's zone via `/zones/{id}/name`; others see that name), audio
+  details, "Select" button. Turning it on selects the zone (`WEP.autoSelect`). `zoneLabel(z)`
+  shows "This Browser" for the browser's own single-output zone (player bar, zone panel with
+  the real name as subtitle, Now Playing, queue, zones page); it sorts first; browser zones
+  default to the laptop icon. Zone panel: "Waiting for a click in X" from
+  `health.needs_gesture`. Tabs agree over `BroadcastChannel("hearth-endpoint")` (who / mine
+  / take / released): one tab plays, others offer "Play in this tab instead" and take over
+  when it closes. Media Session metadata and playback state follow the selected zone.
+  Server numbers duplicate browser names ("Chrome on Linux 2"). Suite `thisbrowsergui`
+  (20 checks); `webendpoint` checks the numbering.
+- Left out: a separate mute button (zone volume/mute already does it). The tab handover is
+  not covered by an automated test (jsdom runs a single tab).
+- Seen on the user's desktop Chrome: 2 hard corrections (≈48 ms each) right after playback
+  started, none later. Probably the output timestamp settling when the device starts; worth
+  ignoring corrections in the first second after an anchor (phase 4).
 
 ### Phase 4 (optional): FLAC and AudioWorklet
 - FLAC via WebCodecs `AudioDecoder` (feature-detected; Hello `format:"flac"` only when

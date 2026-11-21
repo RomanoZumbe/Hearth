@@ -175,7 +175,10 @@ pub fn serve(
     let output_id = format!("ep:{}", url_safe(&hello.id));
     let sink_conn = conn.clone();
     let kind = if conn.browser { OutputKind::Browser } else { OutputKind::Endpoint };
-    let output = Output::new(output_id.clone(), hello.name.clone(), kind, Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)));
+    // Browsers name themselves after browser and OS ("Firefox on Linux"); two of those would
+    // look the same everywhere, so later ones get a number.
+    let name = if conn.browser { unique_name(zones, &output_id, &hello.name) } else { hello.name.clone() };
+    let output = Output::new(output_id.clone(), name, kind, Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)));
     tracing::info!(
         "{} connected: {} ({}) from {peer}{}{}",
         if conn.browser { "browser endpoint" } else { "endpoint" },
@@ -260,6 +263,16 @@ impl Backend for EndpointCapture {
     fn stop(&self) {
         let _ = self.conn.send(Msg::CaptureStop);
     }
+}
+
+/// `name`, or `name 2`, `name 3`, … if another output already has it.
+fn unique_name(zones: &ZoneManager, own_id: &str, name: &str) -> String {
+    let taken: std::collections::HashSet<String> =
+        zones.output_entries().into_iter().filter(|e| e.info.id != own_id).map(|e| e.info.name).collect();
+    if !taken.contains(name) {
+        return name.to_string();
+    }
+    (2..).map(|n| format!("{name} {n}")).find(|n| !taken.contains(n)).unwrap_or_else(|| name.to_string())
 }
 
 /// Output ids appear in URL paths; keep them to a safe character set.

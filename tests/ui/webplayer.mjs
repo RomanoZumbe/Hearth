@@ -5,6 +5,7 @@
 // Part 2 runs the real module against a test server in real time and checks that every chunk
 // would be heard within a couple of milliseconds of its play time.
 import { ClockSync, Scheduler, WebEndpoint, decodeAudio, defaultName, newId, parse } from "../../web/endpoint.js";
+import { FakeAudioContext } from "./fakeaudio.mjs";
 
 const B = process.env.HEARTH_URL || "http://127.0.0.1:9350";
 let failures = 0;
@@ -15,40 +16,6 @@ const api = async (path, opts = {}) => {
   const t = await r.text();
   return t ? JSON.parse(t) : null;
 };
-
-/// A sound card that only records. `nowMs()` is the wall clock (performance.now() domain); the
-/// card's own clock runs `drift` faster and is heard `latencyMs` after it reaches the context.
-class FakeAudioContext {
-  constructor({ nowMs = () => performance.now(), drift = 0, latencyMs = 40, rate = 48000, state = "running" } = {}) {
-    Object.assign(this, { nowMs, drift, latencyMs, sampleRate: rate, state });
-    this.t0 = nowMs();
-    this.sources = [];
-    this.destination = {};
-    this.baseLatency = 0.01;
-    this.outputLatency = latencyMs / 1000 - 0.01;
-    this.onstatechange = null;
-  }
-  get currentTime() { return ((this.nowMs() - this.t0) / 1000) * (1 + this.drift); }
-  /// When a context time is really heard, in wall-clock ms (the truth the tests compare with).
-  heardAt(c) { return this.t0 + (c * 1000) / (1 + this.drift) + this.latencyMs; }
-  getOutputTimestamp() {
-    const n = this.nowMs();
-    return { contextTime: ((n - this.t0 - this.latencyMs) / 1000) * (1 + this.drift), performanceTime: n };
-  }
-  createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
-  createBuffer(ch, length, sampleRate) {
-    return { numberOfChannels: ch, length, sampleRate, data: [], copyToChannel(a, c) { this.data[c] = Float32Array.from(a); } };
-  }
-  createBufferSource() {
-    const ctx = this;
-    const n = { buffer: null, playbackRate: { value: 1 }, stopped: false, connect() {}, disconnect() {},
-      start(when) { n.when = when; ctx.sources.push(n); }, stop() { n.stopped = true; } };
-    return n;
-  }
-  setState(s) { this.state = s; this.onstatechange?.(); }
-  resume() { this.setState("running"); return Promise.resolve(); }
-  close() { this.state = "closed"; }
-}
 
 /// A clock sync that knows the true offset (server = local + offset).
 const exactClock = (offset) => ({ ready: true, toLocal: (s) => s - offset, toServer: (l) => l + offset });

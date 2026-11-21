@@ -891,3 +891,7 @@ button.fmt.sp:hover { background: var(--bg-hover); }
   box-shadow: var(--shadow); cursor: pointer; animation: wep-pulse 2s ease-in-out infinite; }
 .wep-banner svg { width: 18px; height: 18px; }
 @keyframes wep-pulse { 50% { box-shadow: 0 0 0 6px var(--accent-soft), var(--shadow); } }
+.wep-warn { color: var(--accent); font-weight: 600; }
+.zp-click { color: var(--accent); }
+.rename-row { display: flex; gap: 8px; align-items: center; max-width: 420px; }
+.rename-row .rename-input { flex: 1; }

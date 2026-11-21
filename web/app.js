@@ -193,9 +193,23 @@ const isLinkedArtist = (svc, id) => S.linked.artists.some((a) => a.service === s
 async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
   const r = route().name;
-  if (r === "settings" && ["devices", "sonos", ""].includes(route().arg)) renderSettings();
+  if (r === "settings" && ["devices", "sonos", "browser", ""].includes(route().arg)) renderSettings();
   else if (r === "zones") renderZones();
 }
+
+// ----- This Browser (the web app as a speaker; the rest is at the end of this file) -----
+const WEP = { ep: null, state: "off", otherTab: false, autoSelect: false };
+const myOutputId = () => {
+  const id = store.get("hearth.endpoint.id", "");
+  return id && (WEP.ep || store.get("hearth.endpoint.enabled", "0") === "1") ? `ep:${id}` : null;
+};
+/// This browser's own speaker zone (alone, not grouped).
+const isMyZone = (z) => { const id = myOutputId(); return !!id && !!z && z.outputs.length === 1 && z.outputs[0].id === id; };
+/// Zone name for display: "This Browser" for its own zone, as others see it otherwise.
+const zoneLabel = (z) => (isMyZone(z) ? "This Browser" : z?.name ?? "");
+/// A browser speaker in this zone is waiting for a click on its page.
+const zoneNeedsClick = (z) => z?.signal_path?.outputs?.find((o) => o.health?.needs_gesture);
+const mineFirst = (a, b) => isMyZone(b) - isMyZone(a);
 
 function currentZone() {
   if (S.zoneId && S.zones.has(S.zoneId)) return S.zones.get(S.zoneId);
@@ -212,7 +226,7 @@ function selectZone(id) {
   rerenderIfZoneDependent();
 }
 function sortedZones() {
-  return [...S.zones.values()].sort((a, b) =>
+  return [...S.zones.values()].sort((a, b) => mineFirst(a, b) ||
     (b.state === "playing") - (a.state === "playing") || a.name.localeCompare(b.name));
 }
 function livePosition(z) {
@@ -258,6 +272,7 @@ function onEvent(m) {
   switch (m.type) {
     case "zone_changed":
       S.zones.set(m.zone.id, m.zone);
+      if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
       S.pos.set(m.zone.id, { ms: m.zone.position_ms, at: performance.now() });
       scheduleZoneRender();
       break;
@@ -541,7 +556,8 @@ const ZONE_ICONS = [
   ["gym", "Gym"], ["music", "Music room"], ["party", "Bar"], ["book", "Library"], ["home", "Whole home"],
 ];
 const ZONE_ICON_IDS = new Set(ZONE_ICONS.map(([id]) => id));
-const zoneIconId = (z) => (z?.icon && ZONE_ICON_IDS.has(z.icon) ? z.icon : "speaker");
+const zoneIconId = (z) => (z?.icon && ZONE_ICON_IDS.has(z.icon) ? z.icon
+  : z?.outputs?.length && z.outputs.every((o) => o.kind === "browser" || S.outputs?.find((x) => x.id === o.id)?.kind === "browser") ? "laptop" : "speaker");
 const zoneIcon = (z) => h("svg", { class: "zone-icon" }, h("use", { href: `#z-${zoneIconId(z)}` }));
 
 // ---------- zone panel (player bar): select, volume, group, transfer, edit ----------
@@ -561,7 +577,7 @@ function zpMode(mode, zoneId) {
   if (zoneId) ZP.zoneId = zoneId;
   renderZonePanel(true);
 }
-const panelZones = () => [...S.zones.values()].sort((a, b) => a.name.localeCompare(b.name));
+const panelZones = () => [...S.zones.values()].sort((a, b) => mineFirst(a, b) || a.name.localeCompare(b.name));
 const zoneMuted = (z) => z.outputs.length > 0 && z.outputs.every((o) => o.muted);
 async function toggleZoneMute(z) {
   const muted = !zoneMuted(z);
@@ -604,8 +620,10 @@ function zpList() {
         h("button", { class: "zp-main", onclick: () => { selectZone(z.id); renderZonePanel(true); } },
           zoneIcon(z),
           h("div", { class: "grow" },
-            h("div", { class: "ellipsis zp-name" }, z.name, multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
+            h("div", { class: "ellipsis zp-name" }, zoneLabel(z), multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
             h("div", { class: "small muted ellipsis" },
+              isMyZone(z) ? `${z.name} · ` : null,
+              zoneNeedsClick(z) ? h("span", { class: "zp-click" }, isMyZone(z) ? "Click anywhere to allow audio · " : `Waiting for a click in ${zoneNeedsClick(z).name} · `) : null,
               np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle",
               z.sleep ? h("span", { class: "zp-sleep", title: sleepLabel(z) }, " ", icon("moon")) : null)),
           sel ? h("span", { class: "zp-sel" }, icon("check")) : null),
@@ -658,7 +676,7 @@ function zpGroup(zone) {
     h("div", { class: "zp-sub" }, "In this zone"),
     mine.map(({ o, cb }) => h("label", { class: "pi" }, cb, h("span", { class: "grow ellipsis" }, o.name), h("span", { class: "small muted" }, KIND_LABEL[o.kind] || o.kind))),
     others.length ? h("div", { class: "zp-sub" }, "Add zones") : null,
-    join.map(({ z, cb }) => h("label", { class: "pi" }, cb, zoneIcon(z), h("span", { class: "grow ellipsis" }, z.name),
+    join.map(({ z, cb }) => h("label", { class: "pi" }, cb, zoneIcon(z), h("span", { class: "grow ellipsis" }, zoneLabel(z)),
       z.state === "playing" ? h("span", { class: "badge" }, "will stop") : null)),
     h("div", { class: "small muted", style: { padding: "6px 10px 0" } }, "Speakers that keep time separately (e.g. Sonos and a sound card) can play together but may drift apart."),
     h("div", { class: "pfoot" },
@@ -679,7 +697,7 @@ function zpTransfer(zone) {
         if (ok !== undefined) selectZone(z.id);
         zpMode("list");
       },
-    }, zoneIcon(z), h("div", { class: "grow" }, h("div", { class: "ellipsis" }, z.name),
+    }, zoneIcon(z), h("div", { class: "grow" }, h("div", { class: "ellipsis" }, zoneLabel(z)),
       h("div", { class: "small muted ellipsis" }, z.now_playing ? `Replaces: ${z.now_playing.title}` : "Idle")), icon("move"))),
   ];
 }
@@ -740,7 +758,7 @@ function volumePopover(anchor, zone) {
   });
 }
 
-const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", upnp: "UPnP / DLNA", mpd: "MPD", cast: "Google Cast", null: "Virtual" };
+const KIND_LABEL = { local: "Sound card", endpoint: "Hearth endpoint", browser: "Browser", upnp: "UPnP / DLNA", mpd: "MPD", cast: "Google Cast", null: "Virtual" };
 function kindLabel(o) {
   const k = KIND_LABEL[o.kind] || o.kind;
   return o.model ? `${o.model} · ${k}` : k;
@@ -1080,7 +1098,7 @@ function renderPlayer() {
   // Inside the Android app: tell it which zone the system media controls should follow.
   if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = z?.now_playing;
-  P.zoneBtn.querySelector(".zn").textContent = z ? z.name : "No zones";
+  P.zoneBtn.querySelector(".zn").textContent = z ? zoneLabel(z) : "No zones";
   P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   if (np) { P.art.title = "Now playing"; P.art.addEventListener("click", () => (location.hash = "#/now")); }
@@ -1128,6 +1146,7 @@ function renderPlayer() {
   P.vol.disabled = !z;
   P.volIcon.replaceChildren(icon(zoneVolume(z) === 0 ? "mute" : "volume"));
   document.title = np && playing ? `${np.title} · ${np.artist}` : "Hearth";
+  updateMediaSession(z);
   tick();
 }
 
@@ -2596,7 +2615,7 @@ function renderNow() {
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
-      h("div", { class: "np-zone" }, zoneIcon(z), z.name),
+      h("div", { class: "np-zone" }, zoneIcon(z), zoneLabel(z)),
       h("h1", { class: "np-title" }, np.title),
       h("div", { class: "np-artist" }, live ? (z.live_title || np.artist) : np.artist),
       np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
@@ -3376,7 +3395,7 @@ function renderQueue() {
   const z = currentZone();
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
-    h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), z.name), h("span", { class: "spacer" }),
+    h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.length && z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", onclick: async () => {
       const name = window.prompt("Save queue as playlist", `${z.name} ${new Date().toLocaleDateString()}`);
       if (!name?.trim()) return;
@@ -3412,7 +3431,7 @@ function renderZones() {
     return h("div", { class: `zone-card${z.id === S.zoneId ? " selected" : ""}` },
       h("header", {},
         zoneIcon(z),
-        h("h3", { title: z.custom_name ? `Custom name (default: ${z.default_name})` : "" }, z.name),
+        h("h3", { title: z.custom_name ? `Custom name (default: ${z.default_name})` : "" }, zoneLabel(z)),
         h("span", { class: `badge${z.state === "playing" ? " playing" : ""}` }, z.state),
         h("button", { class: "icon-btn sm", title: "Edit name and icon", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"))),
       h("div", { class: "zone-np" },
@@ -3462,6 +3481,7 @@ const SETTINGS_TABS = [
   ["alarms", "Alarms"],
   ["tags", "Tags"],
   ["devices", "Devices"],
+  ["browser", "This Browser"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
 ];
@@ -3475,7 +3495,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp }[tab]();
+  const body = { appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
   const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
 }
@@ -3945,29 +3965,73 @@ connect();
 // ---------- This Browser: the web app as a speaker (web/endpoint.js) ----------
 // On per browser (`hearth.endpoint.enabled`), never inside the Android app (it has its own
 // speaker) unless forced with ?webendpoint=1 for testing; ?webendpoint=0 turns it off.
-const WEP = { ep: null, state: "off" };
+// Only one tab of a browser plays: tabs agree over a BroadcastChannel.
+const WEP_STATE = { off: "Off", connecting: "Connecting…", blocked: "Waiting for a click on this page", connected: "Ready", playing: "Playing" };
 function webEndpointWanted() {
   const q = new URLSearchParams(location.search).get("webendpoint");
   if (q === "0") return false;
   if (q === "1") return true;
   return !window.HearthApp && store.get("hearth.endpoint.enabled", "0") === "1";
 }
-async function startWebEndpoint() {
+const WEP_TAB = Math.random().toString(36).slice(2);
+const wepChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("hearth-endpoint") : null;
+if (wepChannel) {
+  wepChannel.onmessage = ({ data: m }) => {
+    if (!m || m.tab === WEP_TAB) return;
+    if (m.t === "who" && WEP.ep) wepChannel.postMessage({ t: "mine", tab: WEP_TAB });
+    else if (m.t === "mine") { WEP.otherTab = true; WEP.heard = true; wepRefresh(); }
+    else if (m.t === "take" && WEP.ep) { stopWebEndpoint(); WEP.otherTab = true; wepRefresh(); }
+    else if (m.t === "released") { WEP.otherTab = false; if (!WEP.ep && webEndpointWanted()) startWebEndpoint(); else wepRefresh(); }
+  };
+  addEventListener("pagehide", () => { if (WEP.ep) wepChannel.postMessage({ t: "released", tab: WEP_TAB }); });
+}
+/// Start unless another tab of this browser already plays (`force`: take over from it).
+async function startWebEndpoint({ force = false } = {}) {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (WEP.ep || !AC) return;
+  if (wepChannel) {
+    if (force) { wepChannel.postMessage({ t: "take", tab: WEP_TAB }); await new Promise((r) => setTimeout(r, 400)); }
+    else {
+      WEP.heard = false;
+      wepChannel.postMessage({ t: "who", tab: WEP_TAB });
+      await new Promise((r) => setTimeout(r, 250));
+      if (WEP.heard) return; // another tab is the speaker
+    }
+  }
+  if (WEP.ep) return;
+  WEP.otherTab = false;
   const mod = await import("./endpoint.js");
   let id = store.get("hearth.endpoint.id", "");
   if (!id) { id = mod.newId(); store.set("hearth.endpoint.id", id); }
   WEP.ep = new mod.WebEndpoint({
     url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/endpoint`,
-    id, name: store.get("hearth.endpoint.name", "") || mod.defaultName(), AudioContext: AC, WebSocket,
-    onChange: (s) => { WEP.state = s; document.documentElement.dataset.webEndpoint = s; webEndpointBanner(); },
+    id, name: mod.defaultName(), AudioContext: AC, WebSocket,
+    onChange: (s) => { WEP.state = s; document.documentElement.dataset.webEndpoint = s; wepRefresh(); },
   });
   WEP.ep.start();
-  // Browsers only start audio after a user gesture: any click or key will do.
-  const unlock = () => WEP.ep?.unlock();
-  addEventListener("pointerdown", unlock, true);
-  addEventListener("keydown", unlock, true);
+  if (!WEP.unlockWired) {
+    // Browsers only start audio after a user gesture: any click or key will do.
+    WEP.unlockWired = true;
+    const unlock = () => WEP.ep?.unlock();
+    addEventListener("pointerdown", unlock, true);
+    addEventListener("keydown", unlock, true);
+  }
+}
+function stopWebEndpoint() {
+  WEP.ep?.stop();
+  WEP.ep = null;
+  WEP.state = "off";
+  delete document.documentElement.dataset.webEndpoint;
+  wepRefresh();
+}
+/// The zone of this browser's speaker, once the server has made it.
+const myZone = () => [...S.zones.values()].find(isMyZone) || null;
+/// Banner, auto-select, labels and the settings page follow the speaker's state.
+function wepRefresh() {
+  webEndpointBanner();
+  if (WEP.autoSelect && myZone()) { WEP.autoSelect = false; selectZone(myZone().id); toast("Playing here: This Browser is selected"); }
+  renderPlayer();
+  if (route().name === "settings" && route().arg === "browser") renderSettings();
 }
 /// While audio is blocked: a banner asking for the click browsers need before they play.
 function webEndpointBanner() {
@@ -3978,5 +4042,79 @@ function webEndpointBanner() {
     icon("speaker"), h("span", {}, "Click to let this browser play as a speaker"));
   document.body.append(b);
 }
+
+function settingsBrowser() {
+  const box = h("div", { class: "settings-group" });
+  const intro = h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
+    "Use this browser as a speaker: it shows up as a zone on every device, plays in sync with your other Hearth speakers, and has volume, EQ and the signal path like any other. Keep this page open; it keeps playing in a background tab.");
+  if (window.HearthApp) {
+    box.append(intro, h("p", { class: "muted small" }, "In the Hearth app, use Settings → App → \"Use this phone as a speaker\" instead: it keeps playing with the screen off."));
+    return box;
+  }
+  if (!(window.AudioContext || window.webkitAudioContext)) {
+    box.append(intro, h("p", { class: "muted small" }, "This browser can't play audio from web pages (no Web Audio)."));
+    return box;
+  }
+  const on = store.get("hearth.endpoint.enabled", "0") === "1";
+  const sw = h("input", { type: "checkbox", checked: on, "aria-label": "Use this browser as a speaker" });
+  sw.addEventListener("change", () => {
+    store.set("hearth.endpoint.enabled", sw.checked ? "1" : "0");
+    if (sw.checked) { WEP.autoSelect = true; startWebEndpoint(); }
+    else { stopWebEndpoint(); }
+    renderSettings();
+  });
+  const zone = myZone();
+  const ep = WEP.ep;
+  const status = WEP.otherTab ? "Playing in another tab of this browser" : WEP_STATE[WEP.state] || WEP.state;
+  const rows = [
+    h("div", { class: "device-row" },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Use this browser as a speaker"),
+        h("div", { class: `small ${WEP.state === "blocked" ? "wep-warn" : "muted"}`, "data-wep-status": WEP.state }, on ? status : "Off")),
+      h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
+  ];
+  if (on && WEP.otherTab) {
+    rows.push(h("div", { class: "device-row" },
+      h("div", { class: "grow small muted" }, "Another tab of this browser is the speaker. Only one tab plays at a time."),
+      h("button", { class: "btn ghost small", onclick: () => startWebEndpoint({ force: true }) }, "Play in this tab instead")));
+  }
+  if (on && zone) {
+    const input = h("input", { class: "rename-input", value: zone.custom_name ? zone.name : "", placeholder: zone.default_name || zone.name, maxlength: 80, "aria-label": "Speaker name" });
+    const save = h("button", { class: "btn ghost small", onclick: async () => {
+      await attempt(() => post(`/zones/${zone.id}/name`, { name: input.value.trim() }), input.value.trim() ? "Renamed" : "Name reset");
+    } }, "Save");
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") save.click(); });
+    const lat = ep?.ctx ? Math.round(((ep.ctx.baseLatency || 0) + (ep.ctx.outputLatency || 0)) * 1000) : null;
+    rows.push(h("div", { class: "device-row wep-name" },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Name"),
+        h("div", { class: "small muted" }, `Other devices see this browser as "${zone.name}". Here it's called This Browser.`),
+        h("div", { class: "rename-row", style: { marginTop: "6px" } }, input, save))));
+    rows.push(h("div", { class: "device-row" },
+      h("div", { class: "grow small muted" },
+        [`Audio: 24-bit PCM, lossless over the network`, ep?.ctx ? `played at ${fmtRate(ep.ctx.sampleRate)} by the browser` : null, lat ? `output latency ${lat} ms` : null].filter(Boolean).join(" · ")),
+      h("button", { class: "btn ghost small", onclick: () => selectZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
+  }
+  box.append(intro, h("div", { class: "device-list" }, rows),
+    h("p", { class: "muted small", style: { maxWidth: "640px" } },
+      "Browsers only start audio after a click or key press on the page, so after reloading, click once anywhere. Each browser has its own speaker; the choice is remembered in this browser."));
+  return box;
+}
+
+// Media Session: what's playing for the OS (media keys, lock screen, desktop media widgets).
+function updateMediaSession(z) {
+  if (!("mediaSession" in navigator) || typeof MediaMetadata !== "function") return;
+  const np = z?.now_playing;
+  const key = np ? `${np.title}|${np.artist}|${np.album}` : "";
+  if (key !== updateMediaSession.key) {
+    updateMediaSession.key = key;
+    try {
+      navigator.mediaSession.metadata = np ? new MediaMetadata({ title: np.title, artist: np.artist || "", album: np.album || "",
+        artwork: np.art_url ? [{ src: new URL(np.art_url, location.href).href, sizes: "512x512" }] : [] }) : null;
+    } catch { /* unsupported artwork */ }
+  }
+  try { navigator.mediaSession.playbackState = z?.state === "playing" ? "playing" : np ? "paused" : "none"; } catch { /* old browsers */ }
+}
+
 window.hearthEndpoint = () => WEP.ep;
 if (webEndpointWanted()) startWebEndpoint();
