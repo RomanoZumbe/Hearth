@@ -42,7 +42,7 @@ impl Settings {
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
-        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER"] {
+        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         Ok(Self { conn: Mutex::new(conn) })
@@ -157,6 +157,18 @@ impl Settings {
 
     pub fn output_latency(&self, id: &str) -> Option<i64> {
         self.conn.lock().query_row("SELECT latency_ms FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0)).ok().flatten()
+    }
+
+    pub fn output_sync_offset(&self, id: &str) -> Option<i64> {
+        self.conn.lock().query_row("SELECT sync_offset_ms FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0)).ok().flatten()
+    }
+
+    pub fn set_output_sync_offset(&self, id: &str, ms: Option<i64>) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO output_settings(id, sync_offset_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET sync_offset_ms = excluded.sync_offset_ms",
+            params![id, ms],
+        )?;
+        Ok(())
     }
 
     pub fn set_output_latency(&self, id: &str, ms: Option<i64>) -> Result<()> {

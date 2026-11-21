@@ -48,6 +48,24 @@ await control2("stop"); await sleep(1500);
 check("stopped: popover says nothing is playing", !!pop() && text(pop()).includes("Nothing is playing"));
 check("indicator cleared", text(fmt) === "");
 
+// sync fine-tuning from Settings → Devices (phase 4)
+await go("#/settings/devices"); await sleep(800);
+const devRow = () => [...$$(".device-row")].find((r) => text(r).includes("Virtual Output 1"));
+const syncBtn = [...devRow().querySelectorAll("button")].find((b) => text(b) === "Sync");
+check("Sync button on the device", !!syncBtn);
+syncBtn.click(); await sleep(300);
+check("sync popover", !!$(".popover.sync-pop") && text($(".popover .sync-val")) === "0 ms");
+[...$$(".popover .sync-steps button")].find((b) => text(b) === "+10").click(); await sleep(900);
+let o1 = (await api("/outputs")).find((o) => o.id === "null-1");
+check("applied live (+10 ms)", o1.sync_offset_ms === 10 && text($(".popover .sync-val")) === "+10 ms", o1.sync_offset_ms);
+w.document.querySelector(".backdrop")?.click(); await sleep(700);
+check("device row shows the offset", text(devRow()).includes("sync +10 ms"), text(devRow()));
+[...devRow().querySelectorAll("button")].find((b) => text(b) === "+10 ms").click(); await sleep(300);
+[...$$(".popover .sync-steps button")].find((b) => text(b) === "Reset").click(); await sleep(900);
+o1 = (await api("/outputs")).find((o) => o.id === "null-1");
+check("reset", o1.sync_offset_ms === 0, o1.sync_offset_ms);
+w.document.querySelector(".backdrop")?.click();
+
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");
 console.log(JSON.stringify({ failures }));

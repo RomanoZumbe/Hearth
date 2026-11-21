@@ -101,6 +101,8 @@ pub struct Output {
     eq_version: std::sync::atomic::AtomicU64,
     /// Measured delay from play-at time to sound in the room (ms; calibration with a phone).
     latency_ms: std::sync::atomic::AtomicI64,
+    /// Manual fine-tuning by ear (ms; positive = this speaker sounds later than the rest).
+    sync_offset_ms: std::sync::atomic::AtomicI64,
     volume_ctl: Option<VolumeCtl>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
@@ -123,6 +125,8 @@ pub struct OutputInfo {
     pub eq_active: bool,
     /// Measured play-at → sound delay (ms), 0 when not calibrated.
     pub latency_ms: i64,
+    /// Manual sync fine-tuning (ms).
+    pub sync_offset_ms: i64,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -188,6 +192,7 @@ impl Output {
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
+            sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: None,
             factory,
             device: None,
@@ -217,6 +222,7 @@ impl Output {
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
+            sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: Some(volume_ctl),
             factory,
             device,
@@ -240,6 +246,7 @@ impl Output {
             volume_max: self.range().max,
             eq_active: self.eq().is_some_and(|e| e.is_active()),
             latency_ms: self.latency_ms(),
+            sync_offset_ms: self.sync_offset_ms(),
         }
     }
 
@@ -249,6 +256,19 @@ impl Output {
 
     pub fn set_latency_ms(&self, ms: i64) {
         self.latency_ms.store(ms.clamp(-1000, 10_000), Ordering::Relaxed);
+    }
+
+    pub fn sync_offset_ms(&self) -> i64 {
+        self.sync_offset_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn set_sync_offset_ms(&self, ms: i64) {
+        self.sync_offset_ms.store(ms.clamp(SYNC_OFFSET_MIN, SYNC_OFFSET_MAX), Ordering::Relaxed);
+    }
+
+    /// Delay used for lining up speakers: calibrated latency plus manual fine-tuning.
+    pub fn effective_latency_ms(&self) -> i64 {
+        self.latency_ms() + self.sync_offset_ms()
     }
 
     pub fn eq(&self) -> Option<Arc<crate::eq::EqSettings>> {
@@ -354,15 +374,19 @@ pub fn sync_domain(o: &Output) -> String {
     }
 }
 
+/// Range of the manual sync offset (ms).
+pub const SYNC_OFFSET_MIN: i64 = -500;
+pub const SYNC_OFFSET_MAX: i64 = 2000;
+
 /// Extra delay (ns) for each output so a calibrated mixed group sounds together: outputs that
 /// follow Hearth's clock wait for the slowest self-buffering device (e.g. Sonos), and their own
 /// measured latency (e.g. Bluetooth) is offset by playing that much earlier. Devices that buffer
 /// on their own can't be shifted and get 0.
 pub fn delay_plan(outputs: &[Arc<Output>], max_early_ns: i64) -> Vec<i64> {
-    let target = outputs.iter().filter(|o| !o.synced).map(|o| o.latency_ms()).max().unwrap_or(0).max(0);
+    let target = outputs.iter().filter(|o| !o.synced).map(|o| o.effective_latency_ms()).max().unwrap_or(0).max(0);
     outputs
         .iter()
-        .map(|o| if o.synced { ((target - o.latency_ms()) * 1_000_000).max(-max_early_ns) } else { 0 })
+        .map(|o| if o.synced { ((target - o.effective_latency_ms()) * 1_000_000).max(-max_early_ns) } else { 0 })
         .collect()
 }
 
@@ -374,7 +398,7 @@ pub fn in_sync(outputs: &[Arc<Output>]) -> bool {
         return true;
     }
     let others: std::collections::HashSet<&String> = domains.iter().filter(|d| d.as_str() != "hearth").collect();
-    others.len() == 1 && domains.contains("hearth") && outputs.iter().filter(|o| !o.synced).all(|o| o.latency_ms() > 0)
+    others.len() == 1 && domains.contains("hearth") && outputs.iter().filter(|o| !o.synced).all(|o| o.effective_latency_ms() > 0)
 }
 
 /// Open sinks for all outputs of a zone. Devices that can group natively (several Sonos
@@ -420,6 +444,15 @@ mod tests {
         assert_eq!(delay_plan(&[synced("bt", 900)], 350_000_000), vec![-350_000_000]);
         // An uncalibrated device can't be lined up.
         assert!(!in_sync(&[device("sonos", 0), synced("card", 0)]));
+        // Manual fine-tuning adds to the calibrated delay (positive: sounds later).
+        let card = synced("card", 0);
+        card.set_sync_offset_ms(40);
+        assert_eq!(delay_plan(&[device("sonos", 1600), card.clone()], 350_000_000), vec![0, 1_560_000_000]);
+        let tuned = device("sonos", 0);
+        tuned.set_sync_offset_ms(1500);
+        assert!(in_sync(&[tuned.clone(), synced("card", 0)]), "a speaker tuned by ear counts as lined up");
+        card.set_sync_offset_ms(99_999);
+        assert_eq!(card.sync_offset_ms(), SYNC_OFFSET_MAX);
     }
 
     #[test]

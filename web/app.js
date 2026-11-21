@@ -749,11 +749,55 @@ function outputRow(o, zone) {
       h("div", { class: "kind ellipsis", title: o.model || "" }, kindLabel(o))),
     slider,
     zone && zone.outputs.length > 1
-      ? h("button", {
+      ? h("span", { class: "out-btns" },
+        h("button", { class: `icon-btn sm${o.sync_offset_ms ? " on" : ""}`, title: `Sync fine-tuning${o.sync_offset_ms ? ` (${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms)` : ""}`, onclick: (e) => syncPopover(e.currentTarget, o) }, icon("clock")),
+        h("button", {
         class: "icon-btn sm", title: "Remove from group",
         onclick: () => attempt(() => post(`/zones/${zone.id}/split`, { output: o.id }), `${o.name} split off`),
-      }, icon("unlink"))
+      }, icon("unlink")))
       : h("span"));
+}
+
+/// Fine-tune a speaker's sync by ear (ms, on top of calibration). Applied live while dragging.
+function syncPopover(anchor, o) {
+  popover(anchor, (pop) => {
+    pop.classList.add("sync-pop");
+    const out = S.outputs.find((x) => x.id === o.id) || o;
+    let ms = out.sync_offset_ms || 0;
+    const slider = h("input", { type: "range", min: -500, max: 500, step: 5, value: Math.max(-500, Math.min(500, ms)), "aria-label": "Sync offset in milliseconds" });
+    const val = h("div", { class: "sync-val" });
+    const hint = h("div", { class: "small muted sync-hint" });
+    let timer = null;
+    const paint = () => {
+      slider.value = Math.max(-500, Math.min(500, ms)); setRangeFill(slider);
+      val.textContent = ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms} ms`;
+      hint.textContent = ms > 0 ? "This speaker sounded late: it now plays earlier." : ms < 0 ? "This speaker sounded early: it now plays later." : "No fine-tuning.";
+      const total = (out.latency_ms || 0) + ms;
+      cal.textContent = out.latency_ms ? `Calibrated delay ${out.latency_ms} ms → used ${total} ms` : (ms ? `Used delay ${total} ms (not calibrated)` : "Not calibrated (the Android app can measure it)");
+    };
+    const cal = h("div", { class: "small muted" });
+    const apply = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const r = await attempt(() => ms === 0 ? api(`/outputs/${encodeURIComponent(o.id)}/sync-offset`, { method: "DELETE" }) : post(`/outputs/${encodeURIComponent(o.id)}/sync-offset`, { ms }));
+        if (r !== undefined) loadOutputs();
+      }, 250);
+    };
+    const set = (v) => { ms = Math.max(-500, Math.min(2000, Math.round(v))); paint(); apply(); };
+    slider.addEventListener("input", () => set(+slider.value));
+    const step = (d) => h("button", { class: "btn ghost small", onclick: () => set(ms + d) }, `${d > 0 ? "+" : ""}${d}`);
+    pop.append(
+      h("div", { class: "ph" }, `Sync · ${o.name}`),
+      h("p", { class: "small muted", style: { margin: "2px 10px 8px" } },
+        "When this speaker plays together with others and sounds early or late, nudge it here while listening. Positive: it sounded late. Added to the calibrated delay."),
+      h("div", { class: "sync-row" }, val, slider),
+      hint,
+      h("div", { class: "sync-steps" }, step(-10), step(-1), step(1), step(10),
+        h("span", { class: "grow" }), h("button", { class: "btn ghost small", onclick: () => set(0) }, "Reset")),
+      h("div", { style: { padding: "4px 10px 6px" } }, cal));
+    paint();
+    placePopover(pop, anchor);
+  });
 }
 
 // ---------- player bar ----------
@@ -3502,12 +3546,14 @@ function deviceRow(o) {
     await loadOutputs();
   });
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
   const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
   const limited = lo !== 0 || hi !== 100;
   return h("div", { class: `device-row${o.enabled ? "" : " off"}` },
     icon("speaker"),
     h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
+    h("button", { class: `btn ghost small sync-btn${o.sync_offset_ms ? " on" : ""}`, title: "Sync fine-tuning", onclick: (e) => syncPopover(e.currentTarget, o) },
+      icon("clock"), o.sync_offset_ms ? `${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : "Sync"),
     h("button", { class: `btn ghost small range-btn${limited ? " on" : ""}`, title: "Volume range", onclick: (e) => rangePopover(e.currentTarget, o) },
       icon("volume"), limited ? `${lo}–${hi}` : "Full range"),
     h("label", { class: "switch" }, input, h("span", { class: "track" })));

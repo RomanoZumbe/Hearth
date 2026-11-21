@@ -78,4 +78,37 @@ check("grouped speaker can't be calibrated", code == 409 and "ungroup" in res["e
 code, _ = api(f"/api/outputs/{mpd}/calibration", method="DELETE")
 check("forget calibration", code == 204 and out(mpd)["latency_ms"] == 0)
 check("uncalibrated mixed group not in sync", zone_of(mpd)["in_sync"] is False)
+
+# manual sync fine-tuning on top of calibration
+api(f"/api/zones/{zone_of(mpd)['id']}/ungroup", {})
+time.sleep(0.5)
+sig = api(f"/api/outputs/{mpd}/calibration", {})[1]
+api(f"/api/outputs/{mpd}/calibration/result", {"starts_at": sig["starts_at"], "onsets": heard(sig, 1600)})
+code, r = api(f"/api/outputs/{nul}/sync-offset", {"ms": 40})
+check("set sync offset", code == 200 and r["sync_offset_ms"] == 40 and out(nul)["sync_offset_ms"] == 40, (code, r))
+check("out of range refused", api(f"/api/outputs/{nul}/sync-offset", {"ms": 5000})[0] == 400)
+zm, zn = zone_of(mpd)["id"], zone_of(nul)["id"]
+if zm != zn:
+    api(f"/api/zones/{zm}/group", {"zones": [zn]})
+time.sleep(0.5)
+api(f"/api/zones/{zm}/queue", {"album_id": api("/api/albums")[1][0]["id"], "mode": "replace"})
+def delay_step():
+    p = zone_of(nul).get("signal_path")
+    o = next((x for x in (p or {}).get("outputs", []) if x["output_id"] == nul), None)
+    return next((s for s in (o or {}).get("steps", []) if s["kind"] == "delay"), None)
+st = None
+for _ in range(30):
+    st = delay_step()
+    if st:
+        break
+    time.sleep(0.3)
+want = 1600 - (out(nul)["latency_ms"] + 40)  # the virtual output was calibrated above
+check(f"signal path: delayed {want} ms (1600 − calibrated − 40), fine-tuned +40", st and st["label"] == f"Delayed {want} ms" and "fine-tuned +40 ms" in st["detail"], st)
+api(f"/api/zones/{zm}/control", {"action": "stop"})
+code, _ = api(f"/api/outputs/{nul}/sync-offset", method="DELETE")
+check("clear sync offset", code == 204 and out(nul)["sync_offset_ms"] == 0)
+api(f"/api/outputs/{mpd}/calibration", method="DELETE")
+code, _ = api(f"/api/outputs/{mpd}/sync-offset", {"ms": 1500})
+check("a device tuned by ear counts as lined up", zone_of(mpd)["in_sync"] is True, zone_of(mpd).get("in_sync"))
+api(f"/api/outputs/{mpd}/sync-offset", method="DELETE")
 print(json.dumps({"ok": ok, "fail": fail}))

@@ -486,9 +486,9 @@ svg.flip { transform: rotate(180deg); }
 }
 
 /* ---------- device volume range ---------- */
-.range-btn { gap: 6px; white-space: nowrap; color: var(--text-2); }
+.range-btn, .sync-btn { gap: 6px; white-space: nowrap; color: var(--text-2); }
 .range-btn svg { width: 15px; height: 15px; }
-.range-btn.on { color: var(--accent); }
+.range-btn.on, .sync-btn.on { color: var(--accent); }
 .popover.range-pop { width: min(360px, calc(100vw - 24px)); }
 .range-track { position: relative; height: 8px; margin: 4px 10px 12px; border-radius: 999px; background: var(--line); }
 .range-band { position: absolute; top: 0; bottom: 0; left: var(--lo); right: calc(100% - var(--hi)); border-radius: 999px; background: var(--accent); }
@@ -854,3 +854,12 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .sp-health-dot.bad { background: var(--danger); }
 .sp-health.bad .sp-health-line { color: var(--text); font-weight: 600; }
 .sp-warning { font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--sp-low) 18%, transparent); border-radius: var(--radius-sm); padding: 6px 9px; }
+/* sync fine-tuning */
+.popover.sync-pop { width: min(340px, calc(100vw - 24px)); }
+.sync-row { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
+.sync-row input[type=range] { flex: 1; }
+.sync-val { min-width: 70px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sync-hint { padding: 0 10px 6px; }
+.sync-steps { display: flex; gap: 6px; padding: 2px 10px 4px; align-items: center; }
+.sync-steps .grow { flex: 1; }
+.out-btns { display: inline-flex; gap: 2px; }

@@ -163,6 +163,10 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       30 s, and a warning with advice when they are frequent (player bar: amber "!").
       Reported latency is information only: endpoints already compensate it themselves.
       `hearth-endpoint --device virtual`: silent device paced like a sound card, for tests.
+- [x] Sync fine-tuning per speaker (−500…+2000 ms, positive = it sounded late), added to the
+      calibrated delay for lining up groups; a speaker tuned by ear counts as lined up. Clock
+      button in Settings → Devices and in the zone panel for grouped zones, applied live;
+      resyncs caused by tuning aren't counted as dropouts; shown in the signal path.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

@@ -448,6 +448,23 @@ impl ZoneManager {
         Ok(())
     }
 
+    /// Set (or with `None`, clear) an output's manual sync offset.
+    pub fn set_sync_offset(&self, output_id: &str, ms: Option<i64>) -> Result<i64> {
+        let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        if let Some(v) = ms {
+            if !(crate::output::SYNC_OFFSET_MIN..=crate::output::SYNC_OFFSET_MAX).contains(&v) {
+                anyhow::bail!("sync offset must be between {} and {} ms", crate::output::SYNC_OFFSET_MIN, crate::output::SYNC_OFFSET_MAX);
+            }
+        }
+        self.settings.set_output_sync_offset(output_id, ms)?;
+        output.set_sync_offset_ms(ms.unwrap_or(0));
+        if let Some(z) = self.zone_of_output(output_id) {
+            let _ = self.send(&z, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
+        Ok(output.sync_offset_ms())
+    }
+
     /// When the current item of a zone started (server clock, ns), for calibration.
     pub fn item_started_at(&self, zone: &str) -> Option<i64> {
         self.zones.lock().get(zone).and_then(|z| z.state.lock().item_started_at)
@@ -787,6 +804,9 @@ impl ZoneManager {
 fn apply_range(settings: &Settings, o: &Output) {
     if let Some(ms) = settings.output_latency(&o.id) {
         o.set_latency_ms(ms);
+    }
+    if let Some(ms) = settings.output_sync_offset(&o.id) {
+        o.set_sync_offset_ms(ms);
     }
     if let Some(eq) = settings.output_eq(&o.id) {
         o.set_eq(Some(eq));

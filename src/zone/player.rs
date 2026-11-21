@@ -54,6 +54,10 @@ struct HealthState {
     /// (time, dropouts, interruptions) in the last 30 s.
     window: VecDeque<(Instant, u64, u64)>,
     current: crate::signalpath::Health,
+    /// Planned delay last applied to this output (ns), to notice deliberate timing changes.
+    delay_ns: Option<i64>,
+    /// Resyncs caused by a deliberate timing change (sync fine-tuning) aren't dropouts.
+    quiet_until: Option<Instant>,
 }
 
 /// Where in the written stream each track starts, so the audible track and position can be
@@ -681,6 +685,7 @@ impl Player {
             let di = delta(st.interruptions, h.last.interruptions);
             let dms = if st.dropout_ms >= h.last.dropout_ms { st.dropout_ms - h.last.dropout_ms } else { st.dropout_ms };
             h.last = st;
+            let (dd, dms) = if h.quiet_until.is_some_and(|t| now < t) { (0, 0.0) } else { (dd, dms) };
             h.acc.dropouts += dd;
             h.acc.dropout_ms += dms;
             h.acc.interruptions += di;
@@ -789,10 +794,18 @@ impl Player {
                 }
             }
             steps.extend(sink_steps);
+            let tune = o.sync_offset_ms();
             if delay.abs() >= 1_000_000 {
                 let ms = delay.abs() / 1_000_000;
                 let label = if delay > 0 { format!("Delayed {ms} ms") } else { format!("Played {ms} ms early") };
-                steps.push(Step::new("delay", None, label).detail("lines up with the other speakers (measured delays)"));
+                let mut detail = "lines up with the other speakers (measured delays".to_string();
+                if tune != 0 {
+                    detail.push_str(&format!(", fine-tuned {tune:+} ms by ear"));
+                }
+                detail.push(')');
+                steps.push(Step::new("delay", None, label).detail(detail));
+            } else if tune != 0 {
+                steps.push(Step::new("delay", None, format!("Sync fine-tuned {tune:+} ms")).detail("applies when this speaker plays together with others"));
             }
             if !o.synced && ahead > AHEAD_NS {
                 steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail("the speaker's buffer rides out Wi-Fi hiccups"));
@@ -1100,6 +1113,10 @@ impl Player {
         let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
         let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
         for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
+            if s.health.delay_ns.is_some_and(|d| (d - delay).abs() > 15_000_000) {
+                s.health.quiet_until = Some(Instant::now() + Duration::from_secs(3));
+            }
+            s.health.delay_ns = Some(delay);
             let play_at = play_at + delay;
             let gain = s.output.gain();
             let was = s.eq.active();

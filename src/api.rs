@@ -147,6 +147,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/sleep", post(zone_sleep))
         .route("/api/outputs/{id}/calibration", post(calibration_start).delete(calibration_forget))
         .route("/api/outputs/{id}/calibration/result", post(calibration_result))
+        .route("/api/outputs/{id}/sync-offset", post(sync_offset_set).delete(sync_offset_clear))
         .route("/api/alarms", get(alarms_list).post(alarm_save))
         .route("/api/alarms/{id}", axum::routing::delete(alarm_delete))
         .route("/api/alarms/{id}/test", post(alarm_test))
@@ -328,6 +329,23 @@ async fn calibration_result(State(s): State<AppState>, Path(id): Path<String>, J
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
     Ok(Json(json!(out)))
+}
+
+#[derive(Deserialize)]
+struct SyncOffsetBody {
+    ms: i64,
+}
+
+async fn sync_offset_set(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SyncOffsetBody>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let ms = blocking(move || zones.set_sync_offset(&id, Some(b.ms))).await?;
+    Ok(Json(json!({ "sync_offset_ms": ms })))
+}
+
+async fn sync_offset_clear(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let zones = s.zones.clone();
+    blocking(move || zones.set_sync_offset(&id, None)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn calibration_forget(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
