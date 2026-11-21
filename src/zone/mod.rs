@@ -38,6 +38,9 @@ pub struct QueueItem {
     /// ReplayGain from the file's tags (track gain dB, track peak, album gain dB, album peak).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaygain: Option<[Option<f64>; 4]>,
+    /// The ReplayGain was measured by the audio analysis (the file has no tags).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rg_measured: bool,
     /// Live HTTP stream (internet radio) instead of a file.
     #[serde(skip)]
     pub stream_url: Option<String>,
@@ -70,6 +73,7 @@ impl From<Track> for QueueItem {
             art_url: None,
             source: None,
             replaygain: t.replaygain,
+            rg_measured: t.rg_measured,
             stream_url: None,
         }
     }

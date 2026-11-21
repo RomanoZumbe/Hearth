@@ -99,6 +99,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
         .route("/api/tracks/{id}", get(track))
         .route("/api/tracks/{id}/details", get(track_details))
+        .route("/api/tracks/{id}/waveform", get(track_waveform))
         .route("/api/albums/{id}/details", get(album_details))
         .route("/api/albums/{id}/info", get(album_info))
         .route("/api/artists/{id}/info", get(artist_info))
@@ -187,6 +188,7 @@ async fn status(State(s): State<AppState>, headers: axum::http::HeaderMap, uri: 
         "version": env!("CARGO_PKG_VERSION"),
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
         "library": s.lib.stats()?,
+        "analysis": s.lib.analysis_progress()?,
     })))
 }
 
@@ -589,7 +591,23 @@ async fn track_details(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRes
     let lib = s.lib.clone();
     let track = s.lib.track(id)?.ok_or_else(|| not_found("track"))?;
     let details = blocking(move || lib.track_details(id)).await?;
-    Ok(Json(json!({ "track": track, "details": details })))
+    let analysis = s.lib.track_analysis(id)?;
+    Ok(Json(json!({ "track": track, "details": details, "analysis": analysis })))
+}
+
+/// The track's waveform (2001 bytes: version, 1000 peaks, 1000 brightness values), cached by
+/// the browser; 404 until the track has been analysed.
+async fn track_waveform(State(s): State<AppState>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
+    let (data, tag) = s.lib.track_waveform(id)?.ok_or_else(|| not_found("waveform"))?;
+    let etag = format!("\"{tag}\"");
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    Ok((
+        [(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::ETAG, etag), (header::CACHE_CONTROL, "private, max-age=86400".to_string())],
+        data,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -977,6 +995,7 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         source: Some(service.to_string()),
         stream_url: None,
         replaygain: None,
+            rg_measured: false,
     }
 }
 
@@ -1035,6 +1054,7 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
         source: Some("radio".into()),
         stream_url: Some(st.url.clone()),
         replaygain: None,
+            rg_measured: false,
     })
 }
 
@@ -1052,6 +1072,7 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         source: Some("capture".into()),
         stream_url: Some(format!("capture:{}", src.id)),
         replaygain: None,
+            rg_measured: false,
     }
 }
 

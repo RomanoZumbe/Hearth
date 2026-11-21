@@ -76,8 +76,8 @@ struct Segment {
 #[derive(Debug, Default)]
 struct TrackInfo {
     source: Option<crate::audio::SourceInfo>,
-    /// ReplayGain applied: (dB, "track" | "album").
-    replaygain: Option<(f64, &'static str)>,
+    /// ReplayGain applied: (dB, "track" | "album", measured by the analysis).
+    replaygain: Option<(f64, &'static str, bool)>,
 }
 
 pub(super) struct Player {
@@ -635,6 +635,7 @@ impl Player {
                         source,
                         stream_url: None,
                         replaygain: None,
+            rg_measured: false,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));
@@ -751,8 +752,14 @@ impl Player {
             }
             None => Step::new("source", None, "Audio").detail(parts.join(" · ")),
         });
-        if let Some((db, mode)) = info.replaygain {
-            source.push(Step::new("replaygain", Some(Quality::Enhanced), format!("ReplayGain {db:+.1} dB")).detail(format!("{mode} gain, limited to the peak")));
+        if let Some((db, mode, measured)) = info.replaygain {
+            let label = if measured { format!("ReplayGain {db:+.1} dB (measured)") } else { format!("ReplayGain {db:+.1} dB") };
+            let detail = if measured {
+                format!("{mode} gain measured from the audio (−18 LUFS reference; the file has no ReplayGain tags), limited to the true peak")
+            } else {
+                format!("{mode} gain, limited to the peak")
+            };
+            source.push(Step::new("replaygain", Some(Quality::Enhanced), label).detail(detail));
         }
         if let Some(f) = self.fade {
             source.push(Step::new("fade", Some(Quality::Enhanced), if f.out { "Fading out" } else { "Fading in" }).detail(format!("over {:.0} s", f.dur as f64 / 1e9)));
@@ -900,7 +907,7 @@ impl Player {
                         Mode::Auto => album,
                         _ => false,
                     };
-                    (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" })
+                    (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" }, item.rg_measured)
                 });
                 self.decode_info = Arc::new(TrackInfo { source: Some(source), replaygain });
                 true

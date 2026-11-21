@@ -279,6 +279,12 @@ function onEvent(m) {
     case "art_updated":
       onArtUpdated(m.kind, m.id);
       break;
+    case "analysis_updated": {
+      // A waveform became available: drop a cached "not yet" for that track and redraw.
+      if (WF.cache.get(m.track_id) === null) WF.cache.delete(m.track_id);
+      if (currentZone()?.now_playing?.track_id === m.track_id) { WF.cache.delete(m.track_id); drawPlayerWaveform(); }
+      break;
+    }
     case "tags_changed":
       // Genres arrived from MusicBrainz: refresh the tag lists, but don't disturb other pages.
       tagsCache = null;
@@ -800,6 +806,55 @@ function syncPopover(anchor, o) {
   });
 }
 
+// ---------- waveforms (audio analysis) ----------
+const WF = { cache: new Map(), loading: new Set() };
+/// Waveform of a track: Uint8Array(2001) once analysed, null when not (yet) available.
+function waveformFor(trackId, onReady) {
+  if (!trackId) return null;
+  if (WF.cache.has(trackId)) return WF.cache.get(trackId);
+  if (!WF.loading.has(trackId)) {
+    WF.loading.add(trackId);
+    fetch(`/api/tracks/${trackId}/waveform`, { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((b) => { WF.cache.set(trackId, b && b.byteLength === 2001 ? new Uint8Array(b) : null); onReady?.(); })
+      .catch(() => WF.cache.set(trackId, null))
+      .finally(() => WF.loading.delete(trackId));
+  }
+  return null;
+}
+function cssRgb(name, fallback) {
+  const probe = document.createElement("span");
+  probe.style.color = `var(${name}, ${fallback})`;
+  document.body.append(probe);
+  const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g);
+  probe.remove();
+  return m ? m.slice(0, 3).map(Number) : [200, 200, 200];
+}
+/// Draw a waveform as bars: height from the peak, lighter where the sound is brighter,
+/// played part (up to `frac`) in `played`, the rest in `rest`.
+function drawWaveform(canvas, wf, frac, played, rest) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== hgt) canvas.height = hgt;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, w, hgt);
+  const step = 3 * dpr, bars = Math.max(1, Math.floor(w / step)), bw = Math.max(1, step - dpr);
+  for (let i = 0; i < bars; i++) {
+    const a = Math.floor((i * 1000) / bars), b = Math.max(a + 1, Math.floor(((i + 1) * 1000) / bars));
+    let p = 0, br = 0;
+    for (let j = a; j < b; j++) { p = Math.max(p, wf[1 + j]); br += wf[1001 + j]; }
+    br /= (b - a) * 255;
+    const bh = Math.max(dpr, (p / 255) * hgt * 0.95);
+    const base = (i + 0.5) / bars <= frac ? played : rest;
+    const mix = br * 0.45; // brighter sound → lighter bar
+    const c = base.map((v) => Math.round(v + (255 - v) * mix));
+    ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+    ctx.fillRect(Math.round(i * step), Math.round((hgt - bh) / 2), Math.round(bw), Math.round(bh));
+  }
+}
+
 // ---------- player bar ----------
 const P = {}; // persistent player elements
 function buildPlayer() {
@@ -849,7 +904,7 @@ function buildPlayer() {
     h("div", { class: "np" }, P.art, h("div", { style: { minWidth: 0 } }, P.title, P.sub)),
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
-      h("div", { class: "seek" }, P.cur, P.seek, P.dur)),
+      h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
     h("div", { class: "right" }, P.fmt, P.zoneBtn, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
 }
@@ -916,6 +971,7 @@ function tick() {
   const np = z?.now_playing;
   if (!np || P.seeking) {
     if (!np) { P.cur.textContent = "0:00"; P.seek.value = 0; setRangeFill(P.seek); }
+    drawPlayerWaveform(z);
     return;
   }
   if (!np.duration_ms) {
@@ -929,6 +985,17 @@ function tick() {
   P.cur.textContent = fmtTime(pos);
   P.seek.value = np.duration_ms ? Math.round((pos / np.duration_ms) * 1000) : 0;
   setRangeFill(P.seek);
+  drawPlayerWaveform(z);
+}
+
+/// The seek bar shows the track's waveform once it has been analysed.
+function drawPlayerWaveform(z = currentZone()) {
+  const np = z?.now_playing;
+  const wf = np && np.track_id && !isLive(np) ? waveformFor(np.track_id, () => drawPlayerWaveform()) : null;
+  P.seekWrap.classList.toggle("has-wf", !!wf);
+  if (!wf) return;
+  const frac = (+P.seek.value || 0) / 1000;
+  drawWaveform(P.wf, wf, frac, cssRgb("--accent", "#e07a2f"), cssRgb("--text-3", "#888"));
 }
 setInterval(tick, 250);
 
@@ -2219,8 +2286,23 @@ async function openTrackDetail(trackId) {
       ["ReplayGain", [rg.track_gain && `track ${rg.track_gain}`, rg.track_peak && `peak ${rg.track_peak}`, rg.album_gain && `album ${rg.album_gain}`].filter(Boolean).join(" · ")],
       ["Pictures", x.pictures ? `${x.pictures} embedded` : null],
     ]),
+    d.analysis ? [h("div", { class: "section-title" }, "Analysis"), analysisRows(d.analysis, rg)] : null,
     x.tags.length ? [h("div", { class: "section-title" }, "Tags"), h("table", { class: "tag-table" }, h("tbody", {}, x.tags.map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v)))))] : null,
   ].flat(Infinity).filter(Boolean));
+}
+
+/// Loudness and peaks measured by Hearth's audio analysis.
+function analysisRows(a, rg) {
+  const hasTags = rg && (rg.track_gain || rg.album_gain);
+  const dB = (v) => (v == null ? null : `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`);
+  return kv([
+    ["Loudness", a.lufs != null ? `${a.lufs.toFixed(1)} LUFS` : "silent"],
+    ["Loudness range", a.lra != null ? `${a.lra.toFixed(1)} LU` : null],
+    ["Peak", a.peak_db != null ? `${a.peak_db.toFixed(1)} dBFS (true peak ${a.true_peak_db?.toFixed(1)} dBFS)` : null],
+    ["Album loudness", a.album_lufs != null ? `${a.album_lufs.toFixed(1)} LUFS` : null],
+    ["Measured gain", a.measured_gain_db != null ? `${dB(a.measured_gain_db)}${hasTags ? " (the file's ReplayGain tags are used)" : " (used as ReplayGain: the file has no tags)"}` : null],
+    ["Sound starts / ends", a.silence_start_ms != null ? `${fmtTime(a.silence_start_ms)} / ${fmtTime(a.silence_end_ms)}` : null],
+  ]);
 }
 
 async function openArtistDetail(artistId, name) {
@@ -2333,13 +2415,14 @@ function renderNow() {
   ];
   NP.ui = {
     pos: h("span", {}, "0:00"), dur: h("span", {}, live ? "LIVE" : fmtTime(np.duration_ms)), bar: h("div", { class: "np-progress-fill" }),
+    wf: h("canvas", { class: "np-wf", "aria-hidden": "true" }),
     canvas: h("canvas", { class: "np-spectrum", "aria-hidden": "true" }), cover, root,
   };
   const progress = h("div", { class: `np-progress${live || !np.duration_ms ? " live" : ""}`, onclick: (e) => {
     if (live || !np.duration_ms) return;
     const r = e.currentTarget.getBoundingClientRect();
     control("seek", { position_ms: Math.round(((e.clientX - r.left) / (r.width || 1)) * np.duration_ms) });
-  } }, NP.ui.bar);
+  } }, NP.ui.bar, NP.ui.wf);
   const playing = z.state === "playing";
   root.append(npViewButtons());
   root.append(h("div", { class: "np-main" },
@@ -2449,6 +2532,12 @@ function npFrame(t) {
     const pos = Math.min(livePosition(z), np.duration_ms);
     NP.ui.pos.textContent = fmtTime(pos);
     NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
+    if (t - (NP.wfAt || 0) > 100) { // ~10 redraws per second is plenty for a seek bar
+      NP.wfAt = t;
+      const wf = waveformFor(np.track_id);
+      NP.ui.bar.parentNode?.classList.toggle("has-wf", !!wf);
+      if (wf) drawWaveform(NP.ui.wf, wf, pos / np.duration_ms, [255, 255, 255], [150, 150, 150]);
+    }
   }
   const sp = NP.spec, live = sp && performance.now() - sp.last < 1200;
   let bass = 0;

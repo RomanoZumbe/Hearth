@@ -1,6 +1,7 @@
 //! Hearth: local-first music server. Shared by the `hearth` server and `hearth-endpoint`.
 
 pub mod alarms;
+pub mod analysis;
 pub mod analyzer;
 pub mod api;
 pub mod auth;

@@ -39,7 +39,7 @@ server() {
     # Defaults (safe, silent) for every key the suite doesn't set itself.
     for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
         "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
-        "capture = false" "online_artwork = false" "online_info = false" "online_genres = false" "endpoint_port = 0"; do
+        "capture = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0"; do
         grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
@@ -191,6 +191,8 @@ suite_health()   {
     server long "endpoint_port = 19351" 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'
     run python3 tests/api/health.py "$WORK/renderer.json"
 }
+suite_analysis() { server basic "null_outputs = 1" "audio_analysis = true" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; run python3 tests/api/analysis.py; }
+suite_analysisgui() { server basic "null_outputs = 1" "audio_analysis = true"; run node tests/ui/analysis.mjs web; }
 suite_query()    { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; run python3 tests/api/query.py; }
 suite_searchgui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; run node tests/ui/search.mjs web; }
 suite_tagsgui()  { server basic "null_outputs = 1"; run node tests/ui/tags.mjs web; }
@@ -208,7 +210,7 @@ suite_cast()     {
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health flac mpd eqapi eq capture services pair"
+ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac mpd eqapi eq capture services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

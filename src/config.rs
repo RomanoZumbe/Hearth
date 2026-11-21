@@ -66,6 +66,10 @@ pub struct Config {
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
     pub online_artwork: bool,
+    /// Analyse every track once in the background: waveform for the seek bar, loudness
+    /// (measured ReplayGain for files without tags), peaks, silence.
+    #[serde(default = "default_true")]
+    pub audio_analysis: bool,
     /// Look up genres on MusicBrainz for albums whose files have none (sends album artist and
     /// title); they become tags in the Genre category.
     #[serde(default = "default_true")]

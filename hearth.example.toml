@@ -22,6 +22,9 @@ online_artwork = true
 # artist names when a panel is opened) and the artist News tab (adds a Google News search).
 online_info = true
 artist_news = true
+# Analyse every track once in the background (about 0.5 s per track): waveform seek bar,
+# loudness (measured ReplayGain for files without ReplayGain tags), peaks, silence.
+audio_analysis = true
 # Genres for albums whose files have none, from MusicBrainz (sends album artist and title, about
 # one request per second in the background). They become tags in the Genre category.
 online_genres = true

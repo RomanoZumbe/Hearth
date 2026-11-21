@@ -1,6 +1,6 @@
 # Plan: Roon/RAAT-inspired features for Hearth
 
-Status: **Phases 1–4 done** (2026-11-21); phases 5–7 planned (written 2026-11-21). Self-contained: everything needed to
+Status: **Phases 1–4 and 7 done** (2026-11-21); optional phases 5–6 planned (written 2026-11-21). Self-contained: everything needed to
 pick this up later is in this file. Background research details: `../../roon/notes.md`
 (section "RAAT and the signal-path display").
 

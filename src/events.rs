@@ -17,6 +17,8 @@ pub enum Event {
     ArtUpdated { kind: String, id: i64 },
     /// Tags changed in the background (genres looked up online).
     TagsChanged,
+    /// A track's audio analysis (waveform, loudness) is available.
+    AnalysisUpdated { track_id: i64 },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

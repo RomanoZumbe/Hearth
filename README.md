@@ -167,6 +167,13 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       calibrated delay for lining up groups; a speaker tuned by ear counts as lined up. Clock
       button in Settings → Devices and in the zone panel for grouped zones, applied live;
       resyncs caused by tuning aren't counted as dropouts; shown in the signal path.
+- [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
+      1000-point waveform (peak + brightness) for the seek bar (player bar and Now Playing),
+      integrated loudness (ITU-R BS.1770 / EBU R128, checked against the EBU −23 LUFS
+      reference tone), loudness range (EBU 3342), sample and true peak (4× oversampling),
+      leading/trailing silence. Stored by path + mtime. Files without ReplayGain tags get
+      measured track/album gain (−18 LUFS reference; album = energy average of its tracks),
+      shown as "(measured)" in the signal path; values in the track details. ~0.5 s/track.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

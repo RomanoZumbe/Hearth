@@ -116,6 +116,7 @@ pub fn start(zones: &ZoneManager, output_id: &str) -> Result<Signal> {
         art_url: None,
         source: Some("calibration".into()),
         replaygain: None,
+            rg_measured: false,
         stream_url: None,
     };
     zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;

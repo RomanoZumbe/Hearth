@@ -2,6 +2,7 @@
 
 mod collections;
 pub mod tags;
+pub mod analysis;
 pub mod query;
 mod details;
 mod scan;
@@ -166,6 +167,9 @@ pub struct Track {
     /// ReplayGain from the tags: track gain (dB), track peak, album gain (dB), album peak.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaygain: Option<[Option<f64>; 4]>,
+    /// The ReplayGain above was measured by the audio analysis (no tags in the file).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rg_measured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,10 +185,19 @@ pub struct Library {
     pub music_dirs: Vec<PathBuf>,
 }
 
+/// Tracks with their ReplayGain: from the tags, or (files without any ReplayGain tags)
+/// measured by the audio analysis, referenced to −18 LUFS like ReplayGain 2.0.
 const TRACK_SELECT: &str = "SELECT t.id, t.path, t.title, t.artist, t.album_id, al.title, ar.name,
     t.track_no, t.disc_no, t.genre, t.duration_ms, t.sample_rate, t.bit_depth, t.channels, t.codec,
-    t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak
-    FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id";
+    CASE WHEN t.rg_track_gain IS NULL AND t.rg_album_gain IS NULL THEN -18.0 - ta.lufs ELSE t.rg_track_gain END,
+    CASE WHEN t.rg_track_gain IS NULL AND t.rg_album_gain IS NULL THEN ta.true_peak ELSE t.rg_track_peak END,
+    CASE WHEN t.rg_track_gain IS NULL AND t.rg_album_gain IS NULL THEN -18.0 - alo.lufs ELSE t.rg_album_gain END,
+    CASE WHEN t.rg_track_gain IS NULL AND t.rg_album_gain IS NULL THEN alo.peak ELSE t.rg_album_peak END,
+    (t.rg_track_gain IS NULL AND t.rg_album_gain IS NULL AND ta.lufs IS NOT NULL)
+    FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id
+    LEFT JOIN track_analysis ta ON ta.path = t.path AND ta.mtime = t.mtime AND ta.status = 'ok'
+    LEFT JOIN album_keys ak ON ak.album_id = t.album_id
+    LEFT JOIN album_loudness alo ON alo.album_key = ak.key";
 
 const ALBUM_SELECT: &str = "SELECT al.id, al.title, al.artist_id, ar.name, al.year,
     COUNT(t.id), COALESCE(SUM(t.duration_ms), 0)
@@ -211,6 +224,7 @@ fn row_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
             let rg: [Option<f64>; 4] = [r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?];
             rg.iter().any(Option::is_some).then_some(rg)
         },
+        rg_measured: r.get::<_, Option<bool>>(19)?.unwrap_or(false),
     })
 }
 
@@ -259,6 +273,7 @@ impl Library {
         let conn = Connection::open(db)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(tags::SCHEMA)?;
+        conn.execute_batch(analysis::SCHEMA)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // Columns added later; "duplicate column" errors on existing databases are expected.
         for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {
