@@ -17,7 +17,8 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-pub const VERSION: u8 = 1;
+/// 2: loudness (RMS) per point instead of the peak, which sits near 0 dBFS in most modern masters.
+pub const VERSION: u8 = 2;
 pub const POINTS: usize = 1000;
 const SILENCE: f32 = 0.001; // −60 dBFS
 
@@ -264,7 +265,7 @@ impl Analyzer {
             let pct = |p: f64| st[((st.len() - 1) as f64 * p).round() as usize];
             pct(0.95) - pct(0.10)
         });
-        let waveform = waveform_bytes(&self.wf);
+        let waveform = waveform_bytes(&self.wf, self.wf_len);
         let ms = |f: u64| (f as f64 * 1000.0 / self.rate as f64).round() as i64;
         Analysis {
             waveform,
@@ -279,8 +280,10 @@ impl Analyzer {
     }
 }
 
-/// Group per-block summaries into 1000 points and scale to bytes.
-fn waveform_bytes(blocks: &[(f32, f64, f64)]) -> Vec<u8> {
+/// Group per-block summaries into 1000 points and scale to bytes: `[version][level × 1000]
+/// [brightness × 1000]`. The level is the RMS over the point in dBFS, 0..255 for −60..0 dB
+/// (clients scale it per track for contrast); brightness is the share of energy above ~4 kHz.
+fn waveform_bytes(blocks: &[(f32, f64, f64)], block_len: usize) -> Vec<u8> {
     let mut out = vec![0u8; 1 + 2 * POINTS];
     out[0] = VERSION;
     if blocks.is_empty() {
@@ -295,8 +298,9 @@ fn waveform_bytes(blocks: &[(f32, f64, f64)]) -> Vec<u8> {
             all += e;
             high += h;
         }
-        let db = 20.0 * (peak.max(1e-6) as f64).log10();
-        out[1 + i] = (((db + 30.0) / 30.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let rms = (all / ((b - a) * block_len.max(1)) as f64).sqrt();
+        let db = 20.0 * rms.max(1e-6).log10();
+        out[1 + i] = if peak < SILENCE { 0 } else { (((db + 60.0) / 60.0).clamp(0.0, 1.0) * 255.0).round().max(1.0) as u8 };
         let bright = if all > 1e-12 { 10.0 * (high / all).max(1e-6).log10() } else { -40.0 };
         out[1 + POINTS + i] = if peak < SILENCE { 0 } else { (((bright + 40.0) / 40.0).clamp(0.0, 1.0) * 255.0).round() as u8 };
     }
@@ -312,7 +316,7 @@ pub fn analyze_file(path: &Path) -> Result<Analysis> {
         a.push(chunk.samples);
     }
     Ok(an.map(Analyzer::finish).unwrap_or(Analysis {
-        waveform: waveform_bytes(&[]),
+        waveform: waveform_bytes(&[], 1),
         lufs: None,
         lra: None,
         peak: 0.0,
@@ -458,8 +462,9 @@ mod tests {
         let w = a.finish().waveform;
         assert_eq!((w.len(), w[0]), (2001, VERSION));
         let (peak, bright) = (&w[1..1001], &w[1001..]);
-        assert!((peak[250] as i32 - 51).abs() <= 3, "−24 dB → {}", peak[250]); // (30−24)/30·255
-        assert!(peak[750] > 225, "−3 dB → {}", peak[750]);
+        // A sine's RMS is 3 dB below its peak: (60−27)/60·255 = 140, (60−6)/60·255 = 230.
+        assert!((peak[250] as i32 - 140).abs() <= 3, "−24 dB peak → {}", peak[250]);
+        assert!((peak[750] as i32 - 230).abs() <= 3, "−3 dB peak → {}", peak[750]);
         assert!(bright[750] > bright[250] + 80, "8 kHz brighter than 500 Hz: {} vs {}", bright[750], bright[250]);
     }
 

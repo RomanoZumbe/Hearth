@@ -17,6 +17,16 @@ const fl = (await api("/albums")).find((a) => a.title === "First Light");
 await nativeFetch(BASE + `/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ album_id: fl.id, mode: "replace" }) });
 await sleep(2500);
 check("seek bar shows the waveform", $(".seek-wrap").classList.contains("has-wf") && !!$(".seek-wrap canvas.seek-wf"));
+const key = (k) => w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true }));
+key("w"); await sleep(600);
+check("W switches to the live wave", w.localStorage.getItem("hearth.seekStyle") === "scope" && $(".seek-wrap").classList.contains("has-scope") && $(".seek-wrap").classList.contains("has-wf"));
+key("w"); await sleep(600);
+check("then to the plain slider", w.localStorage.getItem("hearth.seekStyle") === "plain" && !$(".seek-wrap").classList.contains("has-wf"));
+await go("#/settings/appearance"); await sleep(800);
+const segBtns = [...$$(".seg.seek-style button")];
+check("appearance: seek bar choice", segBtns.map(text).join("|") === "Waveform|Live wave|Plain" && segBtns[2].classList.contains("on"), segBtns.map(text).join("|"));
+segBtns[0].click(); await sleep(600);
+check("back to the waveform", w.localStorage.getItem("hearth.seekStyle") === "waveform" && $(".seek-wrap").classList.contains("has-wf") && !$(".seek-wrap").classList.contains("has-scope"));
 
 const t = (await api(`/albums/${fl.id}`)).tracks[0];
 await go(`#/album/${fl.id}`); await sleep(800);

@@ -46,9 +46,9 @@ A = {a["title"]: a for a in api("/api/albums")}
 tracks = lambda album: api(f"/api/albums/{A[album]['id']}")["tracks"]
 fl = tracks("First Light")[0]
 code, body, hdr = raw(f"/api/tracks/{fl['id']}/waveform")
-check("waveform: 2001 bytes, version 1", code == 200 and len(body) == 2001 and body[0] == 1, (code, len(body)))
+check("waveform: 2001 bytes, version 2", code == 200 and len(body) == 2001 and body[0] == 2, (code, len(body)))
 mid = sorted(body[1:1001])[500]
-check("waveform peaks match a -18 dBFS tone", abs(mid - 102) <= 8, mid)  # (30-18)/30*255
+check("waveform level matches a -18 dBFS tone (RMS -21 dB)", abs(mid - 166) <= 8, mid)  # (60-21)/60*255
 code2, _, _ = raw(f"/api/tracks/{fl['id']}/waveform", {"If-None-Match": hdr["ETag"]})
 check("cached by ETag (304)", code2 == 304, code2)
 

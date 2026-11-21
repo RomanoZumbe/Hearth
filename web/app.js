@@ -822,17 +822,74 @@ function waveformFor(trackId, onReady) {
   }
   return null;
 }
-function cssRgb(name, fallback) {
+function cssRgb(name, fallback, parent = document.body) {
   const probe = document.createElement("span");
   probe.style.color = `var(${name}, ${fallback})`;
-  document.body.append(probe);
+  parent.append(probe);
   const m = getComputedStyle(probe).color.match(/\d+(\.\d+)?/g);
   probe.remove();
   return m ? m.slice(0, 3).map(Number) : [200, 200, 200];
 }
-/// Draw a waveform as bars: height from the peak, lighter where the sound is brighter,
-/// played part (up to `frac`) in `played`, the rest in `rest`.
-function drawWaveform(canvas, wf, frac, played, rest) {
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+/// Theme colours for the seek visuals of `el` (player bar or now playing view), re-read once a
+/// second so theme changes apply without probing the DOM on every frame.
+const SEEK_COLORS = new WeakMap();
+function seekColors(el, nowPlaying = false) {
+  const c = SEEK_COLORS.get(el);
+  if (c && performance.now() - c.at < 1000) return c;
+  const n = nowPlaying
+    ? { played: cssRgb("--np-accent", "#e8743b", el), hi: [255, 255, 255], rest: [255, 255, 255], restA: 0.32, line: [255, 255, 255] }
+    : { played: cssRgb("--accent", "#e8743b"), hi: cssRgb("--accent-2", "#f39a5e"), rest: cssRgb("--text-3", "#888"), restA: 0.55, line: cssRgb("--line", "#333") };
+  n.at = performance.now();
+  SEEK_COLORS.set(el, n);
+  return n;
+}
+
+/// Seek bar look, per browser: the track's loudness over time, a live oscilloscope of what is
+/// playing, or a plain slider.
+const SEEK_KEY = "hearth.seekStyle";
+const SEEK_STYLES = [["waveform", "Waveform"], ["scope", "Live wave"], ["plain", "Plain"]];
+function seekStyle() { const v = store.get(SEEK_KEY, "waveform"); return SEEK_STYLES.some(([k]) => k === v) ? v : "waveform"; }
+function setSeekStyle(v) {
+  store.set(SEEK_KEY, v);
+  tick();
+  if (NP.ui) NP.wfAt = 0;
+  const old = NP.ui?.root.querySelector(".np-view-btns");
+  if (old) old.replaceWith(npViewButtons());
+}
+
+/// Bar heights 0..1 for `bars` bars. Each bar is the energy average of its points in dB; the
+/// bars are scaled between the track's own quiet passages (5th percentile, kept 8..30 dB below
+/// the top) and its loud ones (98th percentile) with a curve. Mastered music often stays within
+/// a few dB for minutes, so a fixed scale draws a solid block; this spreads verses, choruses and
+/// breaks apart. Brightness (0..1) is averaged per bar.
+const WF_BARS = new WeakMap();
+function waveformBars(wf, bars) {
+  const hit = WF_BARS.get(wf);
+  if (hit && hit.bars === bars) return hit;
+  const range = wf[0] >= 2 ? 60 : 30; // version 1 stored the peak over 30 dB
+  const db = new Float32Array(bars), bright = new Float32Array(bars);
+  for (let i = 0; i < bars; i++) {
+    const a = Math.floor((i * 1000) / bars), b = Math.max(a + 1, Math.floor(((i + 1) * 1000) / bars));
+    let e = 0, br = 0;
+    for (let j = a; j < b; j++) { if (wf[1 + j]) e += 10 ** ((((wf[1 + j] / 255) * range - range)) / 10); br += wf[1001 + j]; }
+    db[i] = e > 0 ? 10 * Math.log10(e / (b - a)) : -Infinity;
+    bright[i] = br / ((b - a) * 255);
+  }
+  const loud = [...db].filter((d) => d > -Infinity).sort((x, y) => x - y);
+  const pct = (q) => (loud.length ? loud[Math.floor((loud.length - 1) * q)] : 0);
+  const top = pct(0.98);
+  const floor = Math.min(top - 8, Math.max(top - 30, pct(0.05) - 1.5));
+  const heights = new Float32Array(bars);
+  for (let i = 0; i < bars; i++) heights[i] = db[i] === -Infinity ? 0 : Math.min(1, Math.max(0, (db[i] - floor) / (top - floor)) ** 1.7);
+  const r = { bars, heights, bright };
+  WF_BARS.set(wf, r);
+  return r;
+}
+
+/// The track's waveform as mirrored, rounded bars: played part in the accent (brighter sound
+/// leans towards the second accent), the rest muted.
+function drawWaveform(canvas, wf, frac, col) {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== w) canvas.width = w;
@@ -841,19 +898,127 @@ function drawWaveform(canvas, wf, frac, played, rest) {
   if (!ctx) return;
   ctx.clearRect(0, 0, w, hgt);
   const step = 3 * dpr, bars = Math.max(1, Math.floor(w / step)), bw = Math.max(1, step - dpr);
+  const { heights, bright } = waveformBars(wf, bars);
+  const mid = hgt / 2, playedX = frac * w;
   for (let i = 0; i < bars; i++) {
-    const a = Math.floor((i * 1000) / bars), b = Math.max(a + 1, Math.floor(((i + 1) * 1000) / bars));
-    let p = 0, br = 0;
-    for (let j = a; j < b; j++) { p = Math.max(p, wf[1 + j]); br += wf[1001 + j]; }
-    br /= (b - a) * 255;
-    const bh = Math.max(dpr, (p / 255) * hgt * 0.95);
-    const base = (i + 0.5) / bars <= frac ? played : rest;
-    const mix = br * 0.45; // brighter sound → lighter bar
-    const c = base.map((v) => Math.round(v + (255 - v) * mix));
-    ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-    ctx.fillRect(Math.round(i * step), Math.round((hgt - bh) / 2), Math.round(bw), Math.round(bh));
+    const bh = Math.max(2 * dpr, heights[i] * hgt * 0.92), br = bright[i];
+    const x = Math.round(i * step);
+    if (x + bw / 2 <= playedX) {
+      const m = br * 0.6;
+      ctx.fillStyle = rgba(col.played.map((c, k) => Math.round(c + (col.hi[k] - c) * m)), 1);
+    } else ctx.fillStyle = rgba(col.rest, col.restA * (0.7 + 0.3 * br));
+    const y = mid - bh / 2;
+    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, y, bw, bh, Math.min(bw / 2, bh / 2)); ctx.fill(); }
+    else ctx.fillRect(x, y, bw, bh);
   }
 }
+
+// ----- live wave (oscilloscope) -----
+/// One spectrum connection for the scope, shared by the player bar and the now playing view.
+const SCOPE = { ws: null, zone: null, target: null, shown: null, last: 0, gain: 1, raf: 0 };
+function scopeConnect(zoneId) {
+  if (SCOPE.ws && SCOPE.zone === zoneId && SCOPE.ws.readyState <= 1) return;
+  scopeDisconnect();
+  SCOPE.zone = zoneId;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${zoneId}/spectrum`);
+  SCOPE.ws = ws;
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.type !== "frame" || !Array.isArray(m.wave) || !m.wave.length) return;
+    if (!SCOPE.target || SCOPE.target.length !== m.wave.length) { SCOPE.target = new Float32Array(m.wave.length); SCOPE.shown = new Float32Array(m.wave.length); }
+    for (let i = 0; i < m.wave.length; i++) SCOPE.target[i] = m.wave[i] / 127;
+    SCOPE.last = performance.now();
+  };
+  ws.onclose = () => { if (SCOPE.ws === ws) SCOPE.ws = null; }; // scopeWanted() reconnects
+}
+function scopeDisconnect() { const ws = SCOPE.ws; SCOPE.ws = null; if (ws) try { ws.close(); } catch { /* closed */ } }
+/// Connect while the scope is shown for a zone that's playing; animate the player bar.
+function scopeWanted(z) {
+  const want = seekStyle() === "scope" && z?.now_playing && !z.external && document.visibilityState !== "hidden";
+  if (!want) { scopeDisconnect(); cancelAnimationFrame(SCOPE.raf); SCOPE.raf = 0; return false; }
+  scopeConnect(z.id);
+  if (!SCOPE.raf) SCOPE.raf = requestAnimationFrame(scopeFrame);
+  return true;
+}
+let scopeT = 0;
+function scopeFrame(t) {
+  SCOPE.raf = seekStyle() === "scope" ? requestAnimationFrame(scopeFrame) : 0;
+  // advance the trace once per animation frame, shared by every canvas drawing it
+  const dt = Math.min(0.1, (t - (scopeT || t)) / 1000);
+  scopeT = t;
+  const tg = SCOPE.target, sh = SCOPE.shown;
+  if (tg) {
+    const fresh = performance.now() - SCOPE.last < 400; // paused or stopped: settle to a line
+    let peak = 0;
+    for (let i = 0; i < tg.length; i++) {
+      const v = fresh ? tg[i] : 0;
+      sh[i] += (v - sh[i]) * Math.min(1, dt * 18);
+      peak = Math.max(peak, Math.abs(fresh ? tg[i] : 0));
+    }
+    // gentle auto-gain so quiet passages still show a wave (at most ×4), quick to back off
+    const want = peak > 0.01 ? Math.min(4, Math.max(1, 0.8 / peak)) : SCOPE.gain;
+    SCOPE.gain += (want - SCOPE.gain) * Math.min(1, dt * (want < SCOPE.gain ? 12 : 1.5));
+  }
+  if (P.seekWrap?.classList.contains("has-scope")) drawScope(P.wf, scopeFrac(), seekColors(P.wf));
+}
+function scopeFrac() {
+  const z = currentZone(), np = z?.now_playing;
+  if (!np) return 0;
+  if (!np.duration_ms || isLive(np)) return 1;
+  return P.seeking ? (+P.seek.value || 0) / 1000 : Math.min(1, livePosition(z) / np.duration_ms);
+}
+/// The trace as a smooth line across the bar: left of the play position in the accent with a
+/// soft glow and fill, right of it muted.
+function drawScope(canvas, frac, col) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== hgt) canvas.height = hgt;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, w, hgt);
+  const mid = hgt / 2, amp = hgt * 0.44, sh = SCOPE.shown;
+  const n = sh ? sh.length : 2;
+  const pt = (i) => [(i / (n - 1)) * w, mid - (sh ? Math.max(-1, Math.min(1, sh[i] * SCOPE.gain)) : 0) * amp];
+  const path = () => {
+    ctx.beginPath();
+    let [x0, y0] = pt(0);
+    ctx.moveTo(x0, y0);
+    for (let i = 1; i < n; i++) {
+      const [x1, y1] = pt(i);
+      ctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+      x0 = x1; y0 = y1;
+    }
+    ctx.lineTo(x0, y0);
+  };
+  const split = Math.round(frac * w);
+  ctx.lineJoin = ctx.lineCap = "round";
+  // centre line
+  ctx.fillStyle = rgba(col.line, 0.8);
+  ctx.fillRect(0, Math.round(mid - dpr / 2), w, Math.max(1, dpr));
+  // played side
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, split, hgt); ctx.clip();
+  path(); ctx.lineTo(w, mid); ctx.lineTo(0, mid); ctx.closePath();
+  const g = ctx.createLinearGradient(0, 0, 0, hgt);
+  g.addColorStop(0, rgba(col.played, 0.28)); g.addColorStop(0.5, rgba(col.played, 0.04)); g.addColorStop(1, rgba(col.played, 0.28));
+  ctx.fillStyle = g; ctx.fill();
+  path();
+  ctx.strokeStyle = rgba(col.played, 1); ctx.lineWidth = 1.8 * dpr;
+  ctx.shadowColor = rgba(col.played, 0.7); ctx.shadowBlur = 6 * dpr;
+  ctx.stroke();
+  ctx.restore();
+  // rest
+  if (split < w) {
+    ctx.save();
+    ctx.beginPath(); ctx.rect(split, 0, w - split, hgt); ctx.clip();
+    path();
+    ctx.strokeStyle = rgba(col.rest, col.restA); ctx.lineWidth = 1.4 * dpr;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+document.addEventListener("visibilitychange", () => scopeWanted(currentZone()));
 
 // ---------- player bar ----------
 const P = {}; // persistent player elements
@@ -979,6 +1144,7 @@ function tick() {
     P.cur.textContent = fmtTime(livePosition(z));
     P.seek.value = 0;
     setRangeFill(P.seek);
+    drawPlayerWaveform(z);
     return;
   }
   const pos = Math.min(livePosition(z), np.duration_ms);
@@ -988,14 +1154,16 @@ function tick() {
   drawPlayerWaveform(z);
 }
 
-/// The seek bar shows the track's waveform once it has been analysed.
+/// The seek bar shows the track's waveform once it has been analysed, or the live wave.
 function drawPlayerWaveform(z = currentZone()) {
-  const np = z?.now_playing;
-  const wf = np && np.track_id && !isLive(np) ? waveformFor(np.track_id, () => drawPlayerWaveform()) : null;
-  P.seekWrap.classList.toggle("has-wf", !!wf);
+  const np = z?.now_playing, style = seekStyle();
+  const scope = scopeWanted(z);
+  P.seekWrap.classList.toggle("has-scope", scope);
+  const wf = !scope && style === "waveform" && np && np.track_id && !isLive(np) ? waveformFor(np.track_id, () => drawPlayerWaveform()) : null;
+  P.seekWrap.classList.toggle("has-wf", !!wf || scope);
   if (!wf) return;
   const frac = (+P.seek.value || 0) / 1000;
-  drawWaveform(P.wf, wf, frac, cssRgb("--accent", "#e07a2f"), cssRgb("--text-3", "#888"));
+  drawWaveform(P.wf, wf, frac, seekColors(P.wf));
 }
 setInterval(tick, 250);
 
@@ -2452,7 +2620,9 @@ function renderNow() {
 function npViewButtons() {
   const expanded = document.documentElement.classList.contains("np-expanded");
   const fs = !!document.fullscreenElement;
+  const style = seekStyle(), next = SEEK_STYLES[(SEEK_STYLES.findIndex(([k]) => k === style) + 1) % SEEK_STYLES.length];
   return h("div", { class: "np-view-btns" },
+    h("button", { class: "icon-btn np-seekstyle", title: `Seek bar: ${SEEK_STYLES.find(([k]) => k === style)[1]} (click for ${next[1].toLowerCase()}, W)`, onclick: () => cycleSeekStyle() }, icon("wave")),
     document.fullscreenEnabled ? h("button", { class: "icon-btn np-fs", title: fs ? "Exit full screen" : "Full screen", onclick: npToggleFullscreen }, icon("fullscreen")) : null,
     h("button", { class: "icon-btn np-expand", title: expanded ? "Restore (Esc)" : "Expand", onclick: () => npSetExpanded(!expanded) }, icon(expanded ? "collapse" : "expand")));
 }
@@ -2478,6 +2648,15 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "f" || e.key === "F") && route().name === "now" && !e.target.closest?.("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) npSetExpanded(!document.documentElement.classList.contains("np-expanded"));
 });
 addEventListener("hashchange", () => { if (route().name !== "now") npSetExpanded(false); });
+function cycleSeekStyle() {
+  const i = SEEK_STYLES.findIndex(([k]) => k === seekStyle());
+  const [v, label] = SEEK_STYLES[(i + 1) % SEEK_STYLES.length];
+  setSeekStyle(v);
+  toast(`Seek bar: ${label}`);
+}
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleSeekStyle();
+});
 
 /// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
 function npOnZoneChange() {
@@ -2528,16 +2707,23 @@ function npFrame(t) {
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
   const z = currentZone(), np = z?.now_playing;
+  const scope = seekStyle() === "scope" && scopeWanted(z);
+  const prog = NP.ui.bar.parentNode;
+  prog?.classList.toggle("has-scope", !!scope);
   if (np && np.duration_ms && !isLive(np)) {
     const pos = Math.min(livePosition(z), np.duration_ms);
     NP.ui.pos.textContent = fmtTime(pos);
     NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
-    if (t - (NP.wfAt || 0) > 100) { // ~10 redraws per second is plenty for a seek bar
+    if (!scope && t - (NP.wfAt || 0) > 100) { // ~10 redraws per second is plenty for a seek bar
       NP.wfAt = t;
-      const wf = waveformFor(np.track_id);
-      NP.ui.bar.parentNode?.classList.toggle("has-wf", !!wf);
-      if (wf) drawWaveform(NP.ui.wf, wf, pos / np.duration_ms, [255, 255, 255], [150, 150, 150]);
+      const wf = seekStyle() === "waveform" ? waveformFor(np.track_id) : null;
+      prog?.classList.toggle("has-wf", !!wf);
+      if (wf) drawWaveform(NP.ui.wf, wf, pos / np.duration_ms, seekColors(NP.ui.root, true));
     }
+  }
+  if (scope) {
+    prog?.classList.add("has-wf");
+    drawScope(NP.ui.wf, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, seekColors(NP.ui.root, true));
   }
   const sp = NP.spec, live = sp && performance.now() - sp.last < 1200;
   let bass = 0;
@@ -3544,7 +3730,12 @@ async function loadThemes(box) {
       "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). The choice is remembered per browser."),
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
-      themes.map((t) => themeCard(t, t.id === active, () => pick(t)))));
+      themes.map((t) => themeCard(t, t.id === active, () => pick(t)))),
+    h("div", { class: "section-title" }, "Seek bar"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
+      "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
+    h("div", { class: "seg seek-style", role: "group" }, SEEK_STYLES.map(([v, l]) =>
+      h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l))));
 }
 
 // ---------- Sonos stereo pairs ----------

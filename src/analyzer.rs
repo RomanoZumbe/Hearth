@@ -35,6 +35,32 @@ pub struct Frame {
     /// Peak and RMS of the frame in dBFS.
     pub peak_db: f32,
     pub rms_db: f32,
+    /// The waveform being heard (oscilloscope view): `WAVE_POINTS` samples of about 25 ms,
+    /// starting at a rising zero crossing so consecutive frames line up; −127..127 = full scale.
+    pub wave: Vec<i8>,
+}
+
+pub const WAVE_POINTS: usize = 192;
+
+/// A steady oscilloscope trace: find a rising zero crossing near the start of the newest
+/// `span + search` samples and average `span` samples after it down to `WAVE_POINTS`.
+fn scope(ring: &VecDeque<f32>, rate: u32) -> Vec<i8> {
+    let span = (rate as usize / 40).clamp(WAVE_POINTS, FFT_SIZE * 3 / 4);
+    let search = (rate as usize / 100).min(FFT_SIZE - span);
+    if ring.len() < span + search {
+        return Vec::new();
+    }
+    let base = ring.len() - span - search;
+    let at = |i: usize| ring[base + i];
+    // Prefer the crossing with the steepest rise: it tracks the fundamental, not noise.
+    let start = (1..search).filter(|&i| at(i - 1) <= 0.0 && at(i) > 0.0).max_by(|&a, &b| (at(a) - at(a - 1)).total_cmp(&(at(b) - at(b - 1)))).unwrap_or(search);
+    (0..WAVE_POINTS)
+        .map(|p| {
+            let (a, b) = (start + p * span / WAVE_POINTS, start + ((p + 1) * span / WAVE_POINTS).max(p * span / WAVE_POINTS + 1));
+            let v = (a..b).map(at).sum::<f32>() / (b - a) as f32;
+            (v * 127.0).round().clamp(-127.0, 127.0) as i8
+        })
+        .collect()
 }
 
 /// Band edges (Hz) for a sample rate; `BANDS + 1` values.
@@ -157,6 +183,7 @@ impl ZoneAnalyzer {
     fn analyze(&self, st: &mut State) -> Frame {
         let State { rate, ring, window, re, im, .. } = st;
         let rate = *rate;
+        let wave = scope(ring, rate);
         let (mut peak, mut sum2) = (0f32, 0f64);
         for (i, s) in ring.iter().enumerate() {
             peak = peak.max(s.abs());
@@ -194,6 +221,7 @@ impl ZoneAnalyzer {
             bands,
             peak_db: db(peak as f64),
             rms_db: db((sum2 / FFT_SIZE as f64).sqrt()),
+            wave,
         }
     }
 
@@ -271,6 +299,11 @@ mod tests {
         assert!((*max_v as f64 - 20.0 * 0.5f64.log10()).abs() <= 1.5, "level {max_v} dBFS");
         assert!(fr.bands[0] < -60 && fr.bands[BANDS - 1] < -60);
         assert!((fr.peak_db - -6.02).abs() < 0.2);
+        // the scope starts on a rising zero crossing and shows the sine at half scale
+        assert_eq!(fr.wave.len(), WAVE_POINTS);
+        assert!((0..=35).contains(&fr.wave[0]) && fr.wave[1] > fr.wave[0], "{:?}", &fr.wave[..4]);
+        let top = *fr.wave.iter().max().unwrap();
+        assert!((55..=64).contains(&top), "amplitude {top}");
     }
 
     #[test]
