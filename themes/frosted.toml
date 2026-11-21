@@ -1,0 +1,40 @@
+name = "Frosted"
+author = "Hearth"
+variant = "dark"
+version = 2
+
+[colors]
+bg         = "#0F1420"
+bg-raised  = "#1A2232"
+bg-sunk    = "#0B0F18"
+bg-hover   = "#263147"
+line       = "#2C3850"
+text       = "#E8EEF8"
+text-2     = "#AEBBD0"
+text-3     = "#76849C"
+accent     = "#8AB4FF"
+accent-2   = "#B9A4FF"
+accent-ink = "#0B1020"
+danger     = "#FF7A85"
+ok         = "#7FE0B0"
+
+[shape]
+radius = 16
+radius-small = 10
+
+[surface]
+style = "glass"
+blur = 24
+opacity = 0.55
+border = "subtle"
+noise = 0.04
+
+[background]
+style = "ambient"
+dim = 0.45
+
+[cards]
+style = "glass"
+hover = "lift"
+cover-radius = 10
+header = "hero"

@@ -7,6 +7,7 @@
   <title>Hearth</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3c2 6 9 9 9 17a9 9 0 0 1-18 0c0-4 2-7 4-9 0 3 1 5 3 6-1-6 2-10 2-14z' fill='%23e8743b'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="look.css">
   <script>
     // Apply the saved theme before first paint (avoids a flash of the default colours).
     try {
@@ -17,12 +18,22 @@
         for (const [k, v] of Object.entries(t.attrs || {})) if (/^[a-z-]+$/.test(k)) r.setAttribute("data-" + k, v);
         r.dataset.theme = t.variant;
         r.style.colorScheme = t.variant;
+        if (t.fonts && t.fonts.regular && window.FontFace && document.fonts) {
+          window.hearthFirstFonts = [[t.fonts.regular, t.fonts.bold ? "100 549" : "100 900"], [t.fonts.bold, "550 900"]].filter((x) => x[0]).map(([u, w]) => {
+            const f = new FontFace("Hearth Theme", 'url("' + u + '") format("woff2")', { weight: w, display: "swap" });
+            document.fonts.add(f); f.load().catch(() => {});
+            return f;
+          });
+        }
       }
+      const gs = localStorage.getItem("hearth.gridSize");
+      if (gs) document.documentElement.dataset.gridSize = gs;
       if (localStorage.getItem("hearth.nav") === "collapsed") document.documentElement.classList.add("nav-collapsed");
     } catch (e) { /* storage unavailable */ }
   </script>
 </head>
 <body>
+  <div id="backdrop" aria-hidden="true"><div class="bd"></div><div class="bd"></div></div>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">

@@ -48,11 +48,7 @@
 :root[data-density="compact"] { --space: .72; --player: 72px; --sidebar: 200px; }
 :root[data-density="spacious"] { --space: 1.25; --player: 92px; --sidebar: 236px; }
 :root[data-pills="match"] { --radius-pill: var(--radius-sm); }
-:root[data-font="rounded"] { --font: ui-rounded, "SF Pro Rounded", "Nunito", "Quicksand", "Varela Round", "Comfortaa", system-ui, sans-serif; }
-:root[data-font="serif"] { --font: ui-serif, "New York", "Iowan Old Style", "Charter", "Source Serif Pro", Georgia, "Noto Serif", serif; }
-:root[data-font="mono"] { --font: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
-:root[data-font="condensed"] { --font: "Roboto Condensed", "Arial Narrow", "Ubuntu Condensed", "Liberation Sans Narrow", "Nimbus Sans Narrow", system-ui, sans-serif; }
-:root[data-font="condensed"] body { font-stretch: condensed; }
+/* fonts, surfaces, backgrounds and card styles: look.css */
 
 /* Accessibility wins over themes (!important beats the theme's inline variables). */
 @media (prefers-reduced-motion: reduce) {
@@ -84,6 +80,7 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
 
 /* ---------- layout ---------- */
 .app {
+  position: relative; z-index: 1;
   display: grid;
   grid-template-columns: var(--sidebar) 1fr;
   grid-template-rows: 1fr var(--player);
@@ -99,6 +96,7 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
   padding: calc(18px * var(--space)) calc(12px * var(--space));
   gap: calc(18px * var(--space));
   min-height: 0;
+  overflow: hidden auto; /* short windows: the links scroll instead of spilling under the player */
 }
 .brand { display: flex; align-items: center; gap: calc(10px * var(--space)); padding: 0 calc(8px * var(--space)); font-weight: 700; font-size: calc(18px * var(--font-scale)); letter-spacing: .2px; }
 .brand svg { width: 26px; height: 26px; fill: var(--accent); }
@@ -173,7 +171,7 @@ select.select {
 .art .initials { font-weight: 800; font-size: calc(28px * var(--font-scale)); color: rgba(255,255,255,.85); letter-spacing: 1px; text-shadow: 0 1px 6px rgba(0,0,0,.3); }
 
 /* ---------- album grid ---------- */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: calc(22px * var(--space)) calc(18px * var(--space)); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--grid-min, 160px), 1fr)); gap: calc(22px * var(--space)) calc(18px * var(--space)); }
 .card { cursor: pointer; min-width: 0; }
 .card .art { box-shadow: 0 4px 14px rgba(0,0,0,.25); transition: transform .15s; }
 .card:hover .art { transform: translateY(-2px); }
@@ -432,12 +430,14 @@ input[type="range"]:disabled { cursor: default; opacity: .5; }
 /* ---------- mobile ---------- */
 @media (max-width: 760px) {
   :root { --player: 132px; }
+  :root[data-density="compact"] { --player: 120px; }
+  :root[data-density="spacious"] { --player: 140px; }
   .app {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto 56px;
     grid-template-areas: "main" "player" "side";
   }
-  .sidebar { flex-direction: row; padding: 0; border-right: 0; border-top: 1px solid var(--line); gap: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .sidebar { overflow: visible; flex-direction: row; padding: 0; border-right: 0; border-top: 1px solid var(--line); gap: 0; padding-bottom: env(safe-area-inset-bottom); }
   .brand, .sidebar-foot { display: none; }
   .nav { flex-direction: row; flex: 1; justify-content: space-around; }
   .nav a { flex-direction: column; gap: 2px; font-size: calc(10px * var(--font-scale)); padding: calc(7px * var(--space)) 2px; flex: 1; border-radius: 0; min-width: 0; }
@@ -445,7 +445,7 @@ input[type="range"]:disabled { cursor: default; opacity: .5; }
   .topbar { padding: calc(10px * var(--space)) calc(16px * var(--space)); }
   .search-box { max-width: none; }
   .view { padding: calc(16px * var(--space)) calc(16px * var(--space)) calc(28px * var(--space)); }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: calc(16px * var(--space)) calc(12px * var(--space)); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--grid-min, 160px) * .8), 1fr)); gap: calc(16px * var(--space)) calc(12px * var(--space)); }
   .album-head { gap: calc(16px * var(--space)); }
   .album-head .art { width: 150px; }
   .album-meta h1 { font-size: calc(24px * var(--font-scale)); }
@@ -653,7 +653,7 @@ a.ext::after { content: " ↗"; font-size: .85em; }
 }
 
 /* ---------- now playing ---------- */
-.np-view { --np-accent: var(--accent); --np-beat: 0; position: relative; min-height: calc(100% + 64px); margin: -24px -28px -40px; padding: calc(40px * var(--space)) calc(28px * var(--space)) 0; overflow: hidden; display: flex; flex-direction: column; isolation: isolate; }
+.np-view { --np-accent: var(--accent); --np-beat: 0; position: relative; min-height: calc(100% + 64px * var(--space)); margin: calc(-24px * var(--space)) calc(-28px * var(--space)) calc(-40px * var(--space)); padding: calc(40px * var(--space)) calc(28px * var(--space)) 0; overflow: hidden; display: flex; flex-direction: column; isolation: isolate; }
 .np-bg { position: absolute; inset: -60px; z-index: -2; background: center / cover no-repeat; filter: blur(46px) saturate(1.4) brightness(.55); transform: scale(1.15); animation: np-drift 40s ease-in-out infinite alternate; }
 .np-bg.artist { filter: blur(18px) saturate(1.2) brightness(.45); }
 .np-shade { position: absolute; inset: 0; z-index: -1; background: radial-gradient(120% 90% at 30% 20%, transparent, rgba(0,0,0,.55)), linear-gradient(to bottom, rgba(0,0,0,.1), rgba(0,0,0,.6)); }
@@ -687,7 +687,7 @@ a.np-album:hover { color: #fff; text-decoration: underline; }
 .np-spectrum { display: block; width: calc(100% + 56px); margin: 18px -28px 0; height: clamp(110px, 20vh, 190px); }
 .np-empty { margin: auto; text-align: center; color: #fff; }
 @media (max-width: 760px) {
-  .np-view { margin: -16px -16px -28px; padding: calc(22px * var(--space)) calc(18px * var(--space)) 0; }
+  .np-view { margin: calc(-16px * var(--space)) calc(-16px * var(--space)) calc(-28px * var(--space)); padding: calc(22px * var(--space)) calc(18px * var(--space)) 0; }
   .np-main { grid-template-columns: 1fr; gap: calc(22px * var(--space)); text-align: center; }
   .np-cover-wrap { width: min(76vw, 340px); margin: 0 auto; }
   .np-quality, .np-controls { justify-content: center; }

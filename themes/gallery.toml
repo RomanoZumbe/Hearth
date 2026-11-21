@@ -1,0 +1,35 @@
+name = "Gallery"
+author = "Hearth"
+variant = "light"
+version = 2
+
+[colors]
+bg         = "#F6F5F2"
+bg-raised  = "#FFFFFF"
+bg-sunk    = "#EDEBE6"
+bg-hover   = "#E6E3DC"
+line       = "#DCD8CF"
+text       = "#1C1B19"
+text-2     = "#5E5A52"
+text-3     = "#8F8A80"
+accent     = "#1C1B19"
+accent-2   = "#C2410C"
+accent-ink = "#FFFFFF"
+danger     = "#C8352B"
+ok         = "#2F855A"
+
+[shape]
+radius = 2
+radius-small = 2
+pills = "match"
+density = "compact"
+
+[surface]
+border = "subtle"
+shadow = "none"
+
+[cards]
+style = "wall"
+size = "small"
+cover-radius = 0
+header = "centred"

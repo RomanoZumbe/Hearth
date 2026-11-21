@@ -1,0 +1,63 @@
+name = "Neon Tokyo"
+author = "Custom"
+variant = "dark"
+
+[colors]
+bg         = "#080B16"
+bg-raised  = "#0D1224"
+bg-sunk    = "#050710"
+bg-hover   = "#18253B"
+line       = "#293B54"
+text       = "#D5E7FF"
+text-2     = "#A9BEDD"
+text-3     = "#687D9E"
+accent     = "#FF3CAC"
+accent-2   = "#00E5FF"
+accent-ink = "#050710"
+danger     = "#FF5277"
+ok         = "#5CFFB0"
+
+# Variants show off the theme options; the base above keeps the original look.
+[variants.compact]
+name = "Compact"
+shape = { density = "compact", radius = 4, radius-small = 2, pills = "match", font = "condensed", font-scale = 0.95 }
+
+[variants.soft]
+name = "Soft"
+shape = { density = "spacious", radius = 18, radius-small = 12, font = "rounded", font-scale = 1.05 }
+
+# Phase 2: album display, surfaces, backgrounds; the folder holds the wallpaper
+# (tools/neon_wallpaper.py) and Orbitron (SIL OFL 1.1, LICENSE-font.txt) as font.woff2.
+[variants.glass]
+name = "Glass"
+surface = { style = "glass", blur = 22, opacity = 0.5, border = "subtle", noise = 0.05 }
+background = { style = "ambient", dim = 0.4 }
+cards = { style = "glass", hover = "glow", cover-radius = 8, header = "hero" }
+
+[variants.arcade]
+name = "Arcade"
+shape = { heading-font = "file", radius = 6 }
+surface = { shadow = "glow", border = "strong" }
+background = { style = "gradient", angle = 120, dim = 0.15 }
+cards = { style = "spotlight", hover = "glow", size = "medium" }
+
+[variants.hologram]
+name = "Hologram"
+shape = { heading-font = "file", font-scale = 0.98 }
+surface = { style = "outline", opacity = 0.35, border = "subtle" }
+background = { style = "image", image = "wallpaper.webp", dim = 0.55 }
+cards = { style = "floating", hover = "tilt", reflection = true, header = "centred" }
+
+[variants.vinyl-bar]
+name = "Vinyl Bar"
+colors = { accent = "#FF9F43", accent-2 = "#FF3CAC", bg = "#0E0A12", bg-raised = "#171019", bg-sunk = "#09060C" }
+shape = { font = "serif", radius = 12 }
+surface = { style = "soft" }
+background = { style = "image", image = "wallpaper.webp", dim = 0.8 }
+cards = { style = "vinyl", size = "medium" }
+
+[variants.night-market]
+name = "Night Market"
+surface = { style = "glass", blur = 16, opacity = 0.7 }
+background = { style = "image", image = "wallpaper.webp", dim = 0.3 }
+cards = { style = "wall", size = "small", cover-radius = 0 }

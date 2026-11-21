@@ -78,7 +78,8 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/artists`, `/api/albums` | `?q=`, `?artist_id=` |
 | GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
 | GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
-| GET | `/api/themes` | themes from the themes folder |
+| GET | `/api/themes` | themes from the themes folder (with looks, variants and asset names) |
+| GET | `/api/themes/{id}/{asset}` | a folder theme's wallpaper or font (fixed names, checked) |
 | GET / POST / DELETE | `/api/services`, `/api/services/{tidal\|spotify}` | status; `{client_id, client_secret, country}` (validated; secret never returned) |
 | GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
@@ -269,13 +270,22 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       (20 bundled, stored like custom names, groups inherit a speaker's icon) shown in the player,
       panel, queue, Zones page and Settings. Settings in tabs (Appearance, Zones, Devices, Sonos,
       Streaming; tab kept in the URL).
-- [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 25 bundled
+- [x] Themes: TOML files or folders in `themes/` (format in `themes/README.md`), 30 bundled
 - [x] Theme look, format v2 (plan in `plan/theming.md`): typed `[shape]` (corner radius, pill
       shape, density, system font stacks, font scale), theme variants as chips in the picker
       (Neon Tokyo: Compact, Soft); colour values can no longer contain `url()`. Device settings
       for reduced motion, transparency and higher contrast win over themes.
-- [ ] Theming phases 2–6: album display styles, surfaces and backgrounds, appearance
-      profiles, icon sets, layout, in-app editor
+- [x] Theme looks, phase 2: album card styles (glass, floating with tilt and reflection, cover
+      wall, vinyl sleeve with the record spinning while the album plays, spotlight in the
+      cover's colour), title placement, hover effects, cover radius, a per-browser cover size
+      (Albums view), album header styles (hero, centred); surfaces (glass, outline, soft) for
+      sidebar, player, popovers and panels; backgrounds (gradient, ambient = the playing cover
+      cross-fading, wallpaper); theme folders with a checked wallpaper and font (`/api/themes/
+      <id>/<asset>`). New themes Frosted, Gallery, Vinyl Lounge, Studio, Halo; Neon Tokyo
+      became a folder theme (generated wallpaper, Orbitron) with five more variants. Off-screen
+      cards skip rendering; phones drop the live panel blur and reflections. Web files are
+      revalidated on each load (no forced reload after updates).
+- [ ] Theming phases 3–6: appearance profiles, icon sets, layout, in-app editor
 - [x] Custom zone names, saved per set of speakers
 - [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
       credentials: unified search, artist and album pages, link albums and artists into the

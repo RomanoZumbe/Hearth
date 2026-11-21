@@ -27,10 +27,10 @@ latte.click(); await sleep(400);
 check("light theme variant", root.dataset.theme === "light" && root.style.colorScheme === "light");
 // ---- format v2 look + variants (Neon Tokyo: Standard, Compact, Soft)
 const neonApi = (await api("/themes")).find((t) => t.id === "neon-tokyo");
-check("API: look object and variants", neonApi && typeof neonApi.look === "object" && neonApi.variants?.map((v) => v.id).join() === "neon-tokyo:compact,neon-tokyo:soft", JSON.stringify(neonApi?.variants?.map((v) => v.id)));
+check("API: look object and variants", neonApi && typeof neonApi.look === "object" && neonApi.variants?.map((v) => v.id).join() === "neon-tokyo:compact,neon-tokyo:soft,neon-tokyo:glass,neon-tokyo:arcade,neon-tokyo:hologram,neon-tokyo:vinyl-bar,neon-tokyo:night-market", JSON.stringify(neonApi?.variants?.map((v) => v.id)));
 const item = $$(".theme-item").find((i) => text(i).includes("Neon Tokyo"));
 const chips = item ? [...item.querySelectorAll(".theme-variants button")] : [];
-check("variant chips under the card", chips.map(text).join() === "Standard,Compact,Soft", chips.map(text).join());
+check("variant chips under the card", chips.map(text).join() === "Standard,Compact,Soft,Glass,Arcade,Hologram,Vinyl Bar,Night Market", chips.map(text).join());
 check("themes without variants have no chips", !$$(".theme-item").some((i) => text(i).includes("Dracula")));
 chips.find((b) => text(b) === "Compact").click(); await sleep(500);
 const look = () => ({ density: root.dataset.density, font: root.dataset.font, pills: root.dataset.pills, radius: root.style.getPropertyValue("--radius"), rsm: root.style.getPropertyValue("--radius-sm"), scale: root.style.getPropertyValue("--font-scale") });

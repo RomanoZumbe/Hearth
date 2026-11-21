@@ -1,0 +1,36 @@
+name = "Vinyl Lounge"
+author = "Hearth"
+variant = "dark"
+version = 2
+
+[colors]
+bg         = "#1A1210"
+bg-raised  = "#241915"
+bg-sunk    = "#140E0C"
+bg-hover   = "#33241E"
+line       = "#3D2C24"
+text       = "#F3E6D8"
+text-2     = "#C9B29C"
+text-3     = "#927C68"
+accent     = "#E0A458"
+accent-2   = "#C8553D"
+accent-ink = "#1A1210"
+danger     = "#E5634D"
+ok         = "#9CC27A"
+
+[shape]
+font = "serif"
+radius = 8
+radius-small = 6
+
+[surface]
+shadow = "soft"
+
+[background]
+style = "gradient"
+angle = 160
+dim = 0.55
+
+[cards]
+style = "vinyl"
+size = "medium"

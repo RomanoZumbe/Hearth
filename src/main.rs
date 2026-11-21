@@ -110,7 +110,14 @@ async fn main() -> Result<()> {
     hearth::alarms::start(state.clone());
     hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 
-    let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));
+    // Web files are revalidated on every load (cheap: ETag → 304), so an updated web app shows up
+    // without a forced reload; API responses set their own caching.
+    let web = tower_http::set_header::SetResponseHeader::if_not_present(
+        ServeDir::new(&cfg.web_root),
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-cache"),
+    );
+    let app = api::router(state).fallback_service(web);
     if let Some((listen, tc, source, _)) = tls {
         let how = match &source {
             hearth::tls::Source::Files => "certificate from tls_cert".to_string(),

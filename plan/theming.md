@@ -1,6 +1,6 @@
 # Plan: theming: looks, album display, icons and layout
 
-Status: **phase 1 (foundations) done**, phases 2–6 open (written 2026-11-21, after commit
+Status: **phases 1 (foundations) and 2 (album display) done**, phases 3–6 open (written 2026-11-21, after commit
 `8df9f84`; see "As built" at the end). Self-contained:
 everything needed to pick this up later is in this file. **User decisions are in §6; where they
 differ from §3/§4, §6 wins.**
@@ -529,3 +529,35 @@ asks.
   transparency and higher contrast override themes with `!important`.
 - Neon Tokyo: variants Compact and Soft. Screenshots checked in emulator Chrome.
 - Tests: 3 new unit tests (look, variants, bundled themes parse), `themes` UI suite 32 checks.
+
+### Phase 2 (2026-11-21)
+- Server: folder themes `themes/<id>/theme.toml`; assets with fixed names (`ASSETS`: wallpaper
+  .webp/.jpg/.png/.avif ≤ 8 MB, font.woff2 / font-bold.woff2 ≤ 1 MB), checked by magic bytes
+  and size at listing and when served; `assets` in the API; references (`background.image`,
+  `font`/`heading-font = "file"`) must point at present assets. Route
+  `GET /api/themes/{id}/{asset}`: ETag, `no-cache`, `nosniff`; 404 for anything else.
+  New keys: `shape.heading-font`, `shape.font-fallback`, `font = "file"`, `cards.header`.
+- Web files are now served with `Cache-Control: no-cache` (ETag revalidation), so updates show
+  without Ctrl+Shift+R (Chrome had cached `app.css` heuristically).
+- Client (`web/look.css`, new; `app.js`): `CARD_DEFAULTS` (each style's title/hover);
+  `lookProps` builds asset URLs from the theme id; `loadThemeFonts` registers "Hearth Theme"
+  via `FontFace` (also in the first-paint script); `#backdrop` with two `.bd` layers for the
+  ambient cross-fade (`updateBackdrop`, preloads the cover); cover tints (`coverColor`,
+  cached in `localStorage["hearth.coverTints"]`, max 1500) as `--tint` on cards; card markup
+  `.card > .sleeve > (.disc, .art)`; `markPlayingCards`; one shared pointer listener for
+  tilt; per-browser size `hearth.gridSize` → `data-grid-size` (wins over the theme);
+  `.head-bg` in album headers.
+- Performance (emulator Chrome, software rendering, 100 albums with covers, scripted scroll,
+  avg frame ms; plain = 51): first glass 72, floating 67, vinyl 62. Fixes: `content-visibility:
+  auto` on grid cards with `overflow-clip-margin` (24px, spotlight 56px) so glows aren't
+  clipped; tilt transform only on the hovered card; smaller glass-card shadow; on
+  `pointer: coarse` the sidebar/player drop `backdrop-filter` (more opaque instead) and
+  reflections are off (Chrome ignores `-webkit-box-reflect: none`; `unset` works). After:
+  glass ≈ 59, floating ≈ 54, vinyl ≈ 62, spotlight/wall ≈ 54–56.
+- Also fixed: Now Playing margins and the phone player height with density (phase 1
+  regressions); the sidebar scrolls in short windows instead of spilling under a see-through
+  player bar.
+- Themes: Frosted, Gallery, Vinyl Lounge, Studio, Halo (original palettes). Neon Tokyo:
+  folder with `tools/neon_wallpaper.py` output and Orbitron (OFL, `LICENSE-font.txt`);
+  variants Glass, Arcade, Hologram, Vinyl Bar, Night Market (base unchanged).
+- Tests: unit `folder_themes_and_assets`; suites `cardsgui` (29 checks) and `themeassets`.

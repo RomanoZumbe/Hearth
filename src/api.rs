@@ -98,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/artists", get(artists))
         .route("/api/artists/{id}/image", get(artist_image).delete(artist_image_reject))
         .route("/api/themes", get(themes))
+        .route("/api/themes/{id}/{asset}", get(theme_asset))
         .route("/api/albums", get(albums))
         .route("/api/albums/{id}", get(album))
         .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
@@ -269,6 +270,25 @@ async fn artist_image_reject(State(s): State<AppState>, Path(id): Path<i64>) -> 
 async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
     let dir = s.themes_dir.clone();
     Ok(Json(json!(blocking(move || Ok(crate::themes::list(&dir))).await?)))
+}
+
+/// A wallpaper or font of a folder theme (fixed names, checked type and size).
+async fn theme_asset(State(s): State<AppState>, Path((id, name)): Path<(String, String)>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
+    let dir = s.themes_dir.clone();
+    let (data, ctype, etag) = blocking(move || Ok(crate::themes::asset(&dir, &id, &name))).await?.ok_or_else(|| not_found("theme asset"))?;
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, ctype.to_string()),
+            (header::ETAG, etag),
+            (header::CACHE_CONTROL, "no-cache".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        data,
+    )
+        .into_response())
 }
 
 async fn track(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {

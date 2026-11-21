@@ -1,0 +1,35 @@
+name = "Studio"
+author = "Hearth"
+variant = "dark"
+version = 2
+
+[colors]
+bg         = "#121314"
+bg-raised  = "#1A1B1D"
+bg-sunk    = "#0D0E0F"
+bg-hover   = "#26282B"
+line       = "#2E3034"
+text       = "#ECEDEE"
+text-2     = "#A9ACB1"
+text-3     = "#72767D"
+accent     = "#3DDC97"
+accent-2   = "#4CC9F0"
+accent-ink = "#0D0E0F"
+danger     = "#FF6B6B"
+ok         = "#3DDC97"
+
+[shape]
+radius = 6
+radius-small = 4
+font = "condensed"
+
+[surface]
+style = "outline"
+opacity = 0.6
+border = "subtle"
+
+[cards]
+style = "floating"
+hover = "tilt"
+reflection = true
+size = "large"

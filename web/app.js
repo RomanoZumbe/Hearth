@@ -63,8 +63,134 @@ function attachImage(box, kind, id, bust = "") {
   const src = kind === "album" ? `/api/albums/${id}/art` : `/api/artists/${id}/image`;
   const img = h("img", { alt: "", loading: "lazy", decoding: "async", src: src + bust });
   img.addEventListener("error", () => { artMissing.add(`${kind}:${id}`); img.remove(); });
-  img.addEventListener("load", () => box.querySelector(".initials")?.remove());
+  img.addEventListener("load", () => { box.querySelector(".initials")?.remove(); learnTint(box, img); });
   box.append(img);
+}
+
+// ---------- theme backgrounds ----------
+/** The "ambient" background: the playing cover, blurred, cross-fading between two layers when
+ *  the track's cover changes. Other background styles are pure CSS. */
+function updateBackdrop(force = false) {
+  const root = document.documentElement;
+  const layers = document.querySelectorAll("#backdrop .bd");
+  if (layers.length < 2) return;
+  if (root.dataset.backdrop !== "ambient") {
+    if (BD.key !== null) { for (const l of layers) { l.classList.remove("on"); l.style.backgroundImage = ""; } BD.key = null; }
+    return;
+  }
+  const np = currentZone()?.now_playing;
+  const url = np ? (np.art_url || (np.album_id && !artMissing.has(`album:${np.album_id}`) ? `/api/albums/${np.album_id}/art` : null)) : null;
+  const key = url || "";
+  if (key === BD.key && !force) return;
+  BD.key = key;
+  const show = () => {
+    if (BD.key !== key) return; // a newer cover won
+    const next = layers[1 - BD.front];
+    next.style.backgroundImage = url ? `url("${url.replace(/["\\]/g, "")}")` : "";
+    next.classList.add("on");
+    layers[BD.front].classList.remove("on");
+    BD.front = 1 - BD.front;
+  };
+  if (!url) return show();
+  const img = new Image();
+  img.onload = show;
+  img.onerror = () => { if (BD.key === key) { BD.key = ""; for (const l of layers) l.classList.remove("on"); } };
+  img.src = url;
+}
+
+/** Mark album cards of the playing album (the vinyl style keeps its record out and spinning). */
+function markPlayingCards(albumId) {
+  if (albumId === playingAlbum) return;
+  for (const c of document.querySelectorAll(".card.playing")) c.classList.remove("playing");
+  playingAlbum = albumId;
+  if (albumId != null) for (const c of document.querySelectorAll(`.card[data-album="${albumId}"]`)) c.classList.add("playing");
+}
+
+// Cards tilt towards the pointer (hover = "tilt"); one shared listener for all cards.
+let tiltCard = null;
+document.addEventListener("pointermove", (e) => {
+  if (e.pointerType !== "mouse" || document.documentElement.dataset.cardHover !== "tilt" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const sl = e.target.closest?.(".card .sleeve");
+  if (tiltCard && tiltCard !== sl) { tiltCard.style.removeProperty("--rx"); tiltCard.style.removeProperty("--ry"); tiltCard.style.removeProperty("--mx"); tiltCard.style.removeProperty("--my"); }
+  tiltCard = sl;
+  if (!sl) return;
+  const r = sl.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  sl.style.setProperty("--ry", `${((x - 0.5) * 16).toFixed(2)}deg`);
+  sl.style.setProperty("--rx", `${((0.5 - y) * 16).toFixed(2)}deg`);
+  sl.style.setProperty("--mx", `${(x * 100).toFixed(1)}%`);
+  sl.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
+}, { passive: true });
+
+// Per-browser card size (Albums view: S / M / L), independent of the theme.
+const GRID_SIZES = [["", "Auto"], ["small", "S"], ["medium", "M"], ["large", "L"]];
+function gridSize() { return store.get("hearth.gridSize", ""); }
+function applyGridSize(v = gridSize()) {
+  if (v) document.documentElement.dataset.gridSize = v;
+  else delete document.documentElement.dataset.gridSize;
+}
+function gridSizeControl() {
+  const seg = h("div", { class: "seg grid-size", role: "group", "aria-label": "Cover size" });
+  const draw = () => seg.replaceChildren(...GRID_SIZES.map(([v, l]) => h("button", { type: "button", class: gridSize() === v ? "on" : "", title: v ? `${v[0].toUpperCase()}${v.slice(1)} covers` : "Size from the theme",
+    onclick: () => { store.set("hearth.gridSize", v); applyGridSize(v); draw(); } }, l)));
+  draw();
+  return seg;
+}
+
+// ---------- cover colours ----------
+// The average colour of a cover's saturated pixels ("tint"), used by the vinyl, spotlight and
+// glass card styles. Computed once per cover from the loaded thumbnail and remembered.
+const TINT_KEY = "hearth.coverTints";
+const tints = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem(TINT_KEY) || "{}"))); } catch { return new Map(); } })();
+let tintSave = 0;
+function coverColor(img) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 24;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, 24, 24);
+    const d = ctx.getImageData(0, 0, 24, 24).data;
+    let r = 0, g = 0, b = 0, n = 0, ar = 0, ag = 0, ab = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      ar += d[i]; ag += d[i + 1]; ab += d[i + 2];
+      const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+      if (mx - mn > 40 && mx > 60) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    }
+    if (n > 8) return `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
+    const all = d.length / 4; // a grey cover: its plain average
+    return `rgb(${Math.round(ar / all)},${Math.round(ag / all)},${Math.round(ab / all)})`;
+  } catch { return null; } // tainted (cross-origin cover) or no canvas
+}
+const tintWanted = () => ["vinyl", "spotlight", "glass"].includes(document.documentElement.dataset.card);
+/** Set --tint on a card: the remembered cover colour, or one from the title's hue. */
+function applyTint(card) {
+  const key = card.dataset.tintKey;
+  card.style.setProperty("--tint", tints.get(key) || `hsl(${card.dataset.hue || 0} 45% 45%)`);
+}
+function learnTint(box, img) {
+  const card = box.closest(".card[data-tint-key]");
+  if (!card || tints.has(card.dataset.tintKey) || !tintWanted()) return;
+  const col = coverColor(img);
+  if (!col) return;
+  tints.set(card.dataset.tintKey, col);
+  applyTint(card);
+  clearTimeout(tintSave);
+  tintSave = setTimeout(() => {
+    const entries = [...tints].slice(-1500);
+    try { localStorage.setItem(TINT_KEY, JSON.stringify(Object.fromEntries(entries))); } catch { /* full */ }
+  }, 1500);
+}
+/** The cover inside a sleeve: a record behind it for the vinyl style, a halo for spotlight. */
+function sleeve(cover) {
+  return h("div", { class: "sleeve" }, h("i", { class: "disc", "aria-hidden": "true" }), cover);
+}
+function cardShell(key, title, href, extra = {}) {
+  const card = h("div", { class: "card", tabindex: 0, role: "link", "data-tint-key": key, "data-hue": hashHue(title || key), ...extra,
+    onclick: () => (location.hash = href), onkeydown: (e) => { if (e.key === "Enter") location.hash = href; } });
+  applyTint(card);
+  return card;
 }
 const art = (albumId, title, extraClass = "") => artBox("album", albumId, title, extraClass);
 /** Artwork from an external URL (streaming covers, station logos) with the same fallback. */
@@ -73,7 +199,7 @@ function urlArt(url, title, extraClass = "") {
   if (url) {
     const img = h("img", { alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", src: url });
     img.addEventListener("error", () => img.remove());
-    img.addEventListener("load", () => box.querySelector(".initials")?.remove());
+    img.addEventListener("load", () => { box.querySelector(".initials")?.remove(); learnTint(box, img); });
     box.append(img);
   }
   return box;
@@ -83,6 +209,8 @@ const srcBadge = (svc) => h("span", { class: "src-badge", title: `From ${SERVICE
 const itemArt = (q) => (q.art_url ? urlArt(q.art_url, q.album || q.title) : art(q.album_id || null, q.album || q.title));
 const artistArt = (artistId, name, extraClass = "") => artBox("artist", artistId, name, `round ${extraClass}`);
 const artMissing = new Set();
+let playingAlbum = null; // album id of the selected zone's track (vinyl cards spin)
+const BD = { key: null, front: 0 }; // ambient background: current cover, visible layer
 
 /** New artwork arrived from the server: fill in matching placeholders already on screen. */
 function onArtUpdated(kind, id) {
@@ -1102,6 +1230,8 @@ function renderPlayer() {
   P.zoneBtn.querySelector(".zn").textContent = z ? zoneLabel(z) : "No zones";
   P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
+  markPlayingCards(np && !np.art_url ? np.album_id || null : null);
+  updateBackdrop();
   if (np) { P.art.title = "Now playing"; P.art.addEventListener("click", () => (location.hash = "#/now")); }
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
@@ -1226,18 +1356,17 @@ async function getAlbums(force) {
 
 function albumCard(a) {
   if (a.service) return streamingAlbumCard(a);
-  const card = h("div", { class: "card", tabindex: 0, role: "link", onclick: () => (location.hash = `#/album/${a.id}`),
-    onkeydown: (e) => { if (e.key === "Enter") location.hash = `#/album/${a.id}`; } });
+  const card = cardShell(`album:${a.id}`, a.title, `#/album/${a.id}`, { "data-album": a.id });
   const cover = art(a.id, a.title);
   cover.append(h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playAlbum(a.id); } }, icon("play")));
-  card.append(cover, h("div", { class: "t ellipsis", title: a.title }, a.title), h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
+  card.append(sleeve(cover), h("div", { class: "t ellipsis", title: a.title }, a.title), h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
+  if (playingAlbum === a.id) card.classList.add("playing");
   return card;
 }
 
 function streamingAlbumCard(a) {
   const href = `#/album/${a.service}:${encodeURIComponent(a.id)}`;
-  const card = h("div", { class: "card", tabindex: 0, role: "link", onclick: () => (location.hash = href),
-    onkeydown: (e) => { if (e.key === "Enter") location.hash = href; } });
+  const card = cardShell(`${a.service}:${a.id}`, a.title, href);
   const cover = urlArt(a.cover, a.title);
   const linked = isLinkedAlbum(a.service, a.id);
   const add = h("button", { class: `add-fab${linked ? " on" : ""}`, title: linked ? "In your library (click to remove)" : "Add to library",
@@ -1250,7 +1379,7 @@ function streamingAlbumCard(a) {
     } }, icon(linked ? "check" : "plus"));
   cover.append(srcBadge(a.service), add,
     h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playService(a.service, "album", a.id); } }, icon("play")));
-  card.append(cover, h("div", { class: "t ellipsis", title: a.title }, a.title),
+  card.append(sleeve(cover), h("div", { class: "t ellipsis", title: a.title }, a.title),
     h("div", { class: "s ellipsis" }, a.artist, a.year ? ` · ${a.year}` : ""));
   return card;
 }
@@ -1281,10 +1410,16 @@ async function renderAlbums(_arg, token) {
   };
   sel.addEventListener("change", draw);
   draw();
-  show(h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), sel), grid);
+  show(h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), gridSizeControl(), sel), grid);
 }
 
 // ---------- album ----------
+/** The blurred cover behind the album header (shown by the "hero" header style). */
+function headBg(url, title) {
+  const hue = hashHue(title || "");
+  return h("div", { class: "head-bg", "aria-hidden": "true",
+    style: { backgroundImage: `${url ? `url("${url.replace(/["\\]/g, "")}"), ` : ""}linear-gradient(135deg, hsl(${hue} 45% 38%), hsl(${(hue + 40) % 360} 50% 22%))` } });
+}
 async function renderStreamingAlbum(svc, id, token) {
   const { album, tracks, linked } = await api(`/services/${svc}/albums/${encodeURIComponent(id)}`);
   if (stale(token)) return;
@@ -1311,6 +1446,7 @@ async function renderStreamingAlbum(svc, id, token) {
   const z = currentZone();
   show(
     h("div", { class: "album-head" },
+      headBg(album.cover, album.title),
       (() => { const c = urlArt(album.cover, album.title); c.append(srcBadge(svc)); return c; })(),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, `${album.kind || "Album"}`, h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
@@ -1366,6 +1502,7 @@ async function renderAlbum(id, token) {
 
   show(
     h("div", { class: "album-head" },
+      headBg(artMissing.has(`album:${album.id}`) ? null : `/api/albums/${album.id}/art`, album.title),
       (() => { const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id)); return a; })(),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, "Album"),
@@ -3703,27 +3840,55 @@ function themeVars(theme) {
 // variable --name, "attr" the attribute data-name on <html> (CSS in app.css picks it up).
 // Values arrive validated by the server (fixed words, numbers in range).
 const LOOK_MAP = {
-  shape: { radius: ["var", "radius", "px"], "radius-small": ["var", "radius-sm", "px"], pills: ["attr", "pills"], density: ["attr", "density"], font: ["attr", "font"], "font-scale": ["var", "font-scale", ""] },
+  shape: { radius: ["var", "radius", "px"], "radius-small": ["var", "radius-sm", "px"], pills: ["attr", "pills"], density: ["attr", "density"], font: ["attr", "font"], "heading-font": ["attr", "heading-font"], "font-fallback": ["attr", "font-fallback"], "font-scale": ["var", "font-scale", ""] },
   surface: { style: ["attr", "surface"], blur: ["var", "blur", "px"], opacity: ["var", "surface-alpha", ""], border: ["attr", "border"], shadow: ["attr", "shadow"], noise: ["var", "noise", ""] },
   background: { style: ["attr", "backdrop"], angle: ["var", "backdrop-angle", "deg"], dim: ["var", "backdrop-dim", ""] },
-  cards: { style: ["attr", "card"], title: ["attr", "card-title"], hover: ["attr", "card-hover"], size: ["attr", "card-size"], "cover-radius": ["var", "cover-radius", "px"], reflection: ["attr", "reflection"] },
+  cards: { style: ["attr", "card"], title: ["attr", "card-title"], hover: ["attr", "card-hover"], size: ["attr", "card-size"], "cover-radius": ["var", "cover-radius", "px"], reflection: ["attr", "reflection"], header: ["attr", "album-header"] },
   icons: { set: ["attr", "icons"] },
 };
-const LOOK_VARS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "var").map((m) => m[1]);
+const LOOK_VARS = [...Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "var").map((m) => m[1]), "backdrop-image"];
 const LOOK_ATTRS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "attr").map((m) => m[1]);
 
-/** CSS variables and data attributes for a theme's look. */
-function lookProps(look) {
-  const vars = {}, attrs = {};
-  for (const [section, keys] of Object.entries(look || {})) {
-    for (const [key, value] of Object.entries(keys)) {
+// Each card style's own title placement and hover effect, unless the theme sets them.
+const CARD_DEFAULTS = { wall: { title: "hover", hover: "zoom" }, floating: { hover: "tilt" }, vinyl: { hover: "none" }, spotlight: { hover: "lift" }, glass: { hover: "lift" } };
+
+/** CSS variables, data attributes and font files for a theme's look. Asset URLs are built
+ *  here from the theme id and the (server-checked) asset name; theme files never hold URLs. */
+function lookProps(look, themeId = "") {
+  const vars = {}, attrs = {}, fonts = {};
+  const base = encodeURIComponent(String(themeId).split(":")[0]);
+  const cardStyle = look?.cards?.style;
+  if (cardStyle && CARD_DEFAULTS[cardStyle]) look = { ...look, cards: { ...CARD_DEFAULTS[cardStyle], ...look.cards } };
+  const img = look?.background?.image;
+  if (img && /^wallpaper\.(webp|jpg|png|avif)$/.test(img)) vars["backdrop-image"] = `url("/api/themes/${base}/${img}")`;
+  if (look?.shape?.font === "file" || look?.shape?.["heading-font"] === "file") {
+    fonts.regular = `/api/themes/${base}/font.woff2`;
+    if (look.assets?.includes?.("font-bold.woff2")) fonts.bold = `/api/themes/${base}/font-bold.woff2`;
+  }
+  for (const section of Object.keys(LOOK_MAP)) {
+    for (const [key, value] of Object.entries(look?.[section] || {})) {
       const m = LOOK_MAP[section]?.[key];
       if (!m) continue;
       if (m[0] === "var" && typeof value === "number") vars[m[1]] = `${value}${m[2]}`;
       else if (m[0] === "attr" && (typeof value === "string" || typeof value === "boolean")) attrs[m[1]] = String(value);
     }
   }
-  return { vars, attrs };
+  return { vars, attrs, fonts };
+}
+
+/** The theme's font files, registered as the family "Hearth Theme" (used through --font-file). */
+const themeFonts = [...(window.hearthFirstFonts || [])];
+function loadThemeFonts(fonts) {
+  if (typeof FontFace === "undefined" || !document.fonts) return;
+  for (const f of themeFonts.splice(0)) document.fonts.delete(f);
+  const add = (url, weight) => {
+    const f = new FontFace("Hearth Theme", `url("${url}") format("woff2")`, { weight, display: "swap" });
+    themeFonts.push(f);
+    document.fonts.add(f);
+    f.load().catch(() => {});
+  };
+  if (fonts?.regular) add(fonts.regular, fonts.bold ? "100 549" : "100 900");
+  if (fonts?.bold) add(fonts.bold, "550 900");
 }
 
 function applyTheme(theme) {
@@ -3735,15 +3900,18 @@ function applyTheme(theme) {
     r.style.colorScheme = "";
     try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
   } else {
-    const look = lookProps(theme.look);
+    const look = lookProps({ ...theme.look, assets: theme.assets }, theme.id);
     const vars = { ...themeVars(theme), ...look.vars };
     for (const [k, v] of Object.entries(vars)) r.style.setProperty(`--${k}`, v);
     for (const [k, v] of Object.entries(look.attrs)) r.setAttribute(`data-${k}`, v);
     r.dataset.theme = theme.variant;
     r.style.colorScheme = theme.variant;
     // The first-paint script in index.html applies this copy before the app loads.
-    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs }));
+    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts }));
   }
+  loadThemeFonts(theme ? lookProps({ ...theme.look, assets: theme.assets }, theme.id).fonts : null);
+  updateBackdrop(true);
+  for (const g of document.querySelectorAll(".card[data-tint-key]")) applyTint(g);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(r).getPropertyValue("--bg-raised").trim() || "#16130f";
 }
@@ -3778,7 +3946,7 @@ function themeItem(theme, active, pick) {
     h("div", { class: "theme-variants", role: "group", "aria-label": `${theme.name} variants` },
       h("button", { type: "button", class: active === theme.id ? "on" : "", onclick: () => pick(theme) }, "Standard"),
       theme.variants.map((v) => h("button", { type: "button", class: active === v.id ? "on" : "", "data-variant": v.id,
-        onclick: () => pick({ ...v, author: theme.author, base: theme.name }) }, v.name))));
+        onclick: () => pick({ ...v, author: theme.author, base: theme.name, assets: theme.assets }) }, v.name))));
 }
 
 async function loadThemes(box) {
@@ -3786,7 +3954,7 @@ async function loadThemes(box) {
   try { themes = await api("/themes"); } catch { /* offline: only system theme */ }
   const active = currentThemeId();
   // Keep the stored copy in sync if the theme file was edited on the server.
-  const all = themes.flatMap((t) => [t, ...(t.variants || []).map((v) => ({ ...v, base: t.name }))]);
+  const all = themes.flatMap((t) => [t, ...(t.variants || []).map((v) => ({ ...v, base: t.name, assets: t.assets }))]);
   const live = all.find((t) => t.id === active);
   if (live) applyTheme(live);
   const pick = (t) => { applyTheme(t); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
@@ -4004,6 +4172,7 @@ function wire() {
 buildPlayer();
 wire();
 renderPlayer();
+applyGridSize();
 render();
 connect();
 

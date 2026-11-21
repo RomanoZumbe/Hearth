@@ -1,8 +1,9 @@
 # Hearth themes
 
-Every `*.toml` file in this folder is a theme. Hearth reads the folder each time the theme list
-is opened, so a new file shows up in **Settings → Appearance** without a restart. The file name
-(without `.toml`) is the theme's id.
+Every `*.toml` file in this folder is a theme, and so is every folder with a `theme.toml` in it
+(a theme with a wallpaper or fonts, see below). Hearth reads the folder each time the theme list
+is opened, so a new theme shows up in **Settings → Appearance** without a restart. The file name
+(without `.toml`), or the folder name, is the theme's id.
 
 ```toml
 name = "My Theme"          # shown in the picker
@@ -54,14 +55,67 @@ font = "system"        # system | rounded | serif | mono | condensed (fonts alre
 font-scale = 1.0       # 0.85–1.25
 ```
 
-Planned and already accepted (they take effect in later versions): `[surface]` (style solid |
-glass | outline | soft, blur, opacity, border, shadow, noise), `[background]` (style plain |
-gradient | ambient | image, angle, image, dim), `[cards]` (style plain | glass | floating | wall
-| vinyl | spotlight, title, hover, size, cover-radius, reflection) and `[icons]` (set).
+```toml
+[shape]                # (continued)
+font = "file"          # the theme's own font.woff2 (folder themes), with:
+font-fallback = "system" # system | rounded | serif | mono | condensed, while it loads or for missing letters
+heading-font = "file"  # headings (titles, section names) in another font: same words as font
+
+[surface]              # sidebar, player bar, popovers, dialogs and the panels in Settings and Zones
+style = "solid"        # solid | glass (translucent, blurred) | outline (see-through, lines) | soft (raised)
+blur = 18              # px, 0–40, for glass
+opacity = 0.62         # 0.2–1, how much of the panel colour covers what's behind it
+border = "subtle"      # none | subtle | strong
+shadow = "soft"        # none | soft | deep | glow (in the accent colour)
+noise = 0.04           # 0–0.15, film grain over the background
+
+[background]           # behind the app (the content area; the panels too when they're see-through)
+style = "plain"        # plain | gradient (accent → accent-2) | ambient (the playing cover, blurred) | image
+angle = 135            # 0–360, gradient direction
+image = "wallpaper.webp" # with style = "image": the wallpaper in the theme's folder
+dim = 0.35             # 0–0.9, fades the background towards bg so text stays readable
+
+[cards]                # album cards (playlist and artist tiles follow the style)
+style = "plain"        # plain | glass | floating | wall | vinyl | spotlight
+title = "below"        # below | overlay | hover | hidden (still read out by screen readers)
+hover = "lift"         # none | lift | zoom | tilt | glow
+size = "medium"        # small | medium | large (each browser can override it in the Albums view)
+cover-radius = 6       # px, 0–50 (50 = round covers)
+reflection = false     # mirror under the cover (floating style; Chrome and Safari)
+header = "classic"     # album page header: classic | hero (blurred cover banner) | centred
+```
+
+Card styles:
+- **glass**: a frosted panel tinted with the cover's own colour.
+- **floating**: no frame, a deep shadow, an optional reflection; tilts towards the mouse by default.
+- **wall**: covers edge to edge, title and artist on the cover when pointed at.
+- **vinyl**: a record slides out of the sleeve on hover and spins while its album plays; the label
+  takes the cover's colour.
+- **spotlight**: each cover glows in its own colour.
+
+Each style brings its own `title` and `hover` defaults, which a theme can change.
+
+`[icons]` (set) is accepted already and takes effect in a later version.
 
 Accessibility settings of the device win over themes: reduced motion turns off animations,
 reduced transparency turns off see-through surfaces, and higher contrast strengthens text and
 borders.
+
+## Theme folders: wallpaper and fonts
+
+A folder `themes/<id>/` with a `theme.toml` may hold these files, and only these:
+
+| File | What | Limit |
+|------|------|-------|
+| `wallpaper.webp`, `.jpg`, `.png` or `.avif` | used by `[background] image` | 8 MB |
+| `font.woff2` | used by `font = "file"` / `heading-font = "file"` | 1 MB |
+| `font-bold.woff2` | optional bold cut (otherwise `font.woff2` serves all weights) | 1 MB |
+
+Hearth checks each file's type by its first bytes and its size; anything else in the folder
+(licence files, notes) is never served. Themes name these files, never URLs. Only use fonts
+whose licence allows redistribution (e.g. the SIL Open Font License) and keep the licence file
+next to them. Neon Tokyo is an example: an original wallpaper made by
+`tools/neon_wallpaper.py` and Orbitron (OFL) for headings in some variants.
 
 ## Variants
 
@@ -81,5 +135,9 @@ variant = "light"
 colors = { bg = "#f4efe6", bg-raised = "#fffaf2", text = "#2a2017" }
 ```
 
-The bundled themes use the published palettes of their projects (Catppuccin, Dracula, Gruvbox,
+Bundled themes showing the look options: Frosted (glass, ambient background), Gallery (light
+cover wall), Vinyl Lounge (vinyl sleeves), Studio (floating covers with reflections), Halo
+(spotlight, soft panels) and Neon Tokyo's variants.
+
+The other bundled themes use the published palettes of their projects (Catppuccin, Dracula, Gruvbox,
 Nord, Solarized, Tokyo Night, One Dark, Rosé Pine, Everforest, Kanagawa).

@@ -1,0 +1,32 @@
+name = "Halo"
+author = "Hearth"
+variant = "dark"
+version = 2
+
+[colors]
+bg         = "#17151F"
+bg-raised  = "#1F1C2A"
+bg-sunk    = "#121019"
+bg-hover   = "#2A2638"
+line       = "#332E44"
+text       = "#EEEAF7"
+text-2     = "#B7B0CC"
+text-3     = "#7F7896"
+accent     = "#FFB0D6"
+accent-2   = "#8EE3F2"
+accent-ink = "#17151F"
+danger     = "#FF8C9E"
+ok         = "#9BE8A4"
+
+[shape]
+font = "rounded"
+radius = 18
+radius-small = 12
+density = "spacious"
+
+[surface]
+style = "soft"
+
+[cards]
+style = "spotlight"
+cover-radius = 14

@@ -25,7 +25,7 @@ symphonia = { version = "0.6.1", features = ["all"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = { version = "1.2.1", features = ["preserve_order"] }
-tower-http = { version = "0.7.1", features = ["fs", "cors"] }
+tower-http = { version = "0.7.1", features = ["fs", "cors", "set-header"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ureq = "3.5.2"

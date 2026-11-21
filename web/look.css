@@ -1,0 +1,253 @@
+/* Theme looks (theme format v2): fonts, surfaces, backgrounds, album card styles, album header.
+   applyTheme() in app.js sets the theme's choices as data attributes and variables on <html>;
+   without them everything here keeps Hearth's default look. Values are validated by the server. */
+
+:root {
+  --stack-system: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif;
+  --stack-rounded: ui-rounded, "SF Pro Rounded", "Nunito", "Quicksand", "Varela Round", "Comfortaa", system-ui, sans-serif;
+  --stack-serif: ui-serif, "New York", "Iowan Old Style", "Charter", "Source Serif Pro", Georgia, "Noto Serif", serif;
+  --stack-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --stack-condensed: "Roboto Condensed", "Arial Narrow", "Ubuntu Condensed", "Liberation Sans Narrow", "Nimbus Sans Narrow", system-ui, sans-serif;
+  --font-fallback-stack: var(--stack-system);
+  --surface-alpha: .62;
+  --blur: 18px;
+  --noise: 0;
+}
+
+/* ---------- fonts ---------- */
+:root[data-font-fallback="rounded"] { --font-fallback-stack: var(--stack-rounded); }
+:root[data-font-fallback="serif"] { --font-fallback-stack: var(--stack-serif); }
+:root[data-font-fallback="mono"] { --font-fallback-stack: var(--stack-mono); }
+:root[data-font-fallback="condensed"] { --font-fallback-stack: var(--stack-condensed); }
+:root[data-font="rounded"] { --font: var(--stack-rounded); }
+:root[data-font="serif"] { --font: var(--stack-serif); }
+:root[data-font="mono"] { --font: var(--stack-mono); }
+:root[data-font="condensed"] { --font: var(--stack-condensed); }
+:root[data-font="condensed"] body { font-stretch: condensed; }
+/* "file": the theme's own font.woff2, registered by app.js as the family "Hearth Theme" */
+:root[data-font="file"] { --font: "Hearth Theme", var(--font-fallback-stack); }
+/* Headings may use another font (e.g. a display font) than the body text. */
+:root[data-heading-font] :is(h1, h2, .brand span, .section-title, .np-title, .card .t) { font-family: var(--font-heading); }
+:root[data-heading-font="system"] { --font-heading: var(--stack-system); }
+:root[data-heading-font="rounded"] { --font-heading: var(--stack-rounded); }
+:root[data-heading-font="serif"] { --font-heading: var(--stack-serif); }
+:root[data-heading-font="mono"] { --font-heading: var(--stack-mono); }
+:root[data-heading-font="condensed"] { --font-heading: var(--stack-condensed); }
+:root[data-heading-font="file"] { --font-heading: "Hearth Theme", var(--font-fallback-stack); }
+
+/* ---------- background behind the app ---------- */
+#backdrop { display: none; position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; background: var(--bg); }
+:root[data-backdrop="gradient"] #backdrop,
+:root[data-backdrop="ambient"] #backdrop,
+:root[data-backdrop="image"] #backdrop { display: block; }
+:root[data-backdrop="gradient"] #backdrop,
+:root[data-backdrop="ambient"] #backdrop {
+  background: linear-gradient(var(--backdrop-angle, 135deg), color-mix(in srgb, var(--accent) 34%, var(--bg)), var(--bg) 55%, color-mix(in srgb, var(--accent-2) 28%, var(--bg)));
+}
+:root[data-backdrop="ambient"] #backdrop { background: linear-gradient(var(--backdrop-angle, 160deg), color-mix(in srgb, var(--accent) 16%, var(--bg)), var(--bg)); }
+:root[data-backdrop="image"] #backdrop { background: var(--backdrop-image, none) center / cover no-repeat, var(--bg); }
+#backdrop .bd { display: none; position: absolute; inset: -12%; background: center / cover no-repeat; filter: blur(64px) saturate(1.5); opacity: 0; transition: opacity 1.4s ease; }
+:root[data-backdrop="ambient"] #backdrop .bd { display: block; }
+#backdrop .bd.on { opacity: .85; }
+/* dim towards the theme's background so text stays readable */
+#backdrop::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--bg) calc(var(--backdrop-dim, .35) * 100%), transparent); }
+/* film grain (generated, no image file) */
+#backdrop::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; opacity: var(--noise); mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* ---------- surfaces: sidebar, player bar, popovers, dialogs, content panels ---------- */
+:root[data-border="none"] { --panel-border: transparent; }
+:root[data-border="subtle"] { --panel-border: color-mix(in srgb, var(--text) 12%, transparent); }
+:root[data-border="strong"] { --panel-border: color-mix(in srgb, var(--text) 38%, transparent); }
+:root[data-border] :is(.sidebar, .player, .popover, .modal, .device-list, .zone-card, .pl-card, .service-card, .theme-card:not(.active)) { border-color: var(--panel-border); }
+:root[data-shadow="none"] { --panel-shadow: none; }
+:root[data-shadow="soft"] { --panel-shadow: 0 8px 24px -10px rgba(0, 0, 0, .4); }
+:root[data-shadow="deep"] { --panel-shadow: 0 26px 60px -16px rgba(0, 0, 0, .7); }
+:root[data-shadow="glow"] { --panel-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 30px -6px color-mix(in srgb, var(--accent) 55%, transparent); }
+:root[data-shadow] :is(.popover, .modal, .device-list, .zone-card, .pl-card, .service-card) { box-shadow: var(--panel-shadow); }
+
+/* glass: translucent and blurred. Real backdrop-filter only on the few large panels; content
+   panels are just translucent (hundreds of blurred elements make scrolling stutter). */
+:root[data-surface="glass"] :is(.player, .popover, .modal) {
+  background: color-mix(in srgb, var(--bg-raised) calc(var(--surface-alpha) * 100%), transparent);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
+  backdrop-filter: blur(var(--blur)) saturate(1.5);
+}
+:root[data-surface="glass"] .sidebar {
+  background: color-mix(in srgb, var(--bg-sunk) calc(var(--surface-alpha) * 100%), transparent);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
+  backdrop-filter: blur(var(--blur)) saturate(1.5);
+}
+:root[data-surface="glass"] :is(.sidebar, .player, .popover, .modal, .device-list, .zone-card, .pl-card, .service-card) { border-color: var(--panel-border, color-mix(in srgb, var(--text) 13%, transparent)); }
+:root[data-surface="glass"] :is(.device-list, .zone-card, .pl-card, .service-card, .eq-band, .eq-note) {
+  background: color-mix(in srgb, var(--bg-raised) calc(var(--surface-alpha) * 100%), transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), var(--panel-shadow, 0 0 transparent);
+}
+:root[data-surface="glass"] .popover, :root[data-surface="glass"] .modal { box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 10%, transparent), var(--panel-shadow, var(--shadow)); }
+
+/* outline: see-through panels drawn with lines */
+:root[data-surface="outline"] :is(.sidebar, .player, .device-list, .zone-card, .pl-card, .service-card, .eq-band) {
+  background: color-mix(in srgb, var(--bg) calc((1 - var(--surface-alpha)) * 100%), transparent);
+  border-color: var(--panel-border, color-mix(in srgb, var(--text) 30%, transparent));
+}
+:root[data-surface="outline"] :is(.popover, .modal) { background: var(--bg); border-color: var(--panel-border, color-mix(in srgb, var(--text) 30%, transparent)); }
+
+/* soft: panels raised out of the background with a light and a dark shadow */
+:root[data-surface="soft"] { --soft-hi: color-mix(in srgb, #fff 5%, transparent); --soft-lo: rgba(0, 0, 0, .5); }
+:root[data-surface="soft"][data-theme="light"] { --soft-hi: rgba(255, 255, 255, .9); --soft-lo: rgba(60, 40, 20, .18); }
+:root[data-surface="soft"] :is(.device-list, .zone-card, .pl-card, .service-card, .eq-band, .popover, .modal) {
+  background: var(--bg); border-color: transparent;
+  box-shadow: 7px 7px 18px var(--soft-lo), -5px -5px 14px var(--soft-hi);
+}
+:root[data-surface="soft"] .player { background: var(--bg); border-top-color: transparent; box-shadow: 0 -6px 18px var(--soft-lo); }
+:root[data-surface="soft"] .sidebar { background: var(--bg); border-right-color: transparent; box-shadow: 6px 0 18px var(--soft-lo); }
+
+/* ---------- album cards ---------- */
+:root[data-card-size="small"] { --grid-min: 130px; }
+:root[data-card-size="medium"] { --grid-min: 160px; }
+:root[data-card-size="large"] { --grid-min: 210px; }
+/* the per-browser size (Albums view) wins over the theme */
+:root[data-grid-size="small"] { --grid-min: 130px; }
+:root[data-grid-size="medium"] { --grid-min: 160px; }
+:root[data-grid-size="large"] { --grid-min: 210px; }
+
+.sleeve { position: relative; }
+/* Cards outside the visible area aren't laid out or painted (long grids scroll smoothly, most
+   of all on phones). Paint containment clips at the card's edge, so shadows and glows get room
+   through the clip margin. */
+.grid > .card { content-visibility: auto; contain-intrinsic-size: auto 230px; overflow-clip-margin: 24px; }
+:root[data-card="spotlight"] .grid > .card { overflow-clip-margin: 56px; }
+.sleeve .disc { display: none; }
+.card .art { border-radius: var(--cover-radius, var(--radius-sm)); }
+
+/* hover effects (lift is the default in app.css) */
+:root[data-card-hover="none"] .card:hover .art,
+:root[data-card-hover="zoom"] .card:hover .art,
+:root[data-card-hover="glow"] .card:hover .art,
+:root[data-card-hover="tilt"] .card:hover .art { transform: none; }
+.card .art img { transition: transform .4s cubic-bezier(.2, .8, .2, 1); }
+:root[data-card-hover="zoom"] .card:hover .art img { transform: scale(1.07); }
+:root[data-card-hover="glow"] .card .art { transition: transform .15s, box-shadow .2s; }
+:root[data-card-hover="glow"] .card:hover .art { box-shadow: 0 0 0 2px var(--accent), 0 12px 34px -6px color-mix(in srgb, var(--accent) 65%, transparent); }
+:root[data-card-hover="tilt"] .card .sleeve { transition: transform .14s ease-out; }
+/* only the card under the pointer gets a 3D transform (one per card would make every card a layer) */
+:root[data-card-hover="tilt"] .card:hover .sleeve { transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); }
+:root[data-card-hover="tilt"] .card .art::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, .3), transparent 58%);
+}
+:root[data-card-hover="tilt"] .card:hover .art::after { opacity: 1; }
+
+/* title placement: overlay (always on the cover), hover (on the cover when pointed at), hidden */
+:root[data-card-title="hidden"] .card :is(.t, .s) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root:is([data-card-title="overlay"], [data-card-title="hover"]) .card { position: relative; }
+:root:is([data-card-title="overlay"], [data-card-title="hover"]) .card :is(.t, .s) {
+  position: absolute; left: 10px; right: 56px; z-index: 2; margin: 0; pointer-events: none;
+  color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); transition: opacity .2s;
+}
+:root:is([data-card-title="overlay"], [data-card-title="hover"]) .card .t { bottom: calc(10px + 1.45em * .93); }
+:root:is([data-card-title="overlay"], [data-card-title="hover"]) .card .s { bottom: 9px; color: rgba(255, 255, 255, .82); font-size: calc(12px * var(--font-scale)); }
+:root:is([data-card-title="overlay"], [data-card-title="hover"]) .card .art::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; transition: opacity .2s;
+  background: linear-gradient(transparent 42%, rgba(0, 0, 0, .78));
+}
+@media (hover: hover) {
+  :root[data-card-title="hover"] .card:not(:hover):not(:focus-within) :is(.t, .s),
+  :root[data-card-title="hover"] .card:not(:hover):not(:focus-within) .art::before { opacity: 0; }
+}
+
+/* Glass: a frosted panel tinted with the cover's colour */
+:root[data-card="glass"] .card {
+  padding: 9px 9px 11px; border-radius: var(--radius);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tint, var(--accent)) 30%, color-mix(in srgb, var(--bg-raised) 55%, transparent)), color-mix(in srgb, var(--bg-raised) 50%, transparent) 70%);
+  border: 1px solid color-mix(in srgb, #fff 10%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 12%, transparent), 0 10px 18px -14px color-mix(in srgb, var(--tint, #000) 70%, transparent);
+  transition: border-color .2s;
+}
+:root[data-card="glass"] .card:hover { border-color: color-mix(in srgb, var(--tint, var(--accent)) 55%, transparent); }
+:root[data-card="glass"] .card .art { box-shadow: 0 6px 16px -8px rgba(0, 0, 0, .55); }
+:root[data-card="glass"] .card .t { margin-top: 10px; }
+:root[data-card="glass"][data-card-title="overlay"] .card :is(.t, .s),
+:root[data-card="glass"][data-card-title="hover"] .card :is(.t, .s) { left: 19px; }
+
+/* Floating: no frame, a deep shadow; optional mirror reflection */
+:root[data-card="floating"] .card .art { box-shadow: 0 24px 34px -16px rgba(0, 0, 0, .75), 0 6px 12px -6px rgba(0, 0, 0, .5); border-radius: var(--cover-radius, 3px); }
+:root[data-card="floating"][data-reflection="true"] .card .sleeve { margin-bottom: 21%; }
+:root[data-card="floating"][data-reflection="true"] .card .art { -webkit-box-reflect: below 3px linear-gradient(transparent 80%, rgba(255, 255, 255, .22)); }
+
+/* Cover wall: covers edge to edge, text on the cover */
+:root[data-card="wall"] .grid { gap: 3px; }
+:root[data-card="wall"] .card .art { border-radius: var(--cover-radius, 0); box-shadow: none; }
+
+/* Vinyl sleeve: a record slides out on hover, and spins while its album plays */
+:root[data-card="vinyl"] .card .sleeve { width: 84%; }
+:root[data-card="vinyl"] .card .sleeve .disc {
+  display: block; position: absolute; top: 3%; left: 3%; width: 94%; aspect-ratio: 1; border-radius: 50%; z-index: 0;
+  background:
+    radial-gradient(circle, #0a0a0a 0 2.6%, var(--tint, var(--accent)) 3.2% 29%, #0d0d0d 29.6% 31%, transparent 31.5%),
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, .2), transparent 45%),
+    repeating-radial-gradient(circle, #1b1b1d 0 1.2px, #2b2b2f 1.8px 3.2px);
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(255, 255, 255, .16);
+  transform: translateX(13%) rotate(10deg); /* peeking out of the sleeve */
+  transition: transform .5s cubic-bezier(.2, .8, .2, 1);
+}
+:root[data-card="vinyl"] .card .art { z-index: 1; box-shadow: 2px 6px 16px -6px rgba(0, 0, 0, .65); border-radius: var(--cover-radius, 2px); }
+:root[data-card="vinyl"] .card:is(:hover, :focus-within, .playing) .disc { transform: translateX(22%) rotate(50deg); }
+:root[data-card="vinyl"] .card.playing .disc { animation: vinyl-spin 2.4s linear infinite; }
+@keyframes vinyl-spin { from { transform: translateX(22%) rotate(0deg); } to { transform: translateX(22%) rotate(360deg); } }
+:root[data-card="vinyl"] .card .play-fab { width: 36px; height: 36px; right: 6px; bottom: 6px; }
+
+/* Spotlight: each cover glows in its own colour */
+:root[data-card="spotlight"] .card .art { box-shadow: 0 10px 34px -2px color-mix(in srgb, var(--tint, var(--accent)) 90%, transparent), 0 2px 8px -2px color-mix(in srgb, var(--tint, var(--accent)) 60%, transparent); transition: transform .2s, box-shadow .25s; }
+:root[data-card="spotlight"] .card:hover .art { box-shadow: 0 14px 48px 4px var(--tint, var(--accent)), 0 2px 10px -2px var(--tint, var(--accent)); }
+
+/* playlist and artist tiles follow the card style */
+:root[data-card="glass"] .pl-card { background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--bg-raised) 50%, transparent)); border-color: color-mix(in srgb, #fff 10%, transparent); }
+:root[data-card="spotlight"] .artist-item .art,
+:root[data-card="spotlight"] .pl-icon { box-shadow: 0 6px 20px -6px color-mix(in srgb, var(--accent) 70%, transparent); }
+:root[data-card="floating"] .artist-item .art { box-shadow: 0 10px 18px -8px rgba(0, 0, 0, .7); }
+
+/* ---------- album page header ---------- */
+.album-head .head-bg { display: none; }
+:root[data-album-header="hero"] .album-head {
+  position: relative; isolation: isolate; overflow: hidden; border-radius: var(--radius);
+  padding: calc(28px * var(--space)); min-height: 280px;
+}
+:root[data-album-header="hero"] .album-head .head-bg {
+  display: block; position: absolute; inset: -50px; z-index: -2;
+  background-size: cover; background-position: center; filter: blur(42px) saturate(1.35);
+}
+:root[data-album-header="hero"] .album-head::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to top, color-mix(in srgb, var(--bg) 88%, transparent), color-mix(in srgb, var(--bg) 40%, transparent));
+}
+:root[data-album-header="hero"] .album-head .art { width: 240px; }
+:root[data-album-header="centred"] .album-head { flex-direction: column; align-items: center; text-align: center; }
+:root[data-album-header="centred"] .album-head .actions,
+:root[data-album-header="centred"] .album-head .tag-line { justify-content: center; }
+:root[data-album-header="centred"] .album-head .art { width: 260px; }
+
+/* the Albums view's cover size control */
+.seg.grid-size button { min-width: 34px; }
+
+@media (max-width: 760px) {
+  :root[data-album-header="hero"] .album-head { padding: calc(18px * var(--space)); flex-direction: column; align-items: flex-start; }
+  :root[data-album-header="hero"] .album-head .album-meta { width: 100%; }
+  :root[data-album-header="hero"] .album-head .art { width: 180px; }
+  :root[data-card="vinyl"] .card .sleeve { width: 86%; }
+}
+
+/* Phones and tablets: drop the costliest effects so scrolling stays smooth (measured in the
+   Android emulator). The always-visible panels lose the live blur and get more opaque instead;
+   popovers and dialogs keep it. Mirror reflections are off. */
+@media (pointer: coarse) {
+  :root[data-surface="glass"] :is(.sidebar, .player) {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: color-mix(in srgb, var(--bg-raised) calc(min(1, var(--surface-alpha) + .25) * 100%), transparent);
+  }
+  :root[data-surface="glass"] .sidebar { background: color-mix(in srgb, var(--bg-sunk) calc(min(1, var(--surface-alpha) + .25) * 100%), transparent); }
+  :root[data-card="floating"][data-reflection="true"] .card .art { -webkit-box-reflect: unset; }
+  :root[data-card="floating"][data-reflection="true"] .card .sleeve { margin-bottom: 0; }
+}
