@@ -1,6 +1,6 @@
 # Plan: the web app as a Hearth endpoint ("This browser" zone)
 
-Status: **Phase 1 done** (2026-11-21); phases 2–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
+Status: **Phases 1–2 done** (2026-11-21); phases 3–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
 everything needed to pick this up later is in this file.
 
 **Goal.** Any browser that has the Hearth web app open can become a speaker: it shows up as
@@ -289,7 +289,7 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
   Existing `flac`, `netbuffer`, `signalpath` and `health` suites must stay green (TCP path
   unchanged).
 
-### Phase 2: browser player
+### Phase 2: browser player [done]
 - `web/endpoint.js` (ES module, imported dynamically):
   - `class WebEndpoint { start(), stop(), status }`;
   - parts: `ClockSync`, `Decoder` (s16/s24 → Float32 planar), `Scheduler` (engine 1, with
@@ -309,6 +309,20 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
 - Check in the emulator WebView (`-no-audio`, silent). The WebView supports Web Audio. That
   is only a smoke test: inside the app the feature is hidden, so test with a URL flag
   `?webendpoint=1` that overrides the hiding, for testing only.
+- *As built:* `web/endpoint.js` exports `ClockSync`, `Scheduler`, `WebEndpoint`,
+  `decodeAudio`, `parse`, `defaultName`, `newId`. Scheduled buffers carry `node.playAt`.
+  Keepalive and clock sync also ride on incoming messages (the endpoint answers server
+  Pings), so throttled timers in background tabs don't drop the connection. `app.js` has a
+  minimal hook at the end: it starts when `localStorage["hearth.endpoint.enabled"] === "1"`
+  (not inside the Android app) or with `?webendpoint=1`; any click or key unlocks audio;
+  `window.hearthEndpoint()` returns the instance. Suite `webplayer` (36 checks: formats,
+  clock sync with noise and 50 ppm drift, back-to-back scheduling, gliding under 80 ppm
+  drift < 1.5 ms over 2 min, hard correction, flush, late audio, suspended context, and a
+  real-time run against a server: every chunk within 2 ms, seek, health on the server).
+  Emulator WebView (Chrome engine, silent): 189 chunks, 0 dropouts, sync error 0.02 ms,
+  3.2 s buffered, seek and pause fine.
+- Not done yet (moved to phase 3): `needs_gesture` isn't shown anywhere on the server side
+  yet (it's stored in `SinkStats` but not part of the signal-path `Health`).
 
 ### Phase 3: UI and integration
 - Settings section, unlock banner, "This browser" in the zone picker, Media Session, tab lock,

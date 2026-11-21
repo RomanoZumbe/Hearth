@@ -79,6 +79,9 @@ pub struct Health {
     pub sync_error_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buffered_ms: Option<f64>,
+    /// Browser speakers: audio is blocked until someone clicks or presses a key on that page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_gesture: bool,
     /// Advice when dropouts or interruptions are frequent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -159,7 +162,9 @@ pub fn health(
     recent_interruptions: u64,
 ) -> Health {
     use crate::output::OutputKind;
-    let warning = if recent_dropouts >= 3 {
+    let warning = if now.needs_gesture {
+        Some("This browser isn't allowed to play yet: click anywhere in its Hearth page (browsers only start audio after a click or key press there).".to_string())
+    } else if recent_dropouts >= 3 {
         Some(match kind {
             OutputKind::Endpoint => "Frequent dropouts on this endpoint. On Wi-Fi, a larger lead_ms in hearth.toml gives it more buffer.".to_string(),
             OutputKind::Browser => "Frequent dropouts in this browser. Keep its tab open (background tabs get less time), or check the Wi-Fi.".to_string(),
@@ -181,6 +186,7 @@ pub fn health(
         latency_ms: round(now.latency_ms, 1.0),
         sync_error_ms: round(now.sync_error_ms, 0.1),
         buffered_ms: round(now.buffered_ms, 10.0),
+        needs_gesture: now.needs_gesture,
         warning,
     }
 }

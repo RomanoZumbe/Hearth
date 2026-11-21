@@ -175,11 +175,13 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       leading/trailing silence. Stored by path + mtime. Files without ReplayGain tags get
       measured track/album gain (−18 LUFS reference; album = energy average of its tracks),
       shown as "(measured)" in the signal path; values in the track details. ~0.5 s/track.
-- [ ] Web app as a speaker ("This Browser", plan in `plan/browser-endpoint.md`). Phase 1 done:
+- [ ] Web app as a speaker ("This Browser", plan in `plan/browser-endpoint.md`). Phases 1–2 done:
       HEP over a WebSocket (`/api/endpoint`, one binary message per frame, session auth),
       output kind `browser`, a reconnect with the same id replaces the old connection,
-      browser-only zones get `browser_buffer_ms` (3 s) of audio ahead. Next: the player in
-      the web app (Web Audio scheduling, clock sync), UI, HTTPS.
+      browser-only zones get `browser_buffer_ms` (3 s) of audio ahead. Player
+      (`web/endpoint.js`): clock sync over the WebSocket, Web Audio buffers scheduled back to
+      back at their play time, drift corrected by ±0.05 % playback rate, hard correction above
+      20 ms, status reports; for now enabled with `?webendpoint=1`. Next: UI, HTTPS.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

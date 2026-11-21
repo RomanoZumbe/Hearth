@@ -884,3 +884,10 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .np-progress.has-wf .np-wf { display: block; }
 .np-progress.has-scope { height: 56px; }
 .seg.seek-style { margin-bottom: 8px; }
+
+/* This Browser: audio blocked until a click */
+.wep-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 10px;
+  padding: 10px 18px; border: 0; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600;
+  box-shadow: var(--shadow); cursor: pointer; animation: wep-pulse 2s ease-in-out infinite; }
+.wep-banner svg { width: 18px; height: 18px; }
+@keyframes wep-pulse { 50% { box-shadow: 0 0 0 6px var(--accent-soft), var(--shadow); } }

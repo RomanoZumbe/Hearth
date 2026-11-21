@@ -3941,3 +3941,42 @@ wire();
 renderPlayer();
 render();
 connect();
+
+// ---------- This Browser: the web app as a speaker (web/endpoint.js) ----------
+// On per browser (`hearth.endpoint.enabled`), never inside the Android app (it has its own
+// speaker) unless forced with ?webendpoint=1 for testing; ?webendpoint=0 turns it off.
+const WEP = { ep: null, state: "off" };
+function webEndpointWanted() {
+  const q = new URLSearchParams(location.search).get("webendpoint");
+  if (q === "0") return false;
+  if (q === "1") return true;
+  return !window.HearthApp && store.get("hearth.endpoint.enabled", "0") === "1";
+}
+async function startWebEndpoint() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (WEP.ep || !AC) return;
+  const mod = await import("./endpoint.js");
+  let id = store.get("hearth.endpoint.id", "");
+  if (!id) { id = mod.newId(); store.set("hearth.endpoint.id", id); }
+  WEP.ep = new mod.WebEndpoint({
+    url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/endpoint`,
+    id, name: store.get("hearth.endpoint.name", "") || mod.defaultName(), AudioContext: AC, WebSocket,
+    onChange: (s) => { WEP.state = s; document.documentElement.dataset.webEndpoint = s; webEndpointBanner(); },
+  });
+  WEP.ep.start();
+  // Browsers only start audio after a user gesture: any click or key will do.
+  const unlock = () => WEP.ep?.unlock();
+  addEventListener("pointerdown", unlock, true);
+  addEventListener("keydown", unlock, true);
+}
+/// While audio is blocked: a banner asking for the click browsers need before they play.
+function webEndpointBanner() {
+  let b = document.getElementById("wep-banner");
+  if (WEP.state !== "blocked") { b?.remove(); return; }
+  if (b) return;
+  b = h("button", { id: "wep-banner", type: "button", class: "wep-banner", onclick: () => WEP.ep?.unlock() },
+    icon("speaker"), h("span", {}, "Click to let this browser play as a speaker"));
+  document.body.append(b);
+}
+window.hearthEndpoint = () => WEP.ep;
+if (webEndpointWanted()) startWebEndpoint();
