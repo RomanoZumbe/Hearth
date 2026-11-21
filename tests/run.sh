@@ -209,11 +209,20 @@ suite_cast()     {
 }
 suite_webendpoint() { server basic 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/api/webendpoint.mjs; }
 suite_webplayer() { server basic "null_outputs = 1"; run node tests/ui/webplayer.mjs; }
-suite_thisbrowsergui() { server basic "null_outputs = 1"; run node tests/ui/thisbrowser.mjs web; }
+suite_thisbrowsergui() { server basic "null_outputs = 1" 'https_listen = "127.0.0.1:19445"'; run node tests/ui/thisbrowser.mjs web; }
+suite_https()    {
+    d="$WORK/https-$$"; mkdir -p "$d"
+    server basic "null_outputs = 1" 'https_listen = "127.0.0.1:19443"' "database = \"$d/hearth.db\""
+    run python3 tests/api/https.py selfsigned 19443 "$d/tls"
+}
+suite_httpsbad() {
+    server basic "null_outputs = 1" 'https_listen = "127.0.0.1:19444"' 'tls_cert = "/nonexistent/cert.pem"' 'tls_key = "/nonexistent/key.pem"'
+    run python3 tests/api/https.py bad 19444
+}
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui mpd eqapi eq capture services pair"
+ALL="client themes zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

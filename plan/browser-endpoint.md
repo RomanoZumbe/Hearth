@@ -1,6 +1,6 @@
 # Plan: the web app as a Hearth endpoint ("This browser" zone)
 
-Status: **Phases 1–3 done** (2026-11-21); phases 4–5 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
+Status: **Phases 1–3 and 5 done** (2026-11-21); phase 4 open (written 2026-11-21, after commit `d29e639`; user decisions in §5). Self-contained:
 everything needed to pick this up later is in this file.
 
 **Goal.** Any browser that has the Hearth web app open can become a speaker: it shows up as
@@ -356,10 +356,23 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
 - AudioWorklet engine when `isSecureContext` (localhost or HTTPS): ring buffer, per-sample
   drift correction, lower write-ahead.
 
-### Phase 5 (optional): HTTPS
+### Phase 5: HTTPS [done]
 - `tls_cert`/`tls_key` in the config, rustls with axum, and a doc section for mkcert. This
   opens up the worklet, the browser microphone (calibration from a laptop) and
   `navigator.locks`.
+
+- *As built:* `src/tls.rs`. Config `https_listen`, `tls_cert`, `tls_key`. Separate HTTPS
+  listener next to HTTP (tokio-rustls + hyper http1 with upgrades, so WebSockets work; no
+  HTTP/2, the local crate index lacked a new enough `h2`). Without cert files: self-signed
+  certificate via rcgen in `<database dir>/tls/` (cert.pem, key.pem with mode 0600, `info`
+  with expiry + names), 800 days, SANs hostname, hostname.local, localhost, LAN IP,
+  127.0.0.1, ::1; renewed when names change or < 30 days left. A bad certificate logs
+  "HTTPS disabled" and HTTP keeps running. `/api/status` has `https_port`; Settings → This
+  Browser offers "Open securely" when on plain HTTP. Note: the https origin has its own
+  localStorage, so the browser speaker there has a separate id. Suites `https` (12 checks),
+  `httpsbad` (3); 2 unit tests.
+- Not done: microphone calibration from the browser (possible now on https; not planned
+  yet), Secure flag on the login cookie for https.
 
 ---
 

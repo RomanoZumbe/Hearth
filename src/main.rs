@@ -90,12 +90,40 @@ async fn main() -> Result<()> {
         hearth::capture::register_local(&cfg.name);
     }
     let services = hearth::services::Services::new(settings.clone());
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone() };
+    // HTTPS next to HTTP; a bad certificate only disables HTTPS.
+    let tls = cfg.https_listen.as_ref().and_then(|listen| {
+        let data_dir = cfg.database.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        match hearth::tls::server_config(cfg.tls_cert.as_deref(), cfg.tls_key.as_deref(), data_dir) {
+            Ok((tc, source)) => {
+                let port = listen.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
+                Some((listen.clone(), tc, source, port))
+            }
+            Err(e) => {
+                tracing::error!("HTTPS disabled: {e:#}");
+                None
+            }
+        }
+    });
+    let https_port = tls.as_ref().and_then(|t| t.3);
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port };
     api::start_scan(&state);
     hearth::alarms::start(state.clone());
     hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 
     let app = api::router(state).fallback_service(ServeDir::new(&cfg.web_root));
+    if let Some((listen, tc, source, _)) = tls {
+        let how = match &source {
+            hearth::tls::Source::Files => "certificate from tls_cert".to_string(),
+            hearth::tls::Source::SelfSigned { names, .. } => format!("self-signed certificate for {}", names.join(", ")),
+        };
+        tracing::info!("listening on https://{listen} ({how})");
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = hearth::tls::serve(&listen, app, tc).await {
+                tracing::error!("HTTPS stopped: {e:#}");
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!("listening on http://{}", cfg.listen);
     axum::serve(listener, app)

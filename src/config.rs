@@ -8,6 +8,16 @@ pub struct Config {
     /// Address the HTTP/WebSocket API listens on.
     #[serde(default = "default_listen")]
     pub listen: String,
+    /// Also serve the web app and API over HTTPS here (e.g. "0.0.0.0:9443"). Off when unset.
+    /// Browsers need https for the precise audio engine and the microphone ("This Browser").
+    #[serde(default)]
+    pub https_listen: Option<String>,
+    /// PEM certificate (chain) and private key for HTTPS. When both are unset, Hearth creates a
+    /// self-signed certificate in a `tls` folder next to the database.
+    #[serde(default)]
+    pub tls_cert: Option<PathBuf>,
+    #[serde(default)]
+    pub tls_key: Option<PathBuf>,
     /// Directories scanned for music.
     #[serde(default)]
     pub music_dirs: Vec<PathBuf>,

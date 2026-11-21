@@ -347,6 +347,7 @@ async function loadStats() {
   try {
     const st = await api("/status");
     S.auth = !!st.auth;
+    S.httpsPort = st.https_port || null;
     if (st.auth && !st.authorized) return showLogin();
     S.stats = st.library;
     S.scanning = st.scanning;
@@ -4094,6 +4095,15 @@ function settingsBrowser() {
       h("div", { class: "grow small muted" },
         [`Audio: 24-bit PCM, lossless over the network`, ep?.ctx ? `played at ${fmtRate(ep.ctx.sampleRate)} by the browser` : null, lat ? `output latency ${lat} ms` : null].filter(Boolean).join(" · ")),
       h("button", { class: "btn ghost small", onclick: () => selectZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
+  }
+  if (!window.isSecureContext && S.httpsPort && location.protocol === "http:") {
+    const url = `https://${location.hostname}:${S.httpsPort}/#/settings/browser`;
+    rows.push(h("div", { class: "device-row wep-https" },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Secure address available"),
+        h("div", { class: "small muted", style: { maxWidth: "560px" } },
+          "Browsers allow some audio features only on https pages; Hearth uses them for more precise timing when available. With Hearth's own certificate the browser asks once to confirm. The secure page keeps its own settings, so switch the speaker on there.")),
+      h("a", { class: "btn ghost small", href: url }, "Open securely")));
   }
   box.append(intro, h("div", { class: "device-list" }, rows),
     h("p", { class: "muted small", style: { maxWidth: "640px" } },

@@ -2,6 +2,13 @@ listen = "0.0.0.0:9330"
 music_dirs = ["/home/you/Music"]
 database = "hearth.db"
 web_root = "web"
+# Also serve the web app over HTTPS (plain HTTP stays on: network speakers need it). Browsers
+# allow some audio features only on https pages (used by Settings → This Browser).
+# https_listen = "0.0.0.0:9443"
+# Certificate and key (PEM), e.g. from mkcert. Without them Hearth makes a self-signed
+# certificate in tls/ next to the database; browsers then ask once to confirm it.
+# tls_cert = "/path/to/cert.pem"
+# tls_key = "/path/to/key.pem"
 
 name = "Hearth"
 # Require a key for the web interface, the API and endpoints (absent/empty: open to the LAN).

@@ -35,6 +35,8 @@ $("#wep-banner").dispatchEvent(new w.MouseEvent("pointerdown", { bubbles: true }
 $("#wep-banner")?.click();
 await sleep(500);
 check("click → allowed, banner gone", ctx.state === "running" && !$("#wep-banner"));
+const https = $(".wep-https a");
+check("offers the secure address (HTTPS is on)", https && https.getAttribute("href") === "https://127.0.0.1:19445/#/settings/browser", https?.getAttribute("href"));
 check("status: ready", $("[data-wep-status]")?.dataset.wepStatus === "connected", $("[data-wep-status]")?.dataset.wepStatus);
 
 // rename: others see the new name, this browser keeps calling it This Browser

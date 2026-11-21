@@ -32,3 +32,4 @@ pub mod themes;
 pub mod upnp;
 pub mod watch;
 pub mod zone;
+pub mod tls;

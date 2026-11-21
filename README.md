@@ -20,6 +20,20 @@ contrib/systemd/install.sh && systemctl --user enable --now hearth
 
 Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README.md`).
 
+## HTTPS (optional)
+
+Set `https_listen = "0.0.0.0:9443"` to serve the web app over HTTPS as well; plain HTTP keeps
+running, because Sonos, Cast and MPD players fetch their streams over it. Browsers allow some
+audio features only on https pages (the web app's "This Browser" speaker uses them).
+
+- **Without `tls_cert`/`tls_key`** Hearth creates a self-signed certificate in `tls/` next to
+  the database, valid for the host name, `<host>.local`, `localhost` and the LAN address
+  (renewed when those change or 30 days before it expires). Browsers warn once; confirm it.
+- **Without warnings:** make a certificate with [mkcert](https://github.com/FiloSottile/mkcert),
+  whose local CA your browsers then trust:
+  `mkcert -install && mkcert myhost myhost.local 192.168.1.10` and set
+  `tls_cert`/`tls_key` to the two files. (Other devices need the mkcert CA installed too.)
+
 ## Architecture
 
 ```
@@ -183,7 +197,8 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
       back at their play time, drift corrected by ±0.05 % playback rate, hard correction above
       20 ms, status reports. Settings → This Browser: switch (selects its zone), name (others
       see it, duplicates numbered), click banner, "waiting for a click" on other devices, one
-      playing tab per browser, OS media controls. Next: HTTPS, FLAC, AudioWorklet.
+      playing tab per browser, OS media controls. HTTPS (`https_listen`, own or self-signed
+      certificate, see above). Next: FLAC, AudioWorklet.
 - [ ] M5.2: FLAC stream option, topology change events (GENA), renderer latency compensation for
       the position display, track metadata on the device
 - [x] M6 Google Cast (`src/cast.rs`): mDNS discovery or `cast_devices`, Cast v2 over TLS

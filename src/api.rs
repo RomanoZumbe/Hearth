@@ -34,6 +34,8 @@ pub struct AppState {
     pub app_dir: std::path::PathBuf,
     /// Server name (Welcome message to endpoints).
     pub server_name: String,
+    /// Port of the HTTPS listener, when it runs (the web app offers a link to it).
+    pub https_port: Option<u16>,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -182,7 +184,7 @@ pub fn router(state: AppState) -> Router {
 async fn status(State(s): State<AppState>, headers: axum::http::HeaderMap, uri: axum::http::Uri) -> ApiResult<Value> {
     // Without the key: just enough for clients to recognise the server and ask for the key.
     if !crate::auth::authorized(&s, &headers, uri.query()) {
-        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "authorized": false, "library": null })));
+        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "authorized": false, "library": null, "https_port": s.https_port })));
     }
     Ok(Json(json!({
         "auth": s.access_key.is_some(),
@@ -192,6 +194,7 @@ async fn status(State(s): State<AppState>, headers: axum::http::HeaderMap, uri: 
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
         "library": s.lib.stats()?,
         "analysis": s.lib.analysis_progress()?,
+        "https_port": s.https_port,
     })))
 }
 
