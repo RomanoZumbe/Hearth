@@ -269,7 +269,13 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       (20 bundled, stored like custom names, groups inherit a speaker's icon) shown in the player,
       panel, queue, Zones page and Settings. Settings in tabs (Appearance, Zones, Devices, Sonos,
       Streaming; tab kept in the URL).
-- [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 18 bundled
+- [x] Themes: TOML files in `themes/` (format in `themes/README.md`), 25 bundled
+- [x] Theme look, format v2 (plan in `plan/theming.md`): typed `[shape]` (corner radius, pill
+      shape, density, system font stacks, font scale), theme variants as chips in the picker
+      (Neon Tokyo: Compact, Soft); colour values can no longer contain `url()`. Device settings
+      for reduced motion, transparency and higher contrast win over themes.
+- [ ] Theming phases 2–6: album display styles, surfaces and backgrounds, appearance
+      profiles, icon sets, layout, in-app editor
 - [x] Custom zone names, saved per set of speakers
 - [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
       credentials: unified search, artist and album pages, link albums and artists into the

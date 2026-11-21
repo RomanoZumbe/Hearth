@@ -16,3 +16,12 @@ accent-2   = "#00E5FF"
 accent-ink = "#050710"
 danger     = "#FF5277"
 ok         = "#5CFFB0"
+
+# Variants show off the theme options; the base above keeps the original look.
+[variants.compact]
+name = "Compact"
+shape = { density = "compact", radius = 4, radius-small = 2, pills = "match", font = "condensed", font-scale = 0.95 }
+
+[variants.soft]
+name = "Soft"
+shape = { density = "spacious", radius = 18, radius-small = 12, font = "rounded", font-scale = 1.05 }

@@ -25,6 +25,43 @@ check("active card updated", text($(".theme-card.active")).includes("Dracula"));
 const latte = $$(".theme-card").find((c) => text(c).includes("Catppuccin Latte"));
 latte.click(); await sleep(400);
 check("light theme variant", root.dataset.theme === "light" && root.style.colorScheme === "light");
+// ---- format v2 look + variants (Neon Tokyo: Standard, Compact, Soft)
+const neonApi = (await api("/themes")).find((t) => t.id === "neon-tokyo");
+check("API: look object and variants", neonApi && typeof neonApi.look === "object" && neonApi.variants?.map((v) => v.id).join() === "neon-tokyo:compact,neon-tokyo:soft", JSON.stringify(neonApi?.variants?.map((v) => v.id)));
+const item = $$(".theme-item").find((i) => text(i).includes("Neon Tokyo"));
+const chips = item ? [...item.querySelectorAll(".theme-variants button")] : [];
+check("variant chips under the card", chips.map(text).join() === "Standard,Compact,Soft", chips.map(text).join());
+check("themes without variants have no chips", !$$(".theme-item").some((i) => text(i).includes("Dracula")));
+chips.find((b) => text(b) === "Compact").click(); await sleep(500);
+const look = () => ({ density: root.dataset.density, font: root.dataset.font, pills: root.dataset.pills, radius: root.style.getPropertyValue("--radius"), rsm: root.style.getPropertyValue("--radius-sm"), scale: root.style.getPropertyValue("--font-scale") });
+let L = look();
+check("Compact: density, font, pills as attributes", L.density === "compact" && L.font === "condensed" && L.pills === "match", JSON.stringify(L));
+check("Compact: radius and font scale as variables", L.radius === "4px" && L.rsm === "2px" && L.scale === "0.95", JSON.stringify(L));
+check("Compact: base colours kept", root.style.getPropertyValue("--accent") === "#FF3CAC");
+let st = JSON.parse(w.localStorage.getItem("hearth.theme"));
+check("variant id stored with attributes for first paint", st.id === "neon-tokyo:compact" && st.attrs.density === "compact" && st.vars.radius === "4px", JSON.stringify(st));
+const neonItem = () => $$(".theme-item").find((i) => text(i).includes("Neon Tokyo"));
+check("card active, Compact chip on", neonItem()?.querySelector(".theme-card.active") && text(neonItem().querySelector(".theme-variants .on")) === "Compact");
+// the first-paint script applies the stored copy (attributes included)
+for (const a of ["density", "font", "pills"]) root.removeAttribute(`data-${a}`);
+root.removeAttribute("style");
+const inline = [...w.document.querySelectorAll("head script")].map((s) => s.textContent).find((t) => t.includes("hearth.theme"));
+w.eval(inline);
+L = look();
+check("first paint restores attributes and variables", L.density === "compact" && L.font === "condensed" && L.radius === "4px" && root.style.getPropertyValue("--bg") === "#080B16", JSON.stringify(L));
+[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Soft").click(); await sleep(500);
+L = look();
+check("Soft replaces Compact", L.density === "spacious" && L.font === "rounded" && !L.pills && L.radius === "18px" && L.scale === "1.05", JSON.stringify(L));
+// reopening the page keeps the variant selected (stored id → live variant from the API)
+await go("#/albums"); await go("#/settings"); await sleep(600);
+check("variant still active after reopening", text(neonItem()?.querySelector(".theme-variants .on")) === "Soft" && root.dataset.density === "spacious");
+[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Standard").click(); await sleep(500);
+L = look();
+check("Standard: today's look, no look attributes", !L.density && !L.font && !L.radius && JSON.parse(w.localStorage.getItem("hearth.theme")).id === "neon-tokyo", JSON.stringify(L));
+[...neonItem().querySelectorAll(".theme-variants button")].find((b) => text(b) === "Compact").click(); await sleep(400);
+$$(".theme-card").find((c) => text(c).includes("Dracula")).click(); await sleep(400);
+L = look();
+check("switching to a v1 theme clears the look", !L.density && !L.font && !L.pills && !L.radius && !L.scale && root.style.getPropertyValue("--bg") === "#282a36", JSON.stringify(L));
 $$(".theme-card").find((c) => text(c).includes("System")).click(); await sleep(300);
 check("system resets", !root.style.getPropertyValue("--bg") && !root.dataset.theme && !w.localStorage.getItem("hearth.theme"));
 // ---- local album art (folder cover.jpg in the test library); online covers need the network

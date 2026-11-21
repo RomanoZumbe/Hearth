@@ -3699,19 +3699,50 @@ function themeVars(theme) {
   return c;
 }
 
+// Look settings (theme format v2): section → key → [kind, name, unit]. "var" sets the CSS
+// variable --name, "attr" the attribute data-name on <html> (CSS in app.css picks it up).
+// Values arrive validated by the server (fixed words, numbers in range).
+const LOOK_MAP = {
+  shape: { radius: ["var", "radius", "px"], "radius-small": ["var", "radius-sm", "px"], pills: ["attr", "pills"], density: ["attr", "density"], font: ["attr", "font"], "font-scale": ["var", "font-scale", ""] },
+  surface: { style: ["attr", "surface"], blur: ["var", "blur", "px"], opacity: ["var", "surface-alpha", ""], border: ["attr", "border"], shadow: ["attr", "shadow"], noise: ["var", "noise", ""] },
+  background: { style: ["attr", "backdrop"], angle: ["var", "backdrop-angle", "deg"], dim: ["var", "backdrop-dim", ""] },
+  cards: { style: ["attr", "card"], title: ["attr", "card-title"], hover: ["attr", "card-hover"], size: ["attr", "card-size"], "cover-radius": ["var", "cover-radius", "px"], reflection: ["attr", "reflection"] },
+  icons: { set: ["attr", "icons"] },
+};
+const LOOK_VARS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "var").map((m) => m[1]);
+const LOOK_ATTRS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "attr").map((m) => m[1]);
+
+/** CSS variables and data attributes for a theme's look. */
+function lookProps(look) {
+  const vars = {}, attrs = {};
+  for (const [section, keys] of Object.entries(look || {})) {
+    for (const [key, value] of Object.entries(keys)) {
+      const m = LOOK_MAP[section]?.[key];
+      if (!m) continue;
+      if (m[0] === "var" && typeof value === "number") vars[m[1]] = `${value}${m[2]}`;
+      else if (m[0] === "attr" && (typeof value === "string" || typeof value === "boolean")) attrs[m[1]] = String(value);
+    }
+  }
+  return { vars, attrs };
+}
+
 function applyTheme(theme) {
   const r = document.documentElement;
-  for (const k of ALL_TOKENS) r.style.removeProperty(`--${k}`);
+  for (const k of [...ALL_TOKENS, ...LOOK_VARS]) r.style.removeProperty(`--${k}`);
+  for (const a of LOOK_ATTRS) r.removeAttribute(`data-${a}`);
   if (!theme) {
     delete r.dataset.theme;
     r.style.colorScheme = "";
     try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
   } else {
-    const vars = themeVars(theme);
+    const look = lookProps(theme.look);
+    const vars = { ...themeVars(theme), ...look.vars };
     for (const [k, v] of Object.entries(vars)) r.style.setProperty(`--${k}`, v);
+    for (const [k, v] of Object.entries(look.attrs)) r.setAttribute(`data-${k}`, v);
     r.dataset.theme = theme.variant;
     r.style.colorScheme = theme.variant;
-    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars }));
+    // The first-paint script in index.html applies this copy before the app loads.
+    store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs }));
   }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(r).getPropertyValue("--bg-raised").trim() || "#16130f";
@@ -3738,21 +3769,34 @@ function themeCard(theme, active, onPick) {
     h("div", { class: "meta" }, h("span", {}, theme ? theme.name : "System (Hearth)"), active ? icon("check") : null));
 }
 
+/** A theme card plus chips for its variants (ids "<theme>:<variant>"). */
+function themeItem(theme, active, pick) {
+  const mine = active === theme.id || theme.variants?.some((v) => v.id === active);
+  const card = themeCard(theme, mine, () => pick(theme));
+  if (!theme.variants?.length) return card;
+  return h("div", { class: "theme-item" }, card,
+    h("div", { class: "theme-variants", role: "group", "aria-label": `${theme.name} variants` },
+      h("button", { type: "button", class: active === theme.id ? "on" : "", onclick: () => pick(theme) }, "Standard"),
+      theme.variants.map((v) => h("button", { type: "button", class: active === v.id ? "on" : "", "data-variant": v.id,
+        onclick: () => pick({ ...v, author: theme.author, base: theme.name }) }, v.name))));
+}
+
 async function loadThemes(box) {
   let themes = [];
   try { themes = await api("/themes"); } catch { /* offline: only system theme */ }
   const active = currentThemeId();
   // Keep the stored copy in sync if the theme file was edited on the server.
-  const live = themes.find((t) => t.id === active);
+  const all = themes.flatMap((t) => [t, ...(t.variants || []).map((v) => ({ ...v, base: t.name }))]);
+  const live = all.find((t) => t.id === active);
   if (live) applyTheme(live);
-  const pick = (t) => { applyTheme(t); loadThemes(box); toast(t ? `Theme: ${t.name}` : "Theme: System (Hearth)"); };
+  const pick = (t) => { applyTheme(t); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
   box.replaceChildren(
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
-      "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). The choice is remembered per browser."),
+      "Themes are files in the server's themes folder. Add your own .toml file there and it appears here (format in themes/README.md). Some themes come in variants with a different look. The choice is remembered per browser."),
     h("div", { class: "theme-grid" },
       themeCard(null, !active || !live, () => pick(null)),
-      themes.map((t) => themeCard(t, t.id === active, () => pick(t)))),
+      themes.map((t) => themeItem(t, live ? active : null, pick))),
     h("div", { class: "section-title" }, "Seek bar"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
