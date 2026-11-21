@@ -8,3 +8,6 @@ hearth.db-*
 
 # Personal config (copy hearth.example.toml to hearth.toml)
 /hearth.toml
+
+# Self-signed HTTPS certificate and its private key (https_listen)
+/tls/
