@@ -1,4 +1,5 @@
 // Hearth web client. No build step: plain ES module, talks to /api and /api/ws.
+import * as Wave from "./wave.js";
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -502,6 +503,10 @@ function onEvent(m) {
     case "outputs_changed":
       clearTimeout(onEvent.outTimer);
       onEvent.outTimer = setTimeout(loadOutputs, 150);
+      break;
+    case "waves_changed":
+      // A wave theme was added, changed or removed: reload the list and redraw.
+      loadWaves(true).then(() => { if (AP.box?.isConnected) loadThemes(AP.box); tick(); });
       break;
     case "bridges_changed":
       // A bridge connected, disconnected, or its devices or settings changed.
@@ -1088,16 +1093,47 @@ function cssRgb(name, fallback, parent = document.body) {
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 /// Theme colours for the seek visuals of `el` (player bar or now playing view), re-read once a
 /// second so theme changes apply without probing the DOM on every frame.
-const SEEK_COLORS = new WeakMap();
-function seekColors(el, nowPlaying = false) {
-  const c = SEEK_COLORS.get(el);
-  if (c && performance.now() - c.at < 1000) return c;
-  const n = nowPlaying
-    ? { played: cssRgb("--np-accent", "#e8743b", el), hi: [255, 255, 255], rest: [255, 255, 255], restA: 0.32, line: [255, 255, 255] }
-    : { played: cssRgb("--accent", "#e8743b"), hi: cssRgb("--accent-2", "#f39a5e"), rest: cssRgb("--text-3", "#888"), restA: 0.55, line: cssRgb("--line", "#333") };
-  n.at = performance.now();
-  SEEK_COLORS.set(el, n);
-  return n;
+/// Colour tokens a wave theme can use, read from the page (cached for a second per element).
+/// Now Playing sits on the cover's dark backdrop: its text tokens are white, its `cover`
+/// (and, unless the wave theme says otherwise, `accent`) the cover's colour.
+const WAVE_TOKENS = new WeakMap();
+function waveTokens(el, nowPlaying = false) {
+  const c = WAVE_TOKENS.get(el);
+  if (c && performance.now() - c.at < 1000) return c.t;
+  const rgb = (name, fb, root) => [...cssRgb(name, fb, root), 1];
+  const t = nowPlaying
+    ? { cover: rgb("--np-accent", "#e8743b", el), accent: rgb("--accent", "#e8743b"), "accent-2": [255, 255, 255, 1], text: [255, 255, 255, 1], "text-2": [255, 255, 255, 0.8], "text-3": [255, 255, 255, 0.6], line: [255, 255, 255, 0.3], bg: [0, 0, 0, 1] }
+    : { accent: rgb("--accent", "#e8743b"), "accent-2": rgb("--accent-2", "#f39a5e"), text: rgb("--text", "#eee"), "text-2": rgb("--text-2", "#bbb"), "text-3": rgb("--text-3", "#888"), line: rgb("--line", "#333"), bg: rgb("--bg", "#111") };
+  WAVE_TOKENS.set(el, { at: performance.now(), t });
+  return t;
+}
+
+/// Wave themes from the server (with their variants as `<wave>:<variant>`).
+const WAVES = { list: null, loading: null };
+async function loadWaves(force = false) {
+  if (WAVES.list && !force) return WAVES.list;
+  WAVES.loading ??= api("/waves").catch(() => []).then((l) => { WAVES.list = l; WAVES.loading = null; return l; });
+  return WAVES.loading;
+}
+/** All wave looks to choose from: each wave theme, then its variants. */
+function waveChoices() {
+  return (WAVES.list || []).flatMap((w) => [{ id: w.id, name: w.name, look: w.look, custom: w.custom }, ...(w.variants || []).map((v) => ({ id: v.id, name: `${w.name} · ${v.name}`, look: v.look }))]);
+}
+/** The look a place uses: its wave theme (or Hearth's), every key filled in. */
+function waveLook(place) {
+  if (!WAVES.list) loadWaves().then(() => tick());
+  const id = waveData()[place]?.theme || "hearth";
+  const choices = waveChoices();
+  const c = choices.find((x) => x.id === id) || choices.find((x) => x.id === "hearth");
+  return Wave.fullLook(c?.look || {});
+}
+/** Paint a place's wave bar: `data` is {source: "waveform", bars(n)} or {source: "live", trace, gain}. */
+function paintWaveOn(place, canvas, data, frac, tokenEl = canvas) {
+  const ctx = canvas?.getContext?.("2d");
+  if (!ctx) return null;
+  const look = waveLook(place);
+  const col = Wave.resolveColors(look, waveTokens(tokenEl, place === "now"), { nowPlaying: place === "now" });
+  return Wave.paintWave(ctx, Wave.fitCanvas(canvas), data, frac, look, col);
 }
 
 /// The wave bar, separately for Now Playing (`now`) and the player bar (`bar`): what it shows
@@ -1124,7 +1160,13 @@ function waveSource(place) { return validSource(waveData()[place]?.source) || "w
 const waveChosen = () => { try { return localStorage.getItem(WAVE_KEY) !== null || localStorage.getItem(SEEK_KEY) !== null; } catch { return false; } };
 function setWaveData(d, fromProfile = false) {
   const clean = {};
-  for (const [place] of WAVE_PLACES) if (validSource(d?.[place]?.source)) clean[place] = { ...d[place] };
+  for (const [place] of WAVE_PLACES) {
+    const p = d?.[place] || {};
+    const c = {};
+    if (validSource(p.source)) c.source = p.source;
+    if (typeof p.theme === "string" && /^[A-Za-z0-9_-]{1,64}(:[a-z0-9-]{1,32})?$/.test(p.theme)) c.theme = p.theme;
+    if (Object.keys(c).length) clean[place] = c;
+  }
   store.set(WAVE_KEY, JSON.stringify(clean));
   if (!fromProfile) savePref({ wave: clean });
   tick();
@@ -1136,60 +1178,11 @@ function setWaveSource(place, v, fromProfile = false) {
   const d = waveData();
   setWaveData({ ...d, [place]: { ...(d[place] || {}), source: v } }, fromProfile);
 }
-
-/// Bar heights 0..1 for `bars` bars. Each bar is the energy average of its points in dB; the
-/// bars are scaled between the track's own quiet passages (5th percentile, kept 8..30 dB below
-/// the top) and its loud ones (98th percentile) with a curve. Mastered music often stays within
-/// a few dB for minutes, so a fixed scale draws a solid block; this spreads verses, choruses and
-/// breaks apart. Brightness (0..1) is averaged per bar.
-const WF_BARS = new WeakMap();
-function waveformBars(wf, bars) {
-  const hit = WF_BARS.get(wf);
-  if (hit && hit.bars === bars) return hit;
-  const range = wf[0] >= 2 ? 60 : 30; // version 1 stored the peak over 30 dB
-  const db = new Float32Array(bars), bright = new Float32Array(bars);
-  for (let i = 0; i < bars; i++) {
-    const a = Math.floor((i * 1000) / bars), b = Math.max(a + 1, Math.floor(((i + 1) * 1000) / bars));
-    let e = 0, br = 0;
-    for (let j = a; j < b; j++) { if (wf[1 + j]) e += 10 ** ((((wf[1 + j] / 255) * range - range)) / 10); br += wf[1001 + j]; }
-    db[i] = e > 0 ? 10 * Math.log10(e / (b - a)) : -Infinity;
-    bright[i] = br / ((b - a) * 255);
-  }
-  const loud = [...db].filter((d) => d > -Infinity).sort((x, y) => x - y);
-  const pct = (q) => (loud.length ? loud[Math.floor((loud.length - 1) * q)] : 0);
-  const top = pct(0.98);
-  const floor = Math.min(top - 8, Math.max(top - 30, pct(0.05) - 1.5));
-  const heights = new Float32Array(bars);
-  for (let i = 0; i < bars; i++) heights[i] = db[i] === -Infinity ? 0 : Math.min(1, Math.max(0, (db[i] - floor) / (top - floor)) ** 1.7);
-  const r = { bars, heights, bright };
-  WF_BARS.set(wf, r);
-  return r;
-}
-
-/// The track's waveform as mirrored, rounded bars: played part in the accent (brighter sound
-/// leans towards the second accent), the rest muted.
-function drawWaveform(canvas, wf, frac, col) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  if (canvas.width !== w) canvas.width = w;
-  if (canvas.height !== hgt) canvas.height = hgt;
-  const ctx = canvas.getContext?.("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, w, hgt);
-  const step = 3 * dpr, bars = Math.max(1, Math.floor(w / step)), bw = Math.max(1, step - dpr);
-  const { heights, bright } = waveformBars(wf, bars);
-  const mid = hgt / 2, playedX = frac * w;
-  for (let i = 0; i < bars; i++) {
-    const bh = Math.max(2 * dpr, heights[i] * hgt * 0.92), br = bright[i];
-    const x = Math.round(i * step);
-    if (x + bw / 2 <= playedX) {
-      const m = br * 0.6;
-      ctx.fillStyle = rgba(col.played.map((c, k) => Math.round(c + (col.hi[k] - c) * m)), 1);
-    } else ctx.fillStyle = rgba(col.rest, col.restA * (0.7 + 0.3 * br));
-    const y = mid - bh / 2;
-    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, y, bw, bh, Math.min(bw / 2, bh / 2)); ctx.fill(); }
-    else ctx.fillRect(x, y, bw, bh);
-  }
+/** This browser's wave bar choices as stored in a profile. */
+const waveForProfile = () => Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p), ...(waveData()[p]?.theme ? { theme: waveData()[p].theme } : {}) }]));
+function setWaveTheme(place, id) {
+  const d = waveData();
+  setWaveData({ ...d, [place]: { ...(d[place] || {}), theme: id } });
 }
 
 // ----- live wave (oscilloscope) -----
@@ -1240,67 +1233,13 @@ function scopeFrame(t) {
     const want = peak > 0.01 ? Math.min(4, Math.max(1, 0.8 / peak)) : SCOPE.gain;
     SCOPE.gain += (want - SCOPE.gain) * Math.min(1, dt * (want < SCOPE.gain ? 12 : 1.5));
   }
-  if (P.seekWrap?.classList.contains("has-scope")) drawScope(P.wf, scopeFrac(), seekColors(P.wf), "played");
+  if (P.seekWrap?.classList.contains("has-scope")) paintWaveOn("bar", P.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, scopeFrac());
 }
 function scopeFrac() {
   const z = currentZone(), np = z?.now_playing;
   if (!np) return 0;
   if (!np.duration_ms || isLive(np)) return 1;
   return P.seeking ? (+P.seek.value || 0) / 1000 : Math.min(1, livePosition(z) / np.duration_ms);
-}
-/// The trace as a smooth line across the bar: left of the play position in the accent with a
-/// soft glow and fill, right of it muted.
-/// `centerLine`: "none", "played" (a faint line on the played side) or "full".
-function drawScope(canvas, frac, col, centerLine = "none") {
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  if (canvas.width !== w) canvas.width = w;
-  if (canvas.height !== hgt) canvas.height = hgt;
-  const ctx = canvas.getContext?.("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, w, hgt);
-  const mid = hgt / 2, amp = hgt * 0.44, sh = SCOPE.shown;
-  const n = sh ? sh.length : 2;
-  const pt = (i) => [(i / (n - 1)) * w, mid - (sh ? Math.max(-1, Math.min(1, sh[i] * SCOPE.gain)) : 0) * amp];
-  const path = () => {
-    ctx.beginPath();
-    let [x0, y0] = pt(0);
-    ctx.moveTo(x0, y0);
-    for (let i = 1; i < n; i++) {
-      const [x1, y1] = pt(i);
-      ctx.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
-      x0 = x1; y0 = y1;
-    }
-    ctx.lineTo(x0, y0);
-  };
-  const split = Math.round(frac * w);
-  ctx.lineJoin = ctx.lineCap = "round";
-  // centre line (none in Now Playing: across the whole width it read as a stray line)
-  if (centerLine !== "none") {
-    ctx.fillStyle = rgba(col.line, centerLine === "full" ? 0.8 : 0.35);
-    ctx.fillRect(0, Math.round(mid - dpr / 2), centerLine === "full" ? w : split, Math.max(1, dpr));
-  }
-  // played side
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, split, hgt); ctx.clip();
-  path(); ctx.lineTo(w, mid); ctx.lineTo(0, mid); ctx.closePath();
-  const g = ctx.createLinearGradient(0, 0, 0, hgt);
-  g.addColorStop(0, rgba(col.played, 0.28)); g.addColorStop(0.5, rgba(col.played, 0.04)); g.addColorStop(1, rgba(col.played, 0.28));
-  ctx.fillStyle = g; ctx.fill();
-  path();
-  ctx.strokeStyle = rgba(col.played, 1); ctx.lineWidth = 1.8 * dpr;
-  ctx.shadowColor = rgba(col.played, 0.7); ctx.shadowBlur = 6 * dpr;
-  ctx.stroke();
-  ctx.restore();
-  // rest
-  if (split < w) {
-    ctx.save();
-    ctx.beginPath(); ctx.rect(split, 0, w - split, hgt); ctx.clip();
-    path();
-    ctx.strokeStyle = rgba(col.rest, col.restA); ctx.lineWidth = 1.4 * dpr;
-    ctx.stroke();
-    ctx.restore();
-  }
 }
 document.addEventListener("visibilitychange", () => scopeWanted(currentZone()));
 
@@ -1450,7 +1389,7 @@ function drawPlayerWaveform(z = currentZone()) {
   P.seekWrap.classList.toggle("has-wf", !!wf || scope);
   if (!wf) return;
   const frac = (+P.seek.value || 0) / 1000;
-  drawWaveform(P.wf, wf, frac, seekColors(P.wf));
+  paintWaveOn("bar", P.wf, { source: "waveform", bars: (n) => Wave.waveformBars(wf, n) }, frac);
 }
 setInterval(tick, 250);
 
@@ -3030,12 +2969,12 @@ function npFrame(t) {
       NP.wfAt = t;
       const wf = waveSource("now") === "waveform" ? waveformFor(np.track_id) : null;
       prog?.classList.toggle("has-wf", !!wf);
-      if (wf) drawWaveform(NP.ui.wf, wf, pos / np.duration_ms, seekColors(NP.ui.root, true));
+      if (wf) paintWaveOn("now", NP.ui.wf, { source: "waveform", bars: (n) => Wave.waveformBars(wf, n) }, pos / np.duration_ms, NP.ui.root);
     }
   }
   if (scope) {
     prog?.classList.add("has-wf");
-    drawScope(NP.ui.wf, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, seekColors(NP.ui.root, true));
+    paintWaveOn("now", NP.ui.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, NP.ui.root);
   }
   const sp = NP.spec, live = sp && performance.now() - sp.last < 1200;
   let bass = 0;
@@ -4360,18 +4299,45 @@ async function loadThemes(box) {
     ...waveSection(box)].flat(Infinity).filter((n) => n != null && n !== false));
 }
 
-/// Settings → Appearance → Wave bar: what Now Playing and the player bar show, each on its own.
+/// Settings → Appearance → Wave bar: what Now Playing and the player bar show and how they
+/// look (wave theme), each on its own.
 function waveSection(box) {
+  if (!WAVES.list) loadWaves().then(() => { if (box.isConnected) loadThemes(box); });
   return [
     h("div", { class: "section-title" }, "Wave bar"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
-      "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Now Playing and the player bar each have their own; W switches the one you're looking at."),
+      "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Now Playing and the player bar each have their own source and look; W switches the source of the one you're looking at. Looks are wave themes: files in the themes/waves folder (format in themes/README.md)."),
     h("div", { class: "wave-places" }, WAVE_PLACES.map(([place, label]) =>
-      h("div", { class: "wave-place" },
-        h("span", { class: "wave-place-label" }, label),
-        h("div", { class: "seg wave-source", role: "group", "aria-label": `Wave bar: ${label}`, "data-place": place }, WAVE_SOURCES.map(([v, l]) =>
-          h("button", { type: "button", class: waveSource(place) === v ? "on" : "", "data-source": v, onclick: () => { setWaveSource(place, v); loadThemes(box); } }, l)))))),
+      h("div", { class: "wave-place", "data-place": place },
+        h("div", { class: "wave-place-head" },
+          h("span", { class: "wave-place-label" }, label),
+          h("div", { class: "seg wave-source", role: "group", "aria-label": `Wave bar: ${label}`, "data-place": place }, WAVE_SOURCES.map(([v, l]) =>
+            h("button", { type: "button", class: waveSource(place) === v ? "on" : "", "data-source": v, onclick: () => { setWaveSource(place, v); loadThemes(box); } }, l)))),
+        waveSource(place) === "plain" ? null : h("div", { class: "wave-picker", role: "group", "aria-label": `Look: ${label}`, "data-place": place },
+          waveChoices().map((c) => waveChoice(place, c)))))),
   ];
+}
+
+/// A made-up live trace for previews.
+const DEMO_TRACE = Float32Array.from({ length: 96 }, (_, i) => 0.55 * Math.sin(i / 4.2) + 0.25 * Math.sin(i / 1.7) * Math.sin(i / 9));
+
+function waveChoice(place, c) {
+  const on = (waveData()[place]?.theme || "hearth") === c.id;
+  const cv = h("canvas", { class: "wave-preview", "aria-hidden": "true" });
+  const btn = h("button", { type: "button", class: `wave-choice${on ? " on" : ""}`, "data-wave": c.id, "aria-pressed": String(on), title: c.name, onclick: () => {
+    setWaveTheme(place, c.id);
+    for (const b of btn.parentNode.querySelectorAll(".wave-choice")) { const sel = b === btn; b.classList.toggle("on", sel); b.setAttribute("aria-pressed", String(sel)); }
+    toast(`${WAVE_PLACES.find(([p]) => p === place)[1]}: ${c.name}`);
+  } }, cv, h("span", { class: "wave-choice-name ellipsis" }, c.name));
+  requestAnimationFrame(() => {
+    const ctx = cv.getContext?.("2d");
+    if (!ctx || !cv.isConnected) return;
+    const look = Wave.fullLook(c.look);
+    const col = Wave.resolveColors(look, waveTokens(document.body, false));
+    const data = waveSource(place) === "live" ? { source: "live", trace: DEMO_TRACE, gain: 1 } : { source: "waveform", bars: Wave.demoBars };
+    Wave.paintWave(ctx, Wave.fitCanvas(cv), data, 0.45, look, col);
+  });
+  return btn;
 }
 
 function iconSection(themes) {
@@ -4884,7 +4850,8 @@ async function applyProfileData(data = {}) {
   // The wave bar per place; a profile from before places only has the one style.
   const wave = data.wave && typeof data.wave === "object" ? data.wave
     : legacySource(data.seek_style) ? { now: { source: legacySource(data.seek_style) }, bar: { source: legacySource(data.seek_style) } } : null;
-  if (wave && WAVE_PLACES.some(([p]) => (validSource(wave[p]?.source) || "waveform") !== waveSource(p))) { setWaveData(wave, true); changed = true; }
+  const same = (p) => (validSource(wave[p]?.source) || "waveform") === waveSource(p) && (wave[p]?.theme || "hearth") === (waveData()[p]?.theme || "hearth");
+  if (wave && !WAVE_PLACES.every(([p]) => same(p))) { setWaveData(wave, true); changed = true; }
   if (typeof data.icon_set === "string" && data.icon_set !== iconChoice()) { setIconChoice(data.icon_set, true); changed = true; }
   if ("layout" in data && JSON.stringify(data.layout || {}) !== JSON.stringify(layoutData())) {
     setLayout(data.layout || {}, true);
@@ -4905,7 +4872,7 @@ function localPrefs() {
   const out = {};
   try {
     if (localStorage.getItem(THEME_KEY) !== null) out.theme = currentThemeId();
-    if (waveChosen()) out.wave = Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p) }]));
+    if (waveChosen()) out.wave = waveForProfile();
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
     if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();
@@ -4963,7 +4930,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), wave: Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p) }])), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), wave: waveForProfile(), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };

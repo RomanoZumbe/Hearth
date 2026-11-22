@@ -131,9 +131,9 @@ fn check_layout(v: &Value) -> Result<Value, Error> {
 pub const WAVE_PLACES: &[&str] = &["now", "bar"];
 pub const WAVE_SOURCES: &[&str] = &["waveform", "live", "plain"];
 
-/// The wave bar per place: `{"now": {"source": "live"}, "bar": {"source": "waveform"}}`.
-/// Unknown places are refused; unknown keys inside a place are dropped (later phases add
-/// the wave theme and colours).
+/// The wave bar per place: `{"now": {"source": "live", "theme": "neon-glow"}, "bar": {…}}`.
+/// Unknown places are refused; unknown keys inside a place are dropped (a later phase adds
+/// colours).
 fn check_wave(v: &Value) -> Result<Value, Error> {
     let Value::Object(places) = v else { return bad("wave: an object with places now and bar") };
     let mut out = Map::new();
@@ -149,6 +149,13 @@ fn check_wave(v: &Value) -> Result<Value, Error> {
             }
             None => {}
             _ => return bad(format!("wave.{place}.source: {}", WAVE_SOURCES.join(", "))),
+        }
+        match cfg.get("theme") {
+            Some(Value::String(t)) if valid_theme_ref(t) => {
+                c.insert("theme".into(), Value::String(t.clone()));
+            }
+            None | Some(Value::Null) => {}
+            _ => return bad(format!("wave.{place}.theme: a wave theme id like \"hearth\" or \"neon-glow:soft\"")),
         }
         out.insert(place.clone(), Value::Object(c));
     }
@@ -366,8 +373,9 @@ mod tests {
 
     #[test]
     fn wave_places_are_checked() {
-        let ok = check_wave(&json!({ "now": { "source": "live", "future": 1 }, "bar": { "source": "plain" } })).unwrap();
-        assert_eq!(ok, json!({ "now": { "source": "live" }, "bar": { "source": "plain" } }));
+        let ok = check_wave(&json!({ "now": { "source": "live", "theme": "neon-glow:soft", "future": 1 }, "bar": { "source": "plain" } })).unwrap();
+        assert_eq!(ok, json!({ "now": { "source": "live", "theme": "neon-glow:soft" }, "bar": { "source": "plain" } }));
+        assert!(check_wave(&json!({ "now": { "theme": "../x" } })).is_err(), "bad wave theme id");
         assert!(check_wave(&json!({ "side": { "source": "live" } })).is_err(), "unknown place");
         assert!(check_wave(&json!({ "now": { "source": "scope" } })).is_err(), "old name isn't a source");
         assert!(check_wave(&json!("live")).is_err());

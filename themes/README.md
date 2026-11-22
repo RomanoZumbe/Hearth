@@ -228,7 +228,11 @@ effects = { glow = 2, sparks = 0 }
 
 Colours are `#rgb`, `#rrggbb` (with alpha: `#rrggbbaa`), `rgb()`, `rgba()`, `hsl()` or `hsla()`
 with plain numbers, or one of the tokens; nothing else (no `url()`, no `var()`). With tokens, a
-wave theme follows the UI theme. Bundled: **Hearth** (rounded mirrored bars, glowing live line)
-and **Hearth Line** (a thin outline for both). The web app draws them from wave bar phase 3 on;
-phase 2 adds the files and the server side (`GET /api/waves`, saving own `custom-…` wave themes,
-import and export).
+wave theme follows the UI theme; in Now Playing, text tokens are white and `accent`/`cover` is the
+cover's colour (unless `cover = false`). Pick one per place in Settings → Appearance → Wave bar.
+
+Bundled: **Hearth** (rounded mirrored bars, glowing live line), **Hearth Line** (thin outline),
+**Studio** (flat bars), **LED** (level-meter blocks; variant Amber), **Neon Glow** (glowing bars,
+ribbon live wave; variant Soft), **Ink** (filled area), **Vinyl Groove** (ribbon on the bottom
+edge). The music-driven effects (`bass-pulse`, `sparks`, `trail`, `shimmer`, `reflection`) are
+read already and drawn from wave bar phase 4 on.

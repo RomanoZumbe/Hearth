@@ -1,0 +1,23 @@
+# Flat, even bars without effects: a mixing-desk look that stays out of the way.
+name = "Studio"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "mirror-bars"
+live-renderer = "bars"
+bar-width = 3
+gap = 1
+radius = 0
+height = 0.85
+
+[colors]
+played = "accent"
+played-2 = "accent"
+rest = "text-3"
+rest-opacity = 0.45
+gradient = "none"
+
+[effects]
+glow = 0
+playhead = "line"

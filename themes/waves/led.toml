@@ -1,0 +1,28 @@
+# LED segments like a hi-fi level meter: lit blocks for the track's loudness, the live wave as
+# a bouncing meter. The second colour lights the loudest blocks.
+name = "LED"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "blocks"
+live-renderer = "blocks"
+bar-width = 3
+gap = 1
+radius = 0.5
+height = 0.9
+
+[colors]
+played = "accent"
+played-2 = "accent-2"
+rest = "text-3"
+rest-opacity = 0.35
+gradient = "vertical"
+
+[effects]
+glow = 2
+playhead = "none"
+
+[variants.amber]
+name = "Amber"
+colors = { played = "#ffb000", played-2 = "#ff5a1f", rest = "#ffb000", rest-opacity = 0.18, cover = false }

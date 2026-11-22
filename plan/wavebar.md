@@ -1,6 +1,6 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **phases 1–2 done** (2026-11-22); plan written after commit `d644696`; user decisions in
+Status: **phases 1–3 done** (2026-11-22); plan written after commit `d644696`; user decisions in
 §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
@@ -336,6 +336,46 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   themes from §3.2.
 - Tests: geometry per renderer and source, colour resolution (tokens, Now Playing cover
   colour, plain colours), the picker saving to the profile, previews present.
+- *As built:*
+  - **`web/wave.js`** (ES module, imported by `app.js`; runs in Node too):
+    - `DEFAULT_LOOK` and `fullLook`;
+    - `parseColor` (hex 3/4/6/8, rgb/rgba/hsl/hsla), `resolveColors(look, tokens,
+      {nowPlaying, override})`;
+    - `waveformBars` (moved from app.js), `traceEnvelope`, `demoBars`;
+    - geometry: `magnitudeGeometry` (bars, mirror-bars, blocks, dots), `pathGeometry`
+      (live trace; waveform envelope with mirror, or bottom baseline), `slotCount`;
+    - `paintWave(ctx, size, data, frac, look, col)`. Magnitude renderers colour each item
+      (brightness, horizontal or vertical gradient). Path renderers draw the played and rest
+      sides in clipped passes, with a soft fill under Hearth's live line, an area fill, and a
+      ribbon (trace plus its mirror). Also: the centre line (none/played/full), glow
+      (shadowBlur on the played part), playhead (line/dot/glow).
+    - `fitCanvas`.
+  - **`app.js`.**
+    - `waveTokens(el, nowPlaying)`: page tokens. In Now Playing, text tokens are white
+      (`text-3` = white at 60 %), `accent-2` is white, and `cover` is `--np-accent`, so the
+      old Now Playing look stays the default.
+    - `loadWaves`/`waveChoices` (variants as `<wave>:<variant>`), `waveLook(place)`,
+      `paintWaveOn(place, canvas, data, frac)`.
+    - The old `drawWaveform`/`drawScope`/`seekColors` are removed.
+    - Place data gains `theme`; profiles carry it (`waveForProfile`).
+    - Settings → Wave bar: per place, the source switch plus a grid of wave themes with
+      previews (demo waveform, or a demo trace when that place shows the live wave). Hidden
+      for "plain".
+    - `waves_changed` reloads the list and redraws.
+  - **Server.** `check_wave` accepts `theme` per place (same id rule as UI theme refs).
+  - **Bundled.** Added Studio, LED (+ Amber variant), Neon Glow (+ Soft; values for
+    sparks/bass-pulse are kept for phase 4), Ink, Vinyl Groove (`reflection` kept for
+    phase 4).
+  - **Tests.**
+    - New suite `wavejs` (26 checks, Node only): colours, resolution order, geometry of
+      every renderer, and painting every renderer × source into a recording context
+      (centre line, glow, played/rest split, playhead).
+    - `wavegui` is now 26 checks on a copy of the themes folder: picker per place,
+      previews, choosing LED makes Now Playing draw blocks, the profile from another
+      device, and a wave theme imported elsewhere appearing.
+    - Emulator check of the picker and of Neon Glow in Now Playing.
+  - **Note.** A paused live wave settles into a flat trace, which looks like a line; that's
+    the wave itself (silence). Phase 4 could fade it out when nothing plays.
 
 ### Phase 4: Music effects
 - Glow, playhead, bass pulse, sparks, trail, shimmer, reflection, with inputs from the

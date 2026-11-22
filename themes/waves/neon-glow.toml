@@ -1,0 +1,33 @@
+# Bright mirrored bars with a strong glow and a glowing playhead; sparks fly from loud peaks
+# (music effects arrive with wave bar phase 4).
+name = "Neon Glow"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "mirror-bars"
+live-renderer = "ribbon"
+bar-width = 2
+gap = 2
+radius = 1
+height = 0.95
+line-width = 2
+
+[colors]
+played = "accent"
+played-2 = "accent-2"
+rest = "text-3"
+rest-opacity = 0.4
+glow = "accent"
+gradient = "horizontal"
+cover = false
+
+[effects]
+glow = 12
+playhead = "glow"
+sparks = 0.4
+bass-pulse = 0.3
+
+[variants.soft]
+name = "Soft"
+effects = { glow = 5, sparks = 0, bass-pulse = 0.1 }

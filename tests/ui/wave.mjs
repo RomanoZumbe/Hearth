@@ -61,8 +61,7 @@ clear(npWf()); clear(barWf());
 await sleep(600);
 check("Now Playing draws the wave", drawn(npWf()).some((x) => x[0] === "quadraticCurveTo"), drawn(npWf()).length);
 check("…without a full-width line behind it", fullRects(npWf()).length === 0, JSON.stringify(fullRects(npWf()).slice(0, 2)));
-const barLines = drawn(barWf()).filter((x) => x[0] === "fillRect" && x[4] <= 2);
-check("player bar: the line only on the played side", barLines.length > 0 && barLines.every((x) => x[3] < W - 1), JSON.stringify(barLines.slice(0, 2)));
+check("player bar (Hearth wave theme): no line behind the wave either", drawn(barWf()).some((x) => x[0] === "quadraticCurveTo") && fullRects(barWf()).length === 0);
 
 // ---- W in Now Playing changes only Now Playing
 key("w"); await sleep(600);
@@ -87,7 +86,34 @@ check("…and Settings shows it", on("now") === "live" && on("bar") === "wavefor
 seg("now").querySelector('button[data-source="plain"]').click(); await sleep(500);
 check("Settings: changing one place leaves the other", wave().now?.source === "plain" && wave().bar?.source === "waveform");
 
+// ---- wave themes per place
+const picker = (place) => $(`.wave-picker[data-place="${place}"]`);
+const choice = (place, id) => picker(place)?.querySelector(`.wave-choice[data-wave="${id}"]`);
+seg("now").querySelector('button[data-source="live"]').click(); await sleep(400);
+await go("#/settings/appearance"); await sleep(800);
+check("wave theme picker per place", picker("now") && picker("bar") && ["hearth", "hearth-line", "studio", "led", "neon-glow", "neon-glow:soft", "ink", "vinyl-groove"].every((id) => choice("now", id)), [...(picker("now")?.querySelectorAll(".wave-choice") || [])].map((b) => b.dataset.wave).join());
+check("…Hearth chosen by default", choice("now", "hearth").classList.contains("on") && choice("bar", "hearth").classList.contains("on"));
+await sleep(100);
+check("…with previews drawn", [...picker("now").querySelectorAll("canvas.wave-preview")].filter((c) => drawn(c).length > 3).length >= 8);
+check("…the bar's previews draw the waveform, Now Playing's the live wave", drawn(choice("bar", "hearth").querySelector("canvas")).some((x) => x[0] === "roundRect") && drawn(choice("now", "hearth").querySelector("canvas")).some((x) => x[0] === "quadraticCurveTo"));
+choice("now", "led").click(); await sleep(400);
+check("choosing LED for Now Playing", wave().now?.theme === "led" && !wave().bar?.theme && choice("now", "led").classList.contains("on") && !choice("now", "hearth").classList.contains("on"), JSON.stringify(wave()));
+check("…saved to the profile", (await profile()).wave?.now?.theme === "led" && (await profile()).wave?.now?.source === "live", JSON.stringify((await profile()).wave));
+await go("#/now"); await sleep(900);
+clear(npWf()); clear(barWf()); await sleep(700);
+const npCalls = drawn(npWf());
+check("Now Playing draws LED blocks", npCalls.filter((x) => x[0] === "roundRect").length > 20 && !npCalls.some((x) => x[0] === "quadraticCurveTo"), `${npCalls.filter((x) => x[0] === "roundRect").length} blocks`);
 await nativeFetch(`${BASE}/api/zones/${zone.id}/control`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ action: "stop" }) });
+// another device picks a wave theme
+await nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { wave: { now: { source: "live", theme: "ink" }, bar: { source: "waveform", theme: "studio" } } } }) });
+check("a wave theme picked elsewhere applies here", await until(() => wave().now?.theme === "ink" && wave().bar?.theme === "studio"), JSON.stringify(wave()));
+// a wave theme added elsewhere shows up
+await go("#/settings/appearance"); await sleep(600);
+const text0 = await (await nativeFetch(`${BASE}/api/waves/hearth/export`)).text();
+await nativeFetch(`${BASE}/api/waves/import`, { method: "POST", body: text0.replace('name = "Hearth"', 'name = "From Elsewhere"') });
+check("a wave theme added elsewhere appears in the picker", await until(() => !!choice("bar", "custom-from-elsewhere")), "");
+await nativeFetch(`${BASE}/api/waves/custom-from-elsewhere`, { method: "DELETE" });
+
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));
 process.exit(0);

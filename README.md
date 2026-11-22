@@ -269,7 +269,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 - [x] Wave themes, server side (`src/waves.rs`, phase 2): TOML files in `themes/waves/` (shape,
       colours as UI theme tokens or plain colours, effects; variants; folder themes with a
       sprite), strictly validated (unknown keys refused by name); `/api/waves` with saving own,
-      import/export. Bundled: Hearth, Hearth Line. Drawn by the web app from phase 3.
+      import/export. Drawn by `web/wave.js` (phase 3): seven renderers (bars, mirror bars, LED
+      blocks, dots, line, area, ribbon) for both the track waveform and the live wave, colours
+      from UI theme tokens (in Now Playing the cover colour), glow and playhead; a wave theme
+      picker with previews per place in Settings. Bundled: Hearth, Hearth Line, Studio, LED,
+      Neon Glow, Ink, Vinyl Groove (some with variants).
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

@@ -1,0 +1,21 @@
+# A filled area like ink on paper, darker at the edges: calm and solid.
+name = "Ink"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "area"
+live-renderer = "area"
+height = 0.9
+smooth = 0.8
+
+[colors]
+played = "accent"
+played-2 = "accent-2"
+rest = "text-3"
+rest-opacity = 0.4
+gradient = "vertical"
+
+[effects]
+glow = 0
+playhead = "line"

@@ -1,0 +1,25 @@
+# A thin ribbon along the bottom edge with a faint reflection, like light on a record's
+# grooves (the reflection arrives with wave bar phase 4).
+name = "Vinyl Groove"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "ribbon"
+live-renderer = "ribbon"
+baseline = "bottom"
+height = 0.75
+smooth = 0.7
+line-width = 1.2
+
+[colors]
+played = "accent"
+played-2 = "text"
+rest = "text-3"
+rest-opacity = 0.45
+gradient = "horizontal"
+
+[effects]
+glow = 3
+playhead = "dot"
+reflection = 0.3

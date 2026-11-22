@@ -946,8 +946,14 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .np-progress.has-wf .np-wf { display: block; }
 .np-progress.has-scope { height: 56px; }
 .wave-places { display: grid; gap: calc(8px * var(--space)); margin-bottom: 8px; }
-.wave-place { display: flex; align-items: center; flex-wrap: wrap; gap: calc(12px * var(--space)); }
+.wave-places { gap: calc(16px * var(--space)); }
+.wave-place-head { display: flex; align-items: center; flex-wrap: wrap; gap: calc(12px * var(--space)); }
 .wave-place-label { min-width: 110px; font-weight: 600; }
+.wave-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: calc(8px * var(--space)); margin-top: calc(10px * var(--space)); }
+.wave-choice { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg-raised); color: var(--text-2); cursor: pointer; text-align: left; font: inherit; font-size: calc(12px * var(--font-scale)); min-width: 0; }
+.wave-choice:hover { border-color: var(--text-3); }
+.wave-choice.on { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 1px var(--accent) inset; }
+.wave-preview { width: 100%; height: 30px; display: block; }
 
 /* This Browser: audio blocked until a click */
 .wep-banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: calc(10px * var(--space));
