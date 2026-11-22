@@ -51,7 +51,10 @@ async fn main() -> Result<()> {
     }
 
     let (events, _) = tokio::sync::broadcast::channel(256);
-    let outputs = output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs);
+    // Sound cards and audio inputs now; the watcher below follows them being plugged in or out.
+    let devices_now = hearth::devices::Snapshot::take(cfg.local_outputs, cfg.inputs, cfg.all_alsa_devices);
+    let mut outputs: Vec<_> = devices_now.outputs.iter().map(output::local::output).collect();
+    outputs.extend((1..=cfg.null_outputs).map(output::null::output));
     tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
     let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
     if let Some(rg) = settings.kv("replaygain").and_then(|j| serde_json::from_str(&j).ok()) {
@@ -60,6 +63,24 @@ async fn main() -> Result<()> {
     hearth::zone::player::set_network_buffer_ms(cfg.network_buffer_ms);
     hearth::zone::player::set_browser_buffer_ms(cfg.browser_buffer_ms);
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
+    hearth::capture::set_events(events.clone());
+    if cfg.inputs {
+        hearth::inputs::start(settings.clone(), devices_now.inputs.clone());
+    }
+    if cfg.local_outputs || cfg.inputs {
+        let zones = zones.clone();
+        hearth::devices::watch(devices_now, cfg.local_outputs, cfg.inputs, cfg.all_alsa_devices, std::time::Duration::from_secs(3), move |c| {
+            for d in &c.added_outputs {
+                zones.add_output(output::local::output(d));
+            }
+            for id in &c.removed_outputs {
+                zones.remove_output(&output::local::output_id(id));
+            }
+            if !c.added_inputs.is_empty() || !c.removed_inputs.is_empty() {
+                hearth::inputs::devices_changed(&c.added_inputs, &c.removed_inputs);
+            }
+        });
+    }
     let http_port = cfg.listen.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(9330);
     let access_key: Option<Arc<str>> = cfg.access_key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(Arc::from);
     if access_key.is_some() {

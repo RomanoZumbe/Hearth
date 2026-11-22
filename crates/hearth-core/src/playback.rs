@@ -38,10 +38,11 @@ const UNSET: i64 = i64::MIN;
 /// Whether an ALSA PCM is shown by default: direct hardware (`hw:`, exclusive and bit-perfect)
 /// and the shared system mixer (`default`). Plugin aliases (front, surround51, plughw, ...)
 /// are hidden unless `all` is set.
-fn wanted(id: &str, all: bool) -> bool {
+pub(crate) fn wanted(id: &str, all: bool) -> bool {
     all || id == "alsa:default" || id.starts_with("alsa:hw:") || !id.starts_with("alsa:")
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeviceEntry {
     pub id: String,
     pub name: String,
@@ -162,7 +163,8 @@ impl LocalSink {
     }
 
     /// A silent device that pulls audio at exactly real-time speed with a fixed 20 ms output
-    /// latency, running the same callback code as a sound card. For tests (`--device virtual`):
+    /// latency, running the same callback code as a sound card. For tests (`--device virtual`, or
+    /// `virtual-…` cards from `HEARTH_FAKE_DEVICES`):
     /// ALSA's `null` device isn't paced and so can't show real timing.
     fn open_virtual(&mut self, want: Format) -> Result<()> {
         const LATENCY_NS: i64 = 20_000_000;
@@ -201,7 +203,7 @@ impl LocalSink {
         self.producer = None;
         self.shared.anchor.store(UNSET, Ordering::SeqCst);
         self.shared.flush.store(false, Ordering::SeqCst);
-        if self.device_id == "virtual" {
+        if crate::devices::is_virtual(&self.device_id) {
             return self.open_virtual(want);
         }
         let device = find_device(&self.device_id)?;

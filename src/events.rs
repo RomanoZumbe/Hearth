@@ -10,6 +10,8 @@ pub enum Event {
     ZoneRemoved { zone_id: String },
     Position { zone_id: String, position_ms: u64 },
     OutputsChanged,
+    /// Live inputs were added, removed, switched on or off, or started/stopped recording.
+    InputsChanged,
     ScanStarted,
     ScanProgress { scanned: u64 },
     ScanFinished { added: u64, updated: u64, removed: u64, total: u64 },

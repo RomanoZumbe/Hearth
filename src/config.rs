@@ -56,6 +56,11 @@ pub struct Config {
     /// Offer this machine's system audio (what plays on its default output) as a live input.
     #[serde(default = "default_true")]
     pub capture: bool,
+    /// Offer this machine's audio inputs (line in, microphone, USB ADC) as live inputs. Each
+    /// one still has to be switched on once in Settings → Devices; it is only recorded while
+    /// a zone plays it.
+    #[serde(default = "default_true")]
+    pub inputs: bool,
     /// Only use UPnP/Sonos devices at these IP addresses (empty: all). Handy for tests or to
     /// keep Hearth away from some devices.
     #[serde(default)]

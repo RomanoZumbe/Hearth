@@ -1,7 +1,7 @@
 //! Hearth: local-first music server. Code shared with `hearth-bridge` lives in `hearth-core`;
 //! its modules are re-exported here so `crate::proto`, `crate::clock`, … keep working.
 
-pub use hearth_core::{clock, dsp, flac, proto};
+pub use hearth_core::{clock, devices, dsp, flac, input, proto};
 
 pub mod alarms;
 pub mod analysis;
@@ -18,6 +18,7 @@ pub mod endpoint;
 pub mod eq;
 pub mod events;
 pub mod info;
+pub mod inputs;
 pub mod library;
 pub mod metadata;
 pub mod mpd;

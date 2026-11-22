@@ -6,9 +6,11 @@
 //! the live-input registry, settings, the API) stay in the server.
 
 pub mod clock;
+pub mod devices;
 pub mod dsp;
 pub mod flac;
 pub mod format;
+pub mod input;
 pub mod playback;
 pub mod proto;
 pub mod signal;

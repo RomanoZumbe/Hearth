@@ -37,14 +37,16 @@ pub struct SourceInfo {
     pub bits: Option<u32>,
     /// Internet radio stream.
     pub radio: bool,
-    /// Live input (system audio of a device).
+    /// Live input (system audio of a device, or an audio input).
     pub capture: bool,
+    /// Live inputs: the input's name and whether it's an audio input (else system audio).
+    pub live: Option<(String, bool)>,
 }
 
 enum Inner {
     Codec { format: Box<dyn FormatReader>, decoder: Box<dyn AudioDecoder>, track_id: u32 },
     /// Live PCM from a capture source (see [`crate::capture`]).
-    Pcm { rx: Receiver<Vec<f32>>, format: Format, started: bool },
+    Pcm { rx: Receiver<crate::capture::Captured>, format: Format, started: bool, slip: crate::capture::Slip },
 }
 
 // ---------- HTTP (internet radio) sources ----------
@@ -251,7 +253,7 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported codec")?;
         let track_id = track.id;
-        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false };
+        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false, live: None };
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None, source })
     }
 
@@ -276,28 +278,37 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .context("unsupported stream codec")?;
         let track_id = track.id;
-        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: true, capture: false };
+        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: true, capture: false, live: None };
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title), source })
     }
 
-    /// Open a live input (a device's system audio).
+    /// Open a live input (a device's system audio or an audio input).
     pub fn open_capture(id: &str) -> Result<Self> {
-        let (rx, format) = crate::capture::open(id)?;
-        let source = SourceInfo { codec: "capture".into(), bits: Some(16), radio: false, capture: true };
-        Ok(Self { inner: Inner::Pcm { rx, format, started: false }, buf: Vec::new(), live_title: None, source })
+        let (rx, src) = crate::capture::open(id)?;
+        let input = src.kind == crate::capture::SourceKind::Input;
+        let source = SourceInfo {
+            codec: "capture".into(),
+            bits: src.bits.map(u32::from),
+            radio: false,
+            capture: true,
+            live: Some((src.name.clone(), input)),
+        };
+        let format = src.format;
+        Ok(Self { inner: Inner::Pcm { rx, format, started: false, slip: crate::capture::Slip::new(format) }, buf: Vec::new(), live_title: None, source })
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.
     pub fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
         let (format, decoder, track_id) = match &mut self.inner {
             Inner::Codec { format, decoder, track_id } => (format, decoder, *track_id),
-            Inner::Pcm { rx, format, started } => {
+            Inner::Pcm { rx, format, started, slip } => {
                 // The first audio can take a while: a phone may need the user to allow capture.
                 let wait = if *started { STALL_TIMEOUT } else { FIRST_AUDIO_TIMEOUT };
                 return match rx.recv_timeout(wait) {
                     Ok(chunk) => {
                         *started = true;
-                        self.buf = chunk;
+                        self.buf = chunk.samples;
+                        slip.process(chunk.at, &mut self.buf);
                         Ok(Some(Chunk { format: *format, samples: &self.buf }))
                     }
                     Err(RecvTimeoutError::Disconnected) => Ok(None),

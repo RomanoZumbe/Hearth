@@ -98,6 +98,9 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
 | POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: Sonos zones only |
 | GET | `/api/radio/search?q=` | Radio Browser directory |
+| GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
+| POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
+| POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
@@ -167,6 +170,17 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       zones. Zones containing the source device are refused (feedback). Latency is about
       `lead_ms` plus the output's own buffer (~2–3 s on Sonos). `HEARTH_CAPTURE_CMD` replaces
       the capture command (raw s16le 48 kHz stereo on stdout), e.g. to record a specific sink.
+- [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
+      line in, microphones and USB ADCs of the server as live inputs, captured at the device's
+      native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each
+      input is off until switched on in Settings → Devices (names can be changed there), is
+      recorded only while a zone plays it, and shows a recording dot meanwhile. No feedback
+      block (a turntable on the server's ADC may play through its DAC). Drift correction for
+      every live input: the lowest arrival lateness over a few seconds shows the source's clock,
+      and one frame is dropped or repeated when it has moved by 0.5 ms (max one per 20 ms
+      chunk); other samples pass bit-exact. Sound cards and inputs plugged in or removed while
+      the server runs appear and disappear (polled every 3 s). `HEARTH_FAKE_DEVICES` replaces
+      the real devices with virtual ones (tests).
 - [x] Network buffer: zones of self-buffering speakers only (UPnP/Sonos, MPD, Cast) are decoded
       up to `network_buffer_ms` (8 s) ahead, so the speaker's own buffer rides out Wi-Fi
       stalls instead of stuttering; pause/skip still act at once (the stream is replaced).

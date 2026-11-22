@@ -747,6 +747,15 @@ impl Player {
         }
         parts.push(channels_label(fmt.channels));
         source.push(match src {
+            Some(s) if s.live.as_ref().is_some_and(|l| l.1) => {
+                // An audio input, captured untouched at the device's own rate and bit depth.
+                let mut d = vec![s.live.as_ref().map(|l| l.0.clone()).unwrap_or_default(), rate_label(fmt.rate)];
+                if let Some(b) = s.bits {
+                    d.push(format!("{b}-bit"));
+                }
+                d.push(channels_label(fmt.channels));
+                Step::new("source", Some(Quality::Lossless), "Audio input").detail(d.join(" · "))
+            }
             Some(s) if s.capture => Step::new("source", Some(Quality::High), "Live input")
                 .detail(format!("system audio captured from a device · {} · 16-bit", rate_label(fmt.rate))),
             Some(s) => {

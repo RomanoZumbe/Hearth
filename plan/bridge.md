@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phase 1 done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **phases 1–2 done** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -208,10 +208,14 @@ New message types are only sent to peers that announced `kind: "bridge"` or `par
   as 96 kHz where the output allows it.
 - **Drift correction.** A capture card's clock and Hearth's reference clock drift apart
   (±100 ppm is about 0.1 s over a 20-minute LP side). Today a lagging listener drops whole
-  chunks, which you'd hear. New: the live reader watches its backlog (from `captured_at`, or
-  the queue length for local inputs) and nudges the resampler ratio by up to ±0.05 % to hold
-  the backlog at its target. It drops chunks only as a last resort (backlog over 0.5 s), and
-  counts that in health.
+  chunks, which you'd hear. New (as built, `capture::Slip`): every chunk carries its arrival
+  time (`captured_at` from a bridge, else the time it arrived). Chunks are never early, only
+  late by a varying amount, so the lowest lateness over the last three seconds shows the
+  source's clock without the jitter. When it has moved 0.5 ms from where it started, one
+  frame is dropped (source fast) or repeated (source slow), at most one per 20 ms chunk (up
+  to 1000 ppm). This is the same technique the sound-card sink uses. Every other sample
+  passes unchanged, so inputs stay bit-exact, which a resampler nudge wouldn't. Dropping
+  whole chunks (backlog over 0.5 s) remains the last resort.
 - Signal path source step: "Line in · USB Audio CODEC · 96 kHz/24-bit", rated lossless, with
   FLAC transport over the network shown as lossless.
 
@@ -324,6 +328,36 @@ on the new build. Commit only when asked.
     chunks;
   - jsdom `inputsgui`;
   - unit tests for the drift controller and the device diff.
+- *As built:*
+  - **Core.** `devices.rs` provides `outputs()`, `inputs()` (an input's capture format is
+    read once when it appears; listing records nothing), `Snapshot`/`diff`/`watch` (3 s poll)
+    and `HEARTH_FAKE_DEVICES` (re-read on every poll; only `virtual…` ids; inputs may set
+    `drift_ppm`). `input.rs` provides `open(dev, on_chunk, on_end)`: cpal input stream at the
+    picked config. Direct `hw:` devices get the highest rate ≤ 192 kHz, ≤ 2 channels and the
+    widest integer format; shared devices get their default. Virtual inputs send
+    `pattern(n) = (n % 251) − 125` LSB at 24 bits. `virtual-…` cards play through the paced
+    virtual sink.
+  - **Server.** `capture::Source` has `kind` (system/input), `format`, `bits`;
+    `Captured { at, samples }`; `LoopRule::None`; `Slip` (above), used in `audio.rs`. Live
+    sources' start, stop, add and remove send `inputs_changed`. `src/inputs.rs` handles
+    on/off, names (settings kv `inputs`) and registration (`in:<device id>`); its backend
+    drops captures on a helper thread, because stop can come from the capture thread itself.
+    Unregistering a running source now also stops its capture. `main.rs` takes one device
+    snapshot for startup and the watcher (cards added or removed become outputs; inputs
+    follow). Config `inputs = true`.
+  - **API.** `GET /api/inputs` gains `kind, rate, channels, bits, enabled, own,
+    device_name`; `?all=true` adds own inputs that are off. New:
+    `POST /api/inputs/{id}/enabled|name`.
+  - **UI.** Settings → Devices gets an "Audio inputs" group above the output groups (switch,
+    rename, format, feedback hint, recording dot; follows `inputs_changed`). Radio → Live
+    inputs shows a mic icon and quality and updates live. New `i-mic` icon (60 symbols;
+    the Lucide set keeps Hearth's mic until `build_lucide.py` maps one).
+  - **Signal path.** Source step "Audio input" (lossless) with "<name> · 96 kHz · 24-bit ·
+    stereo".
+  - **Tests.** Suites `inputs` (30 checks, Python HEP endpoint asking for s24) and
+    `inputsgui` (21). Unit tests: drift 500 ppm fast / 300 ppm slow / 0 over 10 simulated
+    minutes with 30 ms jitter, single-frame slips, device diff, fake file, virtual input
+    pacing. Test servers default to `inputs = false`.
 
 ### Phase 3: Bridge protocol and server registry
 - Proto messages 16–20, optional Hello fields, the SinkStats extension. Server `bridge.rs`,

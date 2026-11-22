@@ -307,6 +307,10 @@ select.select {
 .station-list .input-art { aspect-ratio: 1; display: grid; place-items: center; background: var(--bg-sunk); color: var(--accent); border-radius: var(--radius-sm); }
 .station-list .input-art svg { width: 22px; height: 22px; }
 .station-list li.disabled { opacity: .55; cursor: default; }
+/* An input being recorded right now. */
+.rec-dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--danger, #e5484d); vertical-align: middle; animation: rec-pulse 1.6s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
 .station-list li.disabled:hover { background: none; }
 .icon-btn.fav-on { color: var(--accent); }
 .live-pill { font-size: calc(10px * var(--font-scale)); font-weight: 800; letter-spacing: .5px; padding: 1px calc(6px * var(--space)); border-radius: var(--radius-pill); background: var(--danger); color: #fff; }

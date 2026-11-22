@@ -39,7 +39,7 @@ server() {
     # Defaults (safe, silent) for every key the suite doesn't set itself.
     for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
         "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
-        "capture = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0"; do
+        "capture = false" "inputs = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0"; do
         grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
@@ -229,9 +229,22 @@ suite_httpsbad() {
     run python3 tests/api/https.py bad 19444
 }
 suite_flac()     { server basic "endpoint_port = 19351"; run python3 tests/api/flac.py "$WORK/logs/flac-ep.log"; }
+# Audio inputs and sound cards from a fake device list (virtual devices only, never real ones).
+suite_inputs()   {
+    dev="$WORK/devices-$$.json"
+    printf '%s' '{"outputs":[{"id":"virtual-1","name":"Fake DAC"}],"inputs":[{"id":"virtual-in-1","name":"Fake line in","rate":96000,"channels":2,"bits":24},{"id":"virtual-in-2","name":"Fake mic","rate":48000,"channels":1,"bits":16,"drift_ppm":500}]}' > "$dev"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "inputs = true" "endpoint_port = 19353"
+    HEARTH_EP_PORT=19353 run python3 tests/api/inputs.py "$dev"
+}
+suite_inputsgui() {
+    dev="$WORK/devices-gui-$$.json"
+    printf '%s' '{"outputs":[{"id":"virtual-1","name":"Fake DAC"}],"inputs":[{"id":"virtual-in-1","name":"Fake line in","rate":96000,"channels":2,"bits":24},{"id":"virtual-in-2","name":"Fake mic","rate":48000,"channels":1,"bits":16}]}' > "$dev"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "inputs = true" "null_outputs = 1"
+    run node tests/ui/inputs.mjs web
+}
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

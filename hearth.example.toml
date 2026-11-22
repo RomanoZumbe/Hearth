@@ -54,6 +54,12 @@ local_outputs = true
 # Needs pw-record (PipeWire) or parec. Audio is only captured while a zone plays it.
 capture = true
 
+# Offer this machine's audio inputs (line in, microphone, a turntable through a USB ADC) as
+# live inputs, captured at the device's native rate (up to 192 kHz) and bit depth. Each input
+# is off until you switch it on in Settings -> Devices, and is only recorded while a zone
+# plays it.
+inputs = true
+
 # Network players: UPnP/DLNA renderers and Sonos (SSDP), MPD players (mDNS _mpd._tcp),
 # Google Cast devices (mDNS _googlecast._tcp).
 upnp = true

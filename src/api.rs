@@ -142,6 +142,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/play_service", post(zone_play_service))
         .route("/api/zones/{id}/radio", post(zone_radio))
         .route("/api/inputs", get(inputs))
+        .route("/api/inputs/{id}/enabled", post(input_enabled))
+        .route("/api/inputs/{id}/name", post(input_name))
         .route("/api/zones/{id}/input", post(zone_input))
         .route("/api/zones", get(zones))
         .route("/api/zones/{id}", get(zone))
@@ -1287,10 +1289,21 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
     }
 }
 
-/// Live inputs, each with the zones it can't play in (they contain the source device).
-async fn inputs(State(s): State<AppState>) -> ApiResult<Value> {
+#[derive(Deserialize, Default)]
+struct InputsQuery {
+    /// Also list this server's audio inputs that are switched off.
+    #[serde(default)]
+    all: bool,
+}
+
+/// Live inputs, each with the zones it can't play in (they contain the source device). With
+/// `?all=true`, this server's audio inputs that are switched off are listed too
+/// (`enabled: false`), for the settings page.
+async fn inputs(State(s): State<AppState>, Query(q): Query<InputsQuery>) -> ApiResult<Value> {
     let zones = s.zones.snapshots();
-    let list: Vec<Value> = crate::capture::list()
+    let own: std::collections::HashMap<String, crate::inputs::InputEntry> =
+        crate::inputs::entries().into_iter().map(|e| (e.id.clone(), e)).collect();
+    let mut list: Vec<Value> = crate::capture::list()
         .into_iter()
         .map(|i| {
             let src = crate::capture::get(&i.id);
@@ -1303,10 +1316,46 @@ async fn inputs(State(s): State<AppState>) -> ApiResult<Value> {
                 })
                 .map(|z| z.id.clone())
                 .collect();
-            json!({ "id": i.id, "name": i.name, "device": i.device, "active": i.active, "listeners": i.listeners, "blocked_zones": blocked })
+            let device_name = own.get(&i.id).map(|e| e.device_name.clone());
+            json!({
+                "id": i.id, "name": i.name, "device": i.device, "kind": i.kind,
+                "rate": i.rate, "channels": i.channels, "bits": i.bits,
+                "active": i.active, "listeners": i.listeners, "blocked_zones": blocked,
+                "enabled": true, "own": crate::inputs::is_ours(&i.id), "device_name": device_name,
+            })
         })
         .collect();
+    if q.all {
+        let host = hearth_core::hostname("Hearth");
+        for e in own.values().filter(|e| !e.enabled) {
+            list.push(json!({
+                "id": e.id, "name": e.name, "device": host.split('.').next().unwrap_or(""), "kind": "input",
+                "rate": e.rate, "channels": e.channels, "bits": e.bits,
+                "active": false, "listeners": 0, "blocked_zones": [],
+                "enabled": false, "own": true, "device_name": e.device_name,
+            }));
+        }
+    }
     Ok(Json(json!(list)))
+}
+
+/// Switch one of this server's audio inputs on or off.
+async fn input_enabled(Path(id): Path<String>, Json(b): Json<EnabledBody>) -> ApiResult<Value> {
+    let id2 = id.clone();
+    blocking(move || crate::inputs::set_enabled(&id2, b.enabled)).await?;
+    input_entry(&id)
+}
+
+/// Rename one of this server's audio inputs (empty: the device's own name).
+async fn input_name(Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
+    let id2 = id.clone();
+    blocking(move || crate::inputs::set_name(&id2, Some(&b.name))).await?;
+    input_entry(&id)
+}
+
+fn input_entry(id: &str) -> ApiResult<Value> {
+    let e = crate::inputs::entries().into_iter().find(|e| e.id == id).ok_or_else(|| not_found("audio input"))?;
+    Ok(Json(json!(e)))
 }
 
 #[derive(Deserialize)]

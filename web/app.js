@@ -503,6 +503,14 @@ function onEvent(m) {
       clearTimeout(onEvent.outTimer);
       onEvent.outTimer = setTimeout(loadOutputs, 150);
       break;
+    case "inputs_changed":
+      // An input was added, removed, switched on or off, or started/stopped recording.
+      clearTimeout(onEvent.inTimer);
+      onEvent.inTimer = setTimeout(async () => {
+        if (route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); }
+        refreshInputSettings?.();
+      }, 150);
+      break;
     case "art_updated":
       onArtUpdated(m.kind, m.id);
       break;
@@ -609,19 +617,30 @@ function playInput(inp) {
   const z = needZone();
   if (z) attempt(() => post(`/zones/${z.id}/input`, { id: inp.id }), `Playing ${inp.name} on ${z.name}`);
 }
+/** "96 kHz · 24-bit" for an audio input, nothing for system audio (always 48 kHz/16-bit). */
+const inputQuality = (inp) => (inp.kind === "input" && inp.rate ? [fmtRate(inp.rate), inp.bits ? `${inp.bits}-bit` : null, inp.channels === 1 ? "mono" : null].filter(Boolean).join(" · ") : "");
+const recDot = (inp) => (inp.active ? h("span", { class: "rec-dot", title: "Recording now", role: "img", "aria-label": "Recording now" }) : null);
 function inputList() {
   const z = currentZone();
   return h("ul", { class: "station-list" }, liveInputs.map((inp) => {
     const blocked = z && inp.blocked_zones.includes(z.id);
     const meta = blocked
       ? `Can't play on ${z.name}: that's the device it comes from`
-      : `Live from ${inp.device}${inp.active ? ` · playing in ${inp.listeners} zone${inp.listeners === 1 ? "" : "s"}` : ""}`;
+      : [`Live from ${inp.device}`, inputQuality(inp), inp.active ? `playing in ${inp.listeners} zone${inp.listeners === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
     const play = () => { if (!blocked) playInput(inp); };
-    return h("li", { tabindex: 0, class: blocked ? "disabled" : "", onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
-      h("div", { class: "art input-art" }, icon("speaker")),
-      h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name), h("div", { class: "sm ellipsis" }, meta)),
+    return h("li", { tabindex: 0, class: blocked ? "disabled" : "", "data-input": inp.id, onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
+      h("div", { class: "art input-art" }, icon(inp.kind === "input" ? "mic" : "speaker")),
+      h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name, recDot(inp)), h("div", { class: "sm ellipsis" }, meta)),
       h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); play(); } }, icon("play")));
   }));
+}
+
+function liveInputsSection() {
+  if (!liveInputs.length) return [];
+  return [
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "Live inputs"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "What a device is playing on its standard output, or an audio input such as line in or a turntable, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
+    inputList()];
 }
 
 function playStation(st) {
@@ -2062,10 +2081,7 @@ async function renderRadio(q, token) {
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Radio")),
-    liveInputs.length ? [
-      h("div", { class: "section-title", style: { marginTop: 0 } }, "Live inputs"),
-      h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "Whatever a device is playing on its standard output, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
-      inputList()] : null,
+    h("div", { class: "live-inputs" }, liveInputsSection()),
     h("div", { class: "section-title" }, "Internet radio"),
     h("p", { class: "muted", style: { marginTop: "-8px" } }, "Internet radio plays through Hearth itself, so it works on every zone, including grouped and synced ones. Directory: radio-browser.info."),
     input,
@@ -3866,13 +3882,58 @@ function settingsDevices() {
       h("div", { class: "device-list" }, list.map(deviceRow)));
   });
   const shown = outs.filter((o) => o.enabled).length;
+  const inputs = h("div", { class: "input-settings" });
+  refreshInputSettings = () => { if (inputs.isConnected) fillInputSettings(inputs); else refreshInputSettings = null; };
+  fillInputSettings(inputs);
   return [
     h("div", { class: "view-head", style: { marginBottom: "10px" } },
       h("span", { class: "muted" }, `${shown} shown · ${outs.length - shown} hidden`)),
     h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
       "Hidden devices don't appear as zones anywhere and Hearth leaves them alone: sound cards aren't opened and network speakers get no commands. The choice is saved on the server, so it applies to every client."),
+    inputs,
     outs.length ? groups : h("div", { class: "empty" }, "No devices found yet."),
   ];
+}
+
+/// Set while Settings → Devices is open: refills the audio inputs when they change.
+let refreshInputSettings = null;
+
+/// This server's audio inputs: each is off until switched on here; switched-on inputs are live
+/// inputs (Radio → Live inputs), recorded only while a zone plays them.
+async function fillInputSettings(box) {
+  let list;
+  try { list = (await api("/inputs?all=true")).filter((i) => i.own); } catch { list = []; }
+  if (!list.length) { box.replaceChildren(); return; }
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  box.replaceChildren(h("div", { class: "settings-group" },
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "Audio inputs"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+      "Line in, microphones and USB converters of this server. Switch one on to play it in any zone (Radio → Live inputs); it is recorded only while a zone plays it, at the device's own rate and bit depth. A microphone near a speaker that plays it will feed back."),
+    h("div", { class: "device-list" }, list.map((i) => inputRow(i, box)))));
+}
+
+function inputRow(i, box) {
+  const sw = h("input", { type: "checkbox", checked: i.enabled, "aria-label": `Use ${i.name} as a live input` });
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    const enabled = sw.checked;
+    const ok = await attempt(() => post(`/inputs/${encodeURIComponent(i.id)}/enabled`, { enabled }), `${i.name} ${enabled ? "switched on" : "switched off"}`);
+    if (!ok) sw.checked = !enabled;
+    sw.disabled = false;
+    fillInputSettings(box);
+  });
+  const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${i.name}`, onclick: async () => {
+    const name = window.prompt("Name for this input (empty: the device's name)", i.name);
+    if (name === null) return;
+    await attempt(() => post(`/inputs/${encodeURIComponent(i.id)}/name`, { name }), "Renamed");
+    fillInputSettings(box);
+  } }, icon("pencil"));
+  const meta = [i.name !== i.device_name ? i.device_name : null, inputQuality({ ...i, kind: "input" }), i.channels > 2 ? `${i.channels} channels` : null, i.active ? "recording" : null, !i.enabled ? "off" : null].filter(Boolean).join(" · ");
+  return h("div", { class: `device-row${i.enabled ? "" : " off"}`, "data-input": i.id },
+    icon("mic"),
+    h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, i.name, recDot(i)), h("div", { class: "dmeta ellipsis", title: i.id }, meta)),
+    rename,
+    h("label", { class: "switch" }, sw, h("span", { class: "track" })));
 }
 
 // ---------- streaming service settings ----------
