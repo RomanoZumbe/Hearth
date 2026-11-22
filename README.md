@@ -259,6 +259,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       calibrated delay for lining up groups; a speaker tuned by ear counts as lined up. Clock
       button in Settings → Devices and in the zone panel for grouped zones, applied live;
       resyncs caused by tuning aren't counted as dropouts; shown in the signal path.
+- [x] Wave bar per place (plan in `plan/wavebar.md`, phase 1): Now Playing and the player bar
+      each have their own source (waveform, live wave, plain), saved in the appearance profile
+      (`wave`); W and the Now Playing wave button change the place you're looking at. The live
+      wave no longer draws a full-width line behind the trace (Now Playing: none; player bar:
+      a faint one on the played side).
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

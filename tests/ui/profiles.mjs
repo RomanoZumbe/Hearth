@@ -31,7 +31,7 @@ check("a Default profile exists, with nothing chosen yet", before.length === 1 &
 await import(`${WEB}/app.js`);
 await sleep(1500);
 let d = await profile("default");
-check("the empty profile takes this browser's choices (nothing changes on upgrade)", d.data.theme === "nord" && d.data.seek_style === "plain" && !("grid_size" in d.data), JSON.stringify(d.data));
+check("the empty profile takes this browser's choices (nothing changes on upgrade)", d.data.theme === "nord" && d.data.wave?.now?.source === "plain" && d.data.wave?.bar?.source === "plain" && !("grid_size" in d.data), JSON.stringify(d.data));
 check("follows Default by default", (w.localStorage.getItem("hearth.profile") ?? "default") === "default");
 
 // ---- choices made here are saved to the profile
@@ -47,7 +47,7 @@ d = await profile("default");
 check("picking a variant saves it to the profile", d.data.theme === "neon-tokyo:glass", d.data.theme);
 w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "w", bubbles: true })); await sleep(400);
 d = await profile("default");
-check("the W key's seek bar style too", d.data.seek_style === "waveform", d.data.seek_style);
+check("the W key's wave bar choice too (the player bar here)", d.data.wave?.bar?.source === "waveform" && d.data.wave?.now?.source === "plain", JSON.stringify(d.data.wave));
 await go("#/albums"); await sleep(500);
 [...$$(".seg.grid-size button")].find((b) => text(b) === "S").click(); await sleep(400);
 d = await profile("default");
@@ -64,8 +64,8 @@ for (const v of [{ id: "neon-tokyo" }, ...neon.variants]) {
   else check(`variant ${v.id} synced`, false, `${JSON.parse(w.localStorage.getItem("hearth.theme") || "{}").id} card=${root.dataset.card}`);
 }
 check(`every Neon Tokyo look syncs from another device (${synced}/${neon.variants.length + 1})`, synced === neon.variants.length + 1);
-await put("default", { data: { seek_style: "scope", grid_size: "large" } });
-check("seek bar and cover size follow too", await until(() => w.localStorage.getItem("hearth.seekStyle") === "scope" && root.dataset.gridSize === "large"));
+await put("default", { data: { wave: { now: { source: "live" }, bar: { source: "live" } }, grid_size: "large" } });
+check("wave bar and cover size follow too", await until(() => (JSON.parse(w.localStorage.getItem("hearth.wave") || "{}").bar?.source === "live") && root.dataset.gridSize === "large"));
 check("…and the size control shows it", $$(".seg.grid-size button").find((b) => b.classList.contains("on")) && text($(".seg.grid-size button.on")) === "L");
 await put("default", { data: { theme: null } });
 check("theme null = Hearth's own look", await until(() => !w.localStorage.getItem("hearth.theme") && !root.dataset.theme));
@@ -79,7 +79,7 @@ promptAnswer = "Phone";
 [...$$(".profile-row button")].find((b) => text(b).includes("New profile")).click();
 await until(() => w.localStorage.getItem("hearth.profile") === "phone");
 const phone = await profile("phone");
-check("New profile: created, copied from the current one, and followed", phone.name === "Phone" && phone.data.seek_style === "scope" && w.localStorage.getItem("hearth.profile") === "phone", JSON.stringify(phone));
+check("New profile: created, copied from the current one, and followed", phone.name === "Phone" && phone.data.wave?.bar?.source === "live" && w.localStorage.getItem("hearth.profile") === "phone", JSON.stringify(phone));
 await sleep(400);
 check("picker lists it", [...sel().options].map((o) => o.textContent).join() === "Default,Phone,Only this browser" && sel().value === "phone");
 await put("default", { data: { theme: "dracula" } });
@@ -120,6 +120,7 @@ check("Default can't be removed (no button)", ![...$$(".profile-row button")].so
 const bad = async (path, method, body) => (await nativeFetch(P(path), { method, headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify(body) })).status;
 check("bad theme id refused", (await bad("/default", "PUT", { data: { theme: "../x" } })) === 400);
 check("bad seek style refused", (await bad("/default", "PUT", { data: { seek_style: "fancy" } })) === 400);
+check("bad wave bar refused", (await bad("/default", "PUT", { data: { wave: { side: { source: "live" } } } })) === 400 && (await bad("/default", "PUT", { data: { wave: { now: { source: "fancy" } } } })) === 400);
 check("empty name refused", (await bad("", "POST", { name: "  " })) === 400);
 check("duplicate name refused", (await bad("", "POST", { name: "default" })) === 400);
 check("deleting Default refused", (await nativeFetch(P("/default"), { method: "DELETE", headers: authHeaders })).status === 400);

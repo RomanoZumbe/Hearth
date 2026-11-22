@@ -1100,18 +1100,41 @@ function seekColors(el, nowPlaying = false) {
   return n;
 }
 
-/// Seek bar look, per browser: the track's loudness over time, a live oscilloscope of what is
-/// playing, or a plain slider.
-const SEEK_KEY = "hearth.seekStyle";
-const SEEK_STYLES = [["waveform", "Waveform"], ["scope", "Live wave"], ["plain", "Plain"]];
-function seekStyle() { const v = store.get(SEEK_KEY, "waveform"); return SEEK_STYLES.some(([k]) => k === v) ? v : "waveform"; }
-function setSeekStyle(v, fromProfile = false) {
-  store.set(SEEK_KEY, v);
-  if (!fromProfile) savePref({ seek_style: v });
+/// The wave bar, separately for Now Playing (`now`) and the player bar (`bar`): what it shows
+/// (the track's loudness over time, a live oscilloscope of what is playing, or a plain
+/// slider). Stored per browser and in the appearance profile (`wave`).
+const WAVE_KEY = "hearth.wave";
+const SEEK_KEY = "hearth.seekStyle"; // before places existed: one style for both
+const WAVE_SOURCES = [["waveform", "Waveform"], ["live", "Live wave"], ["plain", "Plain"]];
+const WAVE_PLACES = [["now", "Now Playing"], ["bar", "Player bar"]];
+const validSource = (v) => (WAVE_SOURCES.some(([k]) => k === v) ? v : null);
+/** What the old single setting means for a place ("scope" was the live wave's name). */
+const legacySource = (v) => validSource(v === "scope" ? "live" : v);
+function waveData() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(WAVE_KEY) || "null"); } catch { /* bad or no storage */ }
+  if (!d || typeof d !== "object") {
+    const old = legacySource(store.get(SEEK_KEY, null));
+    d = old ? { now: { source: old }, bar: { source: old } } : {};
+  }
+  return d;
+}
+function waveSource(place) { return validSource(waveData()[place]?.source) || "waveform"; }
+/** Whether this browser has chosen anything for the wave bar (for filling a new profile). */
+const waveChosen = () => { try { return localStorage.getItem(WAVE_KEY) !== null || localStorage.getItem(SEEK_KEY) !== null; } catch { return false; } };
+function setWaveData(d, fromProfile = false) {
+  const clean = {};
+  for (const [place] of WAVE_PLACES) if (validSource(d?.[place]?.source)) clean[place] = { ...d[place] };
+  store.set(WAVE_KEY, JSON.stringify(clean));
+  if (!fromProfile) savePref({ wave: clean });
   tick();
   if (NP.ui) NP.wfAt = 0;
   const old = NP.ui?.root.querySelector(".np-view-btns");
   if (old) old.replaceWith(npViewButtons());
+}
+function setWaveSource(place, v, fromProfile = false) {
+  const d = waveData();
+  setWaveData({ ...d, [place]: { ...(d[place] || {}), source: v } }, fromProfile);
 }
 
 /// Bar heights 0..1 for `bars` bars. Each bar is the energy average of its points in dB; the
@@ -1188,9 +1211,11 @@ function scopeConnect(zoneId) {
   ws.onclose = () => { if (SCOPE.ws === ws) SCOPE.ws = null; }; // scopeWanted() reconnects
 }
 function scopeDisconnect() { const ws = SCOPE.ws; SCOPE.ws = null; if (ws) try { ws.close(); } catch { /* closed */ } }
+/// Whether a place shows the live wave now (Now Playing only while it's open).
+const liveShown = () => waveSource("bar") === "live" || (route().name === "now" && waveSource("now") === "live");
 /// Connect while the scope is shown for a zone that's playing; animate the player bar.
 function scopeWanted(z) {
-  const want = seekStyle() === "scope" && z?.now_playing && !z.external && document.visibilityState !== "hidden";
+  const want = liveShown() && z?.now_playing && !z.external && document.visibilityState !== "hidden";
   if (!want) { scopeDisconnect(); cancelAnimationFrame(SCOPE.raf); SCOPE.raf = 0; return false; }
   scopeConnect(z.id);
   if (!SCOPE.raf) SCOPE.raf = requestAnimationFrame(scopeFrame);
@@ -1198,7 +1223,7 @@ function scopeWanted(z) {
 }
 let scopeT = 0;
 function scopeFrame(t) {
-  SCOPE.raf = seekStyle() === "scope" ? requestAnimationFrame(scopeFrame) : 0;
+  SCOPE.raf = liveShown() ? requestAnimationFrame(scopeFrame) : 0;
   // advance the trace once per animation frame, shared by every canvas drawing it
   const dt = Math.min(0.1, (t - (scopeT || t)) / 1000);
   scopeT = t;
@@ -1215,7 +1240,7 @@ function scopeFrame(t) {
     const want = peak > 0.01 ? Math.min(4, Math.max(1, 0.8 / peak)) : SCOPE.gain;
     SCOPE.gain += (want - SCOPE.gain) * Math.min(1, dt * (want < SCOPE.gain ? 12 : 1.5));
   }
-  if (P.seekWrap?.classList.contains("has-scope")) drawScope(P.wf, scopeFrac(), seekColors(P.wf));
+  if (P.seekWrap?.classList.contains("has-scope")) drawScope(P.wf, scopeFrac(), seekColors(P.wf), "played");
 }
 function scopeFrac() {
   const z = currentZone(), np = z?.now_playing;
@@ -1225,7 +1250,8 @@ function scopeFrac() {
 }
 /// The trace as a smooth line across the bar: left of the play position in the accent with a
 /// soft glow and fill, right of it muted.
-function drawScope(canvas, frac, col) {
+/// `centerLine`: "none", "played" (a faint line on the played side) or "full".
+function drawScope(canvas, frac, col, centerLine = "none") {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== w) canvas.width = w;
@@ -1249,9 +1275,11 @@ function drawScope(canvas, frac, col) {
   };
   const split = Math.round(frac * w);
   ctx.lineJoin = ctx.lineCap = "round";
-  // centre line
-  ctx.fillStyle = rgba(col.line, 0.8);
-  ctx.fillRect(0, Math.round(mid - dpr / 2), w, Math.max(1, dpr));
+  // centre line (none in Now Playing: across the whole width it read as a stray line)
+  if (centerLine !== "none") {
+    ctx.fillStyle = rgba(col.line, centerLine === "full" ? 0.8 : 0.35);
+    ctx.fillRect(0, Math.round(mid - dpr / 2), centerLine === "full" ? w : split, Math.max(1, dpr));
+  }
   // played side
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, split, hgt); ctx.clip();
@@ -1415,8 +1443,8 @@ function tick() {
 
 /// The seek bar shows the track's waveform once it has been analysed, or the live wave.
 function drawPlayerWaveform(z = currentZone()) {
-  const np = z?.now_playing, style = seekStyle();
-  const scope = scopeWanted(z);
+  const np = z?.now_playing, style = waveSource("bar");
+  const scope = scopeWanted(z) && style === "live";
   P.seekWrap.classList.toggle("has-scope", scope);
   const wf = !scope && style === "waveform" && np && np.track_id && !isLive(np) ? waveformFor(np.track_id, () => drawPlayerWaveform()) : null;
   P.seekWrap.classList.toggle("has-wf", !!wf || scope);
@@ -2901,9 +2929,9 @@ function renderNow() {
 function npViewButtons() {
   const expanded = document.documentElement.classList.contains("np-expanded");
   const fs = !!document.fullscreenElement;
-  const style = seekStyle(), next = SEEK_STYLES[(SEEK_STYLES.findIndex(([k]) => k === style) + 1) % SEEK_STYLES.length];
+  const style = waveSource("now"), next = WAVE_SOURCES[(WAVE_SOURCES.findIndex(([k]) => k === style) + 1) % WAVE_SOURCES.length];
   return h("div", { class: "np-view-btns" },
-    h("button", { class: "icon-btn np-seekstyle", title: `Seek bar: ${SEEK_STYLES.find(([k]) => k === style)[1]} (click for ${next[1].toLowerCase()}, W)`, onclick: () => cycleSeekStyle() }, icon("wave")),
+    h("button", { class: "icon-btn np-seekstyle", title: `Wave bar here: ${WAVE_SOURCES.find(([k]) => k === style)[1]} (click for ${next[1].toLowerCase()}, W)`, onclick: () => cycleWaveSource("now") }, icon("wave")),
     document.fullscreenEnabled ? h("button", { class: "icon-btn np-fs", title: fs ? "Exit full screen" : "Full screen", onclick: npToggleFullscreen }, icon("fullscreen")) : null,
     h("button", { class: "icon-btn np-expand", title: expanded ? "Restore (Esc)" : "Expand", onclick: () => npSetExpanded(!expanded) }, icon(expanded ? "collapse" : "expand")));
 }
@@ -2929,14 +2957,17 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "f" || e.key === "F") && route().name === "now" && !e.target.closest?.("input, select, textarea") && !e.ctrlKey && !e.metaKey && !e.altKey) npSetExpanded(!document.documentElement.classList.contains("np-expanded"));
 });
 addEventListener("hashchange", () => { if (route().name !== "now") npSetExpanded(false); });
-function cycleSeekStyle() {
-  const i = SEEK_STYLES.findIndex(([k]) => k === seekStyle());
-  const [v, label] = SEEK_STYLES[(i + 1) % SEEK_STYLES.length];
-  setSeekStyle(v);
-  toast(`Seek bar: ${label}`);
+/** Next wave source for a place; the W key uses the place you're looking at. */
+function cycleWaveSource(place) {
+  const i = WAVE_SOURCES.findIndex(([k]) => k === waveSource(place));
+  const [v, label] = WAVE_SOURCES[(i + 1) % WAVE_SOURCES.length];
+  setWaveSource(place, v);
+  toast(`${WAVE_PLACES.find(([p]) => p === place)[1]}: ${label}`);
+  const seg = document.querySelector(`.seg.wave-source[data-place="${place}"]`);
+  if (seg) for (const b of seg.querySelectorAll("button")) b.classList.toggle("on", b.dataset.source === v);
 }
 document.addEventListener("keydown", (e) => {
-  if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleSeekStyle();
+  if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleWaveSource(route().name === "now" ? "now" : "bar");
 });
 
 /// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
@@ -2988,7 +3019,7 @@ function npFrame(t) {
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
   const z = currentZone(), np = z?.now_playing;
-  const scope = seekStyle() === "scope" && scopeWanted(z);
+  const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
   prog?.classList.toggle("has-scope", !!scope);
   if (np && np.duration_ms && !isLive(np)) {
@@ -2997,7 +3028,7 @@ function npFrame(t) {
     NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
     if (!scope && t - (NP.wfAt || 0) > 100) { // ~10 redraws per second is plenty for a seek bar
       NP.wfAt = t;
-      const wf = seekStyle() === "waveform" ? waveformFor(np.track_id) : null;
+      const wf = waveSource("now") === "waveform" ? waveformFor(np.track_id) : null;
       prog?.classList.toggle("has-wf", !!wf);
       if (wf) drawWaveform(NP.ui.wf, wf, pos / np.duration_ms, seekColors(NP.ui.root, true));
     }
@@ -4326,11 +4357,21 @@ async function loadThemes(box) {
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
     ...iconSection(themes),
-    h("div", { class: "section-title" }, "Seek bar"),
+    ...waveSection(box)].flat(Infinity).filter((n) => n != null && n !== false));
+}
+
+/// Settings → Appearance → Wave bar: what Now Playing and the player bar show, each on its own.
+function waveSection(box) {
+  return [
+    h("div", { class: "section-title" }, "Wave bar"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
-      "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Press W anywhere to switch."),
-    h("div", { class: "seg seek-style", role: "group" }, SEEK_STYLES.map(([v, l]) =>
-      h("button", { type: "button", class: seekStyle() === v ? "on" : "", onclick: () => { setSeekStyle(v); loadThemes(box); } }, l)))].flat(Infinity).filter((n) => n != null && n !== false));
+      "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Now Playing and the player bar each have their own; W switches the one you're looking at."),
+    h("div", { class: "wave-places" }, WAVE_PLACES.map(([place, label]) =>
+      h("div", { class: "wave-place" },
+        h("span", { class: "wave-place-label" }, label),
+        h("div", { class: "seg wave-source", role: "group", "aria-label": `Wave bar: ${label}`, "data-place": place }, WAVE_SOURCES.map(([v, l]) =>
+          h("button", { type: "button", class: waveSource(place) === v ? "on" : "", "data-source": v, onclick: () => { setWaveSource(place, v); loadThemes(box); } }, l)))))),
+  ];
 }
 
 function iconSection(themes) {
@@ -4840,7 +4881,10 @@ async function applyProfileData(data = {}) {
       if (t) { applyTheme(t); changed = true; } // a removed theme: keep the current look
     }
   }
-  if (data.seek_style && data.seek_style !== seekStyle()) { setSeekStyle(data.seek_style, true); changed = true; }
+  // The wave bar per place; a profile from before places only has the one style.
+  const wave = data.wave && typeof data.wave === "object" ? data.wave
+    : legacySource(data.seek_style) ? { now: { source: legacySource(data.seek_style) }, bar: { source: legacySource(data.seek_style) } } : null;
+  if (wave && WAVE_PLACES.some(([p]) => (validSource(wave[p]?.source) || "waveform") !== waveSource(p))) { setWaveData(wave, true); changed = true; }
   if (typeof data.icon_set === "string" && data.icon_set !== iconChoice()) { setIconChoice(data.icon_set, true); changed = true; }
   if ("layout" in data && JSON.stringify(data.layout || {}) !== JSON.stringify(layoutData())) {
     setLayout(data.layout || {}, true);
@@ -4861,7 +4905,7 @@ function localPrefs() {
   const out = {};
   try {
     if (localStorage.getItem(THEME_KEY) !== null) out.theme = currentThemeId();
-    if (localStorage.getItem(SEEK_KEY) !== null) out.seek_style = seekStyle();
+    if (waveChosen()) out.wave = Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p) }]));
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
     if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();
@@ -4919,7 +4963,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), seek_style: seekStyle(), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), wave: Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p) }])), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };

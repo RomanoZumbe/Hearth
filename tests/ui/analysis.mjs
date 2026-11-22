@@ -18,15 +18,17 @@ await nativeFetch(BASE + `/api/zones/${zone.id}/queue`, { method: "POST", header
 await sleep(2500);
 check("seek bar shows the waveform", $(".seek-wrap").classList.contains("has-wf") && !!$(".seek-wrap canvas.seek-wf"));
 const key = (k) => w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true }));
+const wave = () => JSON.parse(w.localStorage.getItem("hearth.wave") || "{}");
 key("w"); await sleep(600);
-check("W switches to the live wave", w.localStorage.getItem("hearth.seekStyle") === "scope" && $(".seek-wrap").classList.contains("has-scope") && $(".seek-wrap").classList.contains("has-wf"));
+check("W switches the player bar to the live wave", wave().bar?.source === "live" && $(".seek-wrap").classList.contains("has-scope") && $(".seek-wrap").classList.contains("has-wf"), JSON.stringify(wave()));
 key("w"); await sleep(600);
-check("then to the plain slider", w.localStorage.getItem("hearth.seekStyle") === "plain" && !$(".seek-wrap").classList.contains("has-wf"));
+check("then to the plain slider", wave().bar?.source === "plain" && !$(".seek-wrap").classList.contains("has-wf"));
+check("…Now Playing keeps its own", (wave().now?.source || "waveform") === "waveform");
 await go("#/settings/appearance"); await sleep(800);
-const segBtns = [...$$(".seg.seek-style button")];
-check("appearance: seek bar choice", segBtns.map(text).join("|") === "Waveform|Live wave|Plain" && segBtns[2].classList.contains("on"), segBtns.map(text).join("|"));
+const segBtns = [...$$('.seg.wave-source[data-place="bar"] button')];
+check("appearance: wave bar choice per place", segBtns.map(text).join("|") === "Waveform|Live wave|Plain" && segBtns[2].classList.contains("on") && $$(".seg.wave-source").length === 2, segBtns.map(text).join("|"));
 segBtns[0].click(); await sleep(600);
-check("back to the waveform", w.localStorage.getItem("hearth.seekStyle") === "waveform" && $(".seek-wrap").classList.contains("has-wf") && !$(".seek-wrap").classList.contains("has-scope"));
+check("back to the waveform", wave().bar?.source === "waveform" && $(".seek-wrap").classList.contains("has-wf") && !$(".seek-wrap").classList.contains("has-scope"));
 
 const t = (await api(`/albums/${fl.id}`)).tracks[0];
 await go(`#/album/${fl.id}`); await sleep(800);

@@ -1,7 +1,7 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **planned, nothing built yet** (written 2026-11-22, after commit `d644696`; user
-decisions in §6). Self-contained: everything needed to pick this up later is in this file.
+Status: **phase 1 done** (2026-11-22); plan written after commit `d644696`; user decisions in
+§6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
 - Fix the thin line that shows behind the wave in Now Playing.
@@ -266,6 +266,32 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   - API: bad `wave` values are refused;
   - geometry check that the live wave in Now Playing has no full-width line (recording
     fake context).
+- *As built:*
+  - **`web/app.js`.**
+    - `waveData()` / `waveSource(place)` / `setWaveSource(place, v)` / `setWaveData` use
+      localStorage `hearth.wave`.
+    - Migration: without it, the old `hearth.seekStyle` (`scope` → `live`) applies to both
+      places.
+    - `liveShown()`: the live stream is wanted if the bar shows `live`, or Now Playing does
+      while it's open.
+    - `drawScope(…, centerLine)` takes `"none"` (Now Playing), `"played"` (player bar, 35 %,
+      played side only) or `"full"`.
+    - `cycleWaveSource(place)`: the W key uses Now Playing on `#/now`, else the bar. The
+      Now Playing button changes Now Playing; its tooltip says "Wave bar here".
+    - Settings → Appearance "Wave bar" has a source switch per place
+      (`.seg.wave-source[data-place]`).
+    - Profiles: `wave` is written; a profile with only `seek_style` is read as both places.
+  - **Server.** `appearance.rs` `check_wave`: places `now`/`bar` only, `source` in
+    waveform/live/plain, unknown keys inside a place dropped (for later phases). `null`
+    removes it. `seek_style` is still accepted.
+  - **Tests.**
+    - New suite `wavegui` (17 checks). A recording canvas context and fixed canvas size in
+      jsdom check: no full-width line in Now Playing, a played-side-only line in the bar.
+      Also: the migration, places independent (W in and outside Now Playing, the button),
+      the profile from another device, Settings.
+    - `analysisgui` and `profilesgui` updated.
+    - Unit test `wave_places_are_checked`.
+    - Emulator check: both places with the live wave.
 
 ### Phase 2: Wave theme files and the server
 - `src/waves.rs`, the shared validation module, `/api/waves` and assets. Bundled

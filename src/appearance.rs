@@ -21,8 +21,9 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     /// Known keys only: `theme` (theme id, `<theme>:<variant>`, or null = Hearth's own
-    /// look), `seek_style`, `grid_size`, `icon_set`, `layout` (what is shown where). A missing
-    /// key means "not chosen yet".
+    /// look), `wave` (the wave bar per place: `{"now": {"source": …}, "bar": {…}}`),
+    /// `seek_style` (before places: one style for both), `grid_size`, `icon_set`, `layout`
+    /// (what is shown where). A missing key means "not chosen yet".
     pub data: Map<String, Value>,
     /// ms since the epoch
     pub updated_at: i64,
@@ -126,6 +127,34 @@ fn check_layout(v: &Value) -> Result<Value, Error> {
     Ok(Value::Object(out))
 }
 
+/// Wave bar sources per place.
+pub const WAVE_PLACES: &[&str] = &["now", "bar"];
+pub const WAVE_SOURCES: &[&str] = &["waveform", "live", "plain"];
+
+/// The wave bar per place: `{"now": {"source": "live"}, "bar": {"source": "waveform"}}`.
+/// Unknown places are refused; unknown keys inside a place are dropped (later phases add
+/// the wave theme and colours).
+fn check_wave(v: &Value) -> Result<Value, Error> {
+    let Value::Object(places) = v else { return bad("wave: an object with places now and bar") };
+    let mut out = Map::new();
+    for (place, cfg) in places {
+        if !WAVE_PLACES.contains(&place.as_str()) {
+            return bad(format!("wave: unknown place {place:?} (now or bar)"));
+        }
+        let Value::Object(cfg) = cfg else { return bad(format!("wave.{place}: an object like {{\"source\": \"waveform\"}}")) };
+        let mut c = Map::new();
+        match cfg.get("source") {
+            Some(Value::String(s)) if WAVE_SOURCES.contains(&s.as_str()) => {
+                c.insert("source".into(), Value::String(s.clone()));
+            }
+            None => {}
+            _ => return bad(format!("wave.{place}.source: {}", WAVE_SOURCES.join(", "))),
+        }
+        out.insert(place.clone(), Value::Object(c));
+    }
+    Ok(Value::Object(out))
+}
+
 /// Check a data patch. `Some(None)` for a key means "remove it" (back to not chosen); the
 /// theme's null is a real choice (Hearth's own look) and is kept.
 fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)>, Error> {
@@ -139,6 +168,8 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("grid_size", Value::String(s)) if ["", "small", "medium", "large"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("layout", Value::Null) => Some(None),
+            ("wave", Value::Null) => Some(None),
+            ("wave", w) => Some(Some(check_wave(w)?)),
             ("layout", l) => Some(Some(check_layout(l)?)),
             ("seek_style" | "grid_size" | "icon_set", Value::Null) => Some(None),
             ("icon_set", _) => return bad("icon_set: \"\" (from the theme), hearth, hearth-bold, hearth-thin or lucide"),
@@ -331,6 +362,16 @@ mod tests {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
         }
         assert!(!update(&s, "default", None, Some(&obj(json!({ "layout": null })))).unwrap().data.contains_key("layout"));
+    }
+
+    #[test]
+    fn wave_places_are_checked() {
+        let ok = check_wave(&json!({ "now": { "source": "live", "future": 1 }, "bar": { "source": "plain" } })).unwrap();
+        assert_eq!(ok, json!({ "now": { "source": "live" }, "bar": { "source": "plain" } }));
+        assert!(check_wave(&json!({ "side": { "source": "live" } })).is_err(), "unknown place");
+        assert!(check_wave(&json!({ "now": { "source": "scope" } })).is_err(), "old name isn't a source");
+        assert!(check_wave(&json!("live")).is_err());
+        assert!(check_patch(json!({ "wave": null }).as_object().unwrap()).unwrap() == vec![("wave".to_string(), None)]);
     }
 
     #[test]
