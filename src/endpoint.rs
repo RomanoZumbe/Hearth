@@ -125,7 +125,7 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
 
     let next = || Ok(proto::read_msg(&mut reader)?);
     let result = if is_bridge {
-        crate::bridge::serve(hello, conn.clone(), server_name, &peer.to_string(), next)
+        crate::bridge::serve(hello, conn.clone(), &zones, server_name, &peer.to_string(), next)
     } else {
         serve_with(hello, conn.clone(), &zones, server_name, &peer.to_string(), next, card.as_ref())
     };
@@ -215,6 +215,9 @@ fn serve_with(
     // look the same everywhere, so later ones get a number.
     let name = if conn.browser { unique_name(zones, &output_id, &hello.name) } else { hello.name.clone() };
     let output = Output::new(output_id.clone(), name, kind, Box::new(move || Ok(Box::new(NetSink::new(sink_conn.clone())) as Box<dyn Sink>)));
+    if let Some(c) = card {
+        c.setup_output(&output);
+    }
     tracing::info!(
         "{} connected: {} ({}) from {peer}{}{}",
         if conn.browser { "browser endpoint" } else { "endpoint" },

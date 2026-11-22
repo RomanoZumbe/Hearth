@@ -52,7 +52,12 @@ pub struct Output {
     latency_ms: std::sync::atomic::AtomicI64,
     /// Manual fine-tuning by ear (ms; positive = this speaker sounds later than the rest).
     sync_offset_ms: std::sync::atomic::AtomicI64,
-    volume_ctl: Option<VolumeCtl>,
+    /// Device-side volume; `None`: Hearth scales the samples (software volume). Can change
+    /// at runtime (a sound card switched between its mixer and software volume).
+    volume_ctl: parking_lot::RwLock<Option<VolumeCtl>>,
+    /// The card's own volume control, if it has one (whether in use or not), e.g.
+    /// "card mixer “PCM”" or "system volume (PipeWire)".
+    volume_control: parking_lot::RwLock<Option<String>>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
     pub device: Option<Arc<dyn std::any::Any + Send + Sync>>,
@@ -79,6 +84,11 @@ pub struct OutputInfo {
     /// The bridge this card belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bridge: Option<String>,
+    /// The card's own volume control, if it has one ("card mixer “PCM”", "system volume
+    /// (PipeWire)"), and whether Hearth's volume uses it (else software volume).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume_control: Option<String>,
+    pub device_volume: bool,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -145,7 +155,8 @@ impl Output {
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
-            volume_ctl: None,
+            volume_ctl: parking_lot::RwLock::new(None),
+            volume_control: parking_lot::RwLock::new(None),
             factory,
             device: None,
         })
@@ -175,7 +186,8 @@ impl Output {
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
-            volume_ctl: Some(volume_ctl),
+            volume_ctl: parking_lot::RwLock::new(Some(volume_ctl)),
+            volume_control: parking_lot::RwLock::new(None),
             factory,
             device,
         })
@@ -200,6 +212,8 @@ impl Output {
             latency_ms: self.latency_ms(),
             sync_offset_ms: self.sync_offset_ms(),
             bridge: crate::bridge::of_output(&self.id).map(str::to_string),
+            volume_control: self.volume_control(),
+            device_volume: self.has_device_volume(),
         }
     }
 
@@ -255,7 +269,7 @@ impl Output {
         let clamped = if device == 0 { 0 } else { device.clamp(range.min.max(1), range.max) };
         self.volume.store(range.from_device(clamped), Ordering::Relaxed);
         if clamped != device {
-            if let Some(ctl) = &self.volume_ctl {
+            if let Some(ctl) = &*self.volume_ctl.read() {
                 ctl(clamped, self.muted());
             }
         }
@@ -271,7 +285,7 @@ impl Output {
     }
     pub fn set_volume(&self, v: u32) {
         self.volume.store(v.min(100), Ordering::Relaxed);
-        if let Some(ctl) = &self.volume_ctl {
+        if let Some(ctl) = &*self.volume_ctl.read() {
             ctl(self.device_volume(), self.muted());
         }
     }
@@ -280,7 +294,7 @@ impl Output {
     }
     pub fn set_muted(&self, m: bool) {
         self.muted.store(m, Ordering::Relaxed);
-        if let Some(ctl) = &self.volume_ctl {
+        if let Some(ctl) = &*self.volume_ctl.read() {
             ctl(self.device_volume(), self.muted());
         }
     }
@@ -290,14 +304,44 @@ impl Output {
         self.volume.store(self.range().from_device(v.min(100)), Ordering::Relaxed);
     }
 
+    /// Record a level and mute state reported by the device (no command sent back).
+    pub fn note_device_level(&self, v: u32, muted: bool) {
+        self.note_device_volume(v);
+        self.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// Let the device set the volume from now on (its current level becomes the slider's).
+    /// Nothing is sent to the device: its level stays as it is.
+    pub fn attach_volume(&self, ctl: VolumeCtl, level: u32, muted: bool) {
+        *self.volume_ctl.write() = Some(ctl);
+        self.note_device_level(level, muted);
+    }
+
+    /// Back to software volume. The device keeps its level and Hearth starts at full scale,
+    /// so nothing gets quieter or louder at the moment of switching.
+    pub fn detach_volume(&self) {
+        if self.volume_ctl.write().take().is_some() {
+            self.volume.store(100, Ordering::Relaxed);
+        }
+    }
+
+    /// The card's own volume control (in use or not).
+    pub fn volume_control(&self) -> Option<String> {
+        self.volume_control.read().clone()
+    }
+
+    pub fn set_volume_control(&self, c: Option<String>) {
+        *self.volume_control.write() = c;
+    }
+
     /// Linear gain for software volume. Uses a 60 dB range curve so the slider feels even.
     /// The device sets its own volume (UPnP/Sonos, MPD, Cast); Hearth sends full scale.
     pub fn has_device_volume(&self) -> bool {
-        self.volume_ctl.is_some()
+        self.volume_ctl.read().is_some()
     }
 
     pub fn gain(&self) -> f32 {
-        if self.volume_ctl.is_some() {
+        if self.volume_ctl.read().is_some() {
             return 1.0; // the device applies volume itself
         }
         if self.muted() {
@@ -358,6 +402,20 @@ pub fn in_sync(outputs: &[Arc<Output>]) -> bool {
 /// speakers) get one coordinating sink plus follower sinks instead of independent streams.
 pub fn open_zone_sinks(outputs: &[Arc<Output>]) -> Vec<(Arc<Output>, Result<Box<dyn Sink>>)> {
     upnp::open_zone(outputs)
+}
+
+/// Called when an output's volume changed on the device itself (volume keys on a bridge,
+/// the desktop mixer), so its zone is refreshed for clients. Set once by the server.
+static VOLUME_CHANGED: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+pub fn on_volume_changed(f: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = VOLUME_CHANGED.set(Box::new(f));
+}
+
+pub fn volume_changed(output_id: &str) {
+    if let Some(f) = VOLUME_CHANGED.get() {
+        f(output_id);
+    }
 }
 
 /// Discover all outputs available at startup.

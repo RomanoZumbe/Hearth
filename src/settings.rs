@@ -52,7 +52,7 @@ impl Settings {
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
-        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER"] {
+        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER", "device_volume INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         Ok(Self { conn: Mutex::new(conn) })
@@ -220,6 +220,20 @@ impl Settings {
         self.conn.lock().execute(
             "INSERT INTO output_settings(id, sync_offset_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET sync_offset_ms = excluded.sync_offset_ms",
             params![id, ms],
+        )?;
+        Ok(())
+    }
+
+    /// Whether an output with its own volume control should use it (`None`: not chosen, which
+    /// means yes).
+    pub fn output_device_volume(&self, id: &str) -> Option<bool> {
+        self.conn.lock().query_row("SELECT device_volume FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<bool>>(0)).ok().flatten()
+    }
+
+    pub fn set_output_device_volume(&self, id: &str, on: bool) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO output_settings(id, device_volume) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET device_volume = excluded.device_volume",
+            params![id, on],
         )?;
         Ok(())
     }

@@ -21,6 +21,7 @@ use hearth_core::playback::{self, LocalSink};
 use hearth_core::proto::{self, Hello, Msg, SampleFormat};
 use hearth_core::sink::Sink;
 use hearth_core::timesync::TimeSync;
+use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
@@ -145,6 +146,10 @@ struct Shared {
     config: Mutex<proto::BridgeConfig>,
     cards: Mutex<HashMap<String, CardHandle>>,
     captures: Mutex<HashMap<String, CaptureHandle>>,
+    /// Card mixers in use for Hearth's volume (only while the server asks for it).
+    controls: Mutex<HashMap<String, mixer::Control>>,
+    /// Each card's mixer, looked up once (finding the system mixer runs a command).
+    mixers: Mutex<HashMap<String, Option<Mixer>>>,
 }
 
 impl Shared {
@@ -167,15 +172,16 @@ impl Shared {
 fn listing(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> (proto::Devices, HashMap<String, InputDevice>) {
     let opts = &sh.opts;
     let mut rate = |dev: &str| *max_rates.entry(dev.to_string()).or_insert_with(|| playback::max_rate(dev));
+    let control = |dev: &str| sh.mixers.lock().entry(dev.to_string()).or_insert_with(|| Mixer::find(dev)).as_ref().map(Mixer::describe);
     let outputs: Vec<proto::OutputDevice> = match &opts.single {
         Some(dev) => {
             let name = devices::outputs(true).into_iter().find(|d| &d.id == dev).map(|d| d.name).unwrap_or_else(|| dev.clone());
-            vec![proto::OutputDevice { dev: dev.clone(), name, max_rate: rate(dev) }]
+            vec![proto::OutputDevice { dev: dev.clone(), name, max_rate: rate(dev), volume_control: control(dev) }]
         }
         None => devices::outputs(opts.all_devices)
             .into_iter()
             .filter(|d| sh.allowed(&d.id))
-            .map(|d| proto::OutputDevice { max_rate: rate(&d.id), dev: d.id, name: d.name })
+            .map(|d| proto::OutputDevice { max_rate: rate(&d.id), volume_control: control(&d.id), dev: d.id, name: d.name })
             .collect(),
     };
     let mut inputs = Vec::new();
@@ -245,6 +251,8 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         config: Mutex::new(proto::BridgeConfig::default()),
         cards: Mutex::new(HashMap::new()),
         captures: Mutex::new(HashMap::new()),
+        controls: Mutex::new(HashMap::new()),
+        mixers: Mutex::new(HashMap::new()),
     });
 
     // Time sync: a fast burst at the start, then once a second. Doubles as keepalive.
@@ -284,6 +292,10 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     }
                 }
                 Msg::BridgeConfig(cfg) => apply_config(&sh, cfg),
+                Msg::Volume(v) => match sh.controls.lock().get(&v.dev) {
+                    Some(c) => c.set(Level { volume: v.volume.min(100), muted: v.muted }),
+                    None => tracing::debug!("volume for {} ignored: Hearth doesn't use its mixer", v.dev),
+                },
                 Msg::InputStart(st) => start_input(&sh, st),
                 Msg::InputStop { dev } => {
                     if sh.captures.lock().remove(&dev).is_some() {
@@ -297,6 +309,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
     })();
     sh.running.store(false, Ordering::Relaxed);
     sh.captures.lock().clear();
+    sh.controls.lock().clear();
     for (_, c) in sh.cards.lock().drain() {
         c.stop();
     }
@@ -380,11 +393,40 @@ fn apply_config(sh: &Arc<Shared>, cfg: proto::BridgeConfig) {
             }
         }
     }
+    apply_volume(sh, &cfg, &listed);
     let off: Vec<String> = sh.captures.lock().keys().filter(|d| !cfg.inputs.get(*d).is_some_and(|c| c.enabled)).cloned().collect();
     for d in off {
         sh.captures.lock().remove(&d);
     }
     *sh.config.lock() = cfg;
+}
+
+/// Start using a card's mixer for Hearth's volume where the server asks for it (reporting
+/// its level now and whenever it's changed on this machine), and leave the others alone.
+fn apply_volume(sh: &Arc<Shared>, cfg: &proto::BridgeConfig, listed: &[String]) {
+    let mut controls = sh.controls.lock();
+    controls.retain(|dev, _| listed.contains(dev) && cfg.outputs.get(dev).is_some_and(|c| c.enabled && c.device_volume));
+    for dev in listed {
+        if controls.contains_key(dev) || !cfg.outputs.get(dev).is_some_and(|c| c.enabled && c.device_volume) {
+            continue;
+        }
+        let Some(m) = sh.mixers.lock().get(dev).cloned().flatten() else { continue };
+        let desc = m.describe();
+        let report = {
+            let (sh, dev) = (sh.clone(), dev.clone());
+            move |l: Level| {
+                let _ = sh.send(&Msg::Volume(proto::Volume { dev: dev.clone(), volume: l.volume, muted: l.muted }));
+            }
+        };
+        match mixer::Control::start(m, Duration::from_secs(1), report.clone()) {
+            Ok((c, first)) => {
+                tracing::info!("card {dev}: Hearth's volume moves its {desc} (now {}%{})", first.volume, if first.muted { ", muted" } else { "" });
+                report(first);
+                controls.insert(dev.clone(), c);
+            }
+            Err(e) => tracing::warn!("card {dev}: can't use its {desc}: {e:#}"),
+        }
+    }
 }
 
 fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>) -> CardHandle {

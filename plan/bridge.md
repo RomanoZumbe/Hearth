@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phases 1–4 done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **phases 1–4 and 4b done** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -463,6 +463,52 @@ on the new build. Commit only when asked.
     - The double-lock deadlock found by `bridgeprog` is fixed (never take a parking_lot
       mutex twice in one statement).
 
+### Phase 4b: Hardware and system volume (added 2026-11-22 at the user's request)
+Before, bridge cards and the server's own cards always used software volume: Hearth scaled
+the samples. Now a card with its own volume control uses it, unless switched off per card.
+Benefits: bit-perfect to the DAC, no lost resolution at low volume, and the machine's volume
+keys and Hearth's slider stay in step.
+- *As built:*
+  - **Core: `mixer.rs`.**
+    - `Mixer::find(dev)` picks the control:
+      - direct `hw:` cards (device 0 only): the ALSA simple-mixer element, first of Master,
+        PCM, Speaker, Headphone, Digital, Playback with playback volume;
+      - `default`/`alsa:default`/`pipewire`/`pulse`: system volume via `wpctl`, falling back
+        to `pactl`;
+      - fake cards: `"mixer": "<file>"` in `HEARTH_FAKE_DEVICES`.
+    - Levels are 0–100. ALSA elements wider than 24 dB use a "mapped" (loudness-like) scale,
+      narrower ones raw steps. Mute uses the playback switch, else minimum volume.
+    - `Control::start(mixer, poll, on_change)` runs one thread per card: it applies the
+      newest requested level and polls every second. Changes made on the machine are
+      reported; its own changes (read back after setting) are not.
+  - **Protocol.**
+    - `OutputDevice.volume_control` (description).
+    - `OutputConfig.device_volume`.
+    - Message 21 `Volume {dev, volume, muted}`, both ways.
+  - **Server.**
+    - `Output.volume_ctl` is now switchable (`attach_volume`/`detach_volume`), so outputs
+      stay `synced`. `OutputInfo` gains `volume_control` and `device_volume`.
+    - The choice is stored per output id (`output_settings.device_volume`, NULL = on).
+    - Server cards: `local::setup_volume` at startup and for hotplugged cards.
+    - Bridge cards: `Card::setup_output` sends `Volume` over the bridge's control connection,
+      and the bridge's level reports update the slider.
+    - Switching to software volume leaves the mixer as it is and puts Hearth at 100 %, so
+      loudness doesn't jump. Switching back takes the mixer's level.
+    - The volume range maps onto the mixer as for Sonos.
+    - Signal path: "Volume N on the device", rated neutral, so the path stays lossless.
+      Virtual cards no longer show "System mixer".
+    - API: `PUT /api/bridges/{id|server}/devices/{dev}` with `{device_volume}`.
+  - **Bridge.** It reports `volume_control` per card (looked up once). Where the config
+    asks for it, it runs a `Control`, reports the level when it starts and on local changes,
+    and applies `Volume` messages. Otherwise it never touches the mixer.
+  - **Tests.** Suite `volume` (25 checks, fake mixers): a server card and a real bridge
+    card; volume, mute, knob changes coming back, lossless path, range, switching to
+    software and back, cards without a mixer. Unit tests: tool output parsing, card/element
+    rules, mapping, the fake mixer, Control (latest wins, no echo).
+  - **Note.** On a desktop, the `default` card's slider *is* the system volume (it moves
+    everything playing there). Switch that card to software volume if that's unwanted (UI
+    in phase 5).
+
 ### Phase 5: Web UI for bridges
 - Settings → Devices "Bridges" (§4.5): bridge cards, device rows, rename for bridges and
   outputs, format, forget an offline bridge, and the duplicate-host note. Output rename
@@ -507,7 +553,6 @@ output connection per card rather than a multiplexed one.
   loopback). Cards and inputs work there through cpal once someone builds and tests it.
 - Prebuilt bridge binaries for Raspberry Pi (`aarch64-unknown-linux-gnu`). Phase 1 makes it
   possible, but it needs a cross linker on the host.
-- Hardware mixer volume on bridge cards (ALSA mixer instead of software gain).
 - Relaying network speakers through a bridge (declined for now, decision 3).
 - Bridge in the Android app (it already is an endpoint; it could announce `kind: "bridge"`
   later to offer the mic as an input).

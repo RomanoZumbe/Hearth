@@ -12,6 +12,7 @@ pub mod dsp;
 pub mod flac;
 pub mod format;
 pub mod input;
+pub mod mixer;
 pub mod playback;
 pub mod proto;
 pub mod signal;

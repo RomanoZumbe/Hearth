@@ -7,6 +7,7 @@ description = "Code shared by the Hearth server and hearth-bridge: endpoint prot
 # Keep this crate free of server-only dependencies (database, web server, decoders, async
 # runtime): hearth-bridge links it and should stay small.
 [dependencies]
+alsa = { workspace = true }
 anyhow = { workspace = true }
 cpal = { workspace = true }
 crossbeam-channel = { workspace = true }

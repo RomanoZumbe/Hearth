@@ -33,6 +33,7 @@
 //! | 18 InputStart   | srv→br | JSON [`InputStart`]: start sending an input |
 //! | 19 InputStop    | srv→br | JSON `{"dev": id}` |
 //! | 20 InputData    | br→srv | `u16 index, u8 format, i64 captured_at (server clock ns), samples` |
+//! | 21 Volume       | both   | JSON [`Volume`]: srv→br set a card's mixer; br→srv its level (also when changed on the machine) |
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -112,6 +113,9 @@ pub struct OutputDevice {
     /// Highest sample rate the card accepts (0 = unknown).
     #[serde(default)]
     pub max_rate: u32,
+    /// The card's own volume control, if any ("card mixer “PCM”", "system volume (PipeWire)").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_control: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,6 +145,19 @@ pub struct OutputConfig {
     /// Sample format for the card's audio ("f32", "s24", "s16", "flac"); `None` = f32.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    /// Hearth's volume moves the card's own volume control (the bridge reports its level and
+    /// applies [`Msg::Volume`]); otherwise the bridge leaves the mixer alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_volume: bool,
+}
+
+/// A card's mixer level (message 21), 0–100.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Volume {
+    pub dev: String,
+    pub volume: u32,
+    #[serde(default)]
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -188,6 +205,7 @@ pub enum Msg {
     InputStop { dev: String },
     /// Captured audio from a bridge input.
     InputData { index: u16, format: SampleFormat, captured_at: i64, data: Vec<u8> },
+    Volume(Volume),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -393,6 +411,10 @@ impl Msg {
                 p.extend(serde_json::to_vec(&serde_json::json!({ "dev": dev })).unwrap());
                 19
             }
+            Msg::Volume(v) => {
+                p.extend(serde_json::to_vec(v).unwrap());
+                21
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -501,6 +523,7 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
                 data: p[11..].to_vec(),
             }
         }
+        21 => Msg::Volume(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -605,17 +628,18 @@ mod tests {
     #[test]
     fn bridge_messages() {
         let devices = Devices {
-            outputs: vec![OutputDevice { dev: "alsa:hw:CARD=0,DEV=0".into(), name: "USB DAC".into(), max_rate: 192000 }],
+            outputs: vec![OutputDevice { dev: "alsa:hw:CARD=0,DEV=0".into(), name: "USB DAC".into(), max_rate: 192000, volume_control: Some("card mixer “PCM”".into()) }],
             inputs: vec![InputDevice { dev: "system".into(), name: "System sound".into(), kind: "system".into(), rate: 48000, channels: 2, bits: Some(16) }],
         };
         let mut cfg = BridgeConfig::default();
-        cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()) });
+        cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()), device_volume: true });
         cfg.inputs.insert("system".into(), InputConfig { enabled: false });
         let msgs = [
             Msg::Devices(devices),
             Msg::BridgeConfig(cfg),
             Msg::InputStart(InputStart { dev: "x".into(), rate: 96000, channels: 2, format: "flac".into() }),
             Msg::InputStop { dev: "x".into() },
+            Msg::Volume(Volume { dev: "x".into(), volume: 37, muted: true }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

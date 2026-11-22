@@ -544,7 +544,9 @@ impl Sink for LocalSink {
                 v.push(resample_step(src.rate, dev.rate));
             }
         }
-        if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
+        if crate::devices::is_virtual(&self.device_id) {
+            v.push(Step::new("mixer", None, "Virtual device").detail("silent test device, paced like a sound card"));
+        } else if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
             v.push(Step::new("mixer", None, "Direct hardware access").detail("exclusive: no system mixer in between"));
         } else {
             v.push(

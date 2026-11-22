@@ -69,6 +69,9 @@ struct FakeFile {
 struct FakeOutput {
     id: String,
     name: String,
+    /// A file holding a fake mixer level (see [`crate::mixer`]).
+    #[serde(default)]
+    mixer: Option<String>,
 }
 
 /// The fake device list, if `HEARTH_FAKE_DEVICES` is set. An unreadable file counts as empty
@@ -82,6 +85,11 @@ fn fake() -> Option<FakeFile> {
 /// Whether fake devices replace the real ones.
 pub fn faked() -> bool {
     std::env::var_os("HEARTH_FAKE_DEVICES").is_some()
+}
+
+/// The fake mixer file of a fake card, if it has one.
+pub fn fake_mixer(dev_id: &str) -> Option<std::path::PathBuf> {
+    fake()?.outputs.into_iter().find(|o| o.id == dev_id)?.mixer.map(Into::into)
 }
 
 /// A card id that is played by the virtual (paced, silent) device.

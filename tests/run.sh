@@ -245,9 +245,17 @@ suite_inputsgui() {
 suite_bridge()   { server basic "null_outputs = 1" "endpoint_port = 19354" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 HEARTH_EP_PORT=19354 run python3 tests/api/bridge.py; }
 # The real hearth-bridge with virtual devices only (HEARTH_FAKE_DEVICES is set by the test).
 suite_bridgeprog() { server basic "null_outputs = 1" "endpoint_port = 19355"; HEARTH_EP_PORT=19355 run python3 tests/api/bridgeprog.py "$WORK"; }
+# Card mixers (fake ones in files) for Hearth's volume: the server's own card and a bridge's.
+suite_volume()   {
+    dev="$WORK/volume-devices-$$.json" mix="$WORK/volume-mixer-$$.json"
+    printf '%s' '{"volume": 40, "muted": false}' > "$mix"
+    printf '%s' "{\"outputs\":[{\"id\":\"virtual-1\",\"name\":\"Fake DAC\",\"mixer\":\"$mix\"},{\"id\":\"virtual-2\",\"name\":\"Plain DAC\"}]}" > "$dev"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "endpoint_port = 19356"
+    HEARTH_EP_PORT=19356 run python3 tests/api/volume.py "$WORK" "$mix"
+}
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

@@ -109,7 +109,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
 | GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
 | PUT / DELETE | `/api/bridges/{id}` | `{name}` (empty: the name it reports) / forget a bridge that isn't connected |
-| PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?}` for a card (`format`: f32, s24, s16, flac) or input; `server` = this server's devices |
+| PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?, device_volume?}` for a card (`format`: f32, s24, s16, flac; `device_volume`: use the card's own mixer) or input; `server` = this server's devices |
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
@@ -202,6 +202,14 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       `hearth-endpoint` is now an alias (old flags, single-card mode) kept for one release;
       its outputs move from `ep:<id>` to `br:<id>:<device>`. systemd: `install.sh bridge`,
       `install.sh migrate`.
+- [x] Hardware/system volume (`crates/hearth-core/src/mixer.rs`): sound cards of the server and
+      of bridges with their own volume control use it for Hearth's volume instead of scaling
+      the samples (direct `hw:` cards: the ALSA mixer element, e.g. "PCM"; the `default`
+      device: the system volume via `wpctl`/`pactl`), so the audio reaches the DAC unchanged
+      and the signal path stays lossless. Changes made on the machine (volume keys, desktop
+      mixer) come back to Hearth within a second. Per card it can be switched back to
+      software volume (`PUT /api/bridges/{id|server}/devices/{dev}` `{device_volume}`); cards
+      without a control (HDMI, many USB DACs) use software volume.
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each

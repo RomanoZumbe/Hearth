@@ -791,7 +791,11 @@ impl Player {
             let o = &s.output;
             let mut steps = Vec::new();
             if o.has_device_volume() {
-                steps.push(Step::new("volume", None, format!("Volume {} on the device", o.volume())).detail("the speaker sets the level; Hearth sends full scale"));
+                let detail = match o.volume_control() {
+                    Some(c) => format!("the {c} sets the level; Hearth sends full scale"),
+                    None => "the speaker sets the level; Hearth sends full scale".into(),
+                };
+                steps.push(Step::new("volume", None, format!("Volume {} on the device", o.volume())).detail(detail));
             } else if o.muted() {
                 steps.push(Step::new("volume", Some(Quality::High), "Muted"));
             } else {

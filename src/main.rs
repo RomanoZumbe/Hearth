@@ -68,11 +68,29 @@ async fn main() -> Result<()> {
     if cfg.inputs {
         hearth::inputs::start(settings.clone(), devices_now.inputs.clone());
     }
+    // Volume changed on a device itself (volume keys, desktop mixer): refresh its zone.
+    {
+        let zones = zones.clone();
+        output::on_volume_changed(move |id| {
+            if let Some(z) = zones.zone_of_output(id) {
+                let _ = zones.send(&z, hearth::zone::Cmd::Refresh);
+            }
+        });
+    }
+    // Sound cards with their own mixer use it for Hearth's volume (unless switched off).
+    for e in zones.output_entries().into_iter().filter(|e| e.info.kind == output::OutputKind::Local) {
+        if let Some(o) = zones.output(&e.info.id) {
+            output::local::setup_volume(&o, settings.output_device_volume(&o.id) != Some(false));
+        }
+    }
     if cfg.local_outputs || cfg.inputs {
         let zones = zones.clone();
+        let settings = settings.clone();
         hearth::devices::watch(devices_now, cfg.local_outputs, cfg.inputs, cfg.all_alsa_devices, std::time::Duration::from_secs(3), move |c| {
             for d in &c.added_outputs {
-                zones.add_output(output::local::output(d));
+                let o = output::local::output(d);
+                output::local::setup_volume(&o, settings.output_device_volume(&o.id) != Some(false));
+                zones.add_output(o);
             }
             for id in &c.removed_outputs {
                 zones.remove_output(&output::local::output_id(id));

@@ -77,6 +77,8 @@ struct Online {
     devices: proto::Devices,
     /// Sound-card connections by device id.
     cards: HashMap<String, Arc<EndpointConn>>,
+    /// Mixer levels the bridge reported, by card.
+    levels: HashMap<String, (u32, bool)>,
 }
 
 struct Registry {
@@ -159,13 +161,32 @@ fn config_for(r: &Registry, key: &str) -> proto::BridgeConfig {
     if let Some(on) = r.online.get(key) {
         for o in &on.devices.outputs {
             let d = saved.outputs.get(&o.dev);
-            cfg.outputs.insert(o.dev.clone(), proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()) });
+            cfg.outputs.insert(
+                o.dev.clone(),
+                proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()), device_volume: use_device_volume(r, key, o) },
+            );
         }
         for i in &on.devices.inputs {
             cfg.inputs.insert(i.dev.clone(), proto::InputConfig { enabled: input_enabled(saved.inputs.get(&i.dev), &i.kind) });
         }
     }
     cfg
+}
+
+/// Whether a card's own volume control is used for Hearth's volume: it has one, and it isn't
+/// switched off (stored per output id, like for this server's cards).
+fn use_device_volume(r: &Registry, key: &str, o: &proto::OutputDevice) -> bool {
+    o.volume_control.is_some() && r.settings.output_device_volume(&output_id(key, &o.dev)) != Some(false)
+}
+
+/// Let an output's volume move its bridge card's mixer (through the bridge's control
+/// connection), starting from the level the bridge reported.
+fn attach(o: &crate::output::Output, conn: &Arc<EndpointConn>, dev: &str, level: Option<(u32, bool)>) {
+    let (conn, dev) = (conn.clone(), dev.to_string());
+    let (v, m) = level.unwrap_or((o.volume(), o.muted()));
+    o.attach_volume(Box::new(move |volume, muted| {
+        let _ = conn.send(Msg::Volume(proto::Volume { dev: dev.clone(), volume, muted }));
+    }), v, m);
 }
 
 fn push_config(r: &Registry, key: &str) {
@@ -245,7 +266,7 @@ impl Backend for BridgeInput {
 }
 
 /// Run a bridge's control connection after its Hello, until it closes.
-pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, server_name: &str, peer: &str, mut next: impl FnMut() -> Result<Msg>) -> Result<()> {
+pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, server_name: &str, peer: &str, mut next: impl FnMut() -> Result<Msg>) -> Result<()> {
     let key = key_of(&hello.id)?;
     let same_machine = hello.host.is_some() && hello.host == machine_id();
     with(|r| {
@@ -263,7 +284,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, server_name: &str, pe
         s.address = peer.split(':').next().unwrap_or(peer).to_string();
         s.version = hello.version.clone();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new() });
+        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new() });
         persist(r, &key);
         notify(r);
         Ok(())
@@ -322,6 +343,23 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, server_name: &str, pe
                     let at = if (captured_at - now).abs() < 5_000_000_000 { captured_at } else { now };
                     src.publish_at(at, &samples);
                 }
+                Msg::Volume(v) => {
+                    // The card's level (first report, or changed on the bridge machine).
+                    let known = with(|r| {
+                        Ok(match r.online.get_mut(&key).filter(|o| Arc::ptr_eq(&o.conn, &conn)) {
+                            Some(on) if on.devices.outputs.iter().any(|o| o.dev == v.dev) => {
+                                on.levels.insert(v.dev.clone(), (v.volume.min(100), v.muted));
+                                true
+                            }
+                            _ => false,
+                        })
+                    })?;
+                    let oid = output_id(&key, &v.dev);
+                    if let Some(o) = zones.output(&oid).filter(|o| known && o.has_device_volume()) {
+                        o.note_device_level(v.volume.min(100), v.muted);
+                        crate::output::volume_changed(&oid);
+                    }
+                }
                 other => tracing::debug!("bridge {key}: unexpected {other:?}"),
             }
         }
@@ -376,6 +414,22 @@ pub struct Card {
     pub output_id: String,
     pub name: String,
     pub format: Option<String>,
+    /// The card's own volume control, whether to use it, its last reported level, and the
+    /// bridge's control connection that carries volume commands.
+    pub volume_control: Option<String>,
+    pub device_volume: bool,
+    pub level: Option<(u32, bool)>,
+    pub bridge_conn: Arc<EndpointConn>,
+}
+
+impl Card {
+    /// Set up a new output for this card: its volume control (if any) and whether it's used.
+    pub fn setup_output(&self, o: &crate::output::Output) {
+        o.set_volume_control(self.volume_control.clone());
+        if self.device_volume {
+            attach(o, &self.bridge_conn, &self.dev, self.level);
+        }
+    }
 }
 
 /// Check a card connection's Hello: its bridge must be connected and the card present and on.
@@ -400,6 +454,10 @@ pub fn admit_card(hello: &proto::Hello) -> Result<Card> {
             name,
             // The server's choice, else what the bridge asks for (its local default).
             format: d.and_then(|d| d.format.clone()).or_else(|| hello.format.clone()),
+            volume_control: card.volume_control.clone(),
+            device_volume: use_device_volume(r, &key, card),
+            level: on.levels.get(&dev).copied(),
+            bridge_conn: on.conn.clone(),
             key: key.clone(),
             dev,
         })
@@ -454,6 +512,7 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
                         "dev": o.dev, "name": d.and_then(|d| d.name.clone()).unwrap_or_else(|| o.name.clone()), "device_name": o.name,
                         "max_rate": o.max_rate, "enabled": output_enabled(d), "format": d.and_then(|d| d.format.clone()).unwrap_or_else(|| "f32".into()),
                         "output_id": oid, "connected": on.cards.contains_key(&o.dev),
+                        "volume_control": o.volume_control, "device_volume": use_device_volume(r, key, o),
                     })
                 })
                 .collect(),
@@ -497,6 +556,7 @@ fn this_server(zones: &ZoneManager, server_name: &str) -> Value {
             json!({
                 "dev": e.info.id.strip_prefix("local:").unwrap_or(&e.info.id), "name": e.info.name, "device_name": e.info.name,
                 "enabled": e.enabled, "output_id": e.info.id, "connected": true,
+                "volume_control": e.info.volume_control, "device_volume": e.info.device_volume,
             })
         })
         .collect();
@@ -543,6 +603,8 @@ pub struct DevicePatch {
     /// Empty: the device's own name.
     pub name: Option<String>,
     pub format: Option<String>,
+    /// Cards: Hearth's volume moves the card's own volume control (else software volume).
+    pub device_volume: Option<bool>,
 }
 
 pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> Result<()> {
@@ -561,8 +623,24 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
         if !is_output && !is_input {
             bail!("no such device: {dev}");
         }
-        if is_input && p.format.is_some() {
-            bail!("inputs have no format setting");
+        if is_input && (p.format.is_some() || p.device_volume.is_some()) {
+            bail!("inputs have no format or volume setting");
+        }
+        if let Some(dv) = p.device_volume {
+            let card = on.devices.outputs.iter().find(|o| o.dev == dev).expect("is_output");
+            if dv && card.volume_control.is_none() {
+                bail!("{dev} has no volume control of its own");
+            }
+            r.settings.set_output_device_volume(&output_id(key, dev), dv)?;
+            // Switch the live output now (no reconnect needed).
+            if let Some(o) = zones.output(&output_id(key, dev)) {
+                if dv {
+                    attach(&o, &on.conn, dev, on.levels.get(dev).copied());
+                } else {
+                    o.detach_volume();
+                }
+                crate::output::volume_changed(&o.id);
+            }
         }
         let s = r.saved.get_mut(key).expect("online bridges are saved");
         let d = if is_output { s.outputs.entry(dev.to_string()).or_default() } else { s.inputs.entry(dev.to_string()).or_default() };
@@ -572,11 +650,12 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
         if let Some(n) = &p.name {
             d.name = clean_name(n);
         }
+        let reconnect = p.enabled.is_some() || p.name.is_some() || p.format.is_some();
         if let Some(f) = p.format {
             d.format = (f != "f32").then_some(f);
         }
         persist(r, key);
-        if is_output {
+        if is_output && reconnect {
             // The card's connection restarts with the new name/format, or stays closed if off.
             drop_card(r.online.get_mut(key).expect("online"), dev);
         }
@@ -590,6 +669,16 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
 fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<()> {
     if p.format.is_some() {
         bail!("this server's devices have no format setting");
+    }
+    if let Some(dv) = p.device_volume {
+        let oid = crate::output::local::output_id(dev);
+        let o = zones.output(&oid).ok_or_else(|| anyhow!("no such device: {dev}"))?;
+        if dv && o.volume_control().is_none() {
+            bail!("{dev} has no volume control of its own");
+        }
+        zones.settings().set_output_device_volume(&oid, dv)?;
+        crate::output::local::setup_volume(&o, dv);
+        crate::output::volume_changed(&oid);
     }
     if let Some(i) = crate::inputs::entries().into_iter().find(|i| i.device_id == dev) {
         if let Some(e) = p.enabled {
@@ -653,9 +742,9 @@ mod tests {
     fn sanitize_drops_bad_devices() {
         let d = sanitize(proto::Devices {
             outputs: vec![
-                proto::OutputDevice { dev: "a".into(), name: "A".into(), max_rate: 0 },
-                proto::OutputDevice { dev: "a".into(), name: "dup".into(), max_rate: 0 },
-                proto::OutputDevice { dev: "".into(), name: "empty".into(), max_rate: 0 },
+                proto::OutputDevice { dev: "a".into(), name: "A".into(), max_rate: 0, volume_control: None },
+                proto::OutputDevice { dev: "a".into(), name: "dup".into(), max_rate: 0, volume_control: None },
+                proto::OutputDevice { dev: "".into(), name: "empty".into(), max_rate: 0, volume_control: None },
             ],
             inputs: vec![
                 proto::InputDevice { dev: "i".into(), name: "I".into(), kind: "input".into(), rate: 96000, channels: 2, bits: Some(24) },
