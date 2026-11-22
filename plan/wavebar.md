@@ -1,0 +1,332 @@
+# Plan: the wave bar (seek bar) – fixes, separate places, wave themes
+
+Status: **planned, nothing built yet** (written 2026-11-22, after commit `d644696`; user
+decisions in §6). Self-contained: everything needed to pick this up later is in this file.
+
+**Goal.**
+- Fix the thin line that shows behind the wave in Now Playing.
+- Give Now Playing and the player bar at the bottom their own wave settings.
+- Make the wave bar themeable with **wave themes**: their own theme files, with renderers,
+  shapes and music-driven effects. Colours default to the current UI theme and can be
+  overridden by the wave theme, by the UI theme and per appearance profile in Settings.
+
+Words used here:
+- **Place**: Now Playing (`now`) or the player bar (`bar`).
+- **Source**: what the wave shows. `waveform` is the track's loudness over time, `live` is the
+  oscilloscope of what is heard, `plain` is a slider.
+- **Wave theme**: how it looks.
+
+---
+
+## 0. Ground rules (carry over to every phase)
+
+- Original work; no copying of other players' visuals or code.
+- **Commit only when the user asks.** Don't run `rm`.
+- Tests are silent: null/virtual outputs only. Visual checks happen in the emulator
+  (`-no-audio`), against a scratch server with `audio_analysis = true` and the test
+  library `/tmp/hearth-tests/music/long` (90 s tones). Never play on the user's Sonos.
+- Wave theme files are data, never code (§6): every value is validated on the server, as
+  for UI themes (`src/themes.rs`). Nothing from a file ends up in CSS or JS as a string
+  without a check.
+- Effects respect `prefers-reduced-motion` and get lighter on touch devices (as the card
+  effects do). The spectrum stream is only opened when something shown needs it.
+- Update `README.md`, `themes/README.md` and the tests with every phase. Restart the user's
+  server after Rust builds.
+
+### How to build and test
+- `cargo build --release`.
+- `tests/run.sh` runs all suites; `tests/run.sh cardsgui themes` runs single ones.
+- UI tests run the real `web/app.js` in jsdom (`tests/ui/*.mjs`, helpers in `lib.mjs`).
+  jsdom has **no canvas**, so drawing code must be split into geometry (testable, plain
+  numbers) and painting (checked with a recording fake 2D context and in the emulator).
+- Emulator: `~/Android/Sdk/emulator/emulator -avd hearth-test -no-window -no-audio`. Use
+  `adb reverse tcp:9348 tcp:9348`, open `http://localhost:9348/#/now` in Chrome, then
+  `adb forward tcp:9230 localabstract:chrome_devtools_remote` and evaluate JS over CDP. Pick
+  the tab by URL: old tabs with the same URL are frozen.
+
+---
+
+## 1. What exists today (facts from the code)
+
+- **One setting for both places.** `seekStyle()` in `web/app.js` (localStorage
+  `hearth.seekStyle`, profile key `seek_style`, values `waveform | scope | plain`) is used by
+  the player bar (`drawPlayerWaveform`, `.seek-wrap` with canvas `.seek-wf`) *and* by Now
+  Playing (`npFrame`, `.np-progress` with canvas `.np-wf`). The W key and the wave button in
+  Now Playing (`cycleSeekStyle`) change both.
+- **Track waveform.** `waveformFor(track_id)` loads the analysis (1000 loudness points plus
+  1000 brightness points). `waveformBars(wf, bars)` spreads loud and quiet parts per track.
+  `drawWaveform(canvas, wf, frac, col)` draws mirrored rounded bars, 3 px step (2 px bar,
+  1 px gap): the played part in the accent (brighter sound leans to `accent-2`), the rest in
+  muted text colour.
+- **Live wave.** `SCOPE` shares one `/api/zones/{id}/spectrum` WebSocket between both
+  places. Frames carry `bands` (log-spaced FFT bands), `peak_db`, `rms_db` and `wave`
+  (oscilloscope samples). `drawScope` draws a smooth line, with fill and glow on the played
+  side and muted on the rest, **plus a full-width centre line**
+  (`ctx.fillRect(0, mid, w, 1)` in `col.line`).
+- **Colours.** `seekColors(el, nowPlaying)`:
+  - player bar: `--accent`, `--accent-2`, `--text-3`, line `--line`;
+  - Now Playing: the cover colour `--np-accent`, highlight white, rest white at 32 %, and
+    line **white** (drawn at 80 % opacity).
+- **The "thin line" (confirmed in the emulator, 2026-11-22):** it's that centre line in the
+  live wave in Now Playing: white at 80 % across the whole width, behind the trace. The
+  waveform style draws no such line.
+- **UI themes** (`src/themes.rs`, `themes/`) already have:
+  - a typed `LOOK` schema, variants, folder themes with assets;
+  - a suggested `layout-preset` (offered, not forced);
+  - safe value checks, the in-app editor (custom themes `custom-*`), import/export;
+  - profile sync (`appearance_profiles`: `theme`, `seek_style`, `grid_size`, `icon_set`,
+    `layout`).
+- **Now Playing** already reads the spectrum stream (`NP.spec`, bass for its own effects),
+  so music-driven wave effects there need no new server data.
+
+---
+
+## 2. Places and sources
+
+- Per place: **source** (`waveform | live | plain`) and **wave theme**. Profile key `wave`:
+  ```json
+  {"now": {"source": "live", "theme": "neon-glow"}, "bar": {"source": "waveform", "theme": "hearth"}}
+  ```
+  A missing part means the default: source `waveform`, theme `hearth`, or what the UI
+  theme suggests once accepted.
+- **Migration.** An existing `seek_style` becomes the source of both places. After that it
+  is no longer written; old clients keep reading it, so one profile field stays for one
+  release.
+- The W key and the wave button change the **place you're looking at**: in Now Playing
+  only Now Playing, elsewhere the player bar. Settings → Appearance gets a "Wave bar"
+  section with both places (§5).
+- Each place opens the spectrum stream only if it needs it: source `live`, or a wave theme
+  with music effects while that place is visible.
+
+---
+
+## 3. Wave themes
+
+### 3.1 Files
+`themes/waves/<id>.toml`, or a folder `themes/waves/<id>/wave.toml` with fixed assets
+(only `sprite.png` ≤ 512 KB for particle shapes, checked like theme assets). Served by
+`GET /api/waves` (validated and merged with variants, like `/api/themes`). Custom wave
+themes from the editor are `themes/waves/custom-*`. Import/export works as for UI themes.
+
+```toml
+name = "Neon Glow"
+author = "Hearth"
+format = 1
+
+[shape]                  # how the values are drawn
+renderer = "mirror-bars" # bars | mirror-bars | blocks | dots | line | area | ribbon
+bar-width = 2            # px (1–12)
+gap = 1                  # px (0–8)
+radius = 1               # px, capped at half the bar width
+height = 0.92            # share of the bar's height (0.2–1)
+baseline = "center"      # center | bottom
+smooth = 0.6             # line/area/ribbon smoothing (0–1)
+line-width = 2           # line/ribbon (0.5–6)
+center-line = "none"     # none | played | full (the line behind the wave)
+
+[colors]                 # each a UI theme token or a colour (#rgb, #rrggbb, rgb(), rgba(), hsl())
+played = "accent"        # tokens: accent, accent-2, text, text-2, text-3, line, bg, cover
+played-2 = "accent-2"    # gradient end / bright-sound tint
+rest = "text-3"
+rest-opacity = 0.55
+glow = "accent"
+gradient = "brightness"  # none | horizontal | vertical | brightness
+
+[effects]                # all optional, 0 = off
+glow = 6                 # px blur around the played part
+playhead = "glow"        # none | line | dot | glow
+bass-pulse = 0.4         # bars swell with the bass (live data)
+sparks = 0.3             # small particles thrown off loud peaks at the playhead
+trail = 0.5              # live wave: earlier traces fade out behind the current one
+shimmer = 0.2            # a light sweep along the played part
+reflection = 0.25        # a faint mirror image below (baseline = bottom)
+
+[variants.soft]          # like UI themes: only the differences
+name = "Soft"
+effects = { glow = 2, sparks = 0 }
+```
+
+- **Values.** Every key has a type and range (word list or number range), validated in
+  Rust with the same pattern as `LOOK` in `themes.rs`. Unknown keys are refused, with a
+  message naming the key.
+- **Colours.** Only plain colours and the listed tokens are accepted, as `safe_value` does:
+  no `url()`, no `var()`, no other functions.
+- **Renderers and sources.**
+  - `bars`, `mirror-bars`, `blocks` (LED segments) and `dots` draw magnitudes: the
+    waveform's bar heights, or for the live wave the trace's envelope per slot.
+  - `line`, `area` and `ribbon` draw the live trace itself, or the waveform's outline.
+  - So every wave theme works with both sources.
+
+### 3.2 Bundled wave themes
+- **Hearth**: today's waveform bars and live line, without the centre line.
+- **Hearth Line**: a thin outline for both sources.
+- **Studio**: flat bars, no effects.
+- **LED**: blocks with a peak hold.
+- **Neon Glow**: mirror bars, glow, sparks, playhead glow; suggested by Neon Tokyo.
+- **Ink**: area with a soft vertical gradient.
+- **Vinyl Groove**: thin ribbon with a reflection.
+
+Where a variant fits (soft, compact), it's added as a variant rather than a new file.
+
+### 3.3 Colours: who decides
+Per colour role (`played`, `played-2`, `rest`, `rest-opacity`, `glow`), the first that is
+set wins:
+1. **Settings, per profile.** An override for this wave theme, saved in the appearance
+   profile (`wave.colors.<theme>.<role>`).
+2. **The wave theme file.** A plain colour wins here. A token (`accent`, …) goes on to 3–4.
+3. **The UI theme's `[wave]` table.** Colours for the roles; variants can change them. See
+   §3.4.
+4. **The UI theme's token.** `accent`, `accent-2`, `text-3`, … In Now Playing, `accent`
+   (and the `cover` token) means the cover colour `--np-accent`, unless the wave theme
+   sets `colors.cover = false`.
+
+The defaults reproduce today's colours, so nothing changes for anyone who doesn't pick
+anything.
+
+### 3.4 UI themes and waves
+A UI theme may have:
+```toml
+[wave]
+theme = "neon-glow"      # suggested wave theme (offered once, like layout-preset)
+played = "#ff3cac"
+glow = "#7b2fff"
+```
+It is validated in `themes.rs`, and variants can override it. Neon Tokyo suggests Neon Glow
+and sets its colours; its variants (Arcade, Hologram, Night Market, …) can choose their own
+wave theme and colours.
+
+### 3.5 Drawing (web)
+- A new module `web/wave.js`, imported by `app.js`. It holds: the renderers, colour
+  resolution, effects state, and one place object per canvas (`now`, `bar`, Settings
+  previews).
+- **Geometry vs painting.** Geometry (bar rectangles, line points, block cells, spark
+  particles) is computed into plain arrays. A painter draws them on a 2D context. Tests
+  check geometry and use a recording fake context.
+- Canvases are sized to the device pixel ratio as now. Bar heights stay cached per track
+  and width (`waveformBars`).
+- **Frame budget.**
+  - No music effects: redraw about 10× a second, as now.
+  - With effects: animation frames, but only while the place is visible and the zone is
+    playing.
+  - Touch devices: glow blur is capped and sparks are fewer.
+  - `prefers-reduced-motion`: effects are off, only the wave and the playhead remain.
+- **Effect inputs.** `rms_db` and the bass bands from the spectrum frames (the same
+  smoothing as Now Playing's bass), plus the play position.
+
+---
+
+## 4. Server
+- `src/waves.rs`: load, validate and merge variants of wave themes. It shares validation
+  helpers with `themes.rs`: move the common parts (colour check, ranges, variants merge,
+  assets) into a small shared module.
+- API:
+  - `GET /api/waves`;
+  - `POST /api/waves` (save own), `POST /api/waves/import`, `DELETE /api/waves/{id}`,
+    `GET /api/waves/{id}/export`;
+  - `GET /api/waves/{id}/{asset}`;
+  - event `waves_changed`.
+
+  Bundled wave themes can't be changed (same rules as UI themes).
+- `themes.rs`: the `[wave]` table (suggested theme, role colours) for themes and variants.
+- `appearance.rs`: the profile key `wave`, checked: places `now`/`bar`, sources, theme
+  ids, colours via the same colour check. `seek_style` is still accepted (migration).
+
+---
+
+## 5. Settings and editor
+- **Settings → Appearance → Wave bar.**
+  - Two rows, **Now Playing** and **Player bar**. Each has a source switch (Waveform, Live,
+    Plain) and a wave theme picker with live previews: small canvases drawing a demo
+    waveform, animated only on hover or focus.
+  - Under the picker: colour overrides for the chosen theme (played, second colour, rest,
+    glow), each with "theme default" and reset.
+  - A hint when the UI theme suggests a wave theme (Apply / No thanks), like the layout
+    suggestion.
+- **Wave theme editor**, modelled on the theme editor (`openThemeEditor`): groups Shape,
+  Colours, Effects; live preview in both places; Save / Save as copy (`custom-*`);
+  Remove, Import, Export.
+- The W key and the wave button as in §2. The button's tooltip names the place.
+
+---
+
+## 5a. Phases
+
+Each phase ends with its tests green, docs updated, a visual check in the emulator (both
+places), and the user's server restarted if Rust changed. Commit only when asked.
+
+### Phase 1: Fix the line, separate the places
+- Remove the full-width centre line in Now Playing; in the player bar make it a faint line
+  on the played side only. Phase 2 makes it a wave theme setting.
+- Separate source per place: profile key `wave` with migration from `seek_style`, the W
+  key and the button act on the current place, Settings shows both places (source only for
+  now). Server: `appearance.rs` accepts and checks `wave`.
+- Tests:
+  - UI: the places are independent, W in Now Playing doesn't change the bar, migration
+    from `seek_style`, the setting follows another device on the same profile;
+  - API: bad `wave` values are refused;
+  - geometry check that the live wave in Now Playing has no full-width line (recording
+    fake context).
+
+### Phase 2: Wave theme files and the server
+- `src/waves.rs`, the shared validation module, `/api/waves` and assets. Bundled
+  **Hearth** and **Hearth Line** reproduce today's looks (minus the line); the rest of
+  §3.2 follows in phase 3.
+- Tests: unit tests (parse, ranges, colours, unknown keys, variants, assets, refusal of
+  `url()`/`var()`); API (list, save own, import/export, bundled refused).
+
+### Phase 3: Renderers and colours in the web app
+- `web/wave.js` with geometry and painter. Renderers: bars, mirror-bars, blocks, dots,
+  line, area, ribbon, all working with both sources. Colour resolution steps 2–4 of §3.3
+  (no profile overrides yet). The wave theme picker per place in Settings. The bundled
+  themes from §3.2.
+- Tests: geometry per renderer and source, colour resolution (tokens, Now Playing cover
+  colour, plain colours), the picker saving to the profile, previews present.
+
+### Phase 4: Music effects
+- Glow, playhead, bass pulse, sparks, trail, shimmer, reflection, with inputs from the
+  spectrum stream.
+- The stream opens only when a visible place needs it. Reduced motion turns effects off;
+  touch devices get lighter effects.
+- Tests: effect geometry from synthetic frames (bass → swell, peak → sparks, trail decay),
+  the reduced-motion switch, the stream not opened when not needed (fake WebSocket count).
+  Visual check in the emulator, plus a frame-time check with many effects on: software
+  rendering, as for the card effects.
+
+### Phase 5: Colour overrides and UI themes
+- The `[wave]` table in UI themes (suggested theme, colours; variants). The suggestion is
+  offered in Settings. Per-profile colour overrides in Settings.
+- Neon Tokyo: suggests Neon Glow with its colours; its variants pick fitting wave
+  themes/colours.
+- Tests: resolution order 1–4 of §3.3 end to end; suggestion offered, not forced; Apply /
+  No thanks; overrides follow the profile to another device.
+
+### Phase 6: Wave theme editor and finish
+- Editor (save/copy/remove/import/export, live preview in both places), the
+  `waves_changed` event, README / `themes/README.md` (format reference for wave themes),
+  examples.
+- Tests: editor suite like `themeeditorgui`; import/export roundtrip; a list that updates
+  when a wave theme is added elsewhere.
+
+---
+
+## 6. User decisions (2026-11-22)
+
+1. **Style and look per place.** Now Playing and the player bar each have their own source
+   (waveform / live / plain) and wave theme. The W key and the wave button change the place
+   you're looking at.
+2. **Looks plus music effects.** Renderers, shapes, colours, gradients, glow, and effects
+   driven by the music (bass pulse, sparks, playhead glow, trails, …). Reduced motion is
+   respected, and effects are lighter on phones.
+3. **Declarative TOML.** A fixed, server-validated set of renderers, effects and values; no
+   code in theme files.
+4. **Colour overrides in all three places.** The wave theme file, the UI theme (`[wave]`,
+   which can also suggest a wave theme), and Settings per appearance profile. Defaults come
+   from the current UI theme.
+
+---
+
+## 7. Later / out of scope
+- Wave themes reacting to individual frequency bands (spectrum bars in the seek bar). The
+  data is there; the seek bar is too small to read it well.
+- Wave themes for the Android app's notification (not a web canvas).
+- Animated wallpapers driven by the music (that belongs to UI themes, not the wave bar).
