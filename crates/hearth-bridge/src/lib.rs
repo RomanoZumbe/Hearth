@@ -346,6 +346,8 @@ struct CardHandle {
     stop: Arc<AtomicBool>,
     stream: Arc<Mutex<Option<TcpStream>>>,
     format: Option<String>,
+    /// The format the card's thread asks for when it (re)connects.
+    reconnect_format: Arc<Mutex<Option<String>>>,
 }
 
 impl CardHandle {
@@ -366,8 +368,16 @@ fn apply_config(sh: &Arc<Shared>, cfg: proto::BridgeConfig) {
         for dev in &listed {
             let want = cfg.outputs.get(dev).filter(|c| c.enabled);
             let format = want.and_then(|c| c.format.clone()).or_else(|| sh.opts.format.clone());
-            match (want, cards.get(dev)) {
-                (Some(_), Some(h)) if h.format == format && !h.stop.load(Ordering::SeqCst) => {}
+            match (want, cards.get_mut(dev)) {
+                (Some(_), Some(h)) if !h.stop.load(Ordering::SeqCst) => {
+                    // The server switches a playing card's format itself; a later reconnect
+                    // asks for the new one.
+                    if h.format != format {
+                        tracing::info!("card {dev}: format {}", format.as_deref().unwrap_or("f32"));
+                        h.format = format;
+                        *h.reconnect_format.lock() = h.format.clone();
+                    }
+                }
                 (Some(_), existing) => {
                     if let Some(h) = existing {
                         h.stop();
@@ -432,11 +442,13 @@ fn apply_volume(sh: &Arc<Shared>, cfg: &proto::BridgeConfig, listed: &[String]) 
 fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>) -> CardHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let stream = Arc::new(Mutex::new(None));
-    let h = CardHandle { stop: stop.clone(), stream: stream.clone(), format: format.clone() };
+    let reconnect_format = Arc::new(Mutex::new(format.clone()));
+    let h = CardHandle { stop: stop.clone(), stream: stream.clone(), format, reconnect_format: reconnect_format.clone() };
     let _ = std::thread::Builder::new().name(format!("card-{dev}")).spawn(move || {
         let max_rate = sh.sent.lock().outputs.iter().find(|o| o.dev == dev).map(|o| o.max_rate).unwrap_or(0);
         let mut backoff = Duration::from_millis(300);
         while !stop.load(Ordering::SeqCst) && sh.running.load(Ordering::Relaxed) {
+            let format = reconnect_format.lock().clone();
             match card_session(&sh, &dev, format.as_deref(), max_rate, &stop, &stream) {
                 Ok(()) => backoff = Duration::from_millis(300),
                 Err(e) => {

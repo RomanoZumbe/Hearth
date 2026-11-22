@@ -1308,8 +1308,8 @@ async fn bridges(State(s): State<AppState>) -> ApiResult<Value> {
 
 /// Rename a bridge (`{name}`; empty: the name it reports).
 async fn bridge_rename(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
-    let id2 = id.clone();
-    blocking(move || crate::bridge::rename(&id2, &b.name)).await?;
+    let (zones, id2) = (s.zones.clone(), id.clone());
+    blocking(move || crate::bridge::rename(&zones, &id2, &b.name)).await?;
     bridge_entry(&s, &id)
 }
 

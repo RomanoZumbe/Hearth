@@ -215,6 +215,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       audio inputs) and one section per bridge (status, rename, forget when offline, cards
       on/off with name, format and volume source, inputs on/off). Any output can be renamed
       (`PUT /api/outputs/{id}/name`); the name is used everywhere (zones, signal path).
+- [x] Bridge parity: every output feature (groups, transfer, volume, EQ, ReplayGain, signal
+      path, health, calibration, sync offset, alarms) works on bridge cards and inputs (suite
+      `parity`). Renaming a bridge or card and changing a card's format apply while it plays.
+      An endpoint or bridge card that reconnects within 10 minutes gets its software volume,
+      mute and group back.
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each

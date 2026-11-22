@@ -142,7 +142,7 @@ pub fn new_conn(hello: &proto::Hello) -> (Arc<EndpointConn>, Receiver<Outgoing>)
         id: hello.id.clone(),
         name: hello.name.clone(),
         max_rate: hello.max_rate,
-        format: proto::SampleFormat::parse(hello.format.as_deref()),
+        format: parking_lot::Mutex::new(proto::SampleFormat::parse(hello.format.as_deref())),
         browser: hello.kind.as_deref() == Some("browser"),
         tx,
         alive: AtomicBool::new(true),

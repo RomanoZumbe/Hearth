@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phases 1–5 and 4b done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **all phases done (1–6, plus 4b)** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -561,6 +561,34 @@ keys and Hearth's slider stay in step.
   Fill any gap, and add a test row for each to the `bridge` suite.
 - README (roadmap, run instructions, protocol table), `tests/README.md`,
   `hearth.example.toml` (`inputs`), and the deprecation note for `hearth-endpoint`.
+
+- *As built:*
+  - **Suite `parity`** (25 checks) runs a real `hearth-bridge` with virtual devices. Covered:
+    - a mixed group with a server output, playing in sync;
+    - transport and lossless rating in the signal path; health;
+    - software volume and mute; EQ; ReplayGain;
+    - renaming and changing the format while playing, with no reconnect and no interruption;
+    - sync offset; calibration start; transfer from a server zone;
+    - an alarm on the bridge card whose source is the bridge's line in (volume set,
+      recording);
+    - a bridge restart: name, format, EQ, sync offset, software volume and group come back.
+
+    Device volume is covered by `volume`, system sound and the feedback rule by `bridge` and
+    `bridgeprog`. Crossfade isn't a Hearth feature, so there was nothing to check.
+  - **Gaps found and fixed.**
+    - *Reconnects reset volume and broke groups.* An endpoint or bridge card that reconnects
+      used to come back at 100 % software volume and alone. Now `ZoneManager` remembers volume,
+      mute and zone partners of outputs that went away (10 min) and gives them back. This
+      also helps the Android app and browsers on flaky Wi-Fi.
+    - *Renames and format changes forced a reconnect.* Renaming a bridge or card and changing
+      a card's format no longer reconnect it:
+      - `Output.device_name` is changeable (`set_device_name`; a custom name stays);
+      - `EndpointConn.format` is switchable (endpoints decode every audio type);
+      - the bridge keeps the card connected and only remembers the format for a later
+        reconnect.
+  - **Docs.** README roadmap and API, `tests/README.md`, this plan. `hearth.example.toml`
+    already has `inputs`; the `hearth-endpoint` deprecation is in the README run
+    instructions.
 
 ---
 

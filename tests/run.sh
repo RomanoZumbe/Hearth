@@ -261,9 +261,11 @@ suite_bridgesgui() {
     HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "null_outputs = 1" "endpoint_port = 19357"
     HEARTH_EP_PORT=19357 run node tests/ui/bridges.mjs web
 }
+# Every per-output/per-input feature on a real bridge card and input (virtual devices only).
+suite_parity()   { server basic "null_outputs = 1" "endpoint_port = 19358" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; HEARTH_EP_PORT=19358 run python3 tests/api/parity.py "$WORK"; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

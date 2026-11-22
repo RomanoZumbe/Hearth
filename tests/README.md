@@ -20,7 +20,7 @@ and ffmpeg. Logs and generated music go to `$HEARTH_TEST_DIR` (default `$TMPDIR/
   persistence across restarts, access key, library/playlists, timers/alarms, calibration, Cast,
   endpoint formats incl. FLAC through a real `hearth-endpoint` (the bridge's single-card alias) on
   ALSA's null device, bridges with a Python fake bridge (`bridge`) and the real `hearth-bridge`
-  with virtual devices only (`bridgeprog`)).
+  with virtual devices only (`bridgeprog`, `volume`, `parity`)).
 - `HEARTH_FAKE_DEVICES=<file.json>` gives the server (and the bridge) virtual sound cards and
   inputs instead of real ones (`inputs`, `inputsgui` suites); virtual inputs send an inaudible
   test pattern that the tests check sample by sample.

@@ -164,7 +164,7 @@ try:
     check("card off: output gone", wait(lambda: not output(C2)))
     check("…bridge logged it", wait(lambda: "card off: virtual-2" in open(LOG).read()))
     call("PUT", f"/api/bridges/{bid}/devices/virtual-1", {"format": "flac"})
-    check("card 1 reconnects with FLAC", wait(lambda: "card on: virtual-1 (flac)" in open(LOG).read() and output(C1)))
+    check("card 1 switches to FLAC while connected", wait(lambda: "card virtual-1: format flac" in open(LOG).read() and output(C1)))
     zc = wait(lambda: zone_of(C1))
     api(f"/api/zones/{zc}/queue", {"album_id": album["id"], "mode": "replace"})
     check("FLAC card plays", wait(lambda: (lambda z: z["state"] == "playing" and z["position_ms"] > 2000)(api(f"/api/zones/{zc}")), 10))

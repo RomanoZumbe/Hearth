@@ -187,7 +187,7 @@ impl Names {
     pub fn default_name(&self, outputs: &[Arc<Output>]) -> String {
         if outputs.len() == 1 {
             // What a reset gives back: the device's own name.
-            return outputs[0].device_name.clone();
+            return outputs[0].device_name();
         }
         outputs.iter().map(|o| self.output_name(o)).collect::<Vec<_>>().join(" + ")
     }
@@ -363,6 +363,18 @@ pub struct OutputEntry {
     pub zone_id: Option<String>,
 }
 
+/// What an output had when it went away (see `ZoneManager::gone`).
+struct Gone {
+    volume: u32,
+    muted: bool,
+    /// Other outputs of its zone.
+    peers: Vec<String>,
+    at: std::time::Instant,
+}
+
+/// How long a returning output gets its volume and group back.
+const COMEBACK: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub struct ZoneManager {
     /// Every output currently present, including hidden ones.
     outputs: Mutex<Vec<Arc<Output>>>,
@@ -372,6 +384,9 @@ pub struct ZoneManager {
     names: Arc<Names>,
     /// Saved zones waiting for their outputs (see `persist`).
     pending: Mutex<Vec<persist::SavedZone>>,
+    /// Outputs that went away recently (an endpoint or bridge card reconnecting): their
+    /// software volume, mute and group, given back when they return.
+    gone: Mutex<std::collections::HashMap<String, Gone>>,
     last_saved: Mutex<String>,
     lead_ns: i64,
     zones: Mutex<BTreeMap<String, Zone>>,
@@ -391,6 +406,7 @@ impl ZoneManager {
             disabled: Mutex::new(disabled),
             names: Names::new(settings.clone()),
             pending: Mutex::new(Vec::new()),
+            gone: Mutex::new(Default::default()),
             last_saved: Mutex::new(String::new()),
             settings,
             lead_ns: lead_ms as i64 * 1_000_000,
@@ -606,12 +622,30 @@ impl ZoneManager {
         self.remove_output(&output.id);
         apply_range(&self.settings, &output);
         output.set_name(self.names.custom(&output.id).as_deref());
+        // Back within a few minutes (reconnected): its software volume and mute as they were.
+        let back = self.gone.lock().remove(&output.id).filter(|g| g.at.elapsed() < COMEBACK);
+        if let Some(g) = &back {
+            if !output.has_device_volume() {
+                output.set_volume(g.volume);
+                output.set_muted(g.muted);
+            }
+        }
         self.outputs.lock().push(output.clone());
         let _ = self.events.send(Event::OutputsChanged);
         if self.is_enabled(&output.id) {
             let oid = output.id.clone();
             let id = self.spawn_zone(vec![output]);
             self.restore_pending();
+            // …and its group, if one of its partners is still there.
+            if let Some(g) = back {
+                let mine = self.zone_of_output(&oid);
+                let partner = g.peers.iter().filter_map(|p| self.zone_of_output(p)).find(|z| Some(z) != mine.as_ref());
+                if let (Some(mine), Some(partner)) = (mine, partner) {
+                    if self.group(&partner, &[mine]).is_ok() {
+                        tracing::info!("{oid} is back: rejoined its group");
+                    }
+                }
+            }
             // The restore may have grouped the new output into another zone.
             Some(self.zone_of_output(&oid).unwrap_or(id))
         } else {
@@ -630,6 +664,18 @@ impl ZoneManager {
 
     /// Unregister an output; its zone shrinks, or disappears if it was the only output.
     pub fn remove_output(&self, output_id: &str) {
+        if let Some(o) = self.output(output_id) {
+            let peers = self
+                .zone_of_output(output_id)
+                .and_then(|z| self.zones.lock().get(&z).map(|z| z.output_ids()))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p != output_id)
+                .collect();
+            let mut gone = self.gone.lock();
+            gone.retain(|_, g| g.at.elapsed() < COMEBACK);
+            gone.insert(output_id.to_string(), Gone { volume: o.volume(), muted: o.muted(), peers, at: std::time::Instant::now() });
+        }
         let existed = {
             let mut outs = self.outputs.lock();
             let before = outs.len();
@@ -795,6 +841,15 @@ impl ZoneManager {
             let _ = self.send(&id, Cmd::Refresh);
         }
         self.wait_snapshot(zone)
+    }
+
+    /// Output names changed (e.g. a bridge renamed): zones and clients pick them up.
+    pub fn names_changed(&self) {
+        let ids: Vec<String> = self.zones.lock().keys().cloned().collect();
+        for id in ids {
+            let _ = self.send(&id, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
     }
 
     /// Rename one output (speaker) everywhere; empty: the device's own name. Same as renaming

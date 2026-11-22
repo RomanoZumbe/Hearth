@@ -147,6 +147,18 @@ check("stop: server tells the bridge", wait(lambda: ("input_stop", "line-in") in
 fb.set_devices(outputs=[OUTS[0]])
 check("card removed from the list: gone from the bridge's devices", wait(lambda: [o["dev"] for o in bridge()["outputs"]] == ["virtual-1"]))
 
+# ---- a card and an input with the same id (ALSA's duplex devices, e.g. alsa:default)
+fb.set_devices(inputs=INS + [{"dev": "virtual-1", "name": "Same-id input", "kind": "input", "rate": 48000, "channels": 2, "bits": 16}])
+wait(lambda: any(i["dev"] == "virtual-1" for i in bridge()["inputs"]))
+r = call("PUT", "/api/bridges/kitchen/devices/virtual-1", {"enabled": True, "kind": "input"})
+check("same id: kind input switches the input", next(i for i in r["inputs"] if i["dev"] == "virtual-1")["enabled"] is True, r["inputs"])
+check("…and leaves the card alone", next(o for o in r["outputs"] if o["dev"] == "virtual-1")["enabled"] is True and wait(lambda: output(C1)))
+r = call("PUT", "/api/bridges/kitchen/devices/virtual-1", {"name": "Card name", "kind": "output"})
+check("…kind output renames the card only", next(o for o in r["outputs"] if o["dev"] == "virtual-1")["name"] == "Card name" and next(i for i in r["inputs"] if i["dev"] == "virtual-1")["name"] == "Same-id input", r)
+call("PUT", "/api/bridges/kitchen/devices/virtual-1", {"name": "Desk", "kind": "output"})
+check("bad kind refused", status("PUT", "/api/bridges/kitchen/devices/virtual-1", {"enabled": True, "kind": "both"}) == 400)
+fb.set_devices(inputs=INS)
+
 # ---- reconnect keeps the settings
 fb.close()
 check("bridge gone: offline", wait(lambda: not bridge()["online"]))

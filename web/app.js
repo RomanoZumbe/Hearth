@@ -3916,8 +3916,10 @@ function settingsDevices() {
 /// Set while Settings → Devices is open: refills this server's and the bridges' devices.
 let refreshDevices = null;
 
-const putDevice = (bridge, dev, body, msg) =>
-  attempt(() => api(`/bridges/${encodeURIComponent(bridge)}/devices/${encodeURIComponent(dev)}`, { method: "PUT", body }), msg);
+/// Change a card (`kind: "output"`) or input of a bridge or this server. The kind matters: ALSA
+/// gives duplex devices (e.g. `alsa:default`) the same id as a card and as an input.
+const putDevice = (bridge, dev, body, msg, kind = "output") =>
+  attempt(() => api(`/bridges/${encodeURIComponent(bridge)}/devices/${encodeURIComponent(dev)}`, { method: "PUT", body: { ...body, kind } }), msg);
 
 /// "Volume: card mixer “PCM”" or "Volume: software" for a card with its own volume control.
 function volumeSelect(name, control, on, set) {
@@ -4041,7 +4043,7 @@ function bridgeInputRow(b, i) {
   const sw = h("input", { type: "checkbox", checked: i.enabled, "aria-label": `Use ${i.name} as a live input` });
   sw.addEventListener("change", async () => {
     sw.disabled = true;
-    const ok = await putDevice(b.id, i.dev, { enabled: sw.checked }, `${i.name} ${sw.checked ? "switched on" : "switched off"}`);
+    const ok = await putDevice(b.id, i.dev, { enabled: sw.checked }, `${i.name} ${sw.checked ? "switched on" : "switched off"}`, "input");
     if (!ok) sw.checked = !sw.checked;
     sw.disabled = false;
     refreshDevices?.();
@@ -4049,7 +4051,7 @@ function bridgeInputRow(b, i) {
   const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${i.name}`, onclick: async () => {
     const name = window.prompt("Name for this input (empty: the default)", i.name);
     if (name === null) return;
-    await putDevice(b.id, i.dev, { name }, "Renamed");
+    await putDevice(b.id, i.dev, { name }, "Renamed", "input");
     refreshDevices?.();
   } }, icon("pencil"));
   const system = i.kind === "system";

@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use crate::capture::{self, Backend, LoopRule, Source, SourceKind};
 use crate::events::{Event, EventTx};
 use crate::output::net::{EndpointConn, Outgoing};
-use crate::proto::{self, Msg};
+use crate::proto::{self, Msg, SampleFormat};
 use crate::settings::Settings;
 use crate::zone::ZoneManager;
 
@@ -444,11 +444,7 @@ pub fn admit_card(hello: &proto::Hello) -> Result<Card> {
         if !output_enabled(d) {
             bail!("card {dev} of bridge {key} is switched off");
         }
-        // One card and no name of its own (a Pi with one DAC): just the bridge's name.
-        let name = match d.and_then(|d| d.name.clone()) {
-            None if on.devices.outputs.len() == 1 => display_name(&saved),
-            n => format!("{} · {}", display_name(&saved), n.unwrap_or_else(|| card.name.clone())),
-        };
+        let name = card_name(r, &key, &dev).unwrap_or_else(|| card.name.clone());
         Ok(Card {
             output_id: output_id(&key, &dev),
             name,
@@ -462,6 +458,29 @@ pub fn admit_card(hello: &proto::Hello) -> Result<Card> {
             dev,
         })
     })
+}
+
+/// A card's output name: "Bridge · Card", or just the bridge's name when it has one card and
+/// that card has no name of its own (a Pi with one DAC).
+fn card_name(r: &Registry, key: &str, dev: &str) -> Option<String> {
+    let on = r.online.get(key)?;
+    let card = on.devices.outputs.iter().find(|o| o.dev == dev)?;
+    let saved = r.saved.get(key).cloned().unwrap_or_default();
+    Some(match saved.outputs.get(dev).and_then(|d| d.name.clone()) {
+        None if on.devices.outputs.len() == 1 => display_name(&saved),
+        n => format!("{} · {}", display_name(&saved), n.unwrap_or_else(|| card.name.clone())),
+    })
+}
+
+/// Give the bridge's playing cards their current names (after a rename), without reconnecting.
+fn rename_cards(r: &Registry, key: &str, zones: &ZoneManager) {
+    let Some(on) = r.online.get(key) else { return };
+    for dev in on.cards.keys() {
+        if let (Some(o), Some(n)) = (zones.output(&output_id(key, dev)), card_name(r, key, dev)) {
+            o.set_device_name(&n);
+        }
+    }
+    zones.names_changed();
 }
 
 /// A card connection started playing (remembered so it can be closed on changes).
@@ -572,19 +591,14 @@ fn this_server(zones: &ZoneManager, server_name: &str) -> Value {
     json!({ "id": THIS_SERVER, "name": server_name, "this_server": true, "online": true, "outputs": outputs, "inputs": inputs })
 }
 
-/// Rename a bridge (empty: the name it reports). Its cards reconnect under the new name.
-pub fn rename(key: &str, name: &str) -> Result<()> {
+/// Rename a bridge (empty: the name it reports). Its cards keep playing under the new name.
+pub fn rename(zones: &ZoneManager, key: &str, name: &str) -> Result<()> {
     let name = clean_name(name);
     with(|r| {
         let s = r.saved.get_mut(key).ok_or_else(|| anyhow!("no such bridge: {key}"))?;
         s.name = name;
         persist(r, key);
-        if let Some(on) = r.online.get_mut(key) {
-            let devs: Vec<String> = on.cards.keys().cloned().collect();
-            for d in devs {
-                drop_card(on, &d);
-            }
-        }
+        rename_cards(r, key, zones);
         sync_sources(r, key);
         notify(r);
         Ok(())
@@ -605,6 +619,19 @@ pub struct DevicePatch {
     pub format: Option<String>,
     /// Cards: Hearth's volume moves the card's own volume control (else software volume).
     pub device_volume: Option<bool>,
+    /// "output" (a card) or "input". Needed when both have the same id, which ALSA does for
+    /// duplex devices such as `alsa:default`; without it a card is meant if there is one.
+    pub kind: Option<String>,
+}
+
+/// Which of a device id's two possible meanings a patch is for: `true` = the input.
+fn wants_input(kind: Option<&str>, has_output: bool, has_input: bool) -> Result<bool> {
+    match kind {
+        Some("input") => Ok(true),
+        Some("output") => Ok(false),
+        None => Ok(!has_output && has_input),
+        Some(k) => bail!("unknown device kind {k:?} (output or input)"),
+    }
 }
 
 pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> Result<()> {
@@ -618,8 +645,10 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
     }
     with(|r| {
         let on = r.online.get(key).ok_or_else(|| anyhow!("no such bridge: {key} (it has to be connected to change its devices)"))?;
-        let is_output = on.devices.outputs.iter().any(|o| o.dev == dev);
-        let is_input = on.devices.inputs.iter().any(|i| i.dev == dev);
+        let has_output = on.devices.outputs.iter().any(|o| o.dev == dev);
+        let has_input = on.devices.inputs.iter().any(|i| i.dev == dev);
+        let is_input = wants_input(p.kind.as_deref(), has_output, has_input)?;
+        let (is_input, is_output) = (is_input && has_input, !is_input && has_output);
         if !is_output && !is_input {
             bail!("no such device: {dev}");
         }
@@ -650,14 +679,23 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
         if let Some(n) = &p.name {
             d.name = clean_name(n);
         }
-        let reconnect = p.enabled.is_some() || p.name.is_some() || p.format.is_some();
+        let format = p.format.clone();
         if let Some(f) = p.format {
             d.format = (f != "f32").then_some(f);
         }
         persist(r, key);
-        if is_output && reconnect {
-            // The card's connection restarts with the new name/format, or stays closed if off.
-            drop_card(r.online.get_mut(key).expect("online"), dev);
+        if is_output {
+            if p.enabled == Some(false) {
+                // Off: its output goes away (the bridge closes the card too).
+                drop_card(r.online.get_mut(key).expect("online"), dev);
+            }
+            if p.name.is_some() {
+                rename_cards(r, key, zones);
+            }
+            // A new format applies to the playing card at once (endpoints decode every format).
+            if let (Some(f), Some(c)) = (format, r.online.get(key).and_then(|o| o.cards.get(dev))) {
+                *c.format.lock() = SampleFormat::parse(Some(&f));
+            }
         }
         push_config(r, key);
         sync_sources(r, key);
@@ -670,17 +708,14 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
     if p.format.is_some() {
         bail!("this server's devices have no format setting");
     }
-    if let Some(dv) = p.device_volume {
-        let oid = crate::output::local::output_id(dev);
-        let o = zones.output(&oid).ok_or_else(|| anyhow!("no such device: {dev}"))?;
-        if dv && o.volume_control().is_none() {
-            bail!("{dev} has no volume control of its own");
+    let oid = crate::output::local::output_id(dev);
+    let output = zones.output(&oid);
+    let input = crate::inputs::entries().into_iter().find(|i| i.device_id == dev);
+    if wants_input(p.kind.as_deref(), output.is_some(), input.is_some())? {
+        let i = input.ok_or_else(|| anyhow!("no such device: {dev}"))?;
+        if p.device_volume.is_some() {
+            bail!("inputs have no volume setting");
         }
-        zones.settings().set_output_device_volume(&oid, dv)?;
-        crate::output::local::setup_volume(&o, dv);
-        crate::output::volume_changed(&oid);
-    }
-    if let Some(i) = crate::inputs::entries().into_iter().find(|i| i.device_id == dev) {
         if let Some(e) = p.enabled {
             crate::inputs::set_enabled(&i.id, e)?;
         }
@@ -688,10 +723,17 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
             crate::inputs::set_name(&i.id, Some(n))?;
         }
     } else {
-        let oid = crate::output::local::output_id(dev);
-        zones.output(&oid).ok_or_else(|| anyhow!("no such device: {dev}"))?;
-        if p.name.is_some() {
-            bail!("sound cards of this server can't be renamed yet");
+        let o = output.ok_or_else(|| anyhow!("no such device: {dev}"))?;
+        if let Some(dv) = p.device_volume {
+            if dv && o.volume_control().is_none() {
+                bail!("{dev} has no volume control of its own");
+            }
+            zones.settings().set_output_device_volume(&oid, dv)?;
+            crate::output::local::setup_volume(&o, dv);
+            crate::output::volume_changed(&oid);
+        }
+        if let Some(n) = &p.name {
+            zones.rename_output(&oid, n)?;
         }
         if let Some(e) = p.enabled {
             zones.set_enabled(&oid, e)?;

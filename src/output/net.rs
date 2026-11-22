@@ -23,8 +23,9 @@ pub struct EndpointConn {
     pub name: String,
     /// Highest sample rate the endpoint wants (0 = any); higher sources are resampled.
     pub max_rate: u32,
-    /// Sample encoding the endpoint asked for.
-    pub format: crate::proto::SampleFormat,
+    /// Sample encoding (what the endpoint asked for; a bridge card's can change while it
+    /// plays, since endpoints decode every audio message type).
+    pub format: parking_lot::Mutex<crate::proto::SampleFormat>,
     /// The web app playing in a browser (Hello `kind: "browser"`).
     pub browser: bool,
     pub tx: Sender<Outgoing>,
@@ -34,6 +35,10 @@ pub struct EndpointConn {
 }
 
 impl EndpointConn {
+    pub fn format(&self) -> crate::proto::SampleFormat {
+        *self.format.lock()
+    }
+
     pub fn send(&self, m: Msg) -> Result<()> {
         if !self.alive.load(Ordering::Relaxed) {
             return Err(anyhow!("endpoint {} disconnected", self.name));
@@ -87,7 +92,7 @@ impl Sink for NetSink {
             None => samples,
         };
         let ch = fmt.channels;
-        let msg = self.conn.format.message_with(play_at, data, ch, self.out_rate, self.sent);
+        let msg = self.conn.format().message_with(play_at, data, ch, self.out_rate, self.sent);
         self.sent += (data.len() / ch.max(1) as usize) as u64;
         self.conn.send(msg)
     }
@@ -104,7 +109,7 @@ impl Sink for NetSink {
         if let (Some(f), true) = (self.fmt, self.resampler.is_some()) {
             v.push(resample_step(f.rate, self.out_rate));
         }
-        let fmt = match self.conn.format {
+        let fmt = match self.conn.format() {
             SampleFormat::F32 => "32-bit float",
             SampleFormat::S24 => "24-bit PCM",
             SampleFormat::S16 => "16-bit PCM",
@@ -130,7 +135,7 @@ impl Sink for NetSink {
 
     fn output_bits(&self) -> Option<u16> {
         use crate::proto::SampleFormat;
-        match self.conn.format {
+        match self.conn.format() {
             SampleFormat::F32 => None,
             SampleFormat::S24 | SampleFormat::Flac => Some(24),
             SampleFormat::S16 => Some(16),
