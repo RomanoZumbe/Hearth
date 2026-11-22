@@ -21,7 +21,7 @@
 //! | 12 AudioS16 | srv→ep | `i64 play_at, i16 samples[]` (Hello `format: "s16"`) |
 //! | 13 AudioS24 | srv→ep | `i64 play_at, packed 24-bit samples[]` (Hello `format: "s24"`) |
 //! | 14 AudioFlac | srv→ep | `i64 play_at, FLAC frames` (Hello `format: "flac"`, see `flac.rs`) |
-//! | 15 Status    | ep→srv | JSON [`crate::output::SinkStats`]: latency, buffer, sync error, dropout totals (every ~2 s; optional) |
+//! | 15 Status    | ep→srv | JSON [`crate::sink::SinkStats`]: latency, buffer, sync error, dropout totals (every ~2 s; optional) |
 //!
 //! Browsers use the same messages over a WebSocket (`/api/endpoint`): one binary message per
 //! frame, without the `u32 len` prefix.
@@ -93,7 +93,7 @@ pub enum Msg {
     /// One or more FLAC frames (24-bit, lossless).
     AudioFlac { play_at: i64, data: Vec<u8> },
     /// Playback health reported by the endpoint.
-    Status(crate::output::SinkStats),
+    Status(crate::sink::SinkStats),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn status_roundtrip() {
-        let s = crate::output::SinkStats { dropouts: 2, dropout_ms: 31.5, latency_ms: Some(23.2), buffered_ms: Some(410.0), ..Default::default() };
+        let s = crate::sink::SinkStats { dropouts: 2, dropout_ms: 31.5, latency_ms: Some(23.2), buffered_ms: Some(410.0), ..Default::default() };
         match read_msg(&mut &Msg::Status(s).encode()[..]).unwrap() {
             Msg::Status(back) => assert_eq!(back, s),
             _ => panic!("wrong message"),
@@ -359,7 +359,7 @@ mod tests {
         f.extend(((json.len() + 1) as u32).to_le_bytes());
         f.push(15);
         f.extend(json);
-        assert!(matches!(read_msg(&mut &f[..]).unwrap(), Msg::Status(crate::output::SinkStats { dropouts: 1, .. })));
+        assert!(matches!(read_msg(&mut &f[..]).unwrap(), Msg::Status(crate::sink::SinkStats { dropouts: 1, .. })));
     }
 
     #[test]
@@ -376,5 +376,37 @@ mod tests {
         }
         assert_eq!(SampleFormat::parse(Some("s16")), SampleFormat::S16);
         assert_eq!(SampleFormat::parse(None), SampleFormat::F32);
+    }
+
+    /// The wire format is shared with the Android app, browsers and older endpoints: these
+    /// frames must never change.
+    #[test]
+    fn golden_frames() {
+        let cases: [(Msg, &[u8]); 9] = [
+            (Msg::TimeReq { t1: 1 }, &[9, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (Msg::TimeResp { t1: 1, t2: 2, t3: -1 }, &[25, 0, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255]),
+            (Msg::Configure { rate: 48000, channels: 2 }, &[7, 0, 0, 0, 5, 0x80, 0xbb, 0, 0, 2, 0]),
+            (Msg::Audio { play_at: 0, samples: vec![1.0] }, &[13, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x3f]),
+            (Msg::Flush, &[1, 0, 0, 0, 7]),
+            (Msg::Ping, &[1, 0, 0, 0, 8]),
+            (Msg::CaptureStop, &[1, 0, 0, 0, 10]),
+            (Msg::CaptureData { samples: vec![1, -1] }, &[5, 0, 0, 0, 11, 1, 0, 0xff, 0xff]),
+            (Msg::AudioS16 { play_at: 2, samples: vec![3] }, &[11, 0, 0, 0, 12, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0]),
+        ];
+        for (m, want) in cases {
+            assert_eq!(m.encode(), want, "{m:?}");
+            assert_eq!(format!("{:?}", read_msg(&mut &want[..]).unwrap()), format!("{m:?}"));
+        }
+        // A Hello as the Android app and old endpoints send it (no optional fields).
+        let json = br#"{"protocol":1,"id":"p","name":"Phone","version":"0.7.0"}"#;
+        let mut f = ((json.len() + 1) as u32).to_le_bytes().to_vec();
+        f.push(1);
+        f.extend(json);
+        match read_msg(&mut &f[..]).unwrap() {
+            Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
+            other => panic!("{other:?}"),
+        }
+        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None };
+        assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
     }
 }

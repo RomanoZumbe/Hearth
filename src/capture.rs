@@ -7,8 +7,7 @@
 //! least one zone plays it. Playing a device's audio back onto that same device would feed
 //! back, so those outputs are refused.
 
-use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -18,12 +17,10 @@ use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::audio::Format;
+/// Capture process and format, shared with `hearth-bridge`.
+pub use hearth_core::system_sound::{self, read_chunks, spawn_system_capture, CHANNELS, CHUNK_SAMPLES, RATE};
 use crate::output::{Output, OutputKind};
 
-pub const RATE: u32 = 48_000;
-pub const CHANNELS: u16 = 2;
-/// Samples per chunk (20 ms of stereo at 48 kHz).
-pub const CHUNK_SAMPLES: usize = (RATE as usize / 50) * CHANNELS as usize;
 /// Per-listener backlog in chunks (~0.5 s). If a zone falls behind the capture clock, audio is
 /// dropped instead of letting latency grow.
 const BACKLOG: usize = 25;
@@ -179,62 +176,6 @@ pub fn open(id: &str) -> Result<(Receiver<Vec<f32>>, Format)> {
 /// Start capturing the default output's monitor as raw s16le stereo 48 kHz on stdout.
 /// `HEARTH_CAPTURE_CMD` replaces the capture command (run with `sh -c`), e.g. to record a
 /// specific PipeWire sink; it must write the same raw format to stdout.
-pub fn spawn_system_capture() -> Result<Child> {
-    if let Ok(cmd) = std::env::var("HEARTH_CAPTURE_CMD") {
-        return Command::new("sh")
-            .args(["-c", &format!("exec {cmd}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| anyhow!("HEARTH_CAPTURE_CMD failed to start: {e}"));
-    }
-    let pw = Command::new("pw-record")
-        .args([
-            "-P",
-            "{ stream.capture.sink=true node.name=hearth-capture media.name=\"Hearth capture\" }",
-            "--format",
-            "s16",
-            "--rate",
-            &RATE.to_string(),
-            "--channels",
-            &CHANNELS.to_string(),
-            "--raw",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Ok(child) = pw {
-        return Ok(child);
-    }
-    Command::new("parec")
-        .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", &format!("--rate={RATE}"), &format!("--channels={CHANNELS}"), "--raw"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| anyhow!("neither pw-record (PipeWire) nor parec (PulseAudio) could be started: {e}"))
-}
-
-/// Read 20 ms chunks of s16le from `r` and call `f` with them as f32, until EOF or `f` says stop.
-pub fn read_chunks(mut r: impl Read, mut f: impl FnMut(&[f32]) -> bool) {
-    let mut bytes = vec![0u8; CHUNK_SAMPLES * 2];
-    let mut samples = vec![0f32; CHUNK_SAMPLES];
-    loop {
-        if r.read_exact(&mut bytes).is_err() {
-            return;
-        }
-        for (s, b) in samples.iter_mut().zip(bytes.chunks_exact(2)) {
-            *s = i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0;
-        }
-        if !f(&samples) {
-            return;
-        }
-    }
-}
-
 /// The server's own system audio.
 pub struct LocalBackend {
     child: Mutex<Option<Child>>,
@@ -284,10 +225,7 @@ impl Drop for LocalBackend {
 
 /// Register the server's own system audio if a capture tool is installed.
 pub fn register_local(server_name: &str) {
-    let available = std::env::var_os("HEARTH_CAPTURE_CMD").is_some() || ["pw-record", "parec"].iter().any(|t| {
-        std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file()))
-    });
-    if !available {
+    if !system_sound::available() {
         tracing::info!("system audio capture unavailable (needs pw-record or parec)");
         return;
     }
@@ -357,19 +295,5 @@ mod tests {
         }
         assert_eq!(c.len(), BACKLOG);
         assert_eq!(starts.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn s16_conversion() {
-        let mut raw = Vec::new();
-        for i in 0..CHUNK_SAMPLES {
-            raw.extend((if i == 0 { i16::MIN } else if i == 1 { 16384 } else { 0 }).to_le_bytes());
-        }
-        let mut got = Vec::new();
-        read_chunks(&raw[..], |c| {
-            got.extend_from_slice(&c[..2]);
-            true
-        });
-        assert_eq!(got, vec![-1.0, 0.5]);
     }
 }

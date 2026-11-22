@@ -20,6 +20,12 @@ contrib/systemd/install.sh && systemctl --user enable --now hearth
 
 Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README.md`).
 
+Code layout (Cargo workspace): the server is the root package (`src/`); `crates/hearth-core`
+holds what the server shares with the bridge (endpoint protocol, clock, sound-card playback,
+system-sound capture, DSP, FLAC, sink interface) and has no server-only dependencies;
+`crates/hearth-bridge` builds the program for other machines (today `hearth-endpoint`).
+`cargo build --release` builds both programs.
+
 ## HTTPS (optional)
 
 Set `https_listen = "0.0.0.0:9443"` to serve the web app over HTTPS as well; plain HTTP keeps
@@ -61,7 +67,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
   Smaller drift (crystal tolerance, clock-offset updates) is low-passed and corrected by dropping
   or repeating a single frame. Measured on one host: about 0.1 ms self-reported error. Not yet
   measured acoustically or across machines.
-* **Endpoints** (`hearth-endpoint`, protocol in `src/proto.rs`): connect over TCP 9331 and find
+* **Endpoints** (`hearth-endpoint`, protocol in `crates/hearth-core/src/proto.rs`): connect over TCP 9331 and find
   the server via UDP 9332. They estimate the clock offset from NTP-style exchanges (the
   min-RTT sample of the last 30) and play through the same synced local sink. They appear as
   outputs and zones on connect and disappear on disconnect.
@@ -119,7 +125,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 - [x] M2 sync: reference clock, timestamped audio, per-sink drift correction
 - [x] M3 endpoint protocol v1 + `hearth-endpoint`: broadcast discovery, clock sync, lossless f32 PCM
 - [x] M3.1: endpoint formats f32 / s24 / s16 / flac (HEP 12–14; FLAC is Hearth's own small
-      encoder in `src/flac.rs`: fixed predictors, Rice coding, stereo decorrelation, wasted
+      encoder in `crates/hearth-core/src/flac.rs`: fixed predictors, Rice coding, stereo decorrelation, wasted
       bits; lossless 24-bit at 42–54 % of s24 on CD material, ~230× realtime; frames verified
       against symphonia), endpoints resampled to their `max_rate`, systemd user units
       (`contrib/systemd/`), zones/queues/groups saved and restored across restarts

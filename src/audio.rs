@@ -18,11 +18,7 @@ use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Format {
-    pub rate: u32,
-    pub channels: u16,
-}
+pub use hearth_core::format::Format;
 
 pub struct Decoder {
     inner: Inner,

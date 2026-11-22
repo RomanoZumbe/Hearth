@@ -1,4 +1,7 @@
-//! Hearth: local-first music server. Shared by the `hearth` server and `hearth-endpoint`.
+//! Hearth: local-first music server. Code shared with `hearth-bridge` lives in `hearth-core`;
+//! its modules are re-exported here so `crate::proto`, `crate::clock`, … keep working.
+
+pub use hearth_core::{clock, dsp, flac, proto};
 
 pub mod alarms;
 pub mod analysis;
@@ -9,10 +12,7 @@ pub mod calibrate;
 pub mod capture;
 pub mod cast;
 pub mod audio;
-pub mod clock;
 pub mod config;
-pub mod dsp;
-pub mod flac;
 pub mod genres;
 pub mod endpoint;
 pub mod eq;
@@ -22,7 +22,6 @@ pub mod library;
 pub mod metadata;
 pub mod mpd;
 pub mod output;
-pub mod proto;
 pub mod replaygain;
 pub mod services;
 pub mod settings;

@@ -1,7 +1,7 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **planned, nothing built yet** (written 2026-11-22, after commit `fb92203`; user
-decisions in §6). Self-contained: everything needed to pick this up later is in this file.
+Status: **phase 1 done** (2026-11-22); plan written after commit `fb92203`; user
+decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
 target and source, much like the server. Every one of its sound cards becomes an output you
@@ -296,6 +296,18 @@ on the new build. Commit only when asked.
   axum, symphonia, tokio or lofty; the bridge binary is smaller than today's 3.1 MB
   endpoint; `cargo build -p hearth-core` builds on its own. A unit test in core checks that
   proto encode/decode is unchanged (golden bytes for each message).
+- *As built:* root `Cargo.toml` is the server package plus `[workspace]` with shared
+  `[workspace.dependencies]` and `default-members = [".", "crates/hearth-bridge"]`, so
+  `cargo build --release` builds both programs. Core modules: `clock`, `dsp`, `flac`,
+  `format` (`Format`), `playback` (was `output/local.rs` minus `discover`), `proto`, `signal`
+  (`Quality`, `Step`, `combine`, labels, resample/channel steps), `sink` (`Sink`,
+  `SinkStats`), `system_sound` (capture process, `available()`, chunk reader, `RATE` …),
+  `timesync`, plus `hostname()`. The server re-exports them (`pub use hearth_core::{clock,
+  dsp, flac, proto}` in `lib.rs`; `audio::Format`, `output::{Sink, SinkStats}`,
+  `output::local::*`, `signalpath::*`, `capture::{RATE, …}`), so no call sites changed.
+  `crates/hearth-bridge` still builds the binary `hearth-endpoint` (2.9 MB, was 3.1 MB); its
+  tree has no rusqlite/axum/symphonia/tokio/lofty/hyper/ureq/rustls. symphonia is only a
+  dev-dependency of core (FLAC cross-check). `tests/run.sh` runs `cargo test --workspace --lib`.
 
 ### Phase 2: Audio in on the server
 - Core: `devices.rs` (listing incl. inputs, the fake-devices file, polling watcher) and

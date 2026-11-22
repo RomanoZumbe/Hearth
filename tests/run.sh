@@ -236,8 +236,8 @@ ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themea
 SUITES=${*:-$ALL}
 
 say "unit tests"
-if cargo test --release -q --lib > "$WORK/logs/unit.log" 2>&1; then
-    printf '  ok    %-10s %s\n' unit "$(grep -oE '[0-9]+ passed' "$WORK/logs/unit.log" | head -1)"
+if cargo test --release -q --workspace --lib > "$WORK/logs/unit.log" 2>&1; then
+    printf '  ok    %-10s %s passed\n' unit "$(grep -oE '[0-9]+ passed' "$WORK/logs/unit.log" | awk '{n += $1} END {print n}')"
 else
     FAILED="$FAILED unit"; printf '  FAIL  unit       see %s\n' "$WORK/logs/unit.log"
 fi

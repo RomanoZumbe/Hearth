@@ -1,0 +1,17 @@
+[package]
+name = "hearth-bridge"
+version = "0.1.0"
+edition = "2024"
+description = "Hearth bridge: offers a machine's sound cards and audio to a Hearth server"
+
+[[bin]]
+name = "hearth-endpoint"
+path = "src/main.rs"
+
+[dependencies]
+hearth-core = { path = "../hearth-core" }
+anyhow = { workspace = true }
+clap = { workspace = true }
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

@@ -3,7 +3,6 @@
 //! Connects to a Hearth server (given, or found by UDP broadcast), keeps its clock aligned to
 //! the server's with NTP-style exchanges, and plays the timestamped PCM it receives in sync.
 
-use std::collections::VecDeque;
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -15,12 +14,13 @@ use clap::Parser;
 use parking_lot::Mutex;
 use tracing_subscriber::EnvFilter;
 
-use hearth::audio::Format;
-use hearth::capture;
-use hearth::clock;
-use hearth::output::local::{self, LocalSink};
-use hearth::output::Sink;
-use hearth::proto::{self, Hello, Msg};
+use hearth_core::clock;
+use hearth_core::format::Format;
+use hearth_core::playback::{self as local, LocalSink};
+use hearth_core::proto::{self, Hello, Msg};
+use hearth_core::sink::Sink;
+use hearth_core::system_sound as capture;
+use hearth_core::timesync::TimeSync;
 
 #[derive(Parser)]
 #[command(name = "hearth-endpoint", version, about = "Hearth network audio endpoint")]
@@ -52,14 +52,6 @@ struct Args {
     /// List sound cards and exit.
     #[arg(long)]
     list_devices: bool,
-}
-
-fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "endpoint".into())
 }
 
 fn discover() -> Result<SocketAddr> {
@@ -94,27 +86,6 @@ fn resolve(server: &Option<String>) -> Result<SocketAddr> {
     }
 }
 
-/// Clock offset estimator: keeps recent samples and uses the one with the smallest round trip,
-/// since it has the least queuing delay and therefore the least asymmetry error.
-struct TimeSync {
-    samples: VecDeque<(i64, i64)>, // (rtt, offset)
-}
-
-impl TimeSync {
-    fn add(&mut self, t1: i64, t2: i64, t3: i64, t4: i64) -> Option<(i64, i64)> {
-        let rtt = (t4 - t1) - (t3 - t2);
-        let offset = ((t2 - t1) + (t3 - t4)) / 2;
-        if rtt < 0 {
-            return None;
-        }
-        self.samples.push_back((rtt, offset));
-        while self.samples.len() > 30 {
-            self.samples.pop_front();
-        }
-        self.samples.iter().min_by_key(|s| s.0).copied()
-    }
-}
-
 fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
     let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).context("connect")?;
     stream.set_nodelay(true)?;
@@ -144,7 +115,7 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
 
     let result = (|| -> Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
-        let mut ts = TimeSync { samples: VecDeque::new() };
+        let mut ts = TimeSync::new();
         let mut sink = LocalSink::new(device.to_string(), clock::with_offset(offset.clone()));
         let mut configured = false;
         let mut capture: Option<Capture> = None;
@@ -257,7 +228,7 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let host = hostname();
+    let host = hearth_core::hostname("endpoint");
     let hello = Hello {
         protocol: proto::VERSION,
         id: args.id.clone().unwrap_or_else(|| format!("{host}-{}", args.device)),

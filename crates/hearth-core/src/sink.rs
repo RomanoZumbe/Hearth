@@ -1,0 +1,63 @@
+//! The sink interface: an open audio stream that a player writes timestamped PCM into. Used by
+//! the server's outputs and by the bridge's sound cards.
+
+use anyhow::Result;
+
+use crate::format::Format;
+
+/// An open audio stream. Every chunk carries the reference time (see [`crate::clock`]) at which
+/// its first frame must reach the listener; the sink is responsible for hitting that time.
+/// The player paces writes, so `write` normally doesn't block for long.
+pub trait Sink: Send {
+    /// Prepare for `fmt`. Called before the first write and whenever the source format changes;
+    /// lets already-written audio finish first.
+    fn configure(&mut self, fmt: Format) -> Result<()>;
+    /// Queue interleaved samples. Consecutive writes after a configure/flush are contiguous.
+    fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()>;
+    /// Discard buffered audio (pause, seek, skip, stop).
+    fn flush(&mut self);
+    /// Block until everything written has been played.
+    fn drain(&mut self);
+    /// Whether the last `configure` could be honoured without resampling.
+    fn bit_perfect(&self) -> bool {
+        true
+    }
+    /// What this sink does to the audio (resampling, channel layout, mixer, transport), for
+    /// the signal path. Volume and EQ are added by the player.
+    fn signal_steps(&self) -> Vec<crate::signal::Step> {
+        Vec::new()
+    }
+    /// Bit depth delivered to the device; `None` for float or unknown.
+    fn output_bits(&self) -> Option<u16> {
+        None
+    }
+    /// Running playback statistics (counters only grow while the sink lives).
+    fn stats(&self) -> SinkStats {
+        SinkStats::default()
+    }
+}
+
+/// Playback health of a sink, for the signal path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SinkStats {
+    /// Audio that didn't play as it should: gaps (underruns) and skips/silence from resyncs.
+    #[serde(default)]
+    pub dropouts: u64,
+    #[serde(default)]
+    pub dropout_ms: f64,
+    /// Network speakers: the device restarted the stream (it had run dry or reconnected).
+    #[serde(default)]
+    pub interruptions: u64,
+    /// Delay from writing to the DAC to sound (driver-reported), already compensated.
+    #[serde(default)]
+    pub latency_ms: Option<f64>,
+    /// Averaged timing error against the reference clock.
+    #[serde(default)]
+    pub sync_error_ms: Option<f64>,
+    /// Audio waiting in the device buffer.
+    #[serde(default)]
+    pub buffered_ms: Option<f64>,
+    /// Browser endpoints: audio is blocked until someone clicks or presses a key there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_gesture: bool,
+}

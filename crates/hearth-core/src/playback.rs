@@ -1,0 +1,575 @@
+//! Local sound cards through cpal (ALSA on Linux), synchronized to a reference clock.
+//!
+//! The writer pushes samples into a lock-free ring buffer and records the reference time of
+//! the first frame (the *anchor*). The audio callback knows how many frames it has consumed
+//! and when its buffer will reach the DAC (callback→playback latency reported by the driver),
+//! so it can compare "when this frame will be heard" with "when it should be heard":
+//!
+//! * error > 20 ms (start, underrun, clock step): fix at once with silence or by dropping frames
+//! * smaller drift (crystal tolerance, clock-offset updates): low-pass the error and drop or
+//!   duplicate a single frame when it exceeds ±0.5 ms. That's inaudible and gives up to
+//!   ~1000 ppm of correction.
+//!
+//! The same sink is used by the server (reference = server clock) and by the bridge
+//! (reference = local clock + time-sync offset).
+
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Context, Result};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use crossbeam_channel::{bounded, Sender};
+use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::format::Format;
+use crate::sink::{Sink, SinkStats};
+use crate::clock::{self, RefClock};
+use crate::dsp::{map_channels, Linear};
+
+const RING_SECS: f64 = 4.0;
+const HARD_NS: i64 = 20_000_000;
+const SOFT_NS: f64 = 500_000.0;
+const MAX_CHANNELS: usize = 32;
+const UNSET: i64 = i64::MIN;
+
+/// Whether an ALSA PCM is shown by default: direct hardware (`hw:`, exclusive and bit-perfect)
+/// and the shared system mixer (`default`). Plugin aliases (front, surround51, plughw, ...)
+/// are hidden unless `all` is set.
+fn wanted(id: &str, all: bool) -> bool {
+    all || id == "alsa:default" || id.starts_with("alsa:hw:") || !id.starts_with("alsa:")
+}
+
+pub struct DeviceEntry {
+    pub id: String,
+    pub name: String,
+}
+
+pub fn list_devices(all: bool) -> Vec<DeviceEntry> {
+    let host = cpal::default_host();
+    let devices = match host.output_devices() {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!("cannot enumerate sound cards: {e}");
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for dev in devices {
+        let Ok(id) = dev.id() else { continue };
+        let id = id.to_string();
+        if !wanted(&id, all) {
+            continue;
+        }
+        let mut name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.clone());
+        if id == "alsa:default" {
+            name = format!("System Output ({name})");
+        }
+        out.push(DeviceEntry { id, name });
+    }
+    out
+}
+
+fn find_device(id: &str) -> Result<cpal::Device> {
+    let host = cpal::default_host();
+    if id.is_empty() || id == "default" {
+        return host.default_output_device().ok_or_else(|| anyhow!("no default output device"));
+    }
+    host.output_devices()?
+        .find(|d| d.id().map(|i| i.to_string() == id).unwrap_or(false))
+        .ok_or_else(|| anyhow!("sound card {id} not found"))
+}
+
+/// Highest sample rate the device supports (0 if unknown).
+pub fn max_rate(id: &str) -> u32 {
+    find_device(id)
+        .ok()
+        .and_then(|d| d.supported_output_configs().ok())
+        .and_then(|cs| cs.map(|c| c.max_sample_rate()).max())
+        .unwrap_or(0)
+}
+
+struct Shared {
+    /// Reference time of the first frame written since configure/flush.
+    anchor: AtomicI64,
+    flush: AtomicBool,
+    // Statistics written by the audio callback.
+    dropouts: std::sync::atomic::AtomicU64,
+    dropout_frames: std::sync::atomic::AtomicU64,
+    latency_ns: AtomicI64,
+    sync_err_ns: AtomicI64,
+    buffered_frames: std::sync::atomic::AtomicU64,
+    rate: std::sync::atomic::AtomicU32,
+}
+
+struct Stream {
+    stop: Sender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+pub struct LocalSink {
+    device_id: String,
+    clock: RefClock,
+    src: Option<Format>,
+    dev: Option<Format>,
+    shared: Arc<Shared>,
+    producer: Option<Producer<f32>>,
+    stream: Option<Stream>,
+    resampler: Option<Linear>,
+    scratch: Vec<f32>,
+    mapped: Vec<f32>,
+    end_at: i64,
+    /// Integer sample format of the open device stream (None: float).
+    out_bits: Option<u16>,
+}
+
+impl LocalSink {
+    pub fn new(device_id: String, clock: RefClock) -> Self {
+        Self {
+            device_id,
+            clock,
+            src: None,
+            dev: None,
+            shared: Arc::new(Shared {
+                anchor: AtomicI64::new(UNSET),
+                flush: AtomicBool::new(false),
+                dropouts: Default::default(),
+                dropout_frames: Default::default(),
+                latency_ns: AtomicI64::new(-1),
+                sync_err_ns: AtomicI64::new(0),
+                buffered_frames: Default::default(),
+                rate: Default::default(),
+            }),
+            producer: None,
+            stream: None,
+            resampler: None,
+            scratch: Vec::new(),
+            mapped: Vec::new(),
+            end_at: 0,
+            out_bits: None,
+        }
+    }
+
+    /// A silent device that pulls audio at exactly real-time speed with a fixed 20 ms output
+    /// latency, running the same callback code as a sound card. For tests (`--device virtual`):
+    /// ALSA's `null` device isn't paced and so can't show real timing.
+    fn open_virtual(&mut self, want: Format) -> Result<()> {
+        const LATENCY_NS: i64 = 20_000_000;
+        let dev = want;
+        let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
+        let (producer, consumer) = RingBuffer::<f32>::new(cap);
+        self.shared.rate.store(dev.rate, Ordering::Relaxed);
+        let mut ctx = CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev);
+        let (stop_tx, stop_rx) = bounded::<()>(1);
+        let thread = std::thread::Builder::new().name("out-virtual".into()).spawn(move || {
+            let start = Instant::now();
+            let mut done = 0u64;
+            let mut buf = vec![0f32; dev.rate as usize / 50 * dev.channels as usize];
+            while stop_rx.try_recv().is_err() {
+                let due = (start.elapsed().as_secs_f64() * dev.rate as f64) as u64;
+                let mut n = (due - done) as usize;
+                while n > 0 {
+                    let chunk = n.min(buf.len() / dev.channels as usize);
+                    ctx.fill::<f32>(&mut buf[..chunk * dev.channels as usize], LATENCY_NS);
+                    n -= chunk;
+                    done += chunk as u64;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })?;
+        self.dev = Some(dev);
+        self.out_bits = None;
+        self.producer = Some(producer);
+        self.resampler = None;
+        self.stream = Some(Stream { stop: stop_tx, thread: Some(thread) });
+        Ok(())
+    }
+
+    fn open_stream(&mut self, want: Format) -> Result<()> {
+        self.stream = None;
+        self.producer = None;
+        self.shared.anchor.store(UNSET, Ordering::SeqCst);
+        self.shared.flush.store(false, Ordering::SeqCst);
+        if self.device_id == "virtual" {
+            return self.open_virtual(want);
+        }
+        let device = find_device(&self.device_id)?;
+
+        // Prefer an exact rate/channel match (bit-perfect path), best sample format first.
+        let rank = |f: SampleFormat| match f {
+            SampleFormat::F32 => 0,
+            SampleFormat::I32 => 1,
+            SampleFormat::I24 => 2,
+            SampleFormat::I16 => 3,
+            _ => 9,
+        };
+        let exact = device
+            .supported_output_configs()
+            .context("querying output configs")?
+            .filter(|c| c.channels() == want.channels)
+            .filter(|c| c.min_sample_rate() <= want.rate && want.rate <= c.max_sample_rate())
+            .filter(|c| rank(c.sample_format()) < 9)
+            .min_by_key(|c| rank(c.sample_format()))
+            .map(|c| c.with_sample_rate(want.rate));
+        let supported = match exact {
+            Some(c) => c,
+            None => device.default_output_config().context("no default output config")?,
+        };
+        let sample_format = supported.sample_format();
+        self.out_bits = match sample_format {
+            SampleFormat::I32 => Some(32),
+            SampleFormat::I24 => Some(24),
+            SampleFormat::I16 | SampleFormat::U16 => Some(16),
+            _ => None,
+        };
+        let mut config: StreamConfig = supported.into();
+        config.buffer_size = cpal::BufferSize::Default;
+        let dev = Format { rate: config.sample_rate, channels: config.channels };
+        if dev.channels as usize > MAX_CHANNELS {
+            return Err(anyhow!("too many channels: {}", dev.channels));
+        }
+        if dev != want {
+            tracing::info!("{}: {want:?} not supported, using {dev:?} (resampling)", self.device_id);
+        }
+
+        let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
+        let (producer, consumer) = RingBuffer::<f32>::new(cap);
+        self.shared.rate.store(dev.rate, Ordering::Relaxed);
+        let ctx = CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev);
+        let (stop_tx, stop_rx) = bounded::<()>(1);
+        let (ready_tx, ready_rx) = bounded::<Result<()>>(1);
+        let name = self.device_id.clone();
+
+        let thread = std::thread::Builder::new().name(format!("out-{name}")).spawn(move || {
+            let built = match sample_format {
+                SampleFormat::F32 => build::<f32>(&device, &config, ctx),
+                SampleFormat::I32 => build::<i32>(&device, &config, ctx),
+                SampleFormat::I24 => build::<cpal::I24>(&device, &config, ctx),
+                SampleFormat::I16 => build::<i16>(&device, &config, ctx),
+                SampleFormat::U16 => build::<u16>(&device, &config, ctx),
+                f => Err(anyhow!("unsupported sample format {f}")),
+            };
+            match built {
+                Ok(stream) => {
+                    let _ = ready_tx.send(Ok(()));
+                    let _ = stop_rx.recv();
+                    drop(stream);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            }
+        })?;
+        ready_rx.recv().map_err(|_| anyhow!("output thread died"))??;
+
+        self.stream = Some(Stream { stop: stop_tx, thread: Some(thread) });
+        self.producer = Some(producer);
+        self.dev = Some(dev);
+        self.resampler = (dev.rate != want.rate).then(|| Linear::new(want.rate, dev.rate, dev.channels as usize));
+        Ok(())
+    }
+}
+
+/// State owned by the real-time audio callback.
+struct CallbackCtx {
+    consumer: Consumer<f32>,
+    shared: Arc<Shared>,
+    clock: RefClock,
+    rate: u32,
+    ch: usize,
+    frame_ns: f64,
+    /// Frames consumed since the anchor.
+    consumed: u64,
+    /// Low-passed timing error (ns, positive = late).
+    err_avg: f64,
+    aligned: bool,
+    last: [f32; MAX_CHANNELS],
+    stats_at: Instant,
+    /// Frames of silence filled because audio was missing; counted as a dropout only if
+    /// audio arrives again (the end of a stream also runs the buffer dry).
+    pending_underrun: u64,
+}
+
+impl CallbackCtx {
+    fn new(consumer: Consumer<f32>, shared: Arc<Shared>, clock: RefClock, dev: Format) -> Self {
+        Self {
+            consumer,
+            shared,
+            clock,
+            rate: dev.rate,
+            ch: dev.channels as usize,
+            frame_ns: 1e9 / dev.rate as f64,
+            consumed: 0,
+            err_avg: 0.0,
+            aligned: false,
+            last: [0.0; MAX_CHANNELS],
+            stats_at: Instant::now(),
+            pending_underrun: 0,
+        }
+    }
+
+    fn note_dropout(&self, frames: u64) {
+        if frames > 0 {
+            self.shared.dropouts.fetch_add(1, Ordering::Relaxed);
+            self.shared.dropout_frames.fetch_add(frames, Ordering::Relaxed);
+        }
+    }
+
+    fn reset(&mut self) {
+        while self.consumer.pop().is_ok() {}
+        self.consumed = 0;
+        self.err_avg = 0.0;
+        self.aligned = false;
+        self.last = [0.0; MAX_CHANNELS];
+        self.pending_underrun = 0;
+    }
+
+    fn drop_frames(&mut self, n: usize) {
+        for _ in 0..n * self.ch {
+            let _ = self.consumer.pop();
+        }
+        self.consumed += n as u64;
+    }
+
+    fn fill<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T], latency_ns: i64) {
+        if self.shared.flush.load(Ordering::Acquire) {
+            self.reset();
+            self.shared.flush.store(false, Ordering::Release);
+        }
+        let ch = self.ch;
+        let n = data.len() / ch;
+        let anchor = self.shared.anchor.load(Ordering::Acquire);
+        let avail = self.consumer.slots() / ch;
+        self.shared.latency_ns.store(latency_ns, Ordering::Relaxed);
+        self.shared.buffered_frames.store(avail as u64, Ordering::Relaxed);
+        if anchor == UNSET || avail == 0 {
+            if anchor != UNSET && self.aligned {
+                self.pending_underrun += n as u64;
+            }
+            data.fill(T::EQUILIBRIUM);
+            return;
+        }
+        if self.pending_underrun > 0 {
+            // Audio came back after running dry mid-stream: that was a dropout.
+            self.note_dropout(self.pending_underrun);
+            self.pending_underrun = 0;
+        }
+
+        let dac = (self.clock)() + latency_ns;
+        let expected = anchor + clock::frames_to_ns(self.consumed, self.rate);
+        let err = dac - expected; // > 0: we're late, < 0: early
+        let mut out = 0usize; // frames already produced in `data`
+
+        if !self.aligned || err.abs() > HARD_NS {
+            if self.aligned {
+                tracing::debug!("hard resync: {:.2} ms", err as f64 / 1e6);
+                self.aligned = false;
+                // Audio skipped (late) or silence inserted (early) while playing.
+                self.note_dropout(clock::ns_to_frames(err.abs(), self.rate) as u64);
+            }
+            if err < 0 {
+                // Early: wait with silence. Aligned once the first real frame lands in this buffer.
+                let want = clock::ns_to_frames(-err, self.rate) as usize;
+                if want >= n {
+                    data.fill(T::EQUILIBRIUM);
+                    return;
+                }
+                data[..want * ch].fill(T::EQUILIBRIUM);
+                out = want;
+            } else {
+                // Late: skip ahead. Aligned once enough audio is buffered to catch up.
+                let want = clock::ns_to_frames(err, self.rate) as usize;
+                if want > avail {
+                    self.drop_frames(avail);
+                    data.fill(T::EQUILIBRIUM);
+                    return;
+                }
+                self.drop_frames(want);
+            }
+            self.aligned = true;
+            self.err_avg = 0.0;
+        } else {
+            self.err_avg = self.err_avg * 0.98 + err as f64 * 0.02;
+            if self.err_avg > SOFT_NS && self.consumer.slots() / ch > n + 1 {
+                self.drop_frames(1);
+                self.err_avg -= self.frame_ns;
+            } else if self.err_avg < -SOFT_NS && n > 0 {
+                for (c, s) in data[..ch].iter_mut().enumerate() {
+                    *s = T::from_sample(self.last[c]);
+                }
+                out = 1;
+                self.err_avg += self.frame_ns;
+            }
+        }
+
+        for f in out..n {
+            if self.consumer.slots() < ch {
+                data[f * ch..].fill(T::EQUILIBRIUM);
+                self.pending_underrun += (n - f) as u64;
+                break;
+            }
+            for c in 0..ch {
+                let v = self.consumer.pop().unwrap_or(0.0);
+                self.last[c] = v;
+                data[f * ch + c] = T::from_sample(v);
+            }
+            self.consumed += 1;
+        }
+
+        self.shared.sync_err_ns.store(self.err_avg as i64, Ordering::Relaxed);
+        if self.stats_at.elapsed() > Duration::from_secs(10) {
+            self.stats_at = Instant::now();
+            tracing::debug!("sync error {:.3} ms (avg {:.3} ms)", err as f64 / 1e6, self.err_avg / 1e6);
+        }
+    }
+}
+
+fn build<T>(device: &cpal::Device, config: &StreamConfig, mut ctx: CallbackCtx) -> Result<cpal::Stream>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let stream = device.build_output_stream(
+        *config,
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            let ts = info.timestamp();
+            let latency = ts.playback.saturating_duration_since(ts.callback).as_nanos() as i64;
+            ctx.fill(data, latency);
+        },
+        |e| tracing::warn!("output stream error: {e}"),
+        None,
+    )?;
+    stream.play()?;
+    Ok(stream)
+}
+
+impl Sink for LocalSink {
+    fn configure(&mut self, fmt: Format) -> Result<()> {
+        if self.src == Some(fmt) && self.stream.is_some() {
+            return Ok(());
+        }
+        self.drain();
+        self.open_stream(fmt)?;
+        self.src = Some(fmt);
+        Ok(())
+    }
+
+    fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
+        let (src, dev) = (self.src.expect("configured"), self.dev.expect("configured"));
+        if self.shared.anchor.load(Ordering::Acquire) == UNSET {
+            self.shared.anchor.store(play_at, Ordering::Release);
+        }
+        self.end_at = play_at + clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
+        let mut data = samples;
+        if src.channels != dev.channels {
+            map_channels(data, src.channels as usize, dev.channels as usize, &mut self.mapped);
+            data = &self.mapped;
+        }
+        if let Some(rs) = &mut self.resampler {
+            self.scratch.clear();
+            rs.process(data, dev.channels as usize, &mut self.scratch);
+            data = &self.scratch;
+        }
+        let producer = self.producer.as_mut().ok_or_else(|| anyhow!("stream not open"))?;
+        let mut rest = data;
+        while !rest.is_empty() {
+            if producer.is_abandoned() {
+                return Err(anyhow!("output stream closed"));
+            }
+            let n = producer.slots().min(rest.len());
+            if n == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            for &s in &rest[..n] {
+                let _ = producer.push(s);
+            }
+            rest = &rest[n..];
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) {
+        self.end_at = 0;
+        if self.stream.is_none() {
+            return;
+        }
+        self.shared.anchor.store(UNSET, Ordering::SeqCst);
+        self.shared.flush.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while self.shared.flush.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // Keep the resampler phase consistent with the now-empty stream.
+        if let (Some(s), Some(d)) = (self.src, self.dev) {
+            if s.rate != d.rate {
+                self.resampler = Some(Linear::new(s.rate, d.rate, d.channels as usize));
+            }
+        }
+    }
+
+    fn drain(&mut self) {
+        if self.stream.is_none() || self.end_at == 0 {
+            return;
+        }
+        // Small margin for the device period that is still queued in the driver.
+        clock::sleep_until(&self.clock, self.end_at + 50_000_000);
+        self.end_at = 0;
+    }
+
+    fn bit_perfect(&self) -> bool {
+        self.resampler.is_none() && self.src.map(|s| s.channels) == self.dev.map(|d| d.channels)
+    }
+
+    fn signal_steps(&self) -> Vec<crate::signal::Step> {
+        use crate::signal::{channels_step, resample_step, Quality, Step};
+        let mut v = Vec::new();
+        if let (Some(src), Some(dev)) = (self.src, self.dev) {
+            if src.channels != dev.channels {
+                v.push(channels_step(src.channels, dev.channels));
+            }
+            if self.resampler.is_some() {
+                v.push(resample_step(src.rate, dev.rate));
+            }
+        }
+        if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
+            v.push(Step::new("mixer", None, "Direct hardware access").detail("exclusive: no system mixer in between"));
+        } else {
+            v.push(
+                Step::new("mixer", Some(Quality::High), "System mixer")
+                    .detail("shared output (PipeWire, PulseAudio or an ALSA plugin) may resample or mix; Hearth can't guarantee it's unchanged"),
+            );
+        }
+        v
+    }
+
+    fn output_bits(&self) -> Option<u16> {
+        self.out_bits
+    }
+
+    fn stats(&self) -> SinkStats {
+        let sh = &self.shared;
+        let rate = sh.rate.load(Ordering::Relaxed).max(1) as f64;
+        let lat = sh.latency_ns.load(Ordering::Relaxed);
+        let open = self.stream.is_some();
+        SinkStats {
+            dropouts: sh.dropouts.load(Ordering::Relaxed),
+            dropout_ms: sh.dropout_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate,
+            interruptions: 0,
+            latency_ms: (open && lat >= 0).then(|| lat as f64 / 1e6),
+            sync_error_ms: open.then(|| sh.sync_err_ns.load(Ordering::Relaxed) as f64 / 1e6),
+            buffered_ms: open.then(|| sh.buffered_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate),
+            needs_gesture: false,
+        }
+    }
+}

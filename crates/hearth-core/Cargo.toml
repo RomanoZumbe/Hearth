@@ -1,0 +1,20 @@
+[package]
+name = "hearth-core"
+version = "0.1.0"
+edition = "2024"
+description = "Code shared by the Hearth server and hearth-bridge: endpoint protocol, clock, sound cards, capture, DSP, FLAC"
+
+# Keep this crate free of server-only dependencies (database, web server, decoders, async
+# runtime): hearth-bridge links it and should stay small.
+[dependencies]
+anyhow = { workspace = true }
+cpal = { workspace = true }
+crossbeam-channel = { workspace = true }
+rtrb = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# Cross-checks the FLAC encoder against an independent decoder.
+symphonia = { workspace = true }

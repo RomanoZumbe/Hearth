@@ -777,6 +777,7 @@ dependencies = [
  "cpal",
  "crossbeam-channel",
  "futures",
+ "hearth-core",
  "hyper",
  "hyper-util",
  "lofty",
@@ -801,6 +802,32 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "walkdir",
+]
+
+[[package]]
+name = "hearth-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "hearth-core",
+ "parking_lot 0.13.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "hearth-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "crossbeam-channel",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tracing",
 ]
 
 [[package]]
