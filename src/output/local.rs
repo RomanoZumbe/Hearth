@@ -53,10 +53,10 @@ pub fn setup_volume(o: &Arc<Output>, use_it: bool) {
         }
     }) {
         Ok((ctl, first)) => {
-            tracing::info!("{}: volume through its {desc} (now {}%{})", o.name, first.volume, if first.muted { ", muted" } else { "" });
+            tracing::info!("{}: volume through its {desc} (now {}%{})", o.name(), first.volume, if first.muted { ", muted" } else { "" });
             let ctl = Arc::new(ctl);
             o.attach_volume(Box::new(move |v, m| ctl.set(Level { volume: v, muted: m })), first.volume, first.muted);
         }
-        Err(e) => tracing::warn!("{}: can't use its {desc}: {e:#}", o.name),
+        Err(e) => tracing::warn!("{}: can't use its {desc}: {e:#}", o.name()),
     }
 }

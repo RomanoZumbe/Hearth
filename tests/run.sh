@@ -253,9 +253,17 @@ suite_volume()   {
     HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "endpoint_port = 19356"
     HEARTH_EP_PORT=19356 run python3 tests/api/volume.py "$WORK" "$mix"
 }
+# Settings → Devices with this server (fake card with a fake mixer) and a fake bridge.
+suite_bridgesgui() {
+    dev="$WORK/bgui-devices-$$.json" mix="$WORK/bgui-mixer-$$.json"
+    printf '%s' '{"volume": 50}' > "$mix"
+    printf '%s' "{\"outputs\":[{\"id\":\"virtual-1\",\"name\":\"Fake DAC\",\"mixer\":\"$mix\"},{\"id\":\"virtual-2\",\"name\":\"Plain DAC\"}]}" > "$dev"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "null_outputs = 1" "endpoint_port = 19357"
+    HEARTH_EP_PORT=19357 run node tests/ui/bridges.mjs web
+}
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

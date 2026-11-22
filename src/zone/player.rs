@@ -853,8 +853,8 @@ impl Player {
                 Some(m) if !m.is_empty() => format!("{kind} · {m}"),
                 _ => kind.to_string(),
             };
-            steps.push(Step::new("output", None, o.name.clone()).detail(detail));
-            outs.push((o.id.clone(), o.name.clone(), steps, s.health.current.clone()));
+            steps.push(Step::new("output", None, o.name()).detail(detail));
+            outs.push((o.id.clone(), o.name(), steps, s.health.current.clone()));
         }
         let now = clock::now_ns();
         let clipping = self.clip_window.is_some_and(|(a, b)| now >= a && now <= b);

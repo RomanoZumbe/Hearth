@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phases 1–4 and 4b done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **phases 1–5 and 4b done** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -518,6 +518,40 @@ keys and Hearth's slider stay in step.
   shows up in the zone picker, the recording dot appears while an input plays, and the page
   updates live on `bridges_changed`. A screenshot check in the emulator WebView for layout on
   a phone.
+
+- *As built:*
+  - **Settings → Devices.**
+    - A "This server" section lists its sound cards (show/hide, rename, volume source,
+      sync, range) and audio inputs (on/off, rename, quality, recording dot).
+    - Then one section per bridge: status dot, name with rename, address and version (or
+      "offline · last seen …" plus Forget), and a note when it runs on the server's machine.
+    - Bridge cards: on/off, rename, format (f32/s24/s16/FLAC), volume source, plus sync and
+      range once the card is connected. Bridge inputs: on/off, rename, quality, recording
+      dot; system sound is labelled "what this machine plays".
+    - The remaining groups stay as before. "Hearth endpoints" became "Other endpoints"
+      (Android app etc.), without bridge cards.
+    - Device rows got a second line for controls (`.device-row.stack`), so names aren't
+      squeezed on phones. The page updates on `bridges_changed`, `inputs_changed` and
+      `outputs_changed`.
+  - **Volume source** (user request): a select per card with its own control, "Volume:
+    card mixer “PCM”" vs "Volume: software (Hearth)", for this server's cards and for bridge
+    cards.
+  - **Output rename everywhere.**
+    - `PUT /api/outputs/{id}/name`; empty restores the device's name.
+    - `Output.name` is now changeable, with `device_name` kept. `OutputInfo` gains
+      `device_name`.
+    - Stored like a single speaker's zone name (the same names map), so renaming a
+      one-speaker zone renames the speaker and vice versa. Custom names are applied when an
+      output registers.
+    - Bridge cards are renamed through the bridge API, which composes "Bridge · Card".
+  - **Text.** The empty-zones message points at hearth-bridge.
+  - **Tests.**
+    - Suite `bridgesgui` (30 checks): a Python fake bridge started by the test, plus a fake
+      server card with a fake mixer. Covers the volume source on server and bridge cards,
+      card on/off, rename (output and zone list), format, input on, bridge rename, renaming
+      any output and resetting it, live offline, and Forget.
+    - `inputsgui` was adjusted.
+    - Visual check in the emulator on a phone screen (server and bridge sections).
 
 ### Phase 6: Parity check and docs
 - Go through every per-output and per-input feature on a bridge card, a server card, a bridge

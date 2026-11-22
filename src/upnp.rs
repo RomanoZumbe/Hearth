@@ -795,7 +795,7 @@ impl Handle {
             .clone()
             .and_then(|d| d.downcast::<Controller>().ok())
             .filter(|c| c.renderer.is_sonos)
-            .ok_or_else(|| anyhow!("{} is not a Sonos speaker", o.name))
+            .ok_or_else(|| anyhow!("{} is not a Sonos speaker", o.name()))
     }
 
     /// Current Sonos layout: players and stereo pairs (blocking SOAP).

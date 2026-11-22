@@ -503,12 +503,17 @@ function onEvent(m) {
       clearTimeout(onEvent.outTimer);
       onEvent.outTimer = setTimeout(loadOutputs, 150);
       break;
+    case "bridges_changed":
+      // A bridge connected, disconnected, or its devices or settings changed.
+      clearTimeout(onEvent.brTimer);
+      onEvent.brTimer = setTimeout(() => refreshDevices?.(), 150);
+      break;
     case "inputs_changed":
       // An input was added, removed, switched on or off, or started/stopped recording.
       clearTimeout(onEvent.inTimer);
       onEvent.inTimer = setTimeout(async () => {
         if (route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); }
-        refreshInputSettings?.();
+        refreshDevices?.();
       }, 150);
       break;
     case "art_updated":
@@ -3682,7 +3687,7 @@ function renderQueue() {
 // ---------- zones ----------
 function renderZones() {
   const zones = sortedZones();
-  if (!zones.length) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "No outputs were found. Check your sound cards or start a hearth-endpoint."));
+  if (!zones.length) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "No outputs were found. Check your sound cards, or run hearth-bridge on a machine with speakers."));
   const cards = zones.map((z) => {
     const np = z.now_playing;
     return h("div", { class: `zone-card${z.id === S.zoneId ? " selected" : ""}` },
@@ -3725,9 +3730,8 @@ const DEVICE_GROUPS = [
   ["upnp", "Network players", "UPnP / DLNA renderers and Sonos speakers found on your network."],
   ["cast", "Google Cast", "Chromecast, Nest speakers and Cast-enabled TVs or receivers. They buffer on their own; calibrate them in the app to group them with other speakers."],
   ["mpd", "MPD players", "Music Player Daemon on HiFiBerry OS, Volumio, moOde and similar players."],
-  ["endpoint", "Hearth endpoints", "Machines running hearth-endpoint. These stay sample-synced with each other."],
+  ["endpoint", "Other endpoints", "The Android app and other programs playing as Hearth speakers. They stay sample-synced with Hearth's other speakers."],
   ["browser", "Browsers", "Web browsers playing as speakers while Hearth is open in them. They stay in sync with the other Hearth speakers."],
-  ["local", "Sound cards", "Outputs of this server. hw: devices bypass the system mixer for bit-perfect playback."],
   ["null", "Virtual outputs", "Silent test outputs."],
 ];
 
@@ -3755,7 +3759,21 @@ function renderSettings() {
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
   const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
+  // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
+  const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
+  const keep = same ? keepScroll() : null;
+  renderSettings.lastTab = tab;
   show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+  keep?.();
+}
+
+/** Remember where the page is scrolled; the returned function scrolls back there. */
+function keepScroll() {
+  const el = view(), top = el.scrollTop, win = window.scrollY;
+  return () => {
+    el.scrollTop = top;
+    if (win) window.scrollTo(0, win);
+  };
 }
 
 /// Speaker calibration (Android app): the phone's microphone measures each speaker's delay so
@@ -3874,45 +3892,177 @@ function settingsZones() {
 function settingsDevices() {
   const outs = S.outputs;
   const groups = DEVICE_GROUPS.map(([kind, title, help]) => {
-    const list = outs.filter((o) => o.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+    const list = outs.filter((o) => o.kind === kind && !o.bridge).sort((a, b) => a.name.localeCompare(b.name));
     if (!list.length) return null;
     return h("div", { class: "settings-group" },
       h("div", { class: "section-title", style: { marginTop: 0 } }, title),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, help),
-      h("div", { class: "device-list" }, list.map(deviceRow)));
+      h("div", { class: "device-list" }, list.map((o) => deviceRow(o))));
   });
   const shown = outs.filter((o) => o.enabled).length;
-  const inputs = h("div", { class: "input-settings" });
-  refreshInputSettings = () => { if (inputs.isConnected) fillInputSettings(inputs); else refreshInputSettings = null; };
-  fillInputSettings(inputs);
+  const bridges = h("div", { class: "bridges-settings" });
+  refreshDevices = () => { if (bridges.isConnected) fillBridges(bridges); else refreshDevices = null; };
+  fillBridges(bridges);
   return [
     h("div", { class: "view-head", style: { marginBottom: "10px" } },
       h("span", { class: "muted" }, `${shown} shown · ${outs.length - shown} hidden`)),
     h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
       "Hidden devices don't appear as zones anywhere and Hearth leaves them alone: sound cards aren't opened and network speakers get no commands. The choice is saved on the server, so it applies to every client."),
-    inputs,
-    outs.length ? groups : h("div", { class: "empty" }, "No devices found yet."),
+    bridges,
+    groups,
   ];
 }
 
-/// Set while Settings → Devices is open: refills the audio inputs when they change.
-let refreshInputSettings = null;
+/// Set while Settings → Devices is open: refills this server's and the bridges' devices.
+let refreshDevices = null;
 
-/// This server's audio inputs: each is off until switched on here; switched-on inputs are live
-/// inputs (Radio → Live inputs), recorded only while a zone plays them.
-async function fillInputSettings(box) {
-  let list;
-  try { list = (await api("/inputs?all=true")).filter((i) => i.own); } catch { list = []; }
-  if (!list.length) { box.replaceChildren(); return; }
-  list.sort((a, b) => a.name.localeCompare(b.name));
-  box.replaceChildren(h("div", { class: "settings-group" },
-    h("div", { class: "section-title", style: { marginTop: 0 } }, "Audio inputs"),
-    h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
-      "Line in, microphones and USB converters of this server. Switch one on to play it in any zone (Radio → Live inputs); it is recorded only while a zone plays it, at the device's own rate and bit depth. A microphone near a speaker that plays it will feed back."),
-    h("div", { class: "device-list" }, list.map((i) => inputRow(i, box)))));
+const putDevice = (bridge, dev, body, msg) =>
+  attempt(() => api(`/bridges/${encodeURIComponent(bridge)}/devices/${encodeURIComponent(dev)}`, { method: "PUT", body }), msg);
+
+/// "Volume: card mixer “PCM”" or "Volume: software" for a card with its own volume control.
+function volumeSelect(name, control, on, set) {
+  if (!control) return null;
+  const sel = h("select", { class: "vol-source", "aria-label": `Volume control for ${name}`, title: "Where Hearth's volume is applied" },
+    h("option", { value: "device", selected: on }, `Volume: ${control}`),
+    h("option", { value: "software", selected: !on }, "Volume: software (Hearth)"));
+  sel.addEventListener("change", async () => {
+    sel.disabled = true;
+    await set(sel.value === "device");
+    sel.disabled = false;
+  });
+  return sel;
 }
 
-function inputRow(i, box) {
+/// This server's sound cards and inputs, then every bridge (connected or remembered).
+let bridgesCache = null;
+async function fillBridges(box) {
+  const draw = (list) => box.replaceChildren(...list.map((b) => (b.this_server ? serverSection(b) : bridgeSection(b))).filter(Boolean));
+  // Draw what was there at once, so the page keeps its height (and scroll position) while
+  // the fresh list loads.
+  if (bridgesCache && !box.childElementCount) draw(bridgesCache);
+  let list;
+  try { list = await api("/bridges"); } catch { list = bridgesCache || []; }
+  bridgesCache = list;
+  if (!box.isConnected) return;
+  const keep = keepScroll();
+  draw(list);
+  keep();
+}
+
+function serverSection(b) {
+  const cards = b.outputs.map((c) => S.outputs.find((o) => o.id === c.output_id)).filter(Boolean).sort((x, y) => x.name.localeCompare(y.name));
+  const inputs = b.inputs.map((i) => ({ id: i.source_id, device_id: i.dev, name: i.name, device_name: i.device_name, rate: i.rate, channels: i.channels, bits: i.bits, enabled: i.enabled, active: i.active }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+  if (!cards.length && !inputs.length) return null;
+  return h("div", { class: "settings-group bridge", "data-bridge": "server" },
+    h("div", { class: "section-title", style: { marginTop: 0 } }, "This server"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+      "Sound cards and audio inputs of the machine Hearth runs on. hw: devices bypass the system mixer for bit-perfect playback. Cards with a volume control of their own use it for Hearth's volume; on the system output that is the machine's system volume, which also changes everything else playing there."),
+    cards.length ? h("div", { class: "device-list" }, cards.map((o) => deviceRow(o, {
+      extra: [volumeSelect(o.name, o.volume_control, o.device_volume, (on) => putDevice("server", o.id.replace(/^local:/, ""), { device_volume: on }, on ? "Volume through the card" : "Software volume"))],
+    }))) : null,
+    inputs.length ? [
+      h("div", { class: "sub-title" }, "Audio inputs"),
+      h("p", { class: "muted small", style: { margin: "0 0 10px", maxWidth: "640px" } },
+        "Line in, microphones and USB converters. Switch one on to play it in any zone (Radio → Live inputs); it is recorded only while a zone plays it, at the device's own rate and bit depth. A microphone near a speaker that plays it will feed back."),
+      h("div", { class: "device-list input-settings" }, inputs.map((i) => inputRow(i)))] : null);
+}
+
+const ago = (ms) => {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+};
+
+function bridgeSection(b) {
+  const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${b.name}`, onclick: async () => {
+    const name = window.prompt("Name for this bridge (empty: the name it reports)", b.name);
+    if (name === null) return;
+    await attempt(() => api(`/bridges/${encodeURIComponent(b.id)}`, { method: "PUT", body: { name } }), "Renamed");
+    refreshDevices?.();
+  } }, icon("pencil"));
+  const forget = b.online ? null : h("button", { class: "btn ghost small", onclick: async () => {
+    if (!window.confirm(`Forget ${b.name}? Its settings (cards and inputs switched on, names, formats) are deleted. If it connects again it starts with the defaults.`)) return;
+    await attempt(() => api(`/bridges/${encodeURIComponent(b.id)}`, { method: "DELETE" }), `${b.name} forgotten`);
+    refreshDevices?.();
+  } }, "Forget");
+  const meta = b.online ? [b.address, b.version ? `version ${b.version}` : null].filter(Boolean).join(" · ") : `offline · last seen ${ago(b.last_seen)}`;
+  const cards = b.outputs.map((c) => bridgeCardRow(b, c));
+  const inputs = b.inputs.map((i) => bridgeInputRow(b, i));
+  return h("div", { class: "settings-group bridge", "data-bridge": b.id },
+    h("div", { class: "bridge-head" },
+      h("span", { class: `status-dot${b.online ? " on" : ""}`, title: b.online ? "Connected" : "Offline", role: "img", "aria-label": b.online ? "Connected" : "Offline" }),
+      h("div", { class: "dbody" }, h("div", { class: "section-title bridge-name", style: { margin: 0 } }, b.name), h("div", { class: "dmeta" }, meta)),
+      rename, forget),
+    b.same_machine ? h("p", { class: "small warn-note" }, "This bridge runs on the server's own machine, so its cards are also listed under This server. Use one of them, or start the bridge with --only-device.") : null,
+    b.online && !cards.length && !inputs.length ? h("p", { class: "muted small" }, "It offers no devices.") : null,
+    cards.length ? h("div", { class: "device-list" }, cards) : null,
+    inputs.length ? [h("div", { class: "sub-title" }, "Inputs"), h("div", { class: "device-list" }, inputs)] : null,
+    !b.online ? h("p", { class: "muted small" }, "Its cards and inputs appear when it connects again; the choices made here are kept.") : null);
+}
+
+const FORMATS = [["f32", "32-bit float"], ["s24", "24-bit"], ["s16", "16-bit (half the traffic)"], ["flac", "FLAC (lossless, less traffic)"]];
+
+function bridgeCardRow(b, c) {
+  const o = S.outputs.find((x) => x.id === c.output_id);
+  const sw = h("input", { type: "checkbox", checked: c.enabled, "aria-label": `Use ${c.name}` });
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    const ok = await putDevice(b.id, c.dev, { enabled: sw.checked }, `${c.name} ${sw.checked ? "on" : "off"}`);
+    if (!ok) sw.checked = !sw.checked;
+    sw.disabled = false;
+    refreshDevices?.();
+  });
+  const fmt = h("select", { class: "fmt-select", "aria-label": `Audio format for ${c.name}`, title: "How the audio travels to the bridge" },
+    FORMATS.map(([v, l]) => h("option", { value: v, selected: v === (c.format || "f32") }, l)));
+  fmt.addEventListener("change", () => putDevice(b.id, c.dev, { format: fmt.value }, `${c.name}: ${FORMATS.find((f) => f[0] === fmt.value)[1]}`));
+  const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${c.name}`, onclick: async () => {
+    const name = window.prompt("Name for this card (empty: its own name)", c.name);
+    if (name === null) return;
+    await putDevice(b.id, c.dev, { name }, "Renamed");
+    refreshDevices?.();
+  } }, icon("pencil"));
+  const meta = [c.name !== c.device_name ? c.device_name : null, c.max_rate ? `up to ${fmtRate(c.max_rate)}` : null,
+    c.enabled && !o ? "connecting…" : null, !c.enabled ? "off" : null].filter(Boolean).join(" · ");
+  const controls = [
+    c.enabled ? fmt : null,
+    c.enabled ? volumeSelect(c.name, c.volume_control, c.device_volume, (on) => putDevice(b.id, c.dev, { device_volume: on }, on ? "Volume through the card" : "Software volume")) : null,
+    o ? syncButton(o) : null, o ? rangeButton(o) : null,
+  ].filter(Boolean);
+  return h("div", { class: `device-row stack${c.enabled ? "" : " off"}`, "data-dev": c.dev },
+    h("div", { class: "drow-main" },
+      icon("speaker"),
+      h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, c.name), h("div", { class: "dmeta ellipsis", title: c.output_id }, meta || c.dev)),
+      rename,
+      h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
+    controls.length ? h("div", { class: "dcontrols" }, controls) : null);
+}
+
+function bridgeInputRow(b, i) {
+  const sw = h("input", { type: "checkbox", checked: i.enabled, "aria-label": `Use ${i.name} as a live input` });
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    const ok = await putDevice(b.id, i.dev, { enabled: sw.checked }, `${i.name} ${sw.checked ? "switched on" : "switched off"}`);
+    if (!ok) sw.checked = !sw.checked;
+    sw.disabled = false;
+    refreshDevices?.();
+  });
+  const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${i.name}`, onclick: async () => {
+    const name = window.prompt("Name for this input (empty: the default)", i.name);
+    if (name === null) return;
+    await putDevice(b.id, i.dev, { name }, "Renamed");
+    refreshDevices?.();
+  } }, icon("pencil"));
+  const system = i.kind === "system";
+  const meta = [system ? "what this machine plays" : i.name !== i.device_name ? i.device_name : null, inputQuality(i), i.active ? "recording" : null, !i.enabled ? "off" : null].filter(Boolean).join(" · ");
+  return h("div", { class: `device-row stack${i.enabled ? "" : " off"}`, "data-dev": i.dev },
+    h("div", { class: "drow-main" },
+      icon(system ? "speaker" : "mic"),
+      h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, i.name, recDot(i)), h("div", { class: "dmeta ellipsis" }, meta)),
+      rename,
+      h("label", { class: "switch" }, sw, h("span", { class: "track" }))));
+}
+
+function inputRow(i) {
   const sw = h("input", { type: "checkbox", checked: i.enabled, "aria-label": `Use ${i.name} as a live input` });
   sw.addEventListener("change", async () => {
     sw.disabled = true;
@@ -3920,20 +4070,21 @@ function inputRow(i, box) {
     const ok = await attempt(() => post(`/inputs/${encodeURIComponent(i.id)}/enabled`, { enabled }), `${i.name} ${enabled ? "switched on" : "switched off"}`);
     if (!ok) sw.checked = !enabled;
     sw.disabled = false;
-    fillInputSettings(box);
+    refreshDevices?.();
   });
   const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${i.name}`, onclick: async () => {
     const name = window.prompt("Name for this input (empty: the device's name)", i.name);
     if (name === null) return;
     await attempt(() => post(`/inputs/${encodeURIComponent(i.id)}/name`, { name }), "Renamed");
-    fillInputSettings(box);
+    refreshDevices?.();
   } }, icon("pencil"));
   const meta = [i.name !== i.device_name ? i.device_name : null, inputQuality({ ...i, kind: "input" }), i.channels > 2 ? `${i.channels} channels` : null, i.active ? "recording" : null, !i.enabled ? "off" : null].filter(Boolean).join(" · ");
-  return h("div", { class: `device-row${i.enabled ? "" : " off"}`, "data-input": i.id },
-    icon("mic"),
-    h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, i.name, recDot(i)), h("div", { class: "dmeta ellipsis", title: i.id }, meta)),
-    rename,
-    h("label", { class: "switch" }, sw, h("span", { class: "track" })));
+  return h("div", { class: `device-row stack${i.enabled ? "" : " off"}`, "data-input": i.id },
+    h("div", { class: "drow-main" },
+      icon("mic"),
+      h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, i.name, recDot(i)), h("div", { class: "dmeta ellipsis", title: i.id }, meta)),
+      rename,
+      h("label", { class: "switch" }, sw, h("span", { class: "track" }))));
 }
 
 // ---------- streaming service settings ----------
@@ -4873,7 +5024,21 @@ function pairPicker(anchor, eligible, done) {
   });
 }
 
-function deviceRow(o) {
+function syncButton(o) {
+  return h("button", { class: `btn ghost small sync-btn${o.sync_offset_ms ? " on" : ""}`, title: "Sync fine-tuning", onclick: (e) => syncPopover(e.currentTarget, o) },
+    icon("clock"), o.sync_offset_ms ? `${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : "Sync");
+}
+
+function rangeButton(o) {
+  const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
+  const limited = lo !== 0 || hi !== 100;
+  return h("button", { class: `btn ghost small range-btn${limited ? " on" : ""}`, title: "Volume range", onclick: (e) => rangePopover(e.currentTarget, o) },
+    icon("volume"), limited ? `${lo}–${hi}` : "Full range");
+}
+
+/// One output: show/hide, rename, and its controls on a second line (sync, volume range, and
+/// e.g. the volume source for sound cards).
+function deviceRow(o, { extra = [] } = {}) {
   const input = h("input", { type: "checkbox", checked: o.enabled, "aria-label": `Show ${o.name}` });
   input.addEventListener("change", async () => {
     input.disabled = true;
@@ -4883,18 +5048,21 @@ function deviceRow(o) {
     input.disabled = false;
     await loadOutputs();
   });
+  const rename = h("button", { class: "icon-btn sm", title: "Rename", "aria-label": `Rename ${o.name}`, onclick: async () => {
+    const name = window.prompt("Name for this speaker (empty: the device's own name)", o.name);
+    if (name === null) return;
+    await attempt(() => api(`/outputs/${encodeURIComponent(o.id)}/name`, { method: "PUT", body: { name } }), "Renamed");
+    await loadOutputs();
+  } }, icon("pencil"));
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
-  const lo = o.volume_min ?? 0, hi = o.volume_max ?? 100;
-  const limited = lo !== 0 || hi !== 100;
-  return h("div", { class: `device-row${o.enabled ? "" : " off"}` },
-    icon("speaker"),
-    h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
-    h("button", { class: `btn ghost small sync-btn${o.sync_offset_ms ? " on" : ""}`, title: "Sync fine-tuning", onclick: (e) => syncPopover(e.currentTarget, o) },
-      icon("clock"), o.sync_offset_ms ? `${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : "Sync"),
-    h("button", { class: `btn ghost small range-btn${limited ? " on" : ""}`, title: "Volume range", onclick: (e) => rangePopover(e.currentTarget, o) },
-      icon("volume"), limited ? `${lo}–${hi}` : "Full range"),
-    h("label", { class: "switch" }, input, h("span", { class: "track" })));
+  const meta = [o.device_name && o.device_name !== o.name ? o.device_name : null, o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  return h("div", { class: `device-row stack${o.enabled ? "" : " off"}`, "data-output": o.id },
+    h("div", { class: "drow-main" },
+      icon("speaker"),
+      h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
+      rename,
+      h("label", { class: "switch" }, input, h("span", { class: "track" }))),
+    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o)));
 }
 
 /// Device volume range: the 0–100 slider everywhere else is mapped onto [min, max].

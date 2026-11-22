@@ -180,13 +180,14 @@ impl Names {
 
     /// Name for a single output: its custom name, else the device name.
     fn output_name(&self, o: &Output) -> String {
-        self.map.read().get(&o.id).cloned().unwrap_or_else(|| o.name.clone())
+        self.map.read().get(&o.id).cloned().unwrap_or_else(|| o.name())
     }
 
     /// Generated name for a set of outputs (custom single-output names joined with " + ").
     pub fn default_name(&self, outputs: &[Arc<Output>]) -> String {
         if outputs.len() == 1 {
-            return outputs[0].name.clone();
+            // What a reset gives back: the device's own name.
+            return outputs[0].device_name.clone();
         }
         outputs.iter().map(|o| self.output_name(o)).collect::<Vec<_>>().join(" + ")
     }
@@ -207,7 +208,16 @@ impl Names {
             Some(n) => m.insert(key, n.to_string()),
             None => m.remove(&key),
         };
+        // A single speaker's name is that output's name everywhere (settings, signal path).
+        if let [o] = outputs {
+            o.set_name(name);
+        }
         Ok(())
+    }
+
+    /// An output's custom name, if it has one.
+    fn custom(&self, output_id: &str) -> Option<String> {
+        self.map.read().get(output_id).cloned()
     }
 }
 
@@ -389,6 +399,7 @@ impl ZoneManager {
             events,
         });
         for o in outputs {
+            o.set_name(mgr.names.custom(&o.id).as_deref());
             if mgr.is_enabled(&o.id) {
                 mgr.spawn_zone(vec![o]);
             }
@@ -594,6 +605,7 @@ impl ZoneManager {
     pub fn add_output(&self, output: Arc<Output>) -> Option<String> {
         self.remove_output(&output.id);
         apply_range(&self.settings, &output);
+        output.set_name(self.names.custom(&output.id).as_deref());
         self.outputs.lock().push(output.clone());
         let _ = self.events.send(Event::OutputsChanged);
         if self.is_enabled(&output.id) {
@@ -783,6 +795,22 @@ impl ZoneManager {
             let _ = self.send(&id, Cmd::Refresh);
         }
         self.wait_snapshot(zone)
+    }
+
+    /// Rename one output (speaker) everywhere; empty: the device's own name. Same as renaming
+    /// the zone it has on its own.
+    pub fn rename_output(&self, output_id: &str, name: &str) -> Result<()> {
+        let o = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
+        if name.chars().count() > 80 {
+            bail!("name is too long (max 80 characters)");
+        }
+        self.names.set(&[o], Some(name))?;
+        let ids: Vec<String> = self.zones.lock().keys().cloned().collect();
+        for id in ids {
+            let _ = self.send(&id, Cmd::Refresh);
+        }
+        let _ = self.events.send(Event::OutputsChanged);
+        Ok(())
     }
 
     /// Set a zone's icon (stored for its exact set of outputs). `None` resets it.

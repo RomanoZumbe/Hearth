@@ -105,6 +105,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: Sonos zones only |
 | GET | `/api/radio/search?q=` | Radio Browser directory |
 | GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
+| PUT | `/api/outputs/{id}/name` | `{name}`: rename an output everywhere (empty: the device's own name) |
 | POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
 | POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
 | GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
@@ -210,6 +211,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       mixer) come back to Hearth within a second. Per card it can be switched back to
       software volume (`PUT /api/bridges/{id|server}/devices/{dev}` `{device_volume}`); cards
       without a control (HDMI, many USB DACs) use software volume.
+- [x] Settings → Devices for bridges: "This server" (its cards with volume source and its
+      audio inputs) and one section per bridge (status, rename, forget when offline, cards
+      on/off with name, format and volume source, inputs on/off). Any output can be renamed
+      (`PUT /api/outputs/{id}/name`); the name is used everywhere (zones, signal path).
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each

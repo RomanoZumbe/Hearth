@@ -22,7 +22,7 @@ check("…switched off at first", !row("in:virtual-in-1").querySelector('input[t
 check("…with the native format", text(row("in:virtual-in-1")).includes("96 kHz · 24-bit"), text(row("in:virtual-in-1")));
 check("…and a mono mic", text(row("in:virtual-in-2")).includes("48 kHz · 16-bit · mono"), text(row("in:virtual-in-2")));
 check("…microphone icon", row("in:virtual-in-1").querySelector("use")?.getAttribute("href") === "#i-mic");
-check("feedback hint shown", text($(".input-settings")).includes("feed back"));
+check("feedback hint shown", text($(".bridges-settings")).includes("feed back"));
 check("sound cards from the fake list too", $$(".device-row .dname").some((d) => text(d) === "Fake DAC"));
 
 const sw = row("in:virtual-in-1").querySelector('input[type="checkbox"]');

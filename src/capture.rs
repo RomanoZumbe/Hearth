@@ -444,7 +444,7 @@ pub fn register_local(server_name: &str) {
 
 /// Refuse outputs that would feed the source's audio back into its own device.
 pub fn check_outputs(src: &Source, outputs: &[Arc<Output>]) -> Result<()> {
-    let looping: Vec<&str> = outputs.iter().filter(|o| src.loop_rule.loops_into(o)).map(|o| o.name.as_str()).collect();
+    let looping: Vec<String> = outputs.iter().filter(|o| src.loop_rule.loops_into(o)).map(|o| o.name()).collect();
     if !looping.is_empty() {
         bail!(
             "{} can't play in a zone with {}: that's the device it comes from, so it would feed back. Remove {} from the zone or pick another zone.",

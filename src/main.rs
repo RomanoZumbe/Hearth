@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
 
     if args.list_outputs {
         for o in output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs) {
-            println!("{:<40} {:?}  {}", o.id, o.kind, o.name);
+            println!("{:<40} {:?}  {}", o.id, o.kind, o.device_name);
         }
         return Ok(());
     }
@@ -55,7 +55,7 @@ async fn main() -> Result<()> {
     let devices_now = hearth::devices::Snapshot::take(cfg.local_outputs, cfg.inputs, cfg.all_alsa_devices);
     let mut outputs: Vec<_> = devices_now.outputs.iter().map(output::local::output).collect();
     outputs.extend((1..=cfg.null_outputs).map(output::null::output));
-    tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", "));
+    tracing::info!("{} output(s): {}", outputs.len(), outputs.iter().map(|o| o.device_name.as_str()).collect::<Vec<_>>().join(", "));
     let settings = Arc::new(hearth::settings::Settings::open(&cfg.database)?);
     if let Some(rg) = settings.kv("replaygain").and_then(|j| serde_json::from_str(&j).ok()) {
         hearth::replaygain::set(rg);

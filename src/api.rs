@@ -121,6 +121,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/volume", post(output_volume))
         .route("/api/outputs/{id}/enabled", post(output_enabled))
         .route("/api/outputs/{id}/range", post(output_range))
+        .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
         .route("/api/zones/{id}/spectrum", get(zone_spectrum))
         .route("/api/sonos/household", get(sonos_household))
@@ -1038,6 +1039,14 @@ async fn output_volume(
         let _ = s.zones.send(&z, Cmd::Refresh);
     }
     Ok(Json(json!(out.info())))
+}
+
+/// Rename an output everywhere (`{name}`; empty: the device's own name).
+async fn output_rename(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
+    let (zones, id2) = (s.zones.clone(), id.clone());
+    blocking(move || zones.rename_output(&id2, &b.name)).await?;
+    let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
+    Ok(Json(json!(entry)))
 }
 
 fn upnp_handle(s: &AppState) -> Result<Arc<crate::upnp::Handle>, ApiError> {

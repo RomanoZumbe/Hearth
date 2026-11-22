@@ -36,7 +36,10 @@ pub type VolumeCtl = Box<dyn Fn(u32, bool) + Send + Sync>;
 
 pub struct Output {
     pub id: String,
-    pub name: String,
+    /// The name the device or its connection gives (shown next to a custom name).
+    pub device_name: String,
+    /// Name shown everywhere: a custom name (Settings → Devices) or `device_name`.
+    name: parking_lot::RwLock<String>,
     pub kind: OutputKind,
     /// Manufacturer/model, when the device reports one.
     pub model: Option<String>,
@@ -67,6 +70,8 @@ pub struct Output {
 pub struct OutputInfo {
     pub id: String,
     pub name: String,
+    /// The device's own name (differs from `name` when renamed).
+    pub device_name: String,
     pub kind: OutputKind,
     pub model: Option<String>,
     pub synced: bool,
@@ -144,7 +149,8 @@ impl Output {
     pub fn new(id: String, name: String, kind: OutputKind, factory: SinkFactory) -> Arc<Self> {
         Arc::new(Self {
             id,
-            name,
+            device_name: name.clone(),
+            name: parking_lot::RwLock::new(name),
             kind,
             model: None,
             synced: true,
@@ -175,7 +181,8 @@ impl Output {
     ) -> Arc<Self> {
         Arc::new(Self {
             id,
-            name,
+            device_name: name.clone(),
+            name: parking_lot::RwLock::new(name),
             kind,
             model,
             synced: false,
@@ -193,6 +200,16 @@ impl Output {
         })
     }
 
+    /// The name shown everywhere (custom or the device's own).
+    pub fn name(&self) -> String {
+        self.name.read().clone()
+    }
+
+    /// Show the output under another name (`None`: the device's own name).
+    pub fn set_name(&self, name: Option<&str>) {
+        *self.name.write() = name.map(str::to_string).unwrap_or_else(|| self.device_name.clone());
+    }
+
     pub fn open(&self) -> Result<Box<dyn Sink>> {
         (self.factory)()
     }
@@ -200,7 +217,8 @@ impl Output {
     pub fn info(&self) -> OutputInfo {
         OutputInfo {
             id: self.id.clone(),
-            name: self.name.clone(),
+            name: self.name(),
+            device_name: self.device_name.clone(),
             kind: self.kind,
             model: self.model.clone(),
             synced: self.synced,
