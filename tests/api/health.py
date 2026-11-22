@@ -95,10 +95,12 @@ try:
     h = wait(lambda: (lambda h: h if h.get("warning") else None)(health()), 8)
     check("frequent dropouts: warning with advice", h and "lead_ms" in h["warning"] and api(f"/api/zones/{zone}")["signal_path"]["warning"], h)
 
-    # totals start again with the next playback
+    # totals start again with the next playback (once the last stall's late audio has passed:
+    # the endpoint reports its health every 2 s on its own, so the warning can come early)
+    time.sleep(3)
     api(f"/api/zones/{zone}/queue", {"album_id": album["id"], "mode": "replace"})
     h = wait(lambda: (lambda h: h if h.get("dropouts") == 0 and "buffered_ms" in h else None)(health()), 8)
-    check("new playback: totals reset", h and h["dropouts"] == 0, h)
+    check("new playback: totals reset", h and h["dropouts"] == 0, (h, health()))
     api(f"/api/zones/{zone}/control", {"action": "stop"})
 finally:
     ep.terminate(); ep.wait()

@@ -390,11 +390,16 @@ pub fn admit_card(hello: &proto::Hello) -> Result<Card> {
         if !output_enabled(d) {
             bail!("card {dev} of bridge {key} is switched off");
         }
-        let card_name = d.and_then(|d| d.name.clone()).unwrap_or_else(|| card.name.clone());
+        // One card and no name of its own (a Pi with one DAC): just the bridge's name.
+        let name = match d.and_then(|d| d.name.clone()) {
+            None if on.devices.outputs.len() == 1 => display_name(&saved),
+            n => format!("{} · {}", display_name(&saved), n.unwrap_or_else(|| card.name.clone())),
+        };
         Ok(Card {
             output_id: output_id(&key, &dev),
-            name: format!("{} · {card_name}", display_name(&saved)),
-            format: d.and_then(|d| d.format.clone()),
+            name,
+            // The server's choice, else what the bridge asks for (its local default).
+            format: d.and_then(|d| d.format.clone()).or_else(|| hello.format.clone()),
             key: key.clone(),
             dev,
         })

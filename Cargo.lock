@@ -812,6 +812,8 @@ dependencies = [
  "clap",
  "hearth-core",
  "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

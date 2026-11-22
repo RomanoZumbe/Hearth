@@ -14,7 +14,7 @@ name = "Hearth"
 # Require a key for the web interface, the API and endpoints (absent/empty: open to the LAN).
 # Browsers ask once and keep a cookie; endpoints use --key or HEARTH_KEY.
 # access_key = "a long random string"
-# hearth-endpoint connections (0 disables). Discovery answers on UDP 9332.
+# hearth-bridge, Android and browser endpoint connections (0 disables). Discovery answers on UDP 9332.
 endpoint_port = 9331
 # Delay from decode to playback. Raise it on Wi-Fi for endpoints.
 lead_ms = 400

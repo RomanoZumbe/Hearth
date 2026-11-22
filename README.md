@@ -10,12 +10,16 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 ./target/release/hearth                 # http://localhost:9330
 
 # on any other Linux box with speakers (finds the server by broadcast):
-./target/release/hearth-endpoint --name "Kitchen" [--device alsa:hw:CARD=0,DEV=0] [--server host]
-# add --capture to also offer that machine's system audio as a live input in Hearth,
-# --format flac for lossless compressed audio (about a third of the default f32 traffic)
+./target/release/hearth-bridge --name "Kitchen" [--server host]
+# offers all its sound cards, its system sound and audio inputs; choose what Hearth uses in
+# Settings -> Devices. --list-devices shows them; --only-device ID, --no-inputs and
+# --no-system-sound restrict what the machine offers; --device ID offers exactly one card.
+# (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
 
 # run as systemd user services (see the script's header for options):
 contrib/systemd/install.sh && systemctl --user enable --now hearth
+contrib/systemd/install.sh bridge "--name Kitchen"   # on the other machine
+contrib/systemd/install.sh migrate                   # an installed hearth-endpoint → hearth-bridge
 ```
 
 Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README.md`).
@@ -23,7 +27,8 @@ Tests: `tests/run.sh` (silent, uses fakes for network devices; see `tests/README
 Code layout (Cargo workspace): the server is the root package (`src/`); `crates/hearth-core`
 holds what the server shares with the bridge (endpoint protocol, clock, sound-card playback,
 system-sound capture, DSP, FLAC, sink interface) and has no server-only dependencies;
-`crates/hearth-bridge` builds the program for other machines (today `hearth-endpoint`).
+`crates/hearth-bridge` builds the program for other machines (`hearth-bridge`, plus the
+`hearth-endpoint` alias for one release).
 `cargo build --release` builds both programs.
 
 ## HTTPS (optional)
@@ -67,7 +72,8 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
   Smaller drift (crystal tolerance, clock-offset updates) is low-passed and corrected by dropping
   or repeating a single frame. Measured on one host: about 0.1 ms self-reported error. Not yet
   measured acoustically or across machines.
-* **Endpoints** (`hearth-endpoint`, protocol in `crates/hearth-core/src/proto.rs`): connect over TCP 9331 and find
+* **Bridges and endpoints** (`hearth-bridge`, the Android app, browsers; protocol in
+  `crates/hearth-core/src/proto.rs`): connect over TCP 9331 and find
   the server via UDP 9332. They estimate the clock offset from NTP-style exchanges (the
   min-RTT sample of the last 30) and play through the same synced local sink. They appear as
   outputs and zones on connect and disappear on disconnect.
@@ -183,7 +189,19 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       cards' format, and closes a card's connection when that changes. Inputs are live inputs
       (`bi:<bridge>:<dev>`); a bridge's system sound is refused on all of its cards. Endpoint
       Status may report the card's rate/bit depth for the signal path. The `hearth-bridge`
-      program itself is phase 4.
+      program is below.
+- [x] `hearth-bridge` (`crates/hearth-bridge`): one control connection (time sync, device
+      list, config, input audio) and one connection per card the server switches on, all
+      cards playing against the control connection's clock offset. Offers every sound card,
+      system sound (`pw-record`/`parec`, s16) and audio inputs (native rate, FLAC); polls for
+      cards and inputs plugged in or out every 3 s. A stable id is generated on first start
+      and kept in `~/.local/state/hearth-bridge/state.json` (with the last server, tried when
+      broadcast finds nothing). Local flags only restrict (`--only-device`, `--no-inputs`,
+      `--no-system-sound`); `--device` is single-card mode; `--format` is the card format
+      asked for when the server has none. A bridge with one card is named after the bridge.
+      `hearth-endpoint` is now an alias (old flags, single-card mode) kept for one release;
+      its outputs move from `ep:<id>` to `br:<id>:<device>`. systemd: `install.sh bridge`,
+      `install.sh migrate`.
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each

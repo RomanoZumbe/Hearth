@@ -36,7 +36,7 @@ pub struct Config {
     /// Name shown to endpoints and clients.
     #[serde(default = "default_name")]
     pub name: String,
-    /// TCP port for hearth-endpoint connections (0 disables endpoints).
+    /// TCP port for bridge and endpoint connections (0 disables them).
     #[serde(default = "default_ep_port")]
     pub endpoint_port: u16,
     /// Audio sent ahead to network speakers (Sonos/UPnP, MPD, Cast) when a zone has only those,

@@ -1,0 +1,15 @@
+# hearth-bridge (a machine's sound cards, system sound and audio inputs for Hearth) as a
+# systemd user service. What is used is set up in Hearth: Settings → Devices.
+[Unit]
+Description=Hearth bridge
+After=network-online.target pipewire.service
+Wants=network-online.target
+
+[Service]
+ExecStart=@ROOT@/target/release/hearth-bridge @ARGS@
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

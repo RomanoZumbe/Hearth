@@ -5,6 +5,7 @@
 //! here, so the server and the bridge behave the same. Server-only concepts (outputs, zones,
 //! the live-input registry, settings, the API) stay in the server.
 
+pub mod client;
 pub mod clock;
 pub mod devices;
 pub mod dsp;

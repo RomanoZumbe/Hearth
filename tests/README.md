@@ -18,11 +18,13 @@ and ffmpeg. Logs and generated music go to `$HEARTH_TEST_DIR` (default `$TMPDIR/
   (`HEARTH_URL` selects the server).
 - `api/*`: HTTP/WebSocket-level checks (MPD output, volume ranges, live inputs, EQ + spectrum,
   persistence across restarts, access key, library/playlists, timers/alarms, calibration, Cast,
-  endpoint formats incl. FLAC through a real `hearth-endpoint` on ALSA's null device).
+  endpoint formats incl. FLAC through a real `hearth-endpoint` (the bridge's single-card alias) on
+  ALSA's null device, bridges with a Python fake bridge (`bridge`) and the real `hearth-bridge`
+  with virtual devices only (`bridgeprog`)).
 - `HEARTH_FAKE_DEVICES=<file.json>` gives the server (and the bridge) virtual sound cards and
   inputs instead of real ones (`inputs`, `inputsgui` suites); virtual inputs send an inaudible
   test pattern that the tests check sample by sample.
-- `fakes/*`: fake MPD player, Sonos household, TIDAL/Spotify/radio APIs, a UPnP renderer and a
+- `fakes/*`: fake bridge (`fake_bridge.py`), fake MPD player, Sonos household, TIDAL/Spotify/radio APIs, a UPnP renderer and a
   Google Cast device (TLS with a throwaway self-signed certificate, made with openssl).
 
 Needs openssl for the Cast suite.

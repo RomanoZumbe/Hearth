@@ -5,13 +5,20 @@ edition = "2024"
 description = "Hearth bridge: offers a machine's sound cards and audio to a Hearth server"
 
 [[bin]]
-name = "hearth-endpoint"
+name = "hearth-bridge"
 path = "src/main.rs"
+
+# The old single-card program, kept for one release; runs the bridge in single-card mode.
+[[bin]]
+name = "hearth-endpoint"
+path = "src/bin/hearth-endpoint.rs"
 
 [dependencies]
 hearth-core = { path = "../hearth-core" }
 anyhow = { workspace = true }
 clap = { workspace = true }
 parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

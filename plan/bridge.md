@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phases 1–3 done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **phases 1–4 done** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -425,6 +425,43 @@ on the new build. Commit only when asked.
   - the alias with old flags still works.
 
   The existing endpoint suites (`capture`, `flac`, `health`, `auth`) move to `hearth-bridge`.
+- *As built:*
+  - **Core.** `client.rs` has `discover`, `resolve`, `connect` and `machine_id`. Time sync
+    stays in `timesync.rs`.
+  - **`crates/hearth-bridge`.**
+    - Code layout: `lib.rs` (`Options`, `run`, `print_devices`), `main.rs` (the
+      `hearth-bridge` CLI) and `bin/hearth-endpoint.rs` (the old flags mapped to single-card
+      mode: `--capture` → system sound, no audio inputs, id `<host>-<device>`, deprecation
+      warning).
+    - Session: the control connection does time sync (burst, then 1 s). On Welcome it sends
+      Devices and starts a 3 s device poll that re-sends on change.
+    - `BridgeConfig` opens and closes card threads. Each card thread reconnects with backoff
+      while the card is on; a format change restarts it.
+    - `InputStart` starts system sound (`spawn_system_capture`) or `input::open`, encoded in
+      the requested format, with `captured_at` = local now + offset.
+    - Card connections send Ping + Status every 2 s and play only once the clock is synced.
+    - State file `~/.local/state/hearth-bridge/state.json` (or `--state`) holds the id
+      (`<host>-<6 hex>`) and the last server.
+    - `max_rate` per card is read once (it opens the device).
+    - Binary 3.5 MB; still no server-only dependencies.
+  - **Server.**
+    - A bridge with exactly one card (no custom card name) names the output after the
+      bridge.
+    - A card's format is the server's choice, else the one in its Hello (the bridge's
+      `--format`).
+  - **systemd.** `hearth-bridge.service.in`. `install.sh bridge "args"` and
+    `install.sh migrate` (maps an installed hearth-endpoint unit's flags; the old unit file
+    is left in place).
+  - **Tests.**
+    - Suite `bridgeprog` (28 checks): state-file id, two cards grouped in sync (< 2 ms),
+      card off, FLAC card, audio input bit-exact through FLAC, system sound with the loop
+      rule, hotplug, `--only-device`, restart keeps settings. The real bridge only runs with
+      `HEARTH_FAKE_DEVICES`.
+    - The old endpoint suites run on the alias. `capture` was updated to the new ids. In
+      `health`, the bridge reports health on its own every 2 s, so the warning arrives
+      sooner; the test now waits 3 s before the next playback.
+    - The double-lock deadlock found by `bridgeprog` is fixed (never take a parking_lot
+      mutex twice in one statement).
 
 ### Phase 5: Web UI for bridges
 - Settings → Devices "Bridges" (§4.5): bridge cards, device rows, rename for bridges and
