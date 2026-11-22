@@ -101,6 +101,9 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
 | POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
 | POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
+| GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
+| PUT / DELETE | `/api/bridges/{id}` | `{name}` (empty: the name it reports) / forget a bridge that isn't connected |
+| PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?}` for a card (`format`: f32, s24, s16, flac) or input; `server` = this server's devices |
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
@@ -170,6 +173,17 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       zones. Zones containing the source device are refused (feedback). Latency is about
       `lead_ms` plus the output's own buffer (~2–3 s on Sonos). `HEARTH_CAPTURE_CMD` replaces
       the capture command (raw s16le 48 kHz stereo on stdout), e.g. to record a specific sink.
+- [x] Bridges, server side (`src/bridge.rs`, plan in `plan/bridge.md`): a bridge's control
+      connection (Hello `kind: "bridge"`) carries time sync, its device list (HEP 16), the
+      server's configuration (17) and input audio (18–20, self-describing format, capture
+      time on the server clock). Each enabled card plays over its own endpoint connection
+      (Hello `parent`/`device`), so bridge cards (`br:<bridge>:<card>`, named "Bridge · Card")
+      have every endpoint feature. The server stores and decides which cards and inputs are on
+      (cards and system sound on, audio inputs off until switched on), their names and the
+      cards' format, and closes a card's connection when that changes. Inputs are live inputs
+      (`bi:<bridge>:<dev>`); a bridge's system sound is refused on all of its cards. Endpoint
+      Status may report the card's rate/bit depth for the signal path. The `hearth-bridge`
+      program itself is phase 4.
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each

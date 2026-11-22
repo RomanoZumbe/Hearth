@@ -83,6 +83,22 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
     // Keepalives arrive at least every few seconds; 15 s of silence means the endpoint is gone.
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
 
+    let is_bridge = hello.kind.as_deref() == Some("bridge");
+    // A bridge's sound card: the server decides its id, name and format.
+    let mut hello = hello;
+    let card = if !is_bridge && hello.parent.is_some() {
+        let c = crate::bridge::admit_card(&hello)?;
+        hello.id = format!("{}/{}", c.key, c.dev);
+        hello.name = c.name.clone();
+        hello.format = c.format.clone();
+        hello.capture = false;
+        hello.playback = true;
+        hello.kind = None;
+        Some(c)
+    } else {
+        None
+    };
+
     let (conn, rx) = new_conn(&hello);
 
     // Writer thread: serializes queued messages; stamps time responses at send time.
@@ -103,9 +119,16 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
             tracing::debug!("endpoint writer: {e}");
         }
         wconn.alive.store(false, Ordering::Relaxed);
+        // Closed by the server (replaced, switched off): end the reader at once too.
+        let _ = w.get_ref().shutdown(std::net::Shutdown::Both);
     })?;
 
-    let result = serve(hello, conn.clone(), &zones, server_name, &peer.to_string(), || Ok(proto::read_msg(&mut reader)?));
+    let next = || Ok(proto::read_msg(&mut reader)?);
+    let result = if is_bridge {
+        crate::bridge::serve(hello, conn.clone(), server_name, &peer.to_string(), next)
+    } else {
+        serve_with(hello, conn.clone(), &zones, server_name, &peer.to_string(), next, card.as_ref())
+    };
     let _ = stream.shutdown(std::net::Shutdown::Both);
     let _ = conn.tx.try_send(Outgoing::Msg(Msg::Ping)); // wake the writer so it notices
     let _ = writer.join();
@@ -163,7 +186,20 @@ pub fn serve(
     zones: &ZoneManager,
     server_name: &str,
     peer: &str,
+    next: impl FnMut() -> Result<Msg>,
+) -> Result<()> {
+    serve_with(hello, conn, zones, server_name, peer, next, None)
+}
+
+/// [`serve`], for a bridge's sound card when `card` is given (its output id comes from there).
+fn serve_with(
+    hello: proto::Hello,
+    conn: Arc<EndpointConn>,
+    zones: &ZoneManager,
+    server_name: &str,
+    peer: &str,
     mut next: impl FnMut() -> Result<Msg>,
+    card: Option<&crate::bridge::Card>,
 ) -> Result<()> {
     if let Some(old) = live().lock().insert(hello.id.clone(), conn.clone()) {
         tracing::info!("endpoint {} reconnected; closing its old connection", hello.name);
@@ -172,7 +208,7 @@ pub fn serve(
     }
     conn.send(Msg::Welcome { server: server_name.to_string() })?;
 
-    let output_id = format!("ep:{}", url_safe(&hello.id));
+    let output_id = card.map(|c| c.output_id.clone()).unwrap_or_else(|| format!("ep:{}", url_safe(&hello.id)));
     let sink_conn = conn.clone();
     let kind = if conn.browser { OutputKind::Browser } else { OutputKind::Endpoint };
     // Browsers name themselves after browser and OS ("Firefox on Linux"); two of those would
@@ -193,6 +229,9 @@ pub fn serve(
     );
     if hello.playback {
         zones.add_output(output.clone());
+    }
+    if let Some(c) = card {
+        crate::bridge::card_connected(c, &conn);
     }
     let capture_id = output_id.clone();
     let capture = hello.capture.then(|| {
@@ -245,6 +284,9 @@ pub fn serve(
     }
     // A newer connection with the same id already registered its own output; leave it.
     zones.remove_output_if(&output);
+    if let Some(c) = card {
+        crate::bridge::card_gone(c, &conn);
+    }
     tracing::info!("endpoint disconnected: {}{}", hello.name, if replaced { " (replaced)" } else { "" });
     result
 }

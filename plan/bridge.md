@@ -1,6 +1,6 @@
 # Plan: Hearth Bridge (`hearth-bridge`)
 
-Status: **phases 1–2 done** (2026-11-22); plan written after commit `fb92203`; user
+Status: **phases 1–3 done** (2026-11-22); plan written after commit `fb92203`; user
 decisions in §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.** A small program for any machine with audio hardware that makes it act as a Hearth
@@ -369,6 +369,46 @@ on the new build. Commit only when asked.
   - input start/stop and `InputData` in s16, s24 and FLAC;
   - unknown `dev_index` is dropped, and a bad key is refused;
   - old endpoints are unaffected (the existing suites).
+- *As built:*
+  - **Protocol** (`hearth-core` `proto.rs`).
+    - Hello gains `parent`, `device`, `host`.
+    - New messages: 16 `Devices` (outputs `{dev, name, max_rate}`, inputs `{dev, name, kind,
+      rate, channels, bits}`), 17 `BridgeConfig` (`outputs: {dev: {enabled, format?}}`,
+      `inputs: {dev: {enabled}}`), 18 `InputStart {dev, rate, channels, format}`,
+      19 `InputStop {dev}`, 20 `InputData`.
+    - Deviation from §3: InputData is `u16 index, u8 format, i64 captured_at, data`. The
+      format byte (0 f32, 1 s16, 2 s24, 3 FLAC) makes it self-describing.
+    - `SampleFormat::{encode, decode, code, from_code, name}`.
+    - `SinkStats` gains `device_rate`, `device_bits`, `bit_perfect` (LocalSink fills them;
+      NetSink uses them for `bit_perfect()` and a resample step "on the endpoint").
+  - **Server: `src/bridge.rs`.**
+    - Registry: `saved` from the `bridges` table plus `online` (control conn, devices, card
+      conns).
+    - `serve()` handles the control connection: time sync, Devices (sanitised; stored device
+      names; cards no longer listed lose their connection; config push; inputs registered),
+      InputData (`captured_at` used if within 5 s of now).
+    - `admit_card()` checks a card Hello. The server sets the card's id (`<key>/<dev>`), name
+      ("Bridge · Card"), format and output id `br:<key>:<dev>`.
+    - `card_connected`/`card_gone` remember card conns. Renaming, a format change or
+      switching off closes the card's conn; the bridge reopens it if it's still on.
+    - Defaults: cards on, system sound on, audio inputs off.
+    - Inputs: `bi:<key>:<dev>`. Audio inputs are asked for as FLAC, system sound as s16.
+      System sound gets `LoopRule::Bridge(key)` (all of that bridge's cards).
+    - `same_machine` compares the Hello `host` with /etc/machine-id.
+    - `OutputInfo.bridge`. Event `bridges_changed`.
+  - **Endpoint server.** `connection()` dispatches bridges vs cards vs plain endpoints. The
+    writer thread now shuts the socket when it stops, so a connection closed by the server
+    ends at once.
+  - **API.**
+    - `GET /api/bridges` (incl. `server` with local cards and inputs).
+    - `PUT|DELETE /api/bridges/{id}`.
+    - `PUT /api/bridges/{id}/devices/{dev}` with `{enabled, name, format}`. For `server`:
+      inputs on/off/rename, cards on/off.
+    - Output rename (`PUT /api/outputs/{id}/name`) is left for phase 5.
+  - **Tests.** Suite `bridge` (39 checks, with an access key) and a Python fake bridge that
+    sends s24/s16 input. FLAC transport for inputs is covered by unit tests now and end to
+    end by the real bridge in phase 4. Unit tests cover the bridge messages and fixed
+    bytes, lossless input formats, ids/defaults and device sanitising.
 
 ### Phase 4: The `hearth-bridge` program
 - The client session in core (`client.rs`: discovery, connect, time sync, reconnect),

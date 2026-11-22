@@ -176,7 +176,8 @@ fn session(addr: SocketAddr, hello: &Hello, device: &str) -> Result<()> {
                         tracing::info!("stopped sending system audio");
                     }
                 }
-                Msg::Hello(_) | Msg::TimeReq { .. } | Msg::CaptureData { .. } | Msg::Status(_) => {}
+                // Bridge messages are for `hearth-bridge`'s control connection, not this single card.
+                _ => {}
             }
         }
     })();
@@ -240,6 +241,9 @@ fn main() -> Result<()> {
         key: args.key.clone(),
         kind: None,
         format: (args.format != "f32").then(|| args.format.clone()),
+        parent: None,
+        device: None,
+        host: None,
     };
     loop {
         match resolve(&args.server).and_then(|addr| session(addr, &hello, &args.device)) {

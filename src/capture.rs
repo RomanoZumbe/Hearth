@@ -36,6 +36,8 @@ pub enum LoopRule {
     LocalOutputs,
     /// One endpoint output.
     Output(String),
+    /// Every card of one bridge (its system sound comes from whichever card is its default).
+    Bridge(String),
     /// Nothing is refused (audio inputs: a turntable on a machine's ADC playing through that
     /// machine's DAC is a normal setup).
     None,
@@ -46,6 +48,7 @@ impl LoopRule {
         match self {
             LoopRule::LocalOutputs => o.kind == OutputKind::Local,
             LoopRule::Output(id) => &o.id == id,
+            LoopRule::Bridge(key) => crate::bridge::of_output(&o.id) == Some(key.as_str()),
             LoopRule::None => false,
         }
     }

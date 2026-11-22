@@ -23,6 +23,22 @@
 //! | 14 AudioFlac | srv→ep | `i64 play_at, FLAC frames` (Hello `format: "flac"`, see `flac.rs`) |
 //! | 15 Status    | ep→srv | JSON [`crate::sink::SinkStats`]: latency, buffer, sync error, dropout totals (every ~2 s; optional) |
 //!
+//! Bridges (Hello `kind: "bridge"`, see `hearth-bridge`) offer several sound cards and inputs.
+//! Their control connection also carries:
+//!
+//! | type | dir | payload |
+//! |---|---|---|
+//! | 16 Devices      | br→srv | JSON [`Devices`]: sound cards and inputs; sent after Welcome and on every change |
+//! | 17 BridgeConfig | srv→br | JSON [`BridgeConfig`]: which cards and inputs are on, output formats |
+//! | 18 InputStart   | srv→br | JSON [`InputStart`]: start sending an input |
+//! | 19 InputStop    | srv→br | JSON `{"dev": id}` |
+//! | 20 InputData    | br→srv | `u16 index, u8 format, i64 captured_at (server clock ns), samples` |
+//!
+//! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
+//! bridge id) and `device`; those connections don't do time sync (the control connection's
+//! clock offset is shared). In InputData, `index` is the input's position in the last Devices
+//! message and `format` is 0 f32, 1 s16, 2 packed s24, 3 FLAC frames (see [`SampleFormat`]).
+//!
 //! Browsers use the same messages over a WebSocket (`/api/endpoint`): one binary message per
 //! frame, without the `u32 len` prefix.
 //!
@@ -68,6 +84,78 @@ pub struct Hello {
     /// Access key, when the server requires one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// A bridge's sound-card connection: the bridge's id …
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// … and the card's device id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Bridges: an id of the machine (e.g. /etc/machine-id), to notice a bridge running on the
+    /// server's own machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// A bridge's sound cards and inputs (message 16).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Devices {
+    #[serde(default)]
+    pub outputs: Vec<OutputDevice>,
+    #[serde(default)]
+    pub inputs: Vec<InputDevice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputDevice {
+    pub dev: String,
+    pub name: String,
+    /// Highest sample rate the card accepts (0 = unknown).
+    #[serde(default)]
+    pub max_rate: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputDevice {
+    pub dev: String,
+    pub name: String,
+    /// "system" (what the machine plays) or "input" (line in, microphone, ADC).
+    pub kind: String,
+    pub rate: u32,
+    pub channels: u16,
+    #[serde(default)]
+    pub bits: Option<u16>,
+}
+
+/// What the server wants from a bridge (message 17). Devices not listed are off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BridgeConfig {
+    #[serde(default)]
+    pub outputs: std::collections::BTreeMap<String, OutputConfig>,
+    #[serde(default)]
+    pub inputs: std::collections::BTreeMap<String, InputConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OutputConfig {
+    pub enabled: bool,
+    /// Sample format for the card's audio ("f32", "s24", "s16", "flac"); `None` = f32.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InputConfig {
+    pub enabled: bool,
+}
+
+/// Start sending an input (message 18). `rate`/`channels` repeat the listed format.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputStart {
+    pub dev: String,
+    pub rate: u32,
+    pub channels: u16,
+    /// "s16", "s24" or "flac" (lossless 24-bit); system sound uses s16.
+    pub format: String,
 }
 
 fn yes() -> bool {
@@ -94,6 +182,12 @@ pub enum Msg {
     AudioFlac { play_at: i64, data: Vec<u8> },
     /// Playback health reported by the endpoint.
     Status(crate::sink::SinkStats),
+    Devices(Devices),
+    BridgeConfig(BridgeConfig),
+    InputStart(InputStart),
+    InputStop { dev: String },
+    /// Captured audio from a bridge input.
+    InputData { index: u16, format: SampleFormat, captured_at: i64, data: Vec<u8> },
 }
 
 /// Audio encoding requested by an endpoint.
@@ -124,19 +218,78 @@ impl SampleFormat {
 
     pub fn message_with(self, play_at: i64, samples: &[f32], channels: u16, rate: u32, sample_number: u64) -> Msg {
         match self {
-            Self::Flac => Msg::AudioFlac { play_at, data: crate::flac::encode(samples, channels.max(1) as usize, rate, sample_number) },
+            Self::Flac => Msg::AudioFlac { play_at, data: self.encode(samples, channels, rate, sample_number) },
             Self::F32 => Msg::Audio { play_at, samples: samples.to_vec() },
-            Self::S16 => Msg::AudioS16 { play_at, samples: samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect() },
+            Self::S16 => Msg::AudioS16 { play_at, samples: samples.iter().map(|s| to_s16(*s)).collect() },
+            Self::S24 => Msg::AudioS24 { play_at, data: self.encode(samples, channels, rate, sample_number) },
+        }
+    }
+
+    /// Code of the format in InputData frames.
+    pub fn code(self) -> u8 {
+        match self {
+            Self::F32 => 0,
+            Self::S16 => 1,
+            Self::S24 => 2,
+            Self::Flac => 3,
+        }
+    }
+
+    pub fn from_code(c: u8) -> Option<Self> {
+        Some(match c {
+            0 => Self::F32,
+            1 => Self::S16,
+            2 => Self::S24,
+            3 => Self::Flac,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::F32 => "f32",
+            Self::S16 => "s16",
+            Self::S24 => "s24",
+            Self::Flac => "flac",
+        }
+    }
+
+    /// Interleaved samples as bytes in this format (FLAC needs channels, rate and the running
+    /// sample number).
+    pub fn encode(self, samples: &[f32], channels: u16, rate: u32, sample_number: u64) -> Vec<u8> {
+        match self {
+            Self::F32 => samples.iter().flat_map(|s| s.to_le_bytes()).collect(),
+            Self::S16 => samples.iter().flat_map(|s| to_s16(*s).to_le_bytes()).collect(),
             Self::S24 => {
                 let mut data = Vec::with_capacity(samples.len() * 3);
                 for s in samples {
                     let v = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
                     data.extend_from_slice(&v.to_le_bytes()[..3]);
                 }
-                Msg::AudioS24 { play_at, data }
+                data
             }
+            Self::Flac => crate::flac::encode(samples, channels.max(1) as usize, rate, sample_number),
         }
     }
+
+    /// Bytes in this format back to interleaved f32 (`None` if they don't decode).
+    pub fn decode(self, data: &[u8]) -> Option<Vec<f32>> {
+        Some(match self {
+            Self::F32 => data.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect(),
+            Self::S16 => data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect(),
+            Self::S24 => data.chunks_exact(3).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect(),
+            Self::Flac => crate::flac::decode(data).ok()?.1,
+        })
+    }
+}
+
+fn to_s16(s: f32) -> i16 {
+    (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
+/// Captured input audio as an InputData message.
+pub fn input_data(index: u16, format: SampleFormat, captured_at: i64, samples: &[f32], channels: u16, rate: u32, sample_number: u64) -> Msg {
+    Msg::InputData { index, format, captured_at, data: format.encode(samples, channels, rate, sample_number) }
 }
 
 /// Decode an audio message to (play_at, interleaved f32), whatever its encoding.
@@ -144,11 +297,8 @@ pub fn audio_f32(m: Msg) -> Option<(i64, Vec<f32>)> {
     match m {
         Msg::Audio { play_at, samples } => Some((play_at, samples)),
         Msg::AudioS16 { play_at, samples } => Some((play_at, samples.iter().map(|s| *s as f32 / 32768.0).collect())),
-        Msg::AudioS24 { play_at, data } => Some((
-            play_at,
-            data.chunks_exact(3).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect(),
-        )),
-        Msg::AudioFlac { play_at, data } => crate::flac::decode(&data).ok().map(|(_, s)| (play_at, s)),
+        Msg::AudioS24 { play_at, data } => Some((play_at, SampleFormat::S24.decode(&data)?)),
+        Msg::AudioFlac { play_at, data } => Some((play_at, SampleFormat::Flac.decode(&data)?)),
         _ => None,
     }
 }
@@ -226,6 +376,30 @@ impl Msg {
             Msg::Status(s) => {
                 p.extend(serde_json::to_vec(s).unwrap());
                 15
+            }
+            Msg::Devices(d) => {
+                p.extend(serde_json::to_vec(d).unwrap());
+                16
+            }
+            Msg::BridgeConfig(c) => {
+                p.extend(serde_json::to_vec(c).unwrap());
+                17
+            }
+            Msg::InputStart(i) => {
+                p.extend(serde_json::to_vec(i).unwrap());
+                18
+            }
+            Msg::InputStop { dev } => {
+                p.extend(serde_json::to_vec(&serde_json::json!({ "dev": dev })).unwrap());
+                19
+            }
+            Msg::InputData { index, format, captured_at, data } => {
+                p.reserve(11 + data.len());
+                p.extend(index.to_le_bytes());
+                p.push(format.code());
+                p.extend(captured_at.to_le_bytes());
+                p.extend(data);
+                20
             }
         };
         let mut out = Vec::with_capacity(5 + p.len());
@@ -309,6 +483,24 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         13 => Msg::AudioS24 { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
         14 => Msg::AudioFlac { play_at: i64_at(p, 0)?, data: p[8..].to_vec() },
         15 => Msg::Status(serde_json::from_slice(p).map_err(|_| bad("bad status"))?),
+        16 => Msg::Devices(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        17 => Msg::BridgeConfig(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        18 => Msg::InputStart(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        19 => {
+            let v: serde_json::Value = serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?;
+            Msg::InputStop { dev: v["dev"].as_str().ok_or_else(|| bad("input stop without dev"))?.to_string() }
+        }
+        20 => {
+            if p.len() < 11 {
+                return Err(bad("short input data"));
+            }
+            Msg::InputData {
+                index: u16::from_le_bytes([p[0], p[1]]),
+                format: SampleFormat::from_code(p[2]).ok_or_else(|| bad("unknown input format"))?,
+                captured_at: i64_at(p, 3)?,
+                data: p[11..].to_vec(),
+            }
+        }
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -406,7 +598,49 @@ mod tests {
             Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
             other => panic!("{other:?}"),
         }
-        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None };
+        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None };
         assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
+    }
+
+    #[test]
+    fn bridge_messages() {
+        let devices = Devices {
+            outputs: vec![OutputDevice { dev: "alsa:hw:CARD=0,DEV=0".into(), name: "USB DAC".into(), max_rate: 192000 }],
+            inputs: vec![InputDevice { dev: "system".into(), name: "System sound".into(), kind: "system".into(), rate: 48000, channels: 2, bits: Some(16) }],
+        };
+        let mut cfg = BridgeConfig::default();
+        cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()) });
+        cfg.inputs.insert("system".into(), InputConfig { enabled: false });
+        let msgs = [
+            Msg::Devices(devices),
+            Msg::BridgeConfig(cfg),
+            Msg::InputStart(InputStart { dev: "x".into(), rate: 96000, channels: 2, format: "flac".into() }),
+            Msg::InputStop { dev: "x".into() },
+            Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
+        ];
+        for m in msgs {
+            let back = read_msg(&mut &m.encode()[..]).unwrap();
+            assert_eq!(format!("{m:?}"), format!("{back:?}"));
+        }
+        // The fixed part of InputData.
+        let m = Msg::InputData { index: 1, format: SampleFormat::Flac, captured_at: 2, data: vec![9] };
+        assert_eq!(m.encode(), [13, 0, 0, 0, 20, 1, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 9]);
+        assert!(decode_body(&[20, 1, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0]).is_err(), "unknown format");
+        // Old peers' Hellos still parse; a sound-card Hello carries parent and device.
+        let h: Hello = serde_json::from_str(r#"{"protocol":1,"id":"k/c","name":"C","version":"1","parent":"k","device":"c"}"#).unwrap();
+        assert_eq!((h.parent.as_deref(), h.device.as_deref()), (Some("k"), Some("c")));
+    }
+
+    #[test]
+    fn input_samples_roundtrip() {
+        // Small 24-bit integers (the virtual input's pattern) survive every lossless format.
+        let src: Vec<f32> = (0..960).map(|n| ((n % 251) as i32 - 125) as f32 / 8_388_608.0).collect();
+        for fmt in [SampleFormat::F32, SampleFormat::S24, SampleFormat::Flac] {
+            let m = input_data(0, fmt, 0, &src, 2, 96000, 0);
+            let Msg::InputData { format, data, .. } = read_msg(&mut &m.encode()[..]).unwrap() else { panic!() };
+            assert_eq!(format.decode(&data).unwrap(), src, "{fmt:?}");
+        }
+        let s16 = SampleFormat::S16.decode(&SampleFormat::S16.encode(&[0.5, -0.5], 2, 48000, 0)).unwrap();
+        assert!((s16[0] - 0.5).abs() < 1e-4 && (s16[1] + 0.5).abs() < 1e-4);
     }
 }

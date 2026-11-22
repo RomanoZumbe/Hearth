@@ -64,6 +64,7 @@ async fn main() -> Result<()> {
     hearth::zone::player::set_browser_buffer_ms(cfg.browser_buffer_ms);
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     hearth::capture::set_events(events.clone());
+    hearth::bridge::init(settings.clone(), events.clone());
     if cfg.inputs {
         hearth::inputs::start(settings.clone(), devices_now.inputs.clone());
     }

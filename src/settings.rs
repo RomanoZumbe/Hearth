@@ -45,6 +45,10 @@ impl Settings {
                  name       TEXT NOT NULL,
                  data       TEXT NOT NULL,     -- JSON, see crate::appearance
                  updated_at INTEGER NOT NULL   -- ms since the epoch
+             );
+             CREATE TABLE IF NOT EXISTS bridges (
+                 id   TEXT PRIMARY KEY,
+                 data TEXT NOT NULL      -- JSON, see crate::bridge
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
@@ -109,6 +113,27 @@ impl Settings {
 
     pub fn delete_appearance_profile(&self, id: &str) -> Result<bool> {
         Ok(self.conn.lock().execute("DELETE FROM appearance_profiles WHERE id = ?1", [id])? > 0)
+    }
+
+    /// Bridges the server has seen: (id, JSON settings), oldest first.
+    pub fn bridges(&self) -> Vec<(String, String)> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT id, data FROM bridges ORDER BY rowid") else { return Vec::new() };
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn put_bridge(&self, id: &str, data: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO bridges(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+            params![id, data],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_bridge(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM bridges WHERE id = ?1", [id])? > 0)
     }
 
     /// Small key/value store for server state (e.g. saved zones).

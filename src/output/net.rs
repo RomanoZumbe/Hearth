@@ -93,7 +93,8 @@ impl Sink for NetSink {
     }
 
     fn bit_perfect(&self) -> bool {
-        self.resampler.is_none()
+        // The endpoint reports whether its card took the stream as is (bridges do).
+        self.resampler.is_none() && self.conn.status.lock().and_then(|s| s.bit_perfect) != Some(false)
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
@@ -113,6 +114,12 @@ impl Sink for NetSink {
             v.push(Step::new("transport", None, format!("Hearth web stream · {fmt}")).detail("timestamped audio over a WebSocket, played in sync by the browser"));
         } else {
             v.push(Step::new("transport", None, format!("Hearth network stream · {fmt}")).detail("timestamped audio, played in sync by the endpoint"));
+        }
+        // What the remote card does with it, when the endpoint says (bridges report this).
+        if let Some(st) = *self.conn.status.lock() {
+            if let Some(r) = st.device_rate.filter(|r| *r != self.out_rate && st.bit_perfect == Some(false)) {
+                v.push(resample_step(self.out_rate, r).detail("on the endpoint: its sound card doesn't accept the stream's rate"));
+            }
         }
         v
     }

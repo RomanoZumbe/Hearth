@@ -572,6 +572,9 @@ impl Sink for LocalSink {
             sync_error_ms: open.then(|| sh.sync_err_ns.load(Ordering::Relaxed) as f64 / 1e6),
             buffered_ms: open.then(|| sh.buffered_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate),
             needs_gesture: false,
+            device_rate: if open { self.dev.map(|d| d.rate) } else { None },
+            device_bits: if open { self.out_bits } else { None },
+            bit_perfect: open.then(|| self.bit_perfect()),
         }
     }
 }

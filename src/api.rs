@@ -142,6 +142,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/play_service", post(zone_play_service))
         .route("/api/zones/{id}/radio", post(zone_radio))
         .route("/api/inputs", get(inputs))
+        .route("/api/bridges", get(bridges))
+        .route("/api/bridges/{id}", axum::routing::put(bridge_rename).delete(bridge_forget))
+        .route("/api/bridges/{id}/devices/{dev}", axum::routing::put(bridge_device))
         .route("/api/inputs/{id}/enabled", post(input_enabled))
         .route("/api/inputs/{id}/name", post(input_name))
         .route("/api/zones/{id}/input", post(zone_input))
@@ -1287,6 +1290,36 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         replaygain: None,
             rg_measured: false,
     }
+}
+
+/// Bridges (connected or remembered) with their cards and inputs, and this server's own.
+async fn bridges(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::bridge::list(&s.zones, &s.server_name))))
+}
+
+/// Rename a bridge (`{name}`; empty: the name it reports).
+async fn bridge_rename(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> ApiResult<Value> {
+    let id2 = id.clone();
+    blocking(move || crate::bridge::rename(&id2, &b.name)).await?;
+    bridge_entry(&s, &id)
+}
+
+/// Forget a bridge that isn't connected.
+async fn bridge_forget(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    blocking(move || crate::bridge::forget(&id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Switch a bridge's card or input on/off, rename it, or set a card's format
+/// (`{enabled?, name?, format?}`). `server` as the bridge id means this server's own devices.
+async fn bridge_device(State(s): State<AppState>, Path((id, dev)): Path<(String, String)>, Json(b): Json<crate::bridge::DevicePatch>) -> ApiResult<Value> {
+    let (zones, id2) = (s.zones.clone(), id.clone());
+    blocking(move || crate::bridge::set_device(&zones, &id2, &dev, b)).await?;
+    bridge_entry(&s, &id)
+}
+
+fn bridge_entry(s: &AppState, id: &str) -> ApiResult<Value> {
+    crate::bridge::list(&s.zones, &s.server_name).into_iter().find(|b| b["id"] == id).map(Json).ok_or_else(|| not_found("bridge"))
 }
 
 #[derive(Deserialize, Default)]

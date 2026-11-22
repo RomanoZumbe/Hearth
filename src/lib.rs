@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod analyzer;
 pub mod api;
 pub mod auth;
+pub mod bridge;
 pub mod calibrate;
 pub mod capture;
 pub mod cast;

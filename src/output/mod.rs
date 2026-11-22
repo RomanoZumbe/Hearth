@@ -76,6 +76,9 @@ pub struct OutputInfo {
     pub latency_ms: i64,
     /// Manual sync fine-tuning (ms).
     pub sync_offset_ms: i64,
+    /// The bridge this card belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<String>,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -196,6 +199,7 @@ impl Output {
             eq_active: self.eq().is_some_and(|e| e.is_active()),
             latency_ms: self.latency_ms(),
             sync_offset_ms: self.sync_offset_ms(),
+            bridge: crate::bridge::of_output(&self.id).map(str::to_string),
         }
     }
 

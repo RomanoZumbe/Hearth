@@ -60,4 +60,12 @@ pub struct SinkStats {
     /// Browser endpoints: audio is blocked until someone clicks or presses a key there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_gesture: bool,
+    /// Bridges: the rate and bit depth the card is actually opened with, and whether that is
+    /// the stream unchanged (for the signal path of a remote card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_rate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_bits: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_perfect: Option<bool>,
 }

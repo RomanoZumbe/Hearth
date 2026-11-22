@@ -12,6 +12,8 @@ pub enum Event {
     OutputsChanged,
     /// Live inputs were added, removed, switched on or off, or started/stopped recording.
     InputsChanged,
+    /// A bridge connected, disconnected, or its devices or settings changed.
+    BridgesChanged,
     ScanStarted,
     ScanProgress { scanned: u64 },
     ScanFinished { added: u64, updated: u64, removed: u64, total: u64 },
