@@ -103,6 +103,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/themes/{id}/export", get(theme_export))
         .route("/api/themes/{id}/wallpaper", axum::routing::put(theme_wallpaper).layer(axum::extract::DefaultBodyLimit::max(9 << 20)))
         .route("/api/themes/{id}/{asset}", get(theme_asset))
+        .route("/api/waves", get(waves).post(wave_save))
+        .route("/api/waves/import", post(wave_import))
+        .route("/api/waves/{id}", axum::routing::delete(wave_delete))
+        .route("/api/waves/{id}/export", get(wave_export))
+        .route("/api/waves/{id}/{asset}", get(wave_asset))
         .route("/api/appearance/profiles", get(profiles).post(profile_create))
         .route("/api/appearance/profiles/{id}", get(profile_get).put(profile_update).delete(profile_delete))
         .route("/api/albums", get(albums))
@@ -339,6 +344,75 @@ async fn theme_wallpaper(State(s): State<AppState>, Path(id): Path<String>, head
     let t = tokio::task::spawn_blocking(move || crate::themes::set_wallpaper(&dir, &id, &body, &ctype)).await.map_err(|e| anyhow::anyhow!(e))??;
     let _ = s.events.send(Event::ThemesChanged);
     Ok(Json(json!(t)))
+}
+
+// ---------- wave themes ----------
+
+async fn waves(State(s): State<AppState>) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    Ok(Json(json!(blocking(move || Ok(crate::waves::list(&dir))).await?)))
+}
+
+/// Wave themes share the theme editor's errors; "not found" names the right thing.
+fn wave_err(e: crate::themes::EditError) -> ApiError {
+    match e {
+        crate::themes::EditError::NotFound => not_found("wave theme"),
+        e => e.into(),
+    }
+}
+
+async fn wave_save(State(s): State<AppState>, Json(req): Json<crate::waves::SaveRequest>) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    let w = tokio::task::spawn_blocking(move || crate::waves::save(&dir, &req)).await.map_err(|e| anyhow::anyhow!(e))?.map_err(wave_err)?;
+    let _ = s.events.send(Event::WavesChanged);
+    Ok(Json(json!(w)))
+}
+
+async fn wave_import(State(s): State<AppState>, body: String) -> ApiResult<Value> {
+    let dir = s.themes_dir.clone();
+    let w = tokio::task::spawn_blocking(move || crate::waves::import(&dir, &body)).await.map_err(|e| anyhow::anyhow!(e))?.map_err(wave_err)?;
+    let _ = s.events.send(Event::WavesChanged);
+    Ok(Json(json!(w)))
+}
+
+async fn wave_delete(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    let dir = s.themes_dir.clone();
+    tokio::task::spawn_blocking(move || crate::waves::delete(&dir, &id)).await.map_err(|e| anyhow::anyhow!(e))?.map_err(wave_err)?;
+    let _ = s.events.send(Event::WavesChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn wave_export(State(s): State<AppState>, Path(id): Path<String>) -> Result<Response, ApiError> {
+    let dir = s.themes_dir.clone();
+    let name = id.clone();
+    let text = blocking(move || Ok(crate::waves::export(&dir, &id))).await?.ok_or_else(|| not_found("wave theme"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\"")),
+        ],
+        text,
+    )
+        .into_response())
+}
+
+/// A folder wave theme's particle sprite (fixed name, checked type and size).
+async fn wave_asset(State(s): State<AppState>, Path((id, name)): Path<(String, String)>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
+    let dir = s.themes_dir.clone();
+    let (data, ctype, etag) = blocking(move || Ok(crate::waves::asset(&dir, &id, &name))).await?.ok_or_else(|| not_found("wave theme asset"))?;
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, ctype.to_string()),
+            (header::ETAG, etag),
+            (header::CACHE_CONTROL, "no-cache".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        data,
+    )
+        .into_response())
 }
 
 // ---------- appearance profiles ----------

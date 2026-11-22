@@ -27,6 +27,8 @@ pub enum Event {
     AppearanceChanged { profile: crate::appearance::Profile },
     /// A theme was added, changed or removed in the app (theme lists reload).
     ThemesChanged,
+    /// A wave theme was added, changed or removed (wave theme lists reload).
+    WavesChanged,
     /// An appearance profile was removed (devices on it fall back to "default").
     AppearanceRemoved { id: String },
 }

@@ -1,6 +1,6 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **phase 1 done** (2026-11-22); plan written after commit `d644696`; user decisions in
+Status: **phases 1–2 done** (2026-11-22); plan written after commit `d644696`; user decisions in
 §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
@@ -299,6 +299,35 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   §3.2 follows in phase 3.
 - Tests: unit tests (parse, ranges, colours, unknown keys, variants, assets, refusal of
   `url()`/`var()`); API (list, save own, import/export, bundled refused).
+- *As built:*
+  - **`src/themefile.rs`** (new, shared with `themes.rs`):
+    - `Kind` (Word/Num/Bool/**Color**(tokens)) and `Schema`;
+    - `sections(table, schema, what, strict)`: strict refuses unknown keys by name;
+      UI themes stay lenient;
+    - `safe_value` (UI theme colours) and `safe_color` (wave colours: hex, or
+      rgb/rgba/hsl/hsla with plain numbers);
+    - `to_toml`, `valid_id`, `valid_variant_id`, `magic_ok`, `check_asset_file`,
+      `new_custom_id`, `clean_name`.
+
+    `themes.rs` now uses these; behaviour is unchanged and its tests pass.
+  - **`src/waves.rs`.** Schema `shape`/`colors`/`effects` as in §3.1, plus
+    `shape.live-renderer` (the live wave's renderer, e.g. bars for the waveform and a line
+    for live) and `effects.particle` (dot/star/sprite).
+    - Top-level keys and variant keys are checked too.
+    - `format` must be 1 if given.
+    - Folders `waves/<id>/wave.toml` with `sprite.png` (PNG, ≤ 512 KB); `particle = "sprite"`
+      needs it.
+    - `list` (Hearth first), `asset`, `save`/`delete`/`export`/`import` (`custom-…` only;
+      bundled → 403), `SaveRequest {id?, name, look}`.
+  - **API.** `GET|POST /api/waves`, `POST /api/waves/import`, `DELETE /api/waves/{id}`,
+    `GET /api/waves/{id}/export`, `GET /api/waves/{id}/{asset}`; event `waves_changed`.
+  - **Bundled.** `themes/waves/hearth.toml` (today's look: mirror bars 2/1 px with radius 1
+    and brightness tint, live line 1.8 px with glow 6, no centre line) and
+    `hearth-line.toml` (outline for both, playhead dot).
+  - **Docs.** Format reference in `themes/README.md`.
+  - **Tests.** Suite `waves` (23 checks, on a copy of the themes folder). Unit tests: wave
+    parsing, refusals naming their key, bundled files, editing roundtrip, shared colour and
+    strict-section checks.
 
 ### Phase 3: Renderers and colours in the web app
 - `web/wave.js` with geometry and painter. Renderers: bars, mirror-bars, blocks, dots,

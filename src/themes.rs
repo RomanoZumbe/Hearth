@@ -26,18 +26,10 @@ pub const TOKENS: &[&str] = &[
 /// Tokens a theme must define; the rest have sensible derivations in the client.
 const REQUIRED: &[&str] = &["bg", "bg-raised", "text", "accent"];
 
-/// The type of a look key.
-enum Kind {
-    /// One of these words.
-    Word(&'static [&'static str]),
-    /// A number in this range (inclusive).
-    Num(f64, f64),
-    Bool,
-}
-use Kind::*;
+use crate::themefile::{self, Kind::*};
 
 /// Look sections and their keys. Missing keys mean "Hearth's default" in the client.
-const LOOK: &[(&str, &[(&str, Kind)])] = &[
+const LOOK: themefile::Schema = &[
     (
         "shape",
         &[
@@ -87,7 +79,7 @@ const LOOK: &[(&str, &[(&str, Kind)])] = &[
 ];
 
 /// Look settings by section, e.g. `look["shape"]["radius"] = 14`. Only keys the theme sets.
-pub type Look = BTreeMap<String, BTreeMap<String, Json>>;
+pub type Look = themefile::Sections;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Theme {
@@ -123,32 +115,7 @@ pub struct Variant {
     pub layout_preset: Option<String>,
 }
 
-/// CSS functions a colour (or the shadow token) may use.
-const COLOR_FUNCTIONS: &[&str] = &["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color-mix"];
-
-/// Only allow plain colour syntax so a theme file can't smuggle anything else into CSS:
-/// a few characters, and no functions except colour ones (so no `url(//host/x)`).
-fn safe_value(v: &str) -> bool {
-    if v.is_empty() || v.len() > 120 || !v.chars().all(|c| c.is_ascii_alphanumeric() || " #(),.%-/".contains(c)) {
-        return false;
-    }
-    let mut word = String::new();
-    for c in v.chars() {
-        if c.is_ascii_alphanumeric() || c == '-' {
-            word.push(c.to_ascii_lowercase());
-        } else {
-            if c == '(' && !COLOR_FUNCTIONS.contains(&word.as_str()) {
-                return false;
-            }
-            word.clear();
-        }
-    }
-    true
-}
-
-fn table<'a>(v: &'a Value, what: &str) -> Result<&'a toml::Table, String> {
-    v.as_table().ok_or_else(|| format!("`{what}` must be a table"))
-}
+use themefile::{safe_value, table};
 
 /// Validated colours from a `[colors]` table; unknown tokens are ignored.
 fn colors(v: Option<&Value>, what: &str) -> Result<BTreeMap<String, String>, String> {
@@ -168,37 +135,9 @@ fn colors(v: Option<&Value>, what: &str) -> Result<BTreeMap<String, String>, Str
     Ok(out)
 }
 
-/// Validated look sections from a theme (or variant) table.
+/// Validated look sections from a theme (or variant) table (unknown keys are ignored).
 fn look(t: &toml::Table, what: &str) -> Result<Look, String> {
-    let mut out = Look::new();
-    for (section, keys) in LOOK {
-        let Some(v) = t.get(*section) else { continue };
-        let sec = table(v, &format!("{what}{section}"))?;
-        let mut vals = BTreeMap::new();
-        for (key, kind) in keys.iter() {
-            let Some(v) = sec.get(*key) else { continue };
-            let bad = |hint: String| format!("`{what}{section}.{key}` {hint}");
-            let j = match kind {
-                Word(words) => match v.as_str() {
-                    Some(s) if words.contains(&s) => Json::from(s),
-                    _ => return Err(bad(format!("must be one of: {}", words.join(", ")))),
-                },
-                Num(lo, hi) => match v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) {
-                    Some(n) if n >= *lo && n <= *hi => serde_json::Number::from_f64(n).map(Json::Number).ok_or_else(|| bad("isn't a number".into()))?,
-                    _ => return Err(bad(format!("must be a number from {lo} to {hi}"))),
-                },
-                Bool => match v.as_bool() {
-                    Some(b) => Json::from(b),
-                    None => return Err(bad("must be true or false".into())),
-                },
-            };
-            vals.insert(key.to_string(), j);
-        }
-        if !vals.is_empty() {
-            out.insert(section.to_string(), vals);
-        }
-    }
-    Ok(out)
+    themefile::sections(t, LOOK, what, false)
 }
 
 fn layout_preset(v: Option<&Value>, what: &str) -> Result<Option<String>, String> {
@@ -219,10 +158,7 @@ fn light_or_dark(v: Option<&Value>, default: &str) -> String {
     }
 }
 
-/// Variant ids: short, lowercase, URL- and CSS-safe.
-fn valid_variant_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
+use themefile::valid_variant_id;
 
 /// Asset files a folder theme may contain: name, content type, size limit.
 pub const ASSETS: &[(&str, &str, u64)] = &[
@@ -235,31 +171,11 @@ pub const ASSETS: &[(&str, &str, u64)] = &[
     ("icons.svg", "image/svg+xml", 256 << 10),
 ];
 
-/// Does the start of the file match the asset's type?
-fn magic_ok(name: &str, head: &[u8]) -> bool {
-    match name.rsplit('.').next() {
-        Some("webp") => head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP",
-        Some("jpg") => head.starts_with(&[0xFF, 0xD8, 0xFF]),
-        Some("png") => head.starts_with(b"\x89PNG\r\n\x1a\n"),
-        Some("avif") => head.len() >= 12 && &head[4..8] == b"ftyp" && (&head[8..12] == b"avif" || &head[8..12] == b"avis"),
-        Some("woff2") => head.starts_with(b"wOF2"),
-        Some("svg") => head.iter().find(|b| !b.is_ascii_whitespace() && **b != 0xEF && **b != 0xBB && **b != 0xBF) == Some(&b'<'),
-        _ => false,
-    }
-}
+use themefile::magic_ok;
 
 /// Check one asset file; returns its content type.
 fn check_asset(path: &Path, name: &str) -> Result<&'static str, String> {
-    let (_, ctype, max) = ASSETS.iter().find(|a| a.0 == name).ok_or_else(|| format!("`{name}` isn't a theme asset"))?;
-    let meta = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?;
-    if !meta.is_file() || meta.len() > *max {
-        return Err(format!("{name} is larger than {} MB", max >> 20));
-    }
-    let mut head = [0u8; 16];
-    let n = std::io::Read::read(&mut std::fs::File::open(path).map_err(|e| format!("{name}: {e}"))?, &mut head).unwrap_or(0);
-    if !magic_ok(name, &head[..n]) {
-        return Err(format!("{name} isn't a valid {} file", name.rsplit('.').next().unwrap_or("")));
-    }
+    let ctype = themefile::check_asset_file(path, name, ASSETS)?;
     if name == "icons.svg" {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
         sanitize_icons(&text).map_err(|e| format!("{name}: {e}"))?;
@@ -267,10 +183,7 @@ fn check_asset(path: &Path, name: &str) -> Result<&'static str, String> {
     Ok(ctype)
 }
 
-/// Theme ids that may name a folder: letters, digits, `-` and `_`.
-fn valid_theme_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
+use themefile::valid_id as valid_theme_id;
 
 /// An asset of a folder theme: (bytes, content type, ETag). `None` if there is no such
 /// (valid) asset.
@@ -563,21 +476,7 @@ fn io(e: std::io::Error) -> EditError {
 
 /// `custom-<name as slug>`, unique in `dir`.
 fn new_custom_id(dir: &Path, name: &str) -> String {
-    let mut slug: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-    slug.truncate(40);
-    if slug.is_empty() {
-        slug = "theme".into();
-    }
-    let base = format!("{CUSTOM_PREFIX}{slug}");
-    let taken = |id: &str| dir.join(id).exists() || dir.join(format!("{id}.toml")).exists();
-    let mut id = base.clone();
-    let mut n = 2;
-    while taken(&id) {
-        id = format!("{base}-{n}");
-        n += 1;
-    }
-    id
+    themefile::new_custom_id(CUSTOM_PREFIX, name, "theme", |id| dir.join(id).exists() || dir.join(format!("{id}.toml")).exists())
 }
 
 /// The TOML text for a theme, from checked parts only.
@@ -603,22 +502,7 @@ fn build_toml(req: &SaveRequest) -> Result<String, EditError> {
     t.insert("colors".into(), Value::Table(colors));
     for (section, keys) in LOOK {
         let Some(vals) = req.look.get(*section) else { continue };
-        let mut sec = toml::Table::new();
-        for (key, _) in keys.iter() {
-            let Some(v) = vals.get(*key) else { continue };
-            let tv = match v {
-                Json::String(s) => Value::String(s.clone()),
-                Json::Bool(b) => Value::Boolean(*b),
-                Json::Number(n) => match (n.as_i64(), n.as_f64()) {
-                    (Some(i), _) => Value::Integer(i),
-                    (None, Some(f)) if f.fract() == 0.0 && f.abs() < 1e9 => Value::Integer(f as i64),
-                    (None, Some(f)) => Value::Float((f * 1000.0).round() / 1000.0),
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            sec.insert(key.to_string(), tv);
-        }
+        let sec = themefile::to_toml(vals, keys);
         if !sec.is_empty() {
             t.insert(section.to_string(), Value::Table(sec));
         }

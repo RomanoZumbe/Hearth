@@ -1,0 +1,30 @@
+# Hearth's own wave bar: rounded mirrored bars for the track's waveform (brighter sound leans
+# towards the second accent), a smooth glowing line for the live wave. Colours follow the UI
+# theme; in Now Playing the cover's colour takes the accent's place.
+name = "Hearth"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "mirror-bars"
+live-renderer = "line"
+bar-width = 2
+gap = 1
+radius = 1
+height = 0.92
+smooth = 0.6
+line-width = 1.8
+center-line = "none"
+
+[colors]
+played = "accent"
+played-2 = "accent-2"
+rest = "text-3"
+rest-opacity = 0.55
+glow = "accent"
+gradient = "brightness"
+cover = true
+
+[effects]
+glow = 6
+playhead = "none"

@@ -86,6 +86,11 @@ suite_layoutgui() { server basic "null_outputs = 1"; run node tests/ui/layoutgui
 suite_iconsgui() { server basic "null_outputs = 1"; run node tests/ui/icons.mjs web; }
 suite_profilesgui() { server basic "null_outputs = 1"; run node tests/ui/profiles.mjs web; }
 suite_cardsgui() { server basic "null_outputs = 1"; run node tests/ui/cards.mjs web; }
+# Wave themes on a copy of the themes folder (the test adds and breaks files there).
+suite_waves() {
+    d="$WORK/themes-waves-$$"; mkdir -p "$d"; cp -r "$ROOT/themes/." "$d/"
+    server basic "null_outputs = 1" "themes_dir = \"$d\""; run python3 tests/api/waves.py "$d"
+}
 suite_themeassets() { server basic "null_outputs = 1"; run python3 tests/api/themeassets.py; }
 suite_zones()    { server long "null_outputs = 3"; run node tests/ui/zones.mjs web; }
 suite_layout()   { server info "null_outputs = 1"; run node tests/ui/layout.mjs web; }
@@ -266,7 +271,7 @@ suite_parity()   { server basic "null_outputs = 1" "endpoint_port = 19358" "musi
 suite_wavegui()  { server basic "null_outputs = 1"; run node tests/ui/wave.mjs web; }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity wavegui services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity wavegui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

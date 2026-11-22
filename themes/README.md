@@ -177,3 +177,58 @@ cover wall), Vinyl Lounge (vinyl sleeves), Studio (floating covers with reflecti
 
 The other bundled themes use the published palettes of their projects (Catppuccin, Dracula, Gruvbox,
 Nord, Solarized, Tokyo Night, One Dark, Rosé Pine, Everforest, Kanagawa).
+
+## Wave themes (the seek bar's look)
+
+Wave themes set how the wave bar looks, in Now Playing and in the player bar (each place picks
+its own). They live in `themes/waves/`: a file `<id>.toml`, or a folder `<id>/wave.toml` that
+may also hold `sprite.png` (≤ 512 KB, a particle shape for sparks). Every key is checked; an
+unknown key or a value out of range makes the server skip the file and log why, naming the key.
+
+```toml
+name = "Neon Glow"
+author = "You"
+format = 1
+
+[shape]                  # how the values are drawn
+renderer = "mirror-bars" # bars | mirror-bars | blocks | dots | line | area | ribbon
+live-renderer = "line"   # for the live wave, if different (same words)
+bar-width = 2            # px, 1–12
+gap = 1                  # px, 0–8
+radius = 1               # px, 0–6 (capped at half the bar width)
+height = 0.92            # share of the bar's height, 0.2–1
+baseline = "center"      # center | bottom
+smooth = 0.6             # line, area, ribbon: 0–1
+line-width = 2           # line, ribbon: 0.5–6
+center-line = "none"     # none | played | full (a line behind the wave)
+
+[colors]                 # a colour or a UI theme token
+played = "accent"        # tokens: accent, accent-2, text, text-2, text-3, line, bg, cover
+played-2 = "accent-2"    # gradient end / tint for bright sound
+rest = "text-3"
+rest-opacity = 0.55      # 0–1
+glow = "accent"
+gradient = "brightness"  # none | horizontal | vertical | brightness
+cover = true             # in Now Playing, accent means the cover's colour
+
+[effects]                # all optional; 0 = off
+glow = 6                 # px, 0–20
+playhead = "glow"        # none | line | dot | glow
+bass-pulse = 0.4         # 0–1, bars swell with the bass
+sparks = 0.3             # 0–1, particles from loud peaks at the playhead
+particle = "dot"         # dot | star | sprite (needs sprite.png)
+trail = 0.5              # 0–1, live wave: earlier traces fade out
+shimmer = 0.2            # 0–1, a light sweep along the played part
+reflection = 0.25        # 0–1, a faint mirror image below
+
+[variants.soft]          # only the differences
+name = "Soft"
+effects = { glow = 2, sparks = 0 }
+```
+
+Colours are `#rgb`, `#rrggbb` (with alpha: `#rrggbbaa`), `rgb()`, `rgba()`, `hsl()` or `hsla()`
+with plain numbers, or one of the tokens; nothing else (no `url()`, no `var()`). With tokens, a
+wave theme follows the UI theme. Bundled: **Hearth** (rounded mirrored bars, glowing live line)
+and **Hearth Line** (a thin outline for both). The web app draws them from wave bar phase 3 on;
+phase 2 adds the files and the server side (`GET /api/waves`, saving own `custom-…` wave themes,
+import and export).

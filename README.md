@@ -90,6 +90,8 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/artists`, `/api/albums` | `?q=`, `?artist_id=` |
 | GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
 | GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
+| GET, POST | `/api/waves` | wave themes (look per `shape`/`colors`/`effects`, variants); save own `{id?, name, look}` |
+| POST / DELETE / GET | `/api/waves/import`, `/api/waves/{id}`, `/api/waves/{id}/export`, `/api/waves/{id}/{asset}` | import TOML, remove own, download, sprite |
 | GET | `/api/themes` | themes from the themes folder (with looks, variants and asset names) |
 | POST | `/api/themes` | save a theme made in the app (`{id?, name, variant, colors, look, layout_preset?, from?}`); bundled themes are refused |
 | POST | `/api/themes/import` | add a theme from TOML text |
@@ -264,6 +266,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       (`wave`); W and the Now Playing wave button change the place you're looking at. The live
       wave no longer draws a full-width line behind the trace (Now Playing: none; player bar:
       a faint one on the played side).
+- [x] Wave themes, server side (`src/waves.rs`, phase 2): TOML files in `themes/waves/` (shape,
+      colours as UI theme tokens or plain colours, effects; variants; folder themes with a
+      sprite), strictly validated (unknown keys refused by name); `/api/waves` with saving own,
+      import/export. Bundled: Hearth, Hearth Line. Drawn by the web app from phase 3.
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

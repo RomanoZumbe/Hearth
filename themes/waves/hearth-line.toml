@@ -1,0 +1,25 @@
+# A thin outline for both the track's waveform and the live wave: quiet and precise.
+name = "Hearth Line"
+author = "Hearth"
+format = 1
+
+[shape]
+renderer = "line"
+live-renderer = "line"
+height = 0.9
+smooth = 0.5
+line-width = 1.4
+center-line = "none"
+
+[colors]
+played = "accent"
+played-2 = "accent-2"
+rest = "text-3"
+rest-opacity = 0.5
+glow = "accent"
+gradient = "none"
+cover = true
+
+[effects]
+glow = 0
+playhead = "dot"
