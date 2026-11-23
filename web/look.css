@@ -293,8 +293,8 @@
 .chip-toggle { font: inherit; font-size: calc(13px * var(--font-scale)); padding: 5px 12px; border-radius: var(--radius-pill); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer; }
 .chip-toggle.on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .chip-toggle:disabled { opacity: .45; cursor: default; }
-.layout-suggest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
-.layout-suggest svg { color: var(--accent); }
+.layout-suggest, .wave-suggest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.layout-suggest svg, .wave-suggest svg { color: var(--accent); }
 
 /* ---------- theme editor ---------- */
 .theme-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }

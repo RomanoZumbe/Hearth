@@ -93,6 +93,10 @@ pub struct Theme {
     /// A layout preset the theme suggests (`layout-preset`); the user decides.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_preset: Option<String>,
+    /// `[wave]`: a wave theme it suggests (`theme`) and wave colours by role (`played`,
+    /// `played-2`, `rest`, `rest-opacity`, `glow`), used where a wave theme names a token.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub wave: BTreeMap<String, Json>,
     /// Asset files of a folder theme (fixed names, checked), e.g. `wallpaper.webp`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<String>,
@@ -113,6 +117,8 @@ pub struct Variant {
     pub look: Look,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_preset: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub wave: BTreeMap<String, Json>,
 }
 
 use themefile::{safe_value, table};
@@ -148,6 +154,42 @@ fn layout_preset(v: Option<&Value>, what: &str) -> Result<Option<String>, String
             _ => Err(format!("`{what}layout-preset` must be one of: {}", crate::appearance::PRESETS.join(", "))),
         },
     }
+}
+
+/// Wave colour roles a UI theme may set in `[wave]` (see `waves.rs`).
+const WAVE_ROLES: &[(&str, themefile::Kind)] = &[
+    ("played", Color(crate::waves::COLOR_TOKENS)),
+    ("played-2", Color(crate::waves::COLOR_TOKENS)),
+    ("rest", Color(crate::waves::COLOR_TOKENS)),
+    ("rest-opacity", Num(0.0, 1.0)),
+    ("glow", Color(crate::waves::COLOR_TOKENS)),
+];
+
+/// A wave theme reference: `<wave>` or `<wave>:<variant>`.
+pub fn valid_wave_ref(s: &str) -> bool {
+    let (w, v) = s.split_once(':').map_or((s, None), |(a, b)| (a, Some(b)));
+    themefile::valid_id(w) && v.is_none_or(valid_variant_id)
+}
+
+/// The checked `[wave]` table of a theme or variant (unknown keys are ignored).
+fn wave_table(v: Option<&Value>, what: &str) -> Result<BTreeMap<String, Json>, String> {
+    let mut out = BTreeMap::new();
+    let Some(v) = v else { return Ok(out) };
+    let t = table(v, &format!("{what}wave"))?;
+    if let Some(w) = t.get("theme") {
+        match w.as_str() {
+            Some(id) if valid_wave_ref(id) => {
+                out.insert("theme".into(), Json::from(id));
+            }
+            _ => return Err(format!("`{what}wave.theme` must be a wave theme id like \"neon-glow\" or \"led:amber\"")),
+        }
+    }
+    for (key, kind) in WAVE_ROLES {
+        if let Some(v) = t.get(*key) {
+            out.insert(key.to_string(), themefile::value(v, kind, &format!("{what}wave.{key}"))?);
+        }
+    }
+    Ok(out)
 }
 
 fn light_or_dark(v: Option<&Value>, default: &str) -> String {
@@ -336,6 +378,7 @@ pub fn parse_with_assets(id: &str, text: &str, assets: Vec<String>) -> Result<Th
     let look = look(&t, "")?;
     check_refs(&look, &assets, "")?;
     let preset = layout_preset(t.get("layout-preset"), "")?;
+    let wave = wave_table(t.get("wave"), "")?;
     let mut variants = Vec::new();
     if let Some(v) = t.get("variants") {
         for (vid, vt) in table(v, "variants")? {
@@ -359,10 +402,15 @@ pub fn parse_with_assets(id: &str, text: &str, assets: Vec<String>) -> Result<Th
                 colors: vcolors,
                 look: vlook,
                 layout_preset: layout_preset(vt.get("layout-preset"), &what)?.or_else(|| preset.clone()),
+                wave: {
+                    let mut w = wave.clone();
+                    w.extend(wave_table(vt.get("wave"), &what)?);
+                    w
+                },
             });
         }
     }
-    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, layout_preset: preset, assets, custom: is_custom(id), variants })
+    Ok(Theme { id: id.to_string(), name, author, variant, colors, look, layout_preset: preset, wave, assets, custom: is_custom(id), variants })
 }
 
 /// All valid themes in `dir` (`<id>.toml` files and `<id>/theme.toml` folders), sorted by
@@ -445,6 +493,9 @@ pub struct SaveRequest {
     pub look: BTreeMap<String, serde_json::Map<String, Json>>,
     #[serde(default)]
     pub layout_preset: Option<String>,
+    /// `[wave]` (suggested wave theme, wave colours); checked like a theme file's.
+    #[serde(default)]
+    pub wave: serde_json::Map<String, Json>,
     /// A theme (or `<theme>:<variant>`) whose wallpaper, fonts and icons the new one uses:
     /// they're copied into its folder.
     #[serde(default)]
@@ -505,6 +556,15 @@ fn build_toml(req: &SaveRequest) -> Result<String, EditError> {
         let sec = themefile::to_toml(vals, keys);
         if !sec.is_empty() {
             t.insert(section.to_string(), Value::Table(sec));
+        }
+    }
+    if !req.wave.is_empty() {
+        let mut w = themefile::to_toml(&req.wave, WAVE_ROLES);
+        if let Some(Json::String(id)) = req.wave.get("theme") {
+            w.insert("theme".into(), Value::String(id.clone()));
+        }
+        if !w.is_empty() {
+            t.insert("wave".into(), Value::Table(w));
         }
     }
     toml::to_string(&t).map_err(|e| EditError::Bad(e.to_string()))
@@ -669,6 +729,17 @@ mod tests {
     use super::*;
 
     const BASE: &str = "name = \"X\"\n[colors]\nbg = \"#000\"\nbg-raised = \"#111\"\ntext = \"#fff\"\naccent = \"#f00\"\n";
+
+    #[test]
+    fn wave_table_suggests_and_colours() {
+        let t = parse("w", &format!("{BASE}[wave]\ntheme = \"neon-glow\"\nplayed = \"#ff3cac\"\nrest = \"text-2\"\nrest-opacity = 0.4\n[variants.a]\nname = \"A\"\nwave = {{ theme = \"led:amber\", glow = \"#00e5ff\" }}\n")).unwrap();
+        assert_eq!(t.wave["theme"], "neon-glow");
+        assert_eq!(t.wave["played"], "#ff3cac");
+        let v = &t.variants[0].wave;
+        assert_eq!((v["theme"].as_str(), v["played"].as_str(), v["glow"].as_str()), (Some("led:amber"), Some("#ff3cac"), Some("#00e5ff")), "variants extend the base's [wave]");
+        assert!(parse("w", &format!("{BASE}[wave]\ntheme = \"../x\"\n")).unwrap_err().contains("wave.theme"));
+        assert!(parse("w", &format!("{BASE}[wave]\nplayed = \"url(x)\"\n")).unwrap_err().contains("wave.played"));
+    }
 
     #[test]
     fn parses_and_validates() {

@@ -178,6 +178,24 @@ cover wall), Vinyl Lounge (vinyl sleeves), Studio (floating covers with reflecti
 The other bundled themes use the published palettes of their projects (Catppuccin, Dracula, Gruvbox,
 Nord, Solarized, Tokyo Night, One Dark, Rosé Pine, Everforest, Kanagawa).
 
+## Wave colours and a suggested wave theme
+
+A UI theme can colour the wave bar and suggest a wave theme. Its colours apply wherever the wave
+theme uses a token (`accent`, …); a wave theme's own plain colours win, and your colours from
+Settings win over both. The suggestion is offered in Settings → Appearance → Wave bar, not applied.
+
+```toml
+[wave]
+theme = "neon-glow"      # a wave theme id, or <wave>:<variant>
+played = "#FF3CAC"       # played, played-2, rest, glow: a colour or a token
+played-2 = "#00E5FF"
+rest-opacity = 0.4       # 0–1
+
+[variants.arcade]
+name = "Arcade"
+wave = { theme = "led", played = "#00E5FF" }   # extends the base's [wave]
+```
+
 ## Wave themes (the seek bar's look)
 
 Wave themes set how the wave bar looks, in Now Playing and in the player bar (each place picks

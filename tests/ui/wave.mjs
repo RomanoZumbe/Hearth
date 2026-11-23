@@ -100,6 +100,8 @@ check("…and Settings shows it", on("now") === "live" && on("bar") === "wavefor
 seg("now").querySelector('button[data-source="plain"]').click(); await sleep(500);
 check("Settings: changing one place leaves the other", wave().now?.source === "plain" && wave().bar?.source === "waveform");
 
+const setProfileWaveTop = (wave) => nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { wave } }) });
+
 // ---- wave themes per place
 const picker = (place) => $(`.wave-picker[data-place="${place}"]`);
 const choice = (place, id) => picker(place)?.querySelector(`.wave-choice[data-wave="${id}"]`);
@@ -127,6 +129,45 @@ const text0 = await (await nativeFetch(`${BASE}/api/waves/hearth/export`)).text(
 await nativeFetch(`${BASE}/api/waves/import`, { method: "POST", body: text0.replace('name = "Hearth"', 'name = "From Elsewhere"') });
 check("a wave theme added elsewhere appears in the picker", await until(() => !!choice("bar", "custom-from-elsewhere")), "");
 await nativeFetch(`${BASE}/api/waves/custom-from-elsewhere`, { method: "DELETE" });
+
+// ---- UI theme suggests a wave theme; colours from the UI theme and from the profile
+await setProfileWaveTop({ now: { source: "waveform", theme: "hearth" }, bar: { source: "waveform", theme: "hearth" } });
+await until(() => wave().bar?.theme === "hearth" && wave().now?.source === "waveform");
+await go("#/settings/appearance"); await sleep(600);
+$$(".theme-card").find((c) => text(c).includes("Neon Tokyo")).click(); await sleep(900);
+const sug = () => $(".wave-suggest");
+check("Neon Tokyo suggests its wave theme", await until(() => sug() && text(sug()).includes("Neon Glow")), text(sug()));
+check("…offered, not applied", wave().bar?.theme === "hearth" && (await profile()).wave?.bar?.theme === "hearth");
+[...sug().querySelectorAll("button")].find((b) => text(b) === "Apply").click(); await sleep(600);
+check("Apply: both places use Neon Glow", wave().now?.theme === "neon-glow" && wave().bar?.theme === "neon-glow" && (await profile()).wave?.now?.theme === "neon-glow");
+check("…and the offer is gone", await until(() => !sug()));
+await pickLook("Neon Tokyo", "Arcade"); await sleep(800);
+await go("#/settings/appearance"); await sleep(600);
+check("Arcade suggests LED", await until(() => sug() && text(sug()).includes("LED")), text(sug()));
+[...sug().querySelectorAll("button")].find((b) => text(b) === "No thanks").click(); await sleep(200);
+await go("#/albums"); await go("#/settings/appearance"); await sleep(600);
+check("No thanks: not offered again for this look", !sug() && wave().bar?.theme === "neon-glow");
+// Night Market's [wave] colours reach a wave theme that uses tokens (Studio, no gradient)
+await pickLook("Neon Tokyo", "Night Market"); await sleep(800);
+await setProfileWaveTop({ ...wave(), bar: { source: "waveform", theme: "studio" } });
+await until(() => wave().bar?.theme === "studio");
+await go("#/settings/appearance"); await sleep(900);
+const fillsOf = (c) => drawn(c).filter((x) => x[0] === "set" && x[1] === "fillStyle").map((x) => String(x[2]));
+const studioPreview = () => choice("bar", "studio")?.querySelector("canvas");
+check("the UI theme's wave colour (Night Market amber) where the wave theme says accent", await until(() => fillsOf(studioPreview()).some((f) => f === "rgba(255,176,0,1)")), fillsOf(studioPreview()).slice(0, 4).join(" "));
+const colorIn = (place, role) => $(`.wave-colors[data-place="${place}"] .wave-color[data-role="${role}"] input`);
+check("colour controls show the current colour", colorIn("bar", "played")?.value.toLowerCase() === "#ffb000", colorIn("bar", "played")?.value);
+colorIn("bar", "played").value = "#00ff00"; colorIn("bar", "played").dispatchEvent(new w.Event("change")); await sleep(800);
+check("your colour: saved per wave theme in the profile", wave().colors?.studio?.played === "#00ff00" && (await profile()).wave?.colors?.studio?.played === "#00ff00", JSON.stringify(wave().colors));
+check("…and used (preview)", await until(() => fillsOf(studioPreview()).some((f) => f === "rgba(0,255,0,1)")));
+const playedRole = () => $('.wave-colors[data-place="bar"] .wave-color[data-role="played"]');
+check("…marked as yours, with a reset", playedRole().classList.contains("set") && !!playedRole().querySelector("button"));
+playedRole().querySelector("button").click(); await sleep(800);
+check("reset: back to the UI theme's colour", !wave().colors?.studio && await until(() => fillsOf(studioPreview()).some((f) => f === "rgba(255,176,0,1)")));
+await setProfileWaveTop({ ...wave(), colors: { studio: { played: "#123456" } } });
+check("a colour chosen on another device applies here", await until(() => wave().colors?.studio?.played === "#123456"));
+check("…and shows in the preview", await until(() => fillsOf(studioPreview()).some((f) => f === "rgba(18,52,86,1)"), 4000));
+await setProfileWaveTop({ now: wave().now, bar: wave().bar });
 
 // ---- the spectrum stream only while something shown needs it; effects; reduce motion
 const setProfileWave = (wave) => nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { wave } }) });

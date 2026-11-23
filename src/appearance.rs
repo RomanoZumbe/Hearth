@@ -138,6 +138,10 @@ fn check_wave(v: &Value) -> Result<Value, Error> {
     let Value::Object(places) = v else { return bad("wave: an object with places now and bar") };
     let mut out = Map::new();
     for (place, cfg) in places {
+        if place == "colors" {
+            out.insert("colors".into(), check_wave_colors(cfg)?);
+            continue;
+        }
         if !WAVE_PLACES.contains(&place.as_str()) {
             return bad(format!("wave: unknown place {place:?} (now or bar)"));
         }
@@ -158,6 +162,38 @@ fn check_wave(v: &Value) -> Result<Value, Error> {
             _ => return bad(format!("wave.{place}.theme: a wave theme id like \"hearth\" or \"neon-glow:soft\"")),
         }
         out.insert(place.clone(), Value::Object(c));
+    }
+    Ok(Value::Object(out))
+}
+
+/// Colour overrides per wave theme: `{"neon-glow": {"played": "#ff3cac", "rest-opacity": 0.4}}`.
+fn check_wave_colors(v: &Value) -> Result<Value, Error> {
+    const ROLES: &[&str] = &["played", "played-2", "rest", "glow"];
+    let Value::Object(themes) = v else { return bad("wave.colors: an object of wave theme ids") };
+    if themes.len() > 100 {
+        return bad("wave.colors: at most 100 wave themes");
+    }
+    let mut out = Map::new();
+    for (id, roles) in themes {
+        if !crate::themes::valid_wave_ref(id) {
+            return bad(format!("wave.colors: {id:?} isn't a wave theme id"));
+        }
+        let Value::Object(roles) = roles else { return bad(format!("wave.colors.{id}: an object of colours")) };
+        let mut r = Map::new();
+        for (role, c) in roles {
+            match (role.as_str(), c) {
+                (role, Value::String(col)) if ROLES.contains(&role) && (crate::themefile::safe_color(col) || crate::waves::COLOR_TOKENS.contains(&col.as_str())) => {
+                    r.insert(role.into(), c.clone());
+                }
+                ("rest-opacity", Value::Number(n)) if n.as_f64().is_some_and(|f| (0.0..=1.0).contains(&f)) => {
+                    r.insert("rest-opacity".into(), c.clone());
+                }
+                (role, _) => return bad(format!("wave.colors.{id}.{role}: a colour (#rrggbb, rgb(), hsl()) or, for rest-opacity, 0–1")),
+            }
+        }
+        if !r.is_empty() {
+            out.insert(id.clone(), Value::Object(r));
+        }
     }
     Ok(Value::Object(out))
 }
@@ -376,6 +412,11 @@ mod tests {
         let ok = check_wave(&json!({ "now": { "source": "live", "theme": "neon-glow:soft", "future": 1 }, "bar": { "source": "plain" } })).unwrap();
         assert_eq!(ok, json!({ "now": { "source": "live", "theme": "neon-glow:soft" }, "bar": { "source": "plain" } }));
         assert!(check_wave(&json!({ "now": { "theme": "../x" } })).is_err(), "bad wave theme id");
+        let c = check_wave(&json!({ "colors": { "neon-glow": { "played": "#ff3cac", "rest-opacity": 0.4, "glow": "accent" } } })).unwrap();
+        assert_eq!(c["colors"]["neon-glow"]["played"], "#ff3cac");
+        assert!(check_wave(&json!({ "colors": { "neon-glow": { "played": "url(x)" } } })).is_err());
+        assert!(check_wave(&json!({ "colors": { "neon-glow": { "wobble": "#fff" } } })).is_err());
+        assert!(check_wave(&json!({ "colors": { "../x": { "played": "#fff" } } })).is_err());
         assert!(check_wave(&json!({ "side": { "source": "live" } })).is_err(), "unknown place");
         assert!(check_wave(&json!({ "now": { "source": "scope" } })).is_err(), "old name isn't a source");
         assert!(check_wave(&json!("live")).is_err());

@@ -1108,6 +1108,10 @@ function waveTokens(el, nowPlaying = false) {
   return t;
 }
 
+/// The active UI theme's `[wave]`: a suggested wave theme and wave colours (a live preview in
+/// the theme editor counts too).
+const UI_WAVE = { current: (() => { try { return JSON.parse(localStorage.getItem("hearth.theme") || "null")?.wave || {}; } catch { return {}; } })() };
+
 /// Wave themes from the server (with their variants as `<wave>:<variant>`).
 const WAVES = { list: null, loading: null };
 async function loadWaves(force = false) {
@@ -1119,6 +1123,10 @@ async function loadWaves(force = false) {
 function waveChoices() {
   return (WAVES.list || []).flatMap((w) => [{ id: w.id, name: w.name, look: w.look, custom: w.custom }, ...(w.variants || []).map((v) => ({ id: v.id, name: `${w.name} · ${v.name}`, look: v.look }))]);
 }
+/** The wave theme a place uses (an id, `<wave>:<variant>` for variants). */
+const waveThemeId = (place) => waveData()[place]?.theme || "hearth";
+/** This profile's colours for a wave theme (Settings), if any. */
+const waveOverrides = (id) => waveData().colors?.[id] || {};
 /** The look a place uses: its wave theme (or Hearth's), every key filled in. */
 function waveLook(place) {
   if (!WAVES.list) loadWaves().then(() => tick());
@@ -1132,7 +1140,7 @@ function paintWaveOn(place, canvas, data, frac, tokenEl = canvas) {
   const ctx = canvas?.getContext?.("2d");
   if (!ctx) return null;
   const look = waveLook(place);
-  const col = Wave.resolveColors(look, waveTokens(tokenEl, place === "now"), { nowPlaying: place === "now" });
+  const col = Wave.resolveColors(look, waveTokens(tokenEl, place === "now"), { nowPlaying: place === "now", override: waveOverrides(waveThemeId(place)), uiWave: UI_WAVE.current });
   return Wave.paintWave(ctx, Wave.fitCanvas(canvas), { ...data, sprite: waveSprite(place) }, frac, look, col, WFX[place]);
 }
 
@@ -1171,6 +1179,7 @@ const WAVE_KEY = "hearth.wave";
 const SEEK_KEY = "hearth.seekStyle"; // before places existed: one style for both
 const WAVE_SOURCES = [["waveform", "Waveform"], ["live", "Live wave"], ["plain", "Plain"]];
 const WAVE_PLACES = [["now", "Now Playing"], ["bar", "Player bar"]];
+const WAVE_TOKEN_NAMES = ["accent", "accent-2", "text", "text-2", "text-3", "line", "bg", "cover"];
 const validSource = (v) => (WAVE_SOURCES.some(([k]) => k === v) ? v : null);
 /** What the old single setting means for a place ("scope" was the live wave's name). */
 const legacySource = (v) => validSource(v === "scope" ? "live" : v);
@@ -1195,6 +1204,17 @@ function setWaveData(d, fromProfile = false) {
     if (typeof p.theme === "string" && /^[A-Za-z0-9_-]{1,64}(:[a-z0-9-]{1,32})?$/.test(p.theme)) c.theme = p.theme;
     if (Object.keys(c).length) clean[place] = c;
   }
+  if (d?.colors && typeof d.colors === "object") {
+    const cols = {};
+    for (const [id, roles] of Object.entries(d.colors)) {
+      if (!/^[A-Za-z0-9_-]{1,64}(:[a-z0-9-]{1,32})?$/.test(id) || !roles || typeof roles !== "object") continue;
+      const r = {};
+      for (const role of ["played", "played-2", "rest", "glow"]) if (typeof roles[role] === "string" && (Wave.parseColor(roles[role]) || WAVE_TOKEN_NAMES.includes(roles[role]))) r[role] = roles[role];
+      if (typeof roles["rest-opacity"] === "number" && roles["rest-opacity"] >= 0 && roles["rest-opacity"] <= 1) r["rest-opacity"] = roles["rest-opacity"];
+      if (Object.keys(r).length) cols[id] = r;
+    }
+    if (Object.keys(cols).length) clean.colors = cols;
+  }
   store.set(WAVE_KEY, JSON.stringify(clean));
   if (!fromProfile) savePref({ wave: clean });
   tick();
@@ -1207,7 +1227,10 @@ function setWaveSource(place, v, fromProfile = false) {
   setWaveData({ ...d, [place]: { ...(d[place] || {}), source: v } }, fromProfile);
 }
 /** This browser's wave bar choices as stored in a profile. */
-const waveForProfile = () => Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p), ...(waveData()[p]?.theme ? { theme: waveData()[p].theme } : {}) }]));
+const waveForProfile = () => ({
+  ...Object.fromEntries(WAVE_PLACES.map(([p]) => [p, { source: waveSource(p), ...(waveData()[p]?.theme ? { theme: waveData()[p].theme } : {}) }])),
+  ...(waveData().colors ? { colors: waveData().colors } : {}),
+});
 function setWaveTheme(place, id) {
   const d = waveData();
   setWaveData({ ...d, [place]: { ...(d[place] || {}), theme: id } });
@@ -4239,6 +4262,7 @@ function applyTheme(theme, persist = true) {
     delete r.dataset.theme;
     r.style.colorScheme = "";
     if (persist) try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
+    UI_WAVE.current = {};
   } else {
     const look = lookProps({ ...theme.look, assets: theme.assets }, theme.id);
     const vars = { ...themeVars(theme), ...look.vars };
@@ -4247,7 +4271,8 @@ function applyTheme(theme, persist = true) {
     r.dataset.theme = theme.variant;
     r.style.colorScheme = theme.variant;
     // The first-paint script in index.html applies this copy before the app loads.
-    if (persist) store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts }));
+    if (persist) store.set(THEME_KEY, JSON.stringify({ id: theme.id, variant: theme.variant, vars, attrs: look.attrs, fonts: look.fonts, wave: theme.wave || {} }));
+    UI_WAVE.current = theme.wave || {};
   }
   loadThemeFonts(theme ? lookProps({ ...theme.look, assets: theme.assets }, theme.id).fonts : null);
   IC.themeSet = theme?.look?.icons?.set === "custom" && !theme.assets?.includes?.("icons.svg") ? "" : theme?.look?.icons?.set || "";
@@ -4335,6 +4360,7 @@ async function loadThemes(box) {
   // Keep the stored copy in sync if the theme file was edited on the server.
   const all = themes.flatMap((t) => [t, ...(t.variants || []).map((v) => ({ ...v, base: t.name, assets: t.assets }))]);
   const live = all.find((t) => t.id === active);
+  for (const t of all) THEME_NAMES.set(t.id, t.base ? `${t.base} · ${t.name}` : t.name);
   if (live) applyTheme(live);
   const pick = (t) => { applyTheme(t); savePref({ theme: t ? t.id : null }); loadThemes(box); toast(t ? `Theme: ${t.base ? `${t.base} · ` : ""}${t.name}` : "Theme: System (Hearth)"); };
   box.replaceChildren(...[
@@ -4357,6 +4383,7 @@ function waveSection(box) {
   if (!WAVES.list) loadWaves().then(() => { if (box.isConnected) loadThemes(box); });
   return [
     h("div", { class: "section-title" }, "Wave bar"),
+    waveSuggestion(box),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "Waveform shows the loudness of the whole track (once it has been analysed). Live wave draws the sound that is playing right now. Now Playing and the player bar each have their own source and look; W switches the source of the one you're looking at. Looks are wave themes: files in the themes/waves folder (format in themes/README.md)."),
     h("div", { class: "wave-places" }, WAVE_PLACES.map(([place, label]) =>
@@ -4366,8 +4393,64 @@ function waveSection(box) {
           h("div", { class: "seg wave-source", role: "group", "aria-label": `Wave bar: ${label}`, "data-place": place }, WAVE_SOURCES.map(([v, l]) =>
             h("button", { type: "button", class: waveSource(place) === v ? "on" : "", "data-source": v, onclick: () => { setWaveSource(place, v); loadThemes(box); } }, l)))),
         waveSource(place) === "plain" ? null : h("div", { class: "wave-picker", role: "group", "aria-label": `Look: ${label}`, "data-place": place },
-          waveChoices().map((c) => waveChoice(place, c)))))),
+          waveChoices().map((c) => waveChoice(place, c))),
+        waveSource(place) === "plain" ? null : waveColorRow(place, box)))),
   ];
+}
+
+/// The UI theme suggests a wave theme ([wave] theme): offered, not forced.
+function waveSuggestion(box) {
+  const sug = UI_WAVE.current?.theme, themeId = currentThemeId();
+  const choice = waveChoices().find((c) => c.id === sug);
+  if (!sug || !choice || WAVE_PLACES.every(([p]) => waveThemeId(p) === sug)) return null;
+  const key = `${themeId}:${sug}`;
+  try { if (localStorage.getItem("hearth.waveSuggestDismissed") === key) return null; } catch { /* ignore */ }
+  const name = findThemeName(themeId);
+  const el = h("div", { class: "wave-suggest" },
+    icon("wave"),
+    h("div", { class: "grow" }, h("b", {}, name || "This theme"), ` suggests the ${choice.name} wave bar.`),
+    h("button", { class: "btn primary small", onclick: () => {
+      const d = waveData();
+      setWaveData({ ...d, now: { ...(d.now || {}), theme: sug }, bar: { ...(d.bar || {}), theme: sug } });
+      toast(`Wave bar: ${choice.name}`); el.remove(); if (box?.isConnected) loadThemes(box);
+    } }, "Apply"),
+    h("button", { class: "btn ghost small", onclick: () => { store.set("hearth.waveSuggestDismissed", key); el.remove(); } }, "No thanks"));
+  return el;
+}
+const findThemeName = (id) => { try { const t = JSON.parse(localStorage.getItem("hearth.theme") || "null"); return t?.id === id ? (THEME_NAMES.get(id) || null) : null; } catch { return null; } };
+const THEME_NAMES = new Map();
+
+const WAVE_ROLES = [["played", "Played"], ["played-2", "Second"], ["rest", "Rest"], ["glow", "Glow"]];
+const hexOf = (c) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+/// Colours of a place's wave theme for this profile: each role shows the colour it gets now
+/// (theme default) and can be changed or reset; saved per wave theme in the profile.
+function waveColorRow(place, box) {
+  const id = waveThemeId(place);
+  const look = waveLook(place);
+  const over = waveOverrides(id);
+  const defaults = Wave.resolveColors(look, waveTokens(document.body, false), { uiWave: UI_WAVE.current });
+  const set = (role, v) => {
+    const d = waveData(), cols = { ...(d.colors || {}) }, mine = { ...(cols[id] || {}) };
+    if (v === null) delete mine[role]; else mine[role] = v;
+    if (Object.keys(mine).length) cols[id] = mine; else delete cols[id];
+    setWaveData({ ...d, colors: cols });
+  };
+  const roleEl = ([role, label]) => {
+    const now = over[role] ? Wave.parseColor(over[role]) || defaults[role === "played-2" ? "played2" : role] : defaults[role === "played-2" ? "played2" : role];
+    const input = h("input", { type: "color", value: hexOf(now), "aria-label": `${label} colour (${WAVE_PLACES.find(([p]) => p === place)[1]})` });
+    input.addEventListener("change", () => { set(role, input.value); loadThemes(box); });
+    return h("label", { class: `wave-color${over[role] ? " set" : ""}`, "data-role": role }, input, h("span", {}, label),
+      over[role] ? h("button", { type: "button", class: "icon-btn sm", title: "Back to the theme's colour", "aria-label": `Reset ${label}`, onclick: (e) => { e.preventDefault(); set(role, null); loadThemes(box); } }, icon("x")) : null);
+  };
+  const op = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: over["rest-opacity"] ?? defaults.restA, "aria-label": `Rest opacity (${WAVE_PLACES.find(([p]) => p === place)[1]})` });
+  op.addEventListener("change", () => { set("rest-opacity", +op.value); loadThemes(box); });
+  const any = Object.keys(over).length > 0;
+  return h("div", { class: "wave-colors", "data-place": place },
+    h("span", { class: "small muted" }, "Colours", any ? " (yours)" : " (from the themes)"),
+    WAVE_ROLES.map(roleEl),
+    h("label", { class: `wave-color${over["rest-opacity"] != null ? " set" : ""}`, "data-role": "rest-opacity" }, op, h("span", {}, "Rest opacity")),
+    any ? h("button", { type: "button", class: "btn ghost small", onclick: () => { const d = waveData(), cols = { ...(d.colors || {}) }; delete cols[id]; setWaveData({ ...d, colors: cols }); loadThemes(box); } }, "Reset all") : null);
 }
 
 /// A made-up live trace for previews.
@@ -4385,7 +4468,7 @@ function waveChoice(place, c) {
     const ctx = cv.getContext?.("2d");
     if (!ctx || !cv.isConnected) return;
     const look = Wave.fullLook(c.look);
-    const col = Wave.resolveColors(look, waveTokens(document.body, false));
+    const col = Wave.resolveColors(look, waveTokens(document.body, false), { override: waveOverrides(c.id), uiWave: UI_WAVE.current });
     const data = waveSource(place) === "live" ? { source: "live", trace: DEMO_TRACE, gain: 1 } : { source: "waveform", bars: Wave.demoBars };
     Wave.paintWave(ctx, Wave.fitCanvas(cv), data, 0.45, look, col);
   });
@@ -4653,6 +4736,7 @@ function openThemeEditor(source) {
       colors: { ...(src.colors || {}) },
       look: structuredClone(src.look || {}),
       layout_preset: src.layout_preset || null,
+      wave: src.wave || {},
     },
   });
   ED.el = h("aside", { class: "theme-editor", role: "dialog", "aria-label": "Theme editor" });
@@ -4903,7 +4987,7 @@ async function applyProfileData(data = {}) {
   const wave = data.wave && typeof data.wave === "object" ? data.wave
     : legacySource(data.seek_style) ? { now: { source: legacySource(data.seek_style) }, bar: { source: legacySource(data.seek_style) } } : null;
   const same = (p) => (validSource(wave[p]?.source) || "waveform") === waveSource(p) && (wave[p]?.theme || "hearth") === (waveData()[p]?.theme || "hearth");
-  if (wave && !WAVE_PLACES.every(([p]) => same(p))) { setWaveData(wave, true); changed = true; }
+  if (wave && (!WAVE_PLACES.every(([p]) => same(p)) || JSON.stringify(wave.colors || {}) !== JSON.stringify(waveData().colors || {}))) { setWaveData(wave, true); changed = true; }
   if (typeof data.icon_set === "string" && data.icon_set !== iconChoice()) { setIconChoice(data.icon_set, true); changed = true; }
   if ("layout" in data && JSON.stringify(data.layout || {}) !== JSON.stringify(layoutData())) {
     setLayout(data.layout || {}, true);

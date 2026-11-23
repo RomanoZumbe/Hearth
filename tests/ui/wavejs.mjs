@@ -23,6 +23,15 @@ col = W.resolveColors(W.fullLook({ colors: { played: "#00ff00", rest: "text", "r
 check("a plain colour in the theme wins; tokens still resolve", col.played.join() === "0,255,0,1" && col.rest.join() === "230,230,230,1" && col.restA === 0.3);
 col = W.resolveColors(hearth, tokens, { override: { played: "#123456" } });
 check("an override comes first", col.played.join() === "18,52,86,1");
+const ui = { played: "#ffb000", glow: "accent-2", "rest-opacity": 0.2 };
+col = W.resolveColors(W.fullLook({ colors: { played: "accent", "played-2": "#00ff00" } }), tokens, { uiWave: ui });
+check("UI theme's [wave] colour where the wave theme names a token", col.played.join() === "255,176,0,1" && col.glow.join() === "250,150,50,1");
+check("…but a plain colour in the wave theme wins", col.played2.join() === "0,255,0,1");
+check("…rest opacity from the UI theme when the wave theme leaves it", col.restA === 0.2);
+col = W.resolveColors(W.fullLook({ colors: { "rest-opacity": 0.7 } }), tokens, { uiWave: ui });
+check("…the wave theme's own opacity wins", col.restA === 0.7);
+col = W.resolveColors(W.fullLook({}), tokens, { uiWave: ui, override: { played: "#123456", "rest-opacity": 0.9 } });
+check("profile override beats the UI theme", col.played.join() === "18,52,86,1" && col.restA === 0.9);
 
 // ---- data
 const wf = new Uint8Array(2001); wf[0] = 2;

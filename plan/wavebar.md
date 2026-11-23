@@ -1,6 +1,6 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **phases 1–4 done** (2026-11-22); plan written after commit `d644696`; user decisions in
+Status: **phases 1–5 done** (2026-11-24); plan written after commit `d644696`; user decisions in
 §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
@@ -437,6 +437,46 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   themes/colours.
 - Tests: resolution order 1–4 of §3.3 end to end; suggestion offered, not forced; Apply /
   No thanks; overrides follow the profile to another device.
+- *As built:*
+  - **`themes.rs`.**
+    - `[wave]` for themes and variants: `theme` (`valid_wave_ref`: `<wave>[:<variant>]`) and
+      the roles played/played-2/rest/glow (colour or token, `Kind::Color`) plus
+      rest-opacity (0–1).
+    - Variants extend the base's table. `Theme.wave`/`Variant.wave` are in `/api/themes`.
+    - The theme editor's `SaveRequest.wave` keeps it when a theme is copied (the client
+      passes `src.wave`).
+  - **`appearance.rs`.** `wave.colors` is checked: wave theme id → roles (colour or token;
+    rest-opacity 0–1), at most 100 themes.
+  - **`wave.js`.** `resolveColors(…, {override, uiWave})` resolves per role: profile
+    override, then a plain colour in the wave theme, then the UI theme's `[wave]` (only
+    where the wave theme names a token), then the token. `fullLook` records `colorsSet`, so
+    the wave theme's own `rest-opacity` wins over the UI theme's.
+  - **`app.js`.**
+    - The UI theme's `[wave]` is stored with the active theme (`UI_WAVE`; a live preview in
+      the theme editor counts too). `waveThemeId`/`waveOverrides`; profiles carry
+      `wave.colors`.
+    - Settings → Wave bar:
+      - a suggestion banner ("Neon Tokyo suggests the Neon Glow wave bar", Apply sets both
+        places, No thanks is remembered per theme and look);
+      - under each place's picker, colour controls for its wave theme (Played, Second, Rest,
+        Glow as colour pickers showing the colour in use, rest opacity, a reset per colour,
+        "Reset all").
+    - Previews use the same colours as the bars.
+  - **Neon Tokyo.** `[wave]` suggests Neon Glow with its pink/cyan. Variants:
+    - Compact → Studio;
+    - Soft → Neon Glow · Soft; Glass → Neon Glow · Soft with a cyan glow;
+    - Arcade → LED in cyan/pink;
+    - Hologram → Hearth Line in cyan; Thin Lines → Hearth Line;
+    - Vinyl Bar → Vinyl Groove in orange;
+    - Night Market → Neon Glow in amber.
+  - **Tests.**
+    - `wavejs` is now 47 checks (the resolution order with `uiWave` and overrides).
+    - `wavegui` is now 45 checks: the suggestion is offered and not applied; Apply; No thanks
+      remembered; Night Market's amber reaching Studio's preview; a colour picked in
+      Settings is saved per wave theme, used and resettable; a colour set on another device
+      applies.
+    - Unit tests for `[wave]` parsing and `wave.colors` checks.
+    - Emulator check of the banner and colour controls.
 
 ### Phase 6: Wave theme editor and finish
 - Editor (save/copy/remove/import/export, live preview in both places), the

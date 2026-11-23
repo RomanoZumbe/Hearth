@@ -276,6 +276,9 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       Neon Glow, Ink, Vinyl Groove (some with variants). Music effects (phase 4): bass pulse,
       sparks from loud peaks, live-wave trails, shimmer, reflection; the spectrum stream opens
       only when something shown needs it; off with "reduce motion", lighter on touch devices.
+      Colours (phase 5): a UI theme's `[wave]` sets wave colours and can suggest a wave theme
+      (offered in Settings, like layout presets); per profile, each wave theme's colours can
+      be changed in Settings.
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

@@ -19,6 +19,7 @@ const PATH_RENDERERS = new Set(["line", "area", "ribbon"]);
 export function fullLook(look = {}) {
   const out = {};
   for (const [sec, vals] of Object.entries(DEFAULT_LOOK)) out[sec] = { ...vals, ...(look[sec] || {}) };
+  out.colorsSet = { ...(look.colors || {}) }; // what the wave theme itself sets
   return out;
 }
 
@@ -58,25 +59,33 @@ const mix = (a, b, t) => [0, 1, 2, 3].map((i) => (i < 3 ? Math.round(a[i] + (b[i
 
 /**
  * The colours to paint with. `tokens` maps token names (accent, accent-2, text, text-2, text-3,
- * line, bg, cover) to [r, g, b, a]; `nowPlaying` makes `accent` the cover colour when the theme
- * allows it (`colors.cover`, on by default). A plain colour in the theme wins; a token is looked
- * up (`override` comes first: the UI theme's or the profile's colours, later phases).
+ * line, bg, cover) to [r, g, b, a]. Per role, the first that is set wins:
+ *   1. `override`: the profile's colours for this wave theme (Settings);
+ *   2. a plain colour in the wave theme;
+ *   3. `uiWave`: the UI theme's `[wave]` colours (only where the wave theme names a token);
+ *   4. the token's value in the UI theme.
+ * In Now Playing (`nowPlaying`), `accent` and `cover` mean the cover's colour unless the wave
+ * theme sets `colors.cover = false`.
  */
-export function resolveColors(look, tokens, { nowPlaying = false, override = {} } = {}) {
+export function resolveColors(look, tokens, { nowPlaying = false, override = {}, uiWave = {} } = {}) {
   const c = look.colors;
   const token = (name) => {
     if (nowPlaying && c.cover !== false && (name === "accent" || name === "cover")) return tokens.cover || tokens.accent;
     return tokens[name === "cover" ? "accent" : name];
   };
+  const value = (v) => parseColor(v) || token(v);
   const pick = (role, fallback) => {
-    const v = override[role] ?? c[role];
-    return parseColor(v) || token(v) || token(fallback) || [200, 200, 200, 1];
+    if (override?.[role] != null && value(override[role])) return value(override[role]);
+    if (parseColor(c[role])) return parseColor(c[role]);
+    if (uiWave?.[role] != null && value(uiWave[role])) return value(uiWave[role]);
+    return token(c[role]) || token(fallback) || [200, 200, 200, 1];
   };
+  const opacity = override?.["rest-opacity"] ?? (look.colorsSet?.["rest-opacity"] ? c["rest-opacity"] : uiWave?.["rest-opacity"] ?? c["rest-opacity"]);
   return {
     played: pick("played", "accent"),
     played2: pick("played-2", "accent-2"),
     rest: pick("rest", "text-3"),
-    restA: override["rest-opacity"] ?? c["rest-opacity"] ?? 0.55,
+    restA: opacity ?? 0.55,
     glow: pick("glow", "accent"),
     line: token("line") || [128, 128, 128, 1],
     gradient: c.gradient || "brightness",
