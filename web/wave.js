@@ -208,6 +208,74 @@ export function pathGeometry(source, values, { w, h, shape }) {
   return { upper: Array.from(values, (v, i) => [xs(i), mid - v * amp]), lower: Array.from(values, (v, i) => [xs(i), mid + v * amp]) };
 }
 
+// ---------- music effects ----------
+
+/** Bass and overall level 0..1 from a spectrum frame (band levels in dB, low to high). */
+export function musicLevels(bands, rmsDb) {
+  if (!bands?.length) return { bass: 0, level: 0 };
+  const lows = Math.max(1, Math.round(bands.length / 10));
+  let b = 0;
+  for (let i = 0; i < lows; i++) b += bands[i];
+  const norm = (db, lo, hi) => Math.max(0, Math.min(1, (db - lo) / (hi - lo)));
+  let level;
+  if (Number.isFinite(rmsDb)) level = norm(rmsDb, -45, -8);
+  else { let a = 0; for (const v of bands) a += v; level = norm(a / bands.length, -70, -20); }
+  return { bass: norm(b / lows, -55, -10), level };
+}
+
+/** Per-place effect state (keep one per canvas). */
+export function createFx() {
+  return { bass: 0, level: 0, avg: 0, cool: 0, sparks: [], trails: [], t: 0, activity: 0, seed: 12345 };
+}
+
+/** Whether a look has effects that move with the music (they need the spectrum stream). */
+export const needsMusic = (look) => (look.effects["bass-pulse"] || 0) > 0 || (look.effects.sparks || 0) > 0;
+/** Whether a look animates at all (redraw every frame, not ~10× a second). */
+export const animates = (look) => needsMusic(look) || (look.effects.shimmer || 0) > 0 || (look.effects.trail || 0) > 0;
+
+const rand = (st) => { st.seed = (st.seed * 1103515245 + 12345) & 0x7fffffff; return st.seed / 0x7fffffff; };
+
+/**
+ * Advance a place's effects by `dt` seconds. `input`: {bass, level (0..1), fresh (audio
+ * arriving), frac, w, h, dpr, trace (live)}. `opts`: {reduced: no motion at all, light: fewer
+ * particles and shorter trails (touch devices)}.
+ */
+export function stepFx(st, look, input, { reduced = false, light = false } = {}) {
+  const fx = look.effects, dt = Math.max(0, Math.min(0.1, input.dt || 0));
+  st.activity += ((input.fresh ? 1 : 0) - st.activity) * Math.min(1, dt * (input.fresh ? 8 : 1.5));
+  st.reduced = reduced;
+  st.light = light;
+  if (reduced) { st.bass = 0; st.sparks.length = 0; st.trails.length = 0; return st; }
+  const bass = input.fresh ? input.bass || 0 : 0, level = input.fresh ? input.level || 0 : 0;
+  st.bass += (bass - st.bass) * Math.min(1, dt * (bass > st.bass ? 14 : 4));
+  st.level = level;
+  st.t += dt;
+  // sparks: thrown off where the music jumps (level well above its recent average)
+  st.cool -= dt;
+  const rise = level - st.avg;
+  st.avg += (level - st.avg) * Math.min(1, dt * 2.5);
+  const { w = 0, h = 0, dpr = 1 } = input;
+  if ((fx.sparks || 0) > 0 && rise > 0.1 && st.cool <= 0 && w > 0) {
+    st.cool = 0.12;
+    const n = Math.max(1, Math.round(fx.sparks * (light ? 4 : 10) * Math.min(2, rise * 6)));
+    const x = (input.frac || 0) * w, y = h / 2;
+    for (let i = 0; i < n; i++) {
+      st.sparks.push({ x, y, vx: (rand(st) - 0.5) * 140 * dpr, vy: -(40 + rand(st) * 120) * dpr, life: 0.6 + rand(st) * 0.6, max: 1.2, size: (1 + rand(st) * 1.6) * dpr });
+    }
+  }
+  const cap = light ? 40 : 120;
+  if (st.sparks.length > cap) st.sparks.splice(0, st.sparks.length - cap);
+  for (const p of st.sparks) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dpr * dt; p.life -= dt; }
+  st.sparks = st.sparks.filter((p) => p.life > 0 && p.y < h + 10 * dpr);
+  // trails: earlier live traces that fade out behind the current one
+  const keep = Math.round((fx.trail || 0) * (light ? 3 : 8));
+  if (keep && input.trace?.length) {
+    st.trails.push(Float32Array.from(input.trace));
+    while (st.trails.length > keep) st.trails.shift();
+  } else st.trails.length = 0;
+  return st;
+}
+
 // ---------- painting ----------
 
 /** A path through the points: straight segments, or (smooth > 0) curves through the
@@ -235,16 +303,28 @@ function rect(ctx, it) {
  * - `size`: {w, h, dpr} in canvas px.
  * - `data`: {source: "waveform" | "live", bars(n) → {heights, bright}, trace (signed), gain}.
  * - `frac`: the played share (0..1); `look`: fullLook(); `col`: resolveColors().
+ * - `st`: the place's effect state (createFx/stepFx), or null for no effects (previews).
  * Returns what was drawn ({renderer, items}), for tests.
  */
-export function paintWave(ctx, size, data, frac, look, col) {
-  const { w, h, dpr = 1 } = size;
+export function paintWave(ctx, size, data, frac, look, col, st = null) {
+  const { w, h: fullH, dpr = 1 } = size;
   const shape = look.shape, fx = look.effects;
-  ctx.clearRect(0, 0, w, h);
+  ctx.clearRect(0, 0, w, fullH);
+  // a reflection below bottom-aligned waves takes the lower part of the canvas
+  const reflect = (fx.reflection || 0) > 0 && shape.baseline === "bottom" && st ? fx.reflection : 0;
+  const h = reflect ? Math.round(fullH * 0.72) : fullH;
+  // the live wave fades out when nothing arrives (paused): no stray flat line
+  const fade = data.source === "live" && st ? 0.25 + 0.75 * st.activity : 1;
+  if (fade < 1) ctx.globalAlpha = fade;
+  // effects that move (none with "reduce motion")
+  const moving = !!st && !st.reduced;
+  // bass pulse: the wave swells with the bass
+  const pulse = moving && (fx["bass-pulse"] || 0) > 0 ? 1 + fx["bass-pulse"] * st.bass * 0.6 : 1;
   const renderer = data.source === "live" ? shape["live-renderer"] || shape.renderer : shape.renderer;
   const split = Math.round(frac * w);
   const mid = h / 2;
-  const glow = (fx.glow || 0) * dpr;
+  // glow is a blur, costly where the GPU is weak: touch devices get a small one
+  const glow = Math.min(fx.glow || 0, st?.light ? 3 : 20) * dpr;
   // the line behind the wave
   const cl = shape["center-line"];
   if (cl === "full" || (cl === "played" && split > 0)) {
@@ -255,8 +335,8 @@ export function paintWave(ctx, size, data, frac, look, col) {
   if (PATH_RENDERERS.has(renderer)) {
     // values: the live trace, or the waveform's envelope at ~3 px spacing
     let values;
-    if (data.source === "live") values = data.trace ? Array.from(data.trace, (v) => v * (data.gain || 1)) : [0, 0];
-    else values = data.bars(Math.max(2, Math.floor(w / (3 * dpr)))).heights;
+    if (data.source === "live") values = data.trace ? Array.from(data.trace, (v) => v * (data.gain || 1) * pulse) : [0, 0];
+    else values = Array.from(data.bars(Math.max(2, Math.floor(w / (3 * dpr)))).heights, (v) => Math.min(1 / shape.height, v * pulse));
     const g = pathGeometry(data.source === "live" ? "live" : "waveform", values, { w, h, shape });
     const outline = (pts) => { ctx.beginPath(); smoothPath(ctx, pts, shape.smooth); };
     const region = () => {
@@ -296,12 +376,22 @@ export function paintWave(ctx, size, data, frac, look, col) {
       }
     };
     ctx.lineJoin = ctx.lineCap = "round";
+    if (st?.trails.length && data.source === "live") {
+      // older traces first, fainter
+      st.trails.forEach((tr, k) => {
+        const pts = pathGeometry("live", Array.from(tr, (v) => v * (data.gain || 1)), { w, h, shape }).upper;
+        ctx.strokeStyle = rgba(col.played, ((k + 1) / (st.trails.length + 1)) * 0.35);
+        ctx.lineWidth = Math.max(dpr, lw * 0.7);
+        outline(pts); ctx.stroke();
+      });
+    }
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, split, h); ctx.clip(); paint(true); ctx.restore();
     if (split < w) { ctx.save(); ctx.beginPath(); ctx.rect(split, 0, w - split, h); ctx.clip(); paint(false); ctx.restore(); }
     drawn = { renderer, points: g.upper.length };
   } else {
     const slots = slotCount(w, dpr, shape);
-    const src = data.source === "live" ? { heights: traceEnvelope(data.trace, slots, data.gain || 1), bright: null } : data.bars(slots);
+    const base = data.source === "live" ? { heights: traceEnvelope(data.trace, slots, data.gain || 1), bright: null } : data.bars(slots);
+    const src = pulse === 1 ? base : { heights: Float32Array.from(base.heights, (v) => Math.min(1 / shape.height, v * pulse)), bright: base.bright };
     const geo = magnitudeGeometry(renderer, src.heights, { w, h, dpr, shape });
     const vert = col.gradient === "vertical" ? (() => {
       const gr = ctx.createLinearGradient(0, 0, 0, h);
@@ -337,6 +427,55 @@ export function paintWave(ctx, size, data, frac, look, col) {
       ctx.fillStyle = gr; ctx.fillRect(split - 8 * dpr, 0, 16 * dpr, h);
     }
   }
+  // shimmer: a light sweep along the played part (only over what is drawn there)
+  if (moving && (fx.shimmer || 0) > 0 && split > 0) {
+    const band = Math.max(30 * dpr, w * 0.12);
+    const x = ((st.t * w * 0.3) % (split + 2 * band)) - band;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, split, h); ctx.clip();
+    ctx.globalCompositeOperation = "source-atop";
+    const gr = ctx.createLinearGradient(x, 0, x + band, 0);
+    gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(0.5, `rgba(255,255,255,${0.55 * fx.shimmer})`); gr.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gr; ctx.fillRect(x, 0, band, h);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // reflection: the wave mirrored below its baseline, fading out
+  if (reflect && ctx.canvas && ctx.drawImage) {
+    const rh = fullH - h;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, h, w, rh); ctx.clip();
+    ctx.globalAlpha = Math.min(1, reflect * 0.9);
+    ctx.translate(0, 2 * h); ctx.scale(1, -1);
+    ctx.drawImage(ctx.canvas, 0, h - rh, w, rh, 0, h - rh, w, rh);
+    ctx.restore();
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    const gr = ctx.createLinearGradient(0, h, 0, fullH);
+    gr.addColorStop(0, "rgba(0,0,0,0.2)"); gr.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.fillStyle = gr; ctx.fillRect(0, h, w, rh);
+    ctx.restore();
+  }
+  // sparks
+  if (st?.sparks.length) {
+    const shapeOf = fx.particle || "dot";
+    for (const p of st.sparks) {
+      ctx.fillStyle = rgba(col.glow, Math.max(0, Math.min(1, p.life / 0.6)));
+      if (shapeOf === "sprite" && data.sprite?.complete && ctx.drawImage) {
+        ctx.globalAlpha = Math.max(0, Math.min(1, p.life / 0.6));
+        ctx.drawImage(data.sprite, p.x - p.size * 2, p.y - p.size * 2, p.size * 4, p.size * 4);
+        ctx.globalAlpha = 1;
+      } else if (shapeOf === "star") {
+        const r = p.size * 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - r); ctx.lineTo(p.x + r * 0.3, p.y - r * 0.3); ctx.lineTo(p.x + r, p.y); ctx.lineTo(p.x + r * 0.3, p.y + r * 0.3);
+        ctx.lineTo(p.x, p.y + r); ctx.lineTo(p.x - r * 0.3, p.y + r * 0.3); ctx.lineTo(p.x - r, p.y); ctx.lineTo(p.x - r * 0.3, p.y - r * 0.3);
+        ctx.closePath(); ctx.fill();
+      } else { ctx.beginPath(); ctx.arc?.(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); }
+    }
+    drawn.sparks = st.sparks.length;
+  }
+  drawn.pulse = pulse;
   return drawn;
 }
 

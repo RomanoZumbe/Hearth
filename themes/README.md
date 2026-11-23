@@ -234,5 +234,7 @@ cover's colour (unless `cover = false`). Pick one per place in Settings → Appe
 Bundled: **Hearth** (rounded mirrored bars, glowing live line), **Hearth Line** (thin outline),
 **Studio** (flat bars), **LED** (level-meter blocks; variant Amber), **Neon Glow** (glowing bars,
 ribbon live wave; variant Soft), **Ink** (filled area), **Vinyl Groove** (ribbon on the bottom
-edge). The music-driven effects (`bass-pulse`, `sparks`, `trail`, `shimmer`, `reflection`) are
-read already and drawn from wave bar phase 4 on.
+edge). Effects move with the music (bass pulse, sparks) or on their own (shimmer, trails); with
+the system setting "reduce motion" only the wave, glow and playhead remain, and touch devices get
+fewer sparks, shorter trails and a smaller glow. `reflection` applies to waves on the bottom
+baseline.

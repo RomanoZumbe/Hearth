@@ -1133,7 +1133,35 @@ function paintWaveOn(place, canvas, data, frac, tokenEl = canvas) {
   if (!ctx) return null;
   const look = waveLook(place);
   const col = Wave.resolveColors(look, waveTokens(tokenEl, place === "now"), { nowPlaying: place === "now" });
-  return Wave.paintWave(ctx, Wave.fitCanvas(canvas), data, frac, look, col);
+  return Wave.paintWave(ctx, Wave.fitCanvas(canvas), { ...data, sprite: waveSprite(place) }, frac, look, col, WFX[place]);
+}
+
+/// Effect state per place (sparks, trails, bass, …), advanced once per animation frame.
+const WFX = { now: Wave.createFx(), bar: Wave.createFx() };
+/** "Reduce motion" turns the moving effects off; touch devices get lighter ones. */
+function motionOpts() {
+  const mq = (q) => { try { return !!window.matchMedia?.(q)?.matches; } catch { return false; } };
+  return { reduced: mq("(prefers-reduced-motion: reduce)"), light: mq("(pointer: coarse)") };
+}
+/** Advance a place's effects from the music: the player bar from the shared stream, Now
+ *  Playing from its own spectrum connection. */
+function stepWaveFx(place, dt, canvas, frac, trace) {
+  const now = performance.now();
+  const src = place === "bar"
+    ? { bands: SCOPE.bands, rms: SCOPE.rms, fresh: !!SCOPE.ws && now - SCOPE.last < 400 }
+    : { bands: NP.spec?.target, rms: undefined, fresh: !!NP.spec && now - NP.spec.last < 400 };
+  const m = Wave.musicLevels(src.bands, src.rms);
+  const dpr = window.devicePixelRatio || 1;
+  Wave.stepFx(WFX[place], waveLook(place), { dt, bass: m.bass, level: m.level, fresh: src.fresh, frac, w: canvas?.width || 0, h: canvas?.height || 0, dpr, trace }, motionOpts());
+}
+/// Particle sprites of wave themes that have one (loaded once).
+const WAVE_SPRITES = new Map();
+function waveSprite(place) {
+  const id = (waveData()[place]?.theme || "hearth").split(":")[0];
+  const w = (WAVES.list || []).find((x) => x.id === id);
+  if (!w?.assets?.includes("sprite.png") || typeof Image === "undefined") return null;
+  if (!WAVE_SPRITES.has(id)) { const img = new Image(); img.src = `/api/waves/${encodeURIComponent(id)}/sprite.png`; WAVE_SPRITES.set(id, img); }
+  return WAVE_SPRITES.get(id);
 }
 
 /// The wave bar, separately for Now Playing (`now`) and the player bar (`bar`): what it shows
@@ -1199,6 +1227,7 @@ function scopeConnect(zoneId) {
     if (m.type !== "frame" || !Array.isArray(m.wave) || !m.wave.length) return;
     if (!SCOPE.target || SCOPE.target.length !== m.wave.length) { SCOPE.target = new Float32Array(m.wave.length); SCOPE.shown = new Float32Array(m.wave.length); }
     for (let i = 0; i < m.wave.length; i++) SCOPE.target[i] = m.wave[i] / 127;
+    SCOPE.bands = m.bands; SCOPE.rms = m.rms_db; // for music-driven wave effects
     SCOPE.last = performance.now();
   };
   ws.onclose = () => { if (SCOPE.ws === ws) SCOPE.ws = null; }; // scopeWanted() reconnects
@@ -1206,17 +1235,33 @@ function scopeConnect(zoneId) {
 function scopeDisconnect() { const ws = SCOPE.ws; SCOPE.ws = null; if (ws) try { ws.close(); } catch { /* closed */ } }
 /// Whether a place shows the live wave now (Now Playing only while it's open).
 const liveShown = () => waveSource("bar") === "live" || (route().name === "now" && waveSource("now") === "live");
-/// Connect while the scope is shown for a zone that's playing; animate the player bar.
+/// The player bar's wave theme moves with the music (bass pulse, sparks): it needs the stream.
+const barMusic = () => waveSource("bar") !== "plain" && Wave.needsMusic(waveLook("bar"));
+/// The player bar animates (every frame, not ~4× a second): live wave or animated effects,
+/// while something plays or effects are still settling.
+function barAnimated() {
+  if (waveSource("bar") === "plain") return false;
+  if (waveSource("bar") === "live") return true;
+  const st = WFX.bar;
+  return Wave.animates(waveLook("bar")) && !motionOpts().reduced && (currentZone()?.state === "playing" || st.sparks.length > 0 || st.activity > 0.02);
+}
+/// Connect while a place shows the live wave, or the bar's wave theme needs the music, for a
+/// zone that's playing; run the player bar's animation loop when it needs one.
 function scopeWanted(z) {
-  const want = liveShown() && z?.now_playing && !z.external && document.visibilityState !== "hidden";
-  if (!want) { scopeDisconnect(); cancelAnimationFrame(SCOPE.raf); SCOPE.raf = 0; return false; }
+  const want = (liveShown() || barMusic()) && z?.now_playing && !z.external && document.visibilityState !== "hidden";
+  if (!want) {
+    scopeDisconnect();
+    if (!barAnimated()) { cancelAnimationFrame(SCOPE.raf); SCOPE.raf = 0; }
+    else if (!SCOPE.raf) SCOPE.raf = requestAnimationFrame(scopeFrame);
+    return false;
+  }
   scopeConnect(z.id);
   if (!SCOPE.raf) SCOPE.raf = requestAnimationFrame(scopeFrame);
   return true;
 }
 let scopeT = 0;
 function scopeFrame(t) {
-  SCOPE.raf = liveShown() ? requestAnimationFrame(scopeFrame) : 0;
+  SCOPE.raf = liveShown() || barAnimated() ? requestAnimationFrame(scopeFrame) : 0;
   // advance the trace once per animation frame, shared by every canvas drawing it
   const dt = Math.min(0.1, (t - (scopeT || t)) / 1000);
   scopeT = t;
@@ -1233,7 +1278,11 @@ function scopeFrame(t) {
     const want = peak > 0.01 ? Math.min(4, Math.max(1, 0.8 / peak)) : SCOPE.gain;
     SCOPE.gain += (want - SCOPE.gain) * Math.min(1, dt * (want < SCOPE.gain ? 12 : 1.5));
   }
-  if (P.seekWrap?.classList.contains("has-scope")) paintWaveOn("bar", P.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, scopeFrac());
+  if (!P.seekWrap) return;
+  const live = P.seekWrap.classList.contains("has-scope");
+  stepWaveFx("bar", dt, P.wf, scopeFrac(), live ? SCOPE.shown : null);
+  if (live) paintWaveOn("bar", P.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, scopeFrac());
+  else if (P.seekWrap.classList.contains("has-wf") && P.bars) paintWaveOn("bar", P.wf, { source: "waveform", bars: P.bars }, scopeFrac());
 }
 function scopeFrac() {
   const z = currentZone(), np = z?.now_playing;
@@ -1387,9 +1436,10 @@ function drawPlayerWaveform(z = currentZone()) {
   P.seekWrap.classList.toggle("has-scope", scope);
   const wf = !scope && style === "waveform" && np && np.track_id && !isLive(np) ? waveformFor(np.track_id, () => drawPlayerWaveform()) : null;
   P.seekWrap.classList.toggle("has-wf", !!wf || scope);
-  if (!wf) return;
+  P.bars = wf ? (n) => Wave.waveformBars(wf, n) : null;
+  if (!wf || SCOPE.raf) return; // an animation loop draws it every frame
   const frac = (+P.seek.value || 0) / 1000;
-  paintWaveOn("bar", P.wf, { source: "waveform", bars: (n) => Wave.waveformBars(wf, n) }, frac);
+  paintWaveOn("bar", P.wf, { source: "waveform", bars: P.bars }, frac);
 }
 setInterval(tick, 250);
 
@@ -2961,11 +3011,13 @@ function npFrame(t) {
   const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
   prog?.classList.toggle("has-scope", !!scope);
+  stepWaveFx("now", dt, NP.ui.wf, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, scope ? SCOPE.shown : null);
   if (np && np.duration_ms && !isLive(np)) {
     const pos = Math.min(livePosition(z), np.duration_ms);
     NP.ui.pos.textContent = fmtTime(pos);
     NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
-    if (!scope && t - (NP.wfAt || 0) > 100) { // ~10 redraws per second is plenty for a seek bar
+    const anim = Wave.animates(waveLook("now")) && !motionOpts().reduced;
+    if (!scope && (anim || t - (NP.wfAt || 0) > 100)) { // ~10 redraws per second is plenty for a plain seek bar
       NP.wfAt = t;
       const wf = waveSource("now") === "waveform" ? waveformFor(np.track_id) : null;
       prog?.classList.toggle("has-wf", !!wf);

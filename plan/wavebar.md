@@ -1,6 +1,6 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **phases 1–3 done** (2026-11-22); plan written after commit `d644696`; user decisions in
+Status: **phases 1–4 done** (2026-11-22); plan written after commit `d644696`; user decisions in
 §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
@@ -386,6 +386,49 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   the reduced-motion switch, the stream not opened when not needed (fake WebSocket count).
   Visual check in the emulator, plus a frame-time check with many effects on: software
   rendering, as for the card effects.
+- *As built:*
+  - **`wave.js`.**
+    - `musicLevels(bands, rms_db)` gives bass (lowest tenth of the bands) and level.
+    - `createFx`/`stepFx(state, look, input, {reduced, light})`:
+      - bass smoothing (fast attack, slower release);
+      - sparks: emitted at the playhead when the level jumps 0.1 above its recent average,
+        count ∝ `sparks` (touch: about 40 %); gravity, about 1 s life, capped at 120 (touch
+        40);
+      - trails: the last `trail × 8` live traces (touch × 3);
+      - the shimmer phase;
+      - `activity`, which goes to 0 when no audio arrives.
+    - `needsMusic`/`animates`.
+    - `paintWave(…, st)` draws:
+      - bass pulse (heights × up to 1 + 0.6·pulse);
+      - trails (fainter strokes behind the live trace);
+      - shimmer (`source-atop` sweep over the played part only);
+      - reflection (bottom baseline: the wave uses 72 % of the height, mirrored copy below
+        via `drawImage`, faded with `destination-out`);
+      - sparks (dot/star/sprite);
+      - the live wave fading to 25 % when paused (no stray flat line).
+    - "Reduce motion": no pulse, shimmer, sparks or trails. Touch devices: glow capped at
+      3 px (blur is costly in software rendering).
+  - **`app.js`.**
+    - `WFX` per place, `motionOpts()` (matchMedia), `stepWaveFx(place)`. The bar's input
+      comes from the shared spectrum socket (now keeping `bands`/`rms_db`); Now Playing's
+      from its own spectrum connection (no extra socket).
+    - The stream opens for the live wave *or* a bar wave theme with music effects
+      (`barMusic`), only while a zone plays.
+    - The bar's animation loop also runs for animated waveform themes (`barAnimated`), and
+      Now Playing redraws every frame when its theme animates.
+    - Sprites are loaded from `/api/waves/<id>/sprite.png`.
+  - **Bundled.** Neon Glow gained `shimmer = 0.25`; Vinyl Groove's reflection is now drawn.
+  - **Tests.**
+    - `wavejs` is now 42 checks: levels; bass; sparks emitted at the playhead, falling and
+      dying; fewer on touch; none with reduce motion; trails; pulse makes taller bars;
+      shimmer `source-atop` (not with reduced motion); sparks drawn; reflection with
+      `drawImage`; paused fade; touch glow cap.
+    - `wavegui` is now 31 checks: no spectrum socket for waveform + Hearth, one for a bar
+      theme with music effects, closed again when switched back; Neon Glow's shimmer in
+      Now Playing, and none with reduce motion (matchMedia stub).
+  - **Emulator** (software rendering, median frame time on Now Playing): no wave 67 ms,
+    Hearth (live line with glow) 150 ms, Neon Glow in both places 117–150 ms. The effects add
+    nothing measurable; the cost is canvas blur and the emulator's software rendering.
 
 ### Phase 5: Colour overrides and UI themes
 - The `[wave]` table in UI themes (suggested theme, colours; variants). The suggestion is

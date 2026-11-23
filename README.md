@@ -273,7 +273,9 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       blocks, dots, line, area, ribbon) for both the track waveform and the live wave, colours
       from UI theme tokens (in Now Playing the cover colour), glow and playhead; a wave theme
       picker with previews per place in Settings. Bundled: Hearth, Hearth Line, Studio, LED,
-      Neon Glow, Ink, Vinyl Groove (some with variants).
+      Neon Glow, Ink, Vinyl Groove (some with variants). Music effects (phase 4): bass pulse,
+      sparks from loud peaks, live-wave trails, shimmer, reflection; the spectrum stream opens
+      only when something shown needs it; off with "reduce motion", lighter on touch devices.
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

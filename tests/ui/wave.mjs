@@ -8,6 +8,20 @@ import "./lib.mjs";
 w.prompt = () => null;
 w.confirm = () => true;
 
+// ---- count the spectrum streams the page has open
+const streams = new Set();
+const BaseWS = globalThis.WebSocket;
+globalThis.WebSocket = class extends BaseWS {
+  constructor(u) {
+    super(u);
+    if (String(u).includes("/spectrum")) { streams.add(this); this.addEventListener("close", () => streams.delete(this)); }
+  }
+  close() { streams.delete(this); super.close(); }
+};
+// "reduce motion", switchable during the test
+let reduced = false;
+w.matchMedia = (q) => ({ matches: reduced && q.includes("reduce"), media: q, addEventListener() {}, removeEventListener() {} });
+
 // ---- recording canvas: every drawing call per canvas, 400×56 CSS px
 const calls = new WeakMap();
 const recorder = (canvas) => {
@@ -113,6 +127,32 @@ const text0 = await (await nativeFetch(`${BASE}/api/waves/hearth/export`)).text(
 await nativeFetch(`${BASE}/api/waves/import`, { method: "POST", body: text0.replace('name = "Hearth"', 'name = "From Elsewhere"') });
 check("a wave theme added elsewhere appears in the picker", await until(() => !!choice("bar", "custom-from-elsewhere")), "");
 await nativeFetch(`${BASE}/api/waves/custom-from-elsewhere`, { method: "DELETE" });
+
+// ---- the spectrum stream only while something shown needs it; effects; reduce motion
+const setProfileWave = (wave) => nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { wave } }) });
+const playLong = () => nativeFetch(`${BASE}/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ album_id: album.id, mode: "replace" }) });
+await go("#/albums"); await sleep(300);
+await setProfileWave({ now: { source: "plain" }, bar: { source: "waveform", theme: "hearth" } });
+await until(() => wave().bar?.theme === "hearth" && wave().now?.source === "plain");
+await playLong(); await sleep(1500);
+check("no stream while nothing shown needs it (waveform, Hearth)", streams.size === 0, streams.size);
+await setProfileWave({ now: { source: "plain" }, bar: { source: "waveform", theme: "neon-glow" } });
+check("a bar wave theme with music effects opens the stream", await until(() => streams.size === 1, 4000), streams.size);
+await setProfileWave({ now: { source: "plain" }, bar: { source: "waveform", theme: "hearth" } });
+check("…back to a wave theme without them: closed again", await until(() => streams.size === 0, 4000), streams.size);
+// Now Playing with Neon Glow: shimmer while playing; nothing moving with reduce motion
+await setProfileWave({ now: { source: "live", theme: "neon-glow" }, bar: { source: "waveform", theme: "hearth" } });
+await until(() => wave().now?.theme === "neon-glow");
+await playLong(); await go("#/now"); await sleep(1500);
+clear(npWf()); await sleep(600);
+const composite = (c) => drawn(c).some((x) => x[0] === "set" && x[1] === "globalCompositeOperation" && x[2] === "source-atop");
+check("Now Playing: Neon Glow's shimmer runs", composite(npWf()), drawn(npWf()).length);
+reduced = true;
+await sleep(300); clear(npWf()); await sleep(600);
+check("reduce motion: no shimmer, no sparks", drawn(npWf()).length > 0 && !composite(npWf()) && !drawn(npWf()).some((x) => x[0] === "arc"), drawn(npWf()).length);
+reduced = false;
+await nativeFetch(`${BASE}/api/zones/${zone.id}/control`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ action: "stop" }) });
+await go("#/albums"); await sleep(300);
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));

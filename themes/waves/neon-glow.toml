@@ -1,5 +1,5 @@
-# Bright mirrored bars with a strong glow and a glowing playhead; sparks fly from loud peaks
-# (music effects arrive with wave bar phase 4).
+# Bright mirrored bars with a strong glow and a glowing playhead; the bars swell with the bass,
+# sparks fly from loud peaks and a light sweeps along the played part.
 name = "Neon Glow"
 author = "Hearth"
 format = 1
@@ -27,7 +27,8 @@ glow = 12
 playhead = "glow"
 sparks = 0.4
 bass-pulse = 0.3
+shimmer = 0.25
 
 [variants.soft]
 name = "Soft"
-effects = { glow = 5, sparks = 0, bass-pulse = 0.1 }
+effects = { glow = 5, sparks = 0, bass-pulse = 0.1, shimmer = 0 }
