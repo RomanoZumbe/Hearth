@@ -87,7 +87,7 @@ check("reset name + icon", r.name === "Virtual Output 3" && !r.icon, [r.name, r.
 await sleep(300);
 check("zones tab live-updated", $$(".tab-body .device-row").some((x) => text(x).startsWith("Virtual Output 3")));
 await go("#/settings/devices"); await sleep(400);
-check("devices tab", text($(".tab-body")).includes("Virtual outputs") && $$(".tab-body .device-row").length === 3);
+check("devices tab", text($(".tab-body")).includes("Virtual outputs") && $$(".tab-body .device-row[data-output]").length === 3);
 await go("#/settings/streaming"); await sleep(600);
 check("streaming tab", !!$("#services"));
 console.log(errors.length ? "ERRORS:\n" + errors.join("\n") : "no JS errors");

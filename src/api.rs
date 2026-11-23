@@ -168,6 +168,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/ws", get(ws))
         .route("/api/endpoint", get(browser_endpoint))
         .route("/api/settings/playback", get(playback_get).put(playback_put))
+        .route("/api/settings/snapcast", get(snapcast_get).put(snapcast_put))
         .route("/api/zones/{id}/sleep", post(zone_sleep))
         .route("/api/outputs/{id}/calibration", post(calibration_start).delete(calibration_forget))
         .route("/api/outputs/{id}/calibration/result", post(calibration_result))
@@ -507,6 +508,17 @@ async fn playback_put(State(s): State<AppState>, Json(b): Json<PlaybackBody>) ->
     crate::replaygain::set(b.replaygain);
     s.zones.settings().set_kv("replaygain", &json!(crate::replaygain::config()).to_string())?;
     playback_get().await
+}
+
+async fn snapcast_get() -> ApiResult<Value> {
+    Ok(Json(crate::snapcast::status()))
+}
+
+async fn snapcast_put(Json(b): Json<crate::snapcast::Config>) -> ApiResult<Value> {
+    crate::snapcast::set(b).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    // Give the listener a moment so the answer says whether it runs.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    Ok(Json(crate::snapcast::status()))
 }
 
 // ---------- Android app updates ----------

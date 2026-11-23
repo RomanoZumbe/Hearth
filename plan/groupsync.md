@@ -1,0 +1,156 @@
+# Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
+
+Status: **phase 1 done** (2026-11-24); phases 2–7 open. Self-contained.
+
+## Context
+
+Grouping Workstation (local card), hifiberrykeller (MPD) and a Sonos speaker plays wildly out
+of sync; speaker calibration didn't help.
+
+- **Hearth's own outputs are tight.** Local cards, bridges, browsers and null outputs follow
+  Hearth's reference clock. `crates/hearth-core/src/playback.rs` corrects hard above 20 ms and
+  slips single frames below that.
+- **MPD and UPnP/Sonos are open loop.** `MpdSink` and `UpnpSink` push a WAV stream; the device
+  starts whenever it has buffered enough, then runs on its own crystal. `output::delay_plan`
+  (`src/output/mod.rs:413`) shifts Hearth outputs by one *fixed* calibrated latency. So:
+  1. **The start-up delay differs on every start** (HTTP connect, `addid`/`playid`, the
+     device's prebuffer).
+  2. **Mixed groups starve the devices.** `ahead_ns()` (`src/zone/player.rs:978`) gives 8 s
+     write-ahead only in device-only zones, 0.5 s in mixed ones, so the devices start much
+     later than when they were calibrated.
+  3. **Nothing follows drift** (±50–100 ppm, several ms per minute).
+- **Sonos with Sonos is fine:** native Sonos groups (`upnp::open_zone`).
+
+**User decisions (2026-11-24):**
+- Implement a **Snapcast-compatible server**: Hearth's side written from Snapcast's protocol
+  documentation only. No Snapcast code is copied, so Hearth isn't bound to the GPL.
+- hifiberrykeller stays on MPD for now. A bundled client package (bridge for the Pi) comes later.
+- AirPlay 2 comes later.
+- GStreamer: not used.
+
+## Part A – Snapcast server (phases 1–2)
+
+Every snapclient that connects becomes a Hearth output in the reference-clock domain, as tight
+as a bridge card. That covers the many Pi audio systems that include snapclient.
+
+### Protocol (from `doc/binary_protocol.md` of the Snapcast project)
+- **Transport:** TCP on port 1704 by default (configurable), little endian.
+- **Base header (26 bytes):**
+  - `type` u16, `id` u16, `refersTo` u16;
+  - `sent` and `received` timestamps (each `sec` i32 + `usec` i32);
+  - `size` u32 of the payload.
+- **Messages:**
+
+  | Id | Name | Direction | Payload |
+  |----|------|-----------|---------|
+  | 1 | Codec Header | S→C | codec string + header bytes (PCM: a RIFF WAVE header; FLAC: the FLAC stream header) |
+  | 2 | Wire Chunk | S→C | timestamp sec/usec + data |
+  | 3 | Server Settings | S→C | JSON `bufferMs`, `latency`, `volume`, `muted` |
+  | 4 | Time | both | `latency` sec/usec |
+  | 5 | Hello | C→S | JSON `ID`, `HostName`, `ClientName`, `MAC`, `Instance`, `Version`, `SnapStreamProtocolVersion`, optional `Auth` |
+  | 7 | Client Info | C→S | JSON `volume`, `muted` |
+  | 8 | Error | S→C | code + message + details |
+
+- **Sequence:** Hello → Server Settings → Codec Header → Wire Chunks. The client sends Time
+  regularly; the server answers each one with `refersTo` set and `latency` = server receive
+  time − client sent time, and stamps its own `sent`.
+- **What the document leaves open** (decide from it plus interop tests against a real
+  snapclient, never from its code):
+  - codec strings (expected `pcm` and `flac`);
+  - how Wire Chunk timestamp, `bufferMs` and `latency` give the play time. Expected: the
+    client plays a chunk at timestamp + bufferMs in server time, earlier by its `latency`;
+  - the clock base of the timestamps;
+  - whether Server Settings is re-sent on change.
+
+### Mapping to Hearth
+- **New module `src/snapcast.rs`:** listener, per-client session, Time replies, and an
+  `Output` per client.
+  - Kind `Snapcast`, `synced = true`.
+  - Id `snap:<ID>`, named after `HostName` and renamable like other outputs.
+- **New sink** (pattern of `src/output/net.rs`), sending Wire Chunks:
+  - timestamp = the frame's play-at time (server clock) − `bufferMs`, so the client's own
+    buffer logic lands it exactly at play-at;
+  - `bufferMs` derived from the zone's lead time;
+  - PCM 16/24-bit, or FLAC through the existing encoder in `crates/hearth-core/src/flac.rs`
+    (per client, chosen in settings);
+  - a format change sends a new Codec Header.
+- **Volume and mute:** sent in Server Settings. Changes the user makes on the client arrive as
+  Client Info and are fed to `note_device_level`. This is device volume, so no software gain.
+- **Per-output latency and sync offset:** go into Server Settings `latency`, or are folded into
+  the timestamps. Speaker calibration works as it does for bridges.
+- **Discovery:** advertise `_snapcast._tcp` over mDNS (`mdns-sd`, as `src/mpd.rs` already uses).
+- **Settings:** Snapcast server on/off, port, codec, buffer; connected clients listed under
+  Settings → Devices.
+- **Returning clients:** keep volume, group and enabled state, using the existing 10-minute
+  return logic in `src/zone/mod.rs`.
+- **Auth:** none in phase 1. Optional later as Hello `Auth`, tied to Hearth's auth.
+
+### Phases
+1. **Protocol and PCM output:** a snapclient plays in a zone and stays in sync with a local or
+   null output; Time sync; Settings toggle and port.
+   *As built:* `src/snapcast.rs` (wire format, listener that Settings can stop, restart or
+   move, client sessions, `SnapSink`). Chunk timestamp = play-at − `bufferMs`;
+   `bufferMs` = max(1000, lead_ms + 600). Time replies carry server receive time − client
+   sent time, plus the request's id in `refersTo`. A flush (seek, skip, stop) marks the next
+   write to send a fresh Codec Header, because Snapcast has no flush message. Output ids
+   `snap:<ID>` (`-<Instance>` above 1), named after `HostName`. A reconnect with the same
+   id replaces the old connection. The setting is in the settings table (kv `snapcast`) and
+   wins over hearth.toml. Software volume for now. Tests: unit (header, time values,
+   payloads, Hello ids), `snapcast` (33 checks, `tests/fakes/fake_snapclient.py`; compares
+   play time and samples with a fake bridge card in the same group, within 0.1 ms) and
+   `snapcastgui` (16 checks). Not yet tried with a real snapclient.
+2. **FLAC, volume/mute both ways, latency/calibration, mDNS, returning clients, UI polish,
+   docs.**
+
+## Part B – measured sync for MPD and Sonos/UPnP (phases 3–7)
+
+The approach is unchanged from the first draft.
+- **Measuring:** MPD `status.elapsed` (ms) and UPnP `RelTime` (whole seconds, timed at the
+  moment it ticks over).
+- **Lining up:** a per-device clock fit (offset + ppm) in a new `src/devsync.rs`; the
+  slowest or coarsest device is the reference.
+- **Starting together ("prime and place"):** devices start on silence, get measured, then the
+  music is placed in each stream so everyone starts at the same time T.
+- **Following:** frame slip for Hearth outputs and device streams, reusing the slip logic of
+  `capture::Slip` (`src/capture.rs:283`) split into a helper.
+
+3. **Measure and show:** `GET /api/zones/:id/sync`, a sync line per output, and fakes
+   (`tests/fakes/fake_mpd.py`, `tests/fakes/fake_sonos.py`) that really consume the stream
+   with a set delay and drift.
+4. **Per-output write-ahead and hold queue** for mixed groups (`src/zone/player.rs`).
+5. **Prime and place.**
+6. **Following and hard correction on rebuffer;** `in_sync()` understands measured groups.
+7. **Calibration against the reported position** (`src/calibrate.rs`); old device values
+   flagged "recalibrate"; docs.
+
+**Expected accuracy:**
+- Snapcast and bridges: about 1 ms.
+- MPD: a few ms.
+- Sonos: ±10–20 ms (whole-second positions). The UI shows that accuracy.
+
+## Later (not in this plan)
+- A client package (bridge + Snapcast-free Hearth client) for hifiberrykeller.
+- AirPlay 2 sender for Sonos models that support it.
+
+## Critical files
+- **Part A:** new `src/snapcast.rs`; `src/output/mod.rs` (new kind);
+  `crates/hearth-core/src/flac.rs`; `src/config.rs` / `src/settings.rs`; `src/api.rs`;
+  `web/app.js` (Settings → Devices).
+- **Part B:** new `src/devsync.rs`; `src/zone/player.rs`; `src/output/{mod,mpd,upnp}.rs`;
+  `src/mpd.rs`; `src/upnp.rs`; `src/stream.rs`; `src/calibrate.rs`.
+
+## Verification (silent only)
+- **Part A:**
+  - Rust unit tests for message encode/decode (header, each type) and the Time reply.
+  - `tests/fakes/fake_snapclient.py`, written from the document: it checks the sequence,
+    decodes chunks, computes the time offset, and logs when each chunk would play. The test
+    compares that with a null output's play times (within 2 ms).
+  - Interop with the real snapclient (Gentoo `media-sound/snapcast`, if you emerge it), run
+    with its file or null player so nothing is audible. Used as a black-box test tool only.
+- **Part B:**
+  - Unit tests: the clock fit with jitter, whole-second positions, ppm.
+  - `tests/api/groupsync.py`: fake MPD (700 ms, +300 ppm) + fake Sonos (2.3 s, −200 ppm) + a
+    null output. Error at start and after 60 s: MPD within 5 ms, Sonos within 25 ms. A forced
+    rebuffer causes one correction.
+- **All suites** pass (`tests/run.sh`); restart the server after the build.
+- Never your real Sonos speakers or real players; your own listening is up to you.

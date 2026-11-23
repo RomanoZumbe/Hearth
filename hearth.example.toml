@@ -74,5 +74,11 @@ cast = true
 # MPD players that don't announce themselves: "host", "host:port" or "password@host:port".
 # mpd_hosts = ["192.168.1.50"]
 
+# Snapcast server: Snapcast clients (snapclient on HiFiBerry OS, moOde, Raspberry Pi players,
+# phones) connect on this port and become speakers that play in sync with Hearth's own.
+# Off by default; Settings → Devices can switch it on or off (that choice is saved and wins).
+# snapcast = true
+# snapcast_port = 1704
+
 # Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
 null_outputs = 0

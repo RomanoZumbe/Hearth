@@ -81,6 +81,13 @@ pub struct Config {
     /// MPD players to add without mDNS: "host", "host:port" or "password@host:port".
     #[serde(default)]
     pub mpd_hosts: Vec<String>,
+    /// Run a Snapcast-compatible server so Snapcast clients (snapclient) become outputs.
+    /// Settings → Devices can switch it on or off later; that choice is saved and wins.
+    #[serde(default)]
+    pub snapcast: bool,
+    /// TCP port for Snapcast clients.
+    #[serde(default = "default_snapcast_port")]
+    pub snapcast_port: u16,
     /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
@@ -140,6 +147,9 @@ fn default_name() -> String {
 }
 fn default_ep_port() -> u16 {
     crate::proto::DEFAULT_PORT
+}
+fn default_snapcast_port() -> u16 {
+    crate::snapcast::DEFAULT_PORT
 }
 fn default_lead() -> u64 {
     400

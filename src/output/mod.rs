@@ -26,6 +26,8 @@ pub enum OutputKind {
     Upnp,
     Mpd,
     Cast,
+    /// A Snapcast client (`snapclient`), following Hearth's clock.
+    Snapcast,
     Null,
 }
 

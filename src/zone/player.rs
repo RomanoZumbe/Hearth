@@ -847,6 +847,7 @@ impl Player {
                 crate::output::OutputKind::Upnp => "Network speaker",
                 crate::output::OutputKind::Mpd => "MPD player",
                 crate::output::OutputKind::Cast => "Google Cast",
+                crate::output::OutputKind::Snapcast => "Snapcast client",
                 crate::output::OutputKind::Null => "Virtual output (discards audio)",
             };
             let detail = match &o.model {
