@@ -297,7 +297,7 @@
 .layout-suggest svg, .wave-suggest svg { color: var(--accent); }
 
 /* ---------- theme editor ---------- */
-.theme-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.theme-toolbar, .wave-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
 .theme-editor {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 60; width: min(380px, 100vw); overflow-y: auto;
   background: var(--bg-raised); border-left: 1px solid var(--line); box-shadow: -18px 0 40px -20px rgba(0, 0, 0, .6);
@@ -309,6 +309,9 @@
 }
 .te-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 14px 0 10px; background: var(--bg-raised); border-bottom: 1px solid var(--line); }
 .te-note { margin: 4px 0; }
+.we-previews { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; margin: 8px 0; }
+.we-preview { width: 100%; height: 34px; display: block; }
+.wave-toolbar { margin-top: calc(10px * var(--space)); }
 .te-row { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: calc(13px * var(--font-scale)); }
 .te-row .grow { flex: 1; min-width: 0; }
 .te-row .select { max-width: 150px; padding-top: 4px; padding-bottom: 4px; }

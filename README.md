@@ -278,7 +278,8 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       only when something shown needs it; off with "reduce motion", lighter on touch devices.
       Colours (phase 5): a UI theme's `[wave]` sets wave colours and can suggest a wave theme
       (offered in Settings, like layout presets); per profile, each wave theme's colours can
-      be changed in Settings.
+      be changed in Settings. A wave theme editor (phase 6) customises any wave theme with a
+      live preview in both places and saves own ones (`custom-…`); import/export of files.
 - [x] Audio analysis (`src/analysis.rs`, background worker, `audio_analysis`): per track a
       1000-point waveform (loudness + brightness, scaled per track) for the seek bar (player
       bar and Now Playing; or a live oscilloscope of what's playing, key W),

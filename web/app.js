@@ -1112,6 +1112,9 @@ function waveTokens(el, nowPlaying = false) {
 /// the theme editor counts too).
 const UI_WAVE = { current: (() => { try { return JSON.parse(localStorage.getItem("hearth.theme") || "null")?.wave || {}; } catch { return {}; } })() };
 
+/// The wave theme editor's state (see openWaveEditor); its draft is previewed while open.
+const WE = { open: false, el: null };
+
 /// Wave themes from the server (with their variants as `<wave>:<variant>`).
 const WAVES = { list: null, loading: null };
 async function loadWaves(force = false) {
@@ -1127,8 +1130,10 @@ function waveChoices() {
 const waveThemeId = (place) => waveData()[place]?.theme || "hearth";
 /** This profile's colours for a wave theme (Settings), if any. */
 const waveOverrides = (id) => waveData().colors?.[id] || {};
-/** The look a place uses: its wave theme (or Hearth's), every key filled in. */
+/** The look a place uses: its wave theme (or Hearth's), every key filled in. While the wave
+ *  theme editor is open, its draft (both places preview it). */
 function waveLook(place) {
+  if (WE.open) return Wave.fullLook(WE.draft.look);
   if (!WAVES.list) loadWaves().then(() => tick());
   const id = waveData()[place]?.theme || "hearth";
   const choices = waveChoices();
@@ -4394,8 +4399,202 @@ function waveSection(box) {
             h("button", { type: "button", class: waveSource(place) === v ? "on" : "", "data-source": v, onclick: () => { setWaveSource(place, v); loadThemes(box); } }, l)))),
         waveSource(place) === "plain" ? null : h("div", { class: "wave-picker", role: "group", "aria-label": `Look: ${label}`, "data-place": place },
           waveChoices().map((c) => waveChoice(place, c))),
-        waveSource(place) === "plain" ? null : waveColorRow(place, box)))),
+        waveSource(place) === "plain" ? null : waveColorRow(place, box),
+        waveSource(place) === "plain" ? null : waveToolbar(place, box)))),
   ];
+}
+
+/// Customise / edit, import and export the wave theme a place uses.
+function waveToolbar(place, box) {
+  const id = waveThemeId(place);
+  const c = waveChoices().find((x) => x.id === id);
+  const base = id.split(":")[0];
+  const own = (WAVES.list || []).find((w) => w.id === base)?.custom && !id.includes(":");
+  const importer = h("input", { type: "file", accept: ".toml,text/plain", hidden: true, onchange: async () => {
+    const f = importer.files[0];
+    if (!f) return;
+    const w = await attempt(async () => api("/waves/import", { method: "POST", body: await f.text(), headers: { "content-type": "text/plain" } }), "Wave theme imported");
+    if (w) { await loadWaves(true); setWaveTheme(place, w.id); if (box?.isConnected) loadThemes(box); }
+  } });
+  return h("div", { class: "wave-toolbar", "data-place": place },
+    h("button", { class: "btn small", onclick: () => openWaveEditor(place, c, box) }, icon("pencil"), own ? "Edit wave theme" : "Customise"),
+    h("button", { class: "btn ghost small", onclick: () => importer.click() }, icon("plus"), "Import .toml"),
+    h("a", { class: "btn ghost small", href: `/api/waves/${encodeURIComponent(base)}/export`, download: `${base}.toml` }, "Export"),
+    importer);
+}
+
+// ---------- wave theme editor ----------
+// Like the theme editor: a draft with a live preview (both places draw it while the editor is
+// open), saved by the server from checked values. Bundled wave themes are saved as a copy.
+const RANGE = (min, max, step, def, unit = "") => ({ min, max, step, def, unit });
+const WAVE_SCHEMA = {
+  shape: { label: "Shape", keys: [
+    ["renderer", "Renderer", Wave.RENDERERS],
+    ["live-renderer", "Live wave renderer", Wave.RENDERERS],
+    ["bar-width", "Bar width", RANGE(1, 12, 1, 2, "px")],
+    ["gap", "Gap", RANGE(0, 8, 1, 1, "px")],
+    ["radius", "Corner radius", RANGE(0, 6, 0.5, 1, "px")],
+    ["height", "Height", RANGE(0.2, 1, 0.02, 0.92)],
+    ["baseline", "Baseline", ["center", "bottom"]],
+    ["smooth", "Smoothing", RANGE(0, 1, 0.05, 0.6)],
+    ["line-width", "Line width", RANGE(0.5, 6, 0.1, 1.8, "px")],
+    ["center-line", "Line behind the wave", ["none", "played", "full"]],
+  ] },
+  colors: { label: "Colours", keys: [
+    ["played", "Played", "color"],
+    ["played-2", "Second colour", "color"],
+    ["rest", "Rest", "color"],
+    ["rest-opacity", "Rest opacity", RANGE(0, 1, 0.05, 0.55)],
+    ["glow", "Glow colour", "color"],
+    ["gradient", "Gradient", ["none", "horizontal", "vertical", "brightness"]],
+    ["cover", "Cover colour in Now Playing", "bool"],
+  ] },
+  effects: { label: "Effects", keys: [
+    ["glow", "Glow", RANGE(0, 20, 1, 6, "px")],
+    ["playhead", "Playhead", ["none", "line", "dot", "glow"]],
+    ["bass-pulse", "Bass pulse", RANGE(0, 1, 0.05, 0)],
+    ["sparks", "Sparks", RANGE(0, 1, 0.05, 0)],
+    ["particle", "Spark shape", ["dot", "star", "sprite"]],
+    ["trail", "Live wave trails", RANGE(0, 1, 0.05, 0)],
+    ["shimmer", "Shimmer", RANGE(0, 1, 0.05, 0)],
+    ["reflection", "Reflection (bottom baseline)", RANGE(0, 1, 0.05, 0)],
+  ] },
+};
+
+function openWaveEditor(place, choice, box) {
+  closeWaveEditor(false);
+  const id = choice?.id || "hearth";
+  const base = (WAVES.list || []).find((w) => w.id === id.split(":")[0]);
+  const custom = !!base?.custom && !id.includes(":");
+  Object.assign(WE, {
+    open: true, place, box, custom,
+    id: custom ? id : null,
+    assets: [...(base?.assets || [])],
+    draft: { name: custom ? choice.name : choice?.name || "Hearth", look: structuredClone(choice?.look || {}) },
+  });
+  WE.el = h("aside", { class: "theme-editor wave-editor", role: "dialog", "aria-label": "Wave theme editor" });
+  document.body.append(WE.el);
+  document.documentElement.classList.add("editing-theme");
+  drawWaveEditor();
+  tick();
+}
+
+function closeWaveEditor(redraw = true) {
+  if (!WE.open) return;
+  WE.open = false;
+  WE.el?.remove();
+  document.documentElement.classList.remove("editing-theme");
+  tick();
+  if (redraw && WE.box?.isConnected) loadThemes(WE.box);
+}
+
+/** The two previews inside the editor: the track waveform and the live wave. */
+function drawWaveEditorPreviews() {
+  for (const cv of WE.el?.querySelectorAll("canvas.we-preview") || []) {
+    const ctx = cv.getContext?.("2d");
+    if (!ctx) continue;
+    const look = Wave.fullLook(WE.draft.look);
+    const col = Wave.resolveColors(look, waveTokens(document.body, false), { uiWave: UI_WAVE.current });
+    const data = cv.dataset.source === "live" ? { source: "live", trace: DEMO_TRACE, gain: 1 } : { source: "waveform", bars: Wave.demoBars };
+    Wave.paintWave(ctx, Wave.fitCanvas(cv), data, 0.45, look, col);
+  }
+}
+
+function drawWaveEditor() {
+  const d = WE.draft, el = WE.el;
+  const scroll = el.scrollTop;
+  const focusLabel = el.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  WE.openSecs = WE.openSecs || new Set(["shape"]);
+  const sec = (id, summary, ...body) => {
+    const det = h("details", { class: "te-sec", "data-section": id, open: WE.openSecs.has(id) }, h("summary", {}, summary), ...body);
+    det.addEventListener("toggle", () => { if (det.open) WE.openSecs.add(id); else WE.openSecs.delete(id); });
+    return det;
+  };
+  const changed = () => { drawWaveEditorPreviews(); tick(); };
+  const put = (section, key, v) => {
+    d.look[section] = { ...(d.look[section] || {}) };
+    if (v === undefined) delete d.look[section][key]; else d.look[section][key] = v;
+    if (!Object.keys(d.look[section]).length) delete d.look[section];
+    changed();
+  };
+  const row = (section, [key, label, spec]) => {
+    const aria = `${WAVE_SCHEMA[section].label}: ${label}`;
+    const cur = d.look[section]?.[key];
+    let control;
+    if (spec === "color") {
+      const isToken = typeof cur === "string" && WAVE_TOKEN_NAMES.includes(cur);
+      const custom = typeof cur === "string" && !isToken;
+      const sel = h("select", { class: "select", "aria-label": aria, onchange: (e) => {
+        const v = e.target.value;
+        put(section, key, v === "" ? undefined : v === "#custom" ? (custom ? cur : "#ff3cac") : v);
+        drawWaveEditor();
+      } },
+        h("option", { value: "", selected: cur == null }, "Default"),
+        WAVE_TOKEN_NAMES.map((t) => h("option", { value: t, selected: cur === t }, t)),
+        h("option", { value: "#custom", selected: custom }, "Own colour"));
+      const shown = Wave.parseColor(cur);
+      control = h("span", { class: "te-range" }, sel,
+        custom ? h("input", { type: "color", value: shown ? hexOf(shown) : "#ff3cac", "aria-label": `${aria} (own colour)`, oninput: (e) => put(section, key, e.target.value) }) : null);
+    } else if (Array.isArray(spec)) {
+      const options = key === "particle" ? spec.filter((o) => o !== "sprite" || WE.assets.includes("sprite.png")) : spec;
+      control = h("select", { class: "select", "aria-label": aria, onchange: (e) => { put(section, key, e.target.value || undefined); drawWaveEditor(); } },
+        h("option", { value: "", selected: cur == null }, "Default"), options.map((o) => h("option", { value: o, selected: cur === o }, o)));
+    } else if (spec === "bool") {
+      control = h("select", { class: "select", "aria-label": aria, onchange: (e) => put(section, key, e.target.value === "" ? undefined : e.target.value === "yes") },
+        h("option", { value: "", selected: cur == null }, "Default"), h("option", { value: "yes", selected: cur === true }, "yes"), h("option", { value: "no", selected: cur === false }, "no"));
+    } else {
+      const fmt = (v) => `${Math.round(v * 100) / 100}${spec.unit}`;
+      const out = h("span", { class: "te-val" }, cur == null ? "default" : fmt(cur));
+      control = h("span", { class: "te-range" },
+        h("input", { type: "range", min: spec.min, max: spec.max, step: spec.step, value: cur ?? spec.def, "aria-label": aria, class: cur == null ? "unset" : "",
+          oninput: (e) => { const v = +e.target.value; out.textContent = fmt(v); e.target.classList.remove("unset"); put(section, key, v); } }),
+        out,
+        cur != null ? h("button", { class: "icon-btn sm", title: "Default", "aria-label": `${aria}: default`, onclick: () => { put(section, key, undefined); drawWaveEditor(); } }, icon("x")) : null);
+    }
+    return h("div", { class: "te-row", "data-wave-key": `${section}.${key}` }, h("span", { class: "grow" }, label), control);
+  };
+  const save = async (asCopy) => {
+    const name = d.name.trim() || "My wave";
+    const body = { name: asCopy && WE.custom && name === waveChoices().find((c) => c.id === WE.id)?.name ? `${name} (copy)` : name, look: d.look };
+    if (!asCopy) body.id = WE.id;
+    const w = await attempt(() => post("/waves", body), asCopy ? "Saved as a new wave theme" : "Wave theme saved");
+    if (!w) return;
+    await loadWaves(true);
+    setWaveTheme(WE.place, w.id);
+    Object.assign(WE, { custom: true, id: w.id, assets: [...(w.assets || [])] });
+    d.name = w.name;
+    drawWaveEditor();
+  };
+  const remove = async () => {
+    if (!window.confirm(`Remove the wave theme “${d.name}”?`)) return;
+    const ok = await attempt(() => api(`/waves/${encodeURIComponent(WE.id)}`, { method: "DELETE" }), "Wave theme removed");
+    if (ok === undefined) return;
+    await loadWaves(true);
+    const dd = waveData();
+    for (const [p] of WAVE_PLACES) if (dd[p]?.theme === WE.id) dd[p] = { ...dd[p], theme: "hearth" };
+    setWaveData(dd);
+    closeWaveEditor(true);
+  };
+  el.replaceChildren(...[
+    h("div", { class: "te-head" }, h("b", {}, WE.custom ? "Edit wave theme" : "Customise wave theme"), h("span", { class: "grow" }),
+      h("button", { class: "icon-btn sm", title: "Close without saving", "aria-label": "Close without saving", onclick: () => closeWaveEditor(true) }, icon("x"))),
+    WE.custom ? null : h("p", { class: "small muted te-note" }, "Bundled wave themes stay as they are: your changes are saved as a new wave theme."),
+    h("div", { class: "te-row" }, h("span", { class: "grow" }, "Name"),
+      h("input", { class: "rename-input", value: d.name, "aria-label": "Wave theme name", maxlength: 60, oninput: (e) => { d.name = e.target.value; } })),
+    h("div", { class: "we-previews" },
+      h("span", { class: "small muted" }, "Waveform"), h("canvas", { class: "we-preview", "data-source": "waveform", "aria-hidden": "true" }),
+      h("span", { class: "small muted" }, "Live wave"), h("canvas", { class: "we-preview", "data-source": "live", "aria-hidden": "true" })),
+    h("p", { class: "small muted te-note" }, "Now Playing and the player bar show your draft while this is open. Colours left on Default follow the UI theme."),
+    Object.entries(WAVE_SCHEMA).map(([section, def]) => sec(section, def.label, def.keys.map((k) => row(section, k)))),
+    h("div", { class: "te-foot" },
+      WE.custom ? h("button", { class: "btn primary small", onclick: () => save(false) }, "Save") : null,
+      h("button", { class: `btn ${WE.custom ? "" : "primary "}small`, onclick: () => save(true) }, "Save as copy"),
+      h("button", { class: "btn ghost small", onclick: () => closeWaveEditor(true) }, "Cancel"),
+      WE.custom ? h("button", { class: "btn ghost small te-delete", onclick: remove }, "Remove") : null),
+  ].flat(Infinity).filter((n) => n != null && n !== false));
+  el.scrollTop = scroll;
+  if (focusLabel) [...el.querySelectorAll("[aria-label]")].find((x) => x.getAttribute("aria-label") === focusLabel)?.focus({ preventScroll: true });
+  requestAnimationFrame(drawWaveEditorPreviews);
 }
 
 /// The UI theme suggests a wave theme ([wave] theme): offered, not forced.
@@ -5087,7 +5286,7 @@ function profileSection() {
   return h("div", { class: "profile-section" },
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Appearance profile"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Devices on the same profile share the theme, the icons, the layout, the seek bar style and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
+      "Devices on the same profile share the theme, the icons, the layout, the wave bar (sources, wave themes, colours) and the cover size, and changes show up on all of them right away. Make one per kind of device (say Desktop and Phone), or choose “Only this browser” to keep this browser's look to itself."),
     h("div", { class: "profile-row" }, sel,
       h("button", { class: "btn ghost small", onclick: create }, icon("plus"), "New profile"),
       p ? h("button", { class: "btn ghost small", onclick: rename }, "Rename") : null,

@@ -178,6 +178,13 @@ cover wall), Vinyl Lounge (vinyl sleeves), Studio (floating covers with reflecti
 The other bundled themes use the published palettes of their projects (Catppuccin, Dracula, Gruvbox,
 Nord, Solarized, Tokyo Night, One Dark, Rosé Pine, Everforest, Kanagawa).
 
+## Making wave themes in the app
+
+Settings → Appearance → Wave bar → **Customise** opens the wave theme editor for the wave theme a
+place uses: shape, colours and effects, with previews, while Now Playing and the player bar show
+the draft live. Bundled wave themes are saved as a copy (`themes/waves/custom-….toml`); own ones
+can be saved again or removed. **Import .toml** adds a wave theme file, **Export** downloads one.
+
 ## Wave colours and a suggested wave theme
 
 A UI theme can colour the wave bar and suggest a wave theme. Its colours apply wherever the wave

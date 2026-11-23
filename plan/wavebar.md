@@ -1,6 +1,6 @@
 # Plan: the wave bar (seek bar) – fixes, separate places, wave themes
 
-Status: **phases 1–5 done** (2026-11-24); plan written after commit `d644696`; user decisions in
+Status: **all phases done (1–6)** (2026-11-24); plan written after commit `d644696`; user decisions in
 §6. Self-contained: everything needed to pick this up later is in this file.
 
 **Goal.**
@@ -484,6 +484,28 @@ places), and the user's server restarted if Rust changed. Commit only when asked
   examples.
 - Tests: editor suite like `themeeditorgui`; import/export roundtrip; a list that updates
   when a wave theme is added elsewhere.
+- *As built:*
+  - **Settings → Wave bar.** Each place (not "plain") has a toolbar: **Customise** (or
+    **Edit wave theme** for an own one), **Import .toml** (adds a `custom-…` wave theme and
+    uses it for that place), **Export** (the place's wave theme file).
+  - **Wave theme editor** (`openWaveEditor`/`drawWaveEditor`/`closeWaveEditor`; panel
+    `.theme-editor.wave-editor`, a bottom sheet on phones):
+    - name;
+    - two previews (waveform and live demo);
+    - groups Shape, Colours, Effects (`WAVE_SCHEMA`, matching the server's schema). Colours
+      are Default (follow the UI theme), a token, or "Own colour" with a picker. Ranges have
+      a reset; "sprite" particles are only offered when the wave theme has `sprite.png`.
+    - While open, `waveLook()` returns the draft, so Now Playing and the player bar preview
+      it live. The editor keeps open groups, scroll and focus on redraws.
+    - Save / Save as copy (`POST /api/waves`; the copy is used by the place it was opened
+      from), Cancel (back to the saved look), Remove (places using it fall back to Hearth).
+  - **Profile help text** mentions the wave bar (sources, wave themes, colours).
+  - **Tests.** Suite `waveeditorgui` (21 checks, on a copy of the themes folder): the
+    editor for a bundled theme; previews; the playing player bar drawing the draft; Cancel;
+    Save as copy with own colour/token/effects; the place uses it and the profile has it;
+    Save overwrites; Export link and file; Import used by the place; Remove falls back to
+    Hearth. Wave themes added elsewhere updating the list are covered in `wavegui`.
+  - **Emulator check** of the editor on a phone screen.
 
 ---
 
