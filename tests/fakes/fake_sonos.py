@@ -74,10 +74,20 @@ def pull(k, url):
                     content_range=r.headers.get("content-range"), accept_ranges=r.headers.get("accept-ranges"),
                     chunked=r.headers.get("transfer-encoding"), rate=struct.unpack("<I", h[24:28])[0],
                     bits=struct.unpack("<H", h[34:36])[0])
+                rate_, bits_ = struct.unpack("<I", h[24:28])[0], struct.unpack("<H", h[34:36])[0]
+                ch_ = struct.unpack("<H", h[22:24])[0]
+                bps = bits_ // 8; rest = b""; pos = 0; found = False
                 while uri.get(k) == url:
                     b = r.read(8192)
                     if not b: break
                     n += len(b)
+                    if not found:
+                        d = rest + b; usable = len(d) - len(d) % bps; rest = d[usable:]
+                        i = next((i for i in range(0, usable, bps) if abs(int.from_bytes(d[i:i+bps], "little", signed=True)) > (1 << (8 * bps - 13))), None)
+                        if i is not None:
+                            found = True
+                            log(ev="first_sound", who=k, secs=((pos + i) // (bps * ch_)) / rate_)
+                        pos += usable
                     for i in range(0, min(len(b), 1024) - 1, 2):
                         peak = max(peak, abs(struct.unpack_from("<h", b, i)[0]))
         except Exception as e:

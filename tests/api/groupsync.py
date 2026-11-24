@@ -8,7 +8,12 @@ truth: MPD within 5 ms, Sonos within 25 ms. Hearth's own outputs report its cloc
 
 Phase 4: in a group of the MPD player and a (fake) bridge card, the player gets the full
 network buffer again while the card still gets each chunk shortly before it plays, so its
-volume reacts at once."""
+volume reacts at once.
+
+Phase 5: such groups start on silence, are measured, and start the music together: the card's
+first sound and the moment each fake device "hears" the start of the music (where it is in its
+stream, from its playback clock) agree: MPD within 10 ms, Sonos within 30 ms. With MPD and
+Sonos in one group the faster MPD gets the difference as extra silence."""
 import json, os, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fakes"))
 from fake_bridge import FakeBridge  # noqa: E402
@@ -56,6 +61,31 @@ def zone_of(oid):
 
 def measured(zid, oid):
     return next((o for o in api(f"/api/zones/{zid}/sync")["outputs"] if o["output_id"] == oid), {}).get("measured")
+
+
+def card_first_sound(card, n0):
+    """Unix time (s) the bridge card plays the first non-silent sample after chunk `n0`."""
+    rate, ch = card.configs[-1]
+    for t, smp in card.chunks[n0:]:
+        i = next((i for i, x in enumerate(smp) if abs(x) > 4), None)
+        if i is not None:
+            server_ns = t + (i // ch) * 1e9 / rate
+            return time.time() - ((time.monotonic_ns() + fb.offset) - server_ns) / 1e9
+    return None
+
+
+def mpd_first_sound():
+    rec = json.load(open(MPD_LOG))["streams"][-1]
+    return rec["zero_unix"] + rec["first_sound_s"] / (1 + MPD_PPM * 1e-6) if "first_sound_s" in rec else None
+
+
+def sonos_first_sound(who="B"):
+    ev = json.load(open(SONOS_LOG))["events"]
+    zero = [e for e in ev if e["ev"] == "zero" and e["who"] == who]
+    snd = [e for e in ev if e["ev"] == "first_sound" and e["who"] == who]
+    if not zero or not snd:
+        return None
+    return zero[-1]["zero_unix"] + snd[-1]["secs"] / (1 + SONOS_PPM * 1e-6)
 
 
 def truth(zero_unix, start_ms, ppm, now):
@@ -145,6 +175,12 @@ rate, bits, ch = rec["fmt"]
 ahead_s = rec["bytes"] / (rate * ch * bits / 8) - (time.time() - first_byte)
 check("the player gets the full network buffer again (≥ 6 s ahead)", len(json.load(open(MPD_LOG))["streams"]) > n_streams and ahead_s >= 6, round(ahead_s, 2))
 print("  measured:", round(ahead_s, 2))
+# phase 5: the group started together
+cs, ms_ = card_first_sound(card, n0), mpd_first_sound()
+check("start together: the card's first sound and the player's (within 10 ms)", cs and ms_ and abs(cs - ms_) < 0.010, (cs, ms_, round((cs - ms_) * 1000, 1)) if cs and ms_ else (cs, ms_))
+print("  measured: card − MPD", round((cs - ms_) * 1000, 1) if cs and ms_ else None, "ms")
+zg = next(x for x in api("/api/zones") if x["id"] == g)
+check("zone: started from measurements, in sync", zg.get("measured_sync") and zg["measured_sync"]["starting"] is False and zg["measured_sync"]["target_ms"] > 0 and zg["in_sync"] is True, (zg.get("measured_sync"), zg.get("in_sync")))
 # the card: each chunk arrives no earlier than lead (0.4 s) + 0.5 s + a little before it plays
 leads = [(t - (a + fb.offset)) / 1e6 for (t, _), a in zip(card.chunks[n0 + 5:], card.arrivals[n0 + 5:])]
 check("the bridge card still gets audio just in time (≤ 1.05 s ahead)", leads and max(leads) <= 1050 and min(leads) > 0, (min(leads), max(leads)) if leads else None)
@@ -162,6 +198,25 @@ step = lambda oid: next((s for s in br(oid).get("steps", []) if s["kind"] == "bu
 check("signal path: the player is sent 8 s ahead, the card isn't", (step(MPD) or {}).get("label", "").startswith("Sent up to 8 s") and step(C) is None, (step(MPD), step(C)))
 api(f"/api/zones/{g}/control", {"action": "stop"})
 check("stop: the card gets nothing more", wait(lambda: (lambda n: (time.sleep(1), len(card.chunks) == n)[1])(len(card.chunks)), 5))
+call("POST", f"/api/outputs/{C}/volume", {"volume": 100})
+
+# ---- phase 5 with two devices: MPD, Sonos and the card start together
+api(f"/api/zones/{g}/group", {"zones": [zone_of(SONOS)]})
+g = zone_of(C)
+check("MPD, Sonos and the card in one group", g == zone_of(MPD) == zone_of(SONOS))
+n0 = len(card.chunks)
+t_cmd = time.time()
+api(f"/api/zones/{g}/queue", {"album_id": album["id"], "mode": "replace"})
+cs = wait(lambda: card_first_sound(card, n0), 15)
+check("music starts within 10 s (measuring on silence first)", cs and cs - t_cmd < 10, round(cs - t_cmd, 2) if cs else None)
+print("  measured: start after", round(cs - t_cmd, 2) if cs else None, "s")
+ms_, ss = wait(lambda: mpd_first_sound(), 5), wait(lambda: sonos_first_sound(), 5)
+check("card and Sonos together (within 30 ms)", cs and ss and abs(cs - ss) < 0.030, round((cs - ss) * 1000, 1) if cs and ss else (cs, ss))
+check("card and MPD together (within 10 ms)", cs and ms_ and abs(cs - ms_) < 0.010, round((cs - ms_) * 1000, 1) if cs and ms_ else (cs, ms_))
+print("  measured: card − Sonos", round((cs - ss) * 1000, 1) if cs and ss else None, "ms, card − MPD", round((cs - ms_) * 1000, 1) if cs and ms_ else None, "ms")
+zg = next(x for x in api("/api/zones") if x["id"] == g)
+check("everyone at the Sonos's delay", zg.get("measured_sync") and zg["measured_sync"]["target_ms"] > 1500, zg.get("measured_sync"))
+api(f"/api/zones/{g}/control", {"action": "stop"})
 fb.close()
 
 print(json.dumps({"failures": fail, "ok": ok}, separators=(",", ":")))

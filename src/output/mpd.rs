@@ -107,6 +107,14 @@ impl Sink for MpdSink {
         self.src.is_some_and(|s| s.channels == OUT_CHANNELS)
     }
 
+    fn insert_silence(&mut self, ns: i64) {
+        let (Some(src), Some(s)) = (self.src, &self.session) else { return };
+        let frames = clock::ns_to_frames(ns.max(0), src.rate) as usize;
+        s.push(&vec![0u8; frames * OUT_CHANNELS as usize * (BITS as usize / 8)]);
+        self.end_at += clock::frames_to_ns(frames as u64, src.rate);
+        self.sync.shift(ns);
+    }
+
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
         use crate::signalpath::{channels_step, Step};
         let mut v = Vec::new();

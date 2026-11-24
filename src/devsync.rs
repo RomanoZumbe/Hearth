@@ -59,6 +59,8 @@ struct Inner {
     last_tick_sample: Option<i64>,
     /// Round trip of recent requests (ns), to aim polls.
     rtt: i64,
+    /// Position readings before this time still describe the stream before inserted silence.
+    ignore_until: Option<i64>,
 }
 
 /// Measurements for one output.
@@ -137,7 +139,7 @@ impl DevSync {
         let mut i = self.inner.lock();
         let Some(frame0) = i.frame0 else { return };
         let rtt = recv - sent;
-        if !(0..=MAX_RTT).contains(&rtt) || pos_ns <= 0 {
+        if !(0..=MAX_RTT).contains(&rtt) || pos_ns <= 0 || i.ignore_until.is_some_and(|u| sent < u) {
             return;
         }
         Self::note_rtt(&mut i, rtt);
@@ -171,12 +173,45 @@ impl DevSync {
             }
             i.ticks.pop_front();
         };
-        if h - l < TICK_GOOD && i.last_tick_sample.is_none_or(|t| sent - t >= SEC) {
-            i.last_tick_sample = Some(sent);
+        if h - l < TICK_GOOD {
+            let err = (h - l) as f64 / 2.0;
             let t0 = (l + h) / 2;
-            i.samples.push_back(Sample { t: sent, delay: (t0 - frame0) as f64, err: (h - l) as f64 / 2.0 });
+            // One sample per second; a sharper reading within that second replaces it.
+            if i.last_tick_sample.is_some_and(|t| sent - t < SEC) {
+                if i.samples.back().is_some_and(|s| err < s.err) {
+                    i.samples.pop_back();
+                } else {
+                    return;
+                }
+            } else {
+                i.last_tick_sample = Some(sent);
+            }
+            // Coarse early samples say much less than this one: let them go.
+            i.samples.retain(|s| s.err <= (err * 3.0).max(5_000_000.0));
+            i.samples.push_back(Sample { t: sent, delay: (t0 - frame0) as f64, err });
             Self::trim(&mut i, sent);
         }
+    }
+
+    /// `ns` of silence went into the stream at its current end: what follows plays that much
+    /// later, so the delay grows by `ns` once it is reached. Tick constraints stay valid (they
+    /// describe when position 0 was heard); position readings restart once it has played.
+    pub fn shift(&self, ns: i64) {
+        let mut i = self.inner.lock();
+        let Some(f) = i.frame0 else { return };
+        i.frame0 = Some(f - ns);
+        let pending = i.samples.back().map_or(0, |s| s.delay as i64).max(0);
+        i.ignore_until = Some(clock::now_ns() + 1_500_000_000 + pending + ns);
+        i.samples.clear();
+        i.last_tick_sample = None;
+    }
+
+    /// Whether the measurement is good enough to start a group on.
+    pub fn ready(&self) -> bool {
+        self.estimate().is_some_and(|e| match e.method {
+            Method::Position => e.samples >= 3,
+            Method::Ticks => e.accuracy_ms <= 30.0,
+        })
     }
 
     fn trim(i: &mut Inner, now: i64) {
@@ -185,8 +220,11 @@ impl DevSync {
         }
     }
 
-    /// When to read the next whole-second position: aimed at the middle of the predicted next
-    /// tick, so each reading halves the uncertainty. Quick polls until the first tick is seen.
+    /// When to read the next whole-second position (the time to send the request). Quick polls
+    /// until the first tick is seen. While the tick's moment is still uncertain, readings step
+    /// through the window where the next tick can happen: each one moves the window's start
+    /// up until the tick shows, so one second narrows it to the step. Once it is narrow, one
+    /// reading per tick, aimed at its middle, keeps it there.
     pub fn next_tick_poll(&self, now: i64) -> i64 {
         let i = self.inner.lock();
         if i.ticks.is_empty() {
@@ -194,10 +232,17 @@ impl DevSync {
         }
         let l = i.ticks.iter().map(|x| x.1).max().unwrap();
         let h = i.ticks.iter().map(|x| x.2).min().unwrap();
+        let (w, half_rtt) = (h - l, i.rtt / 2);
+        if w > 60_000_000 {
+            // the next window [l + k s, h + k s] that hasn't passed yet
+            let k = ((now + half_rtt - h) as f64 / SEC as f64).ceil() as i64;
+            let step = (w / 8).max(2 * i.rtt).max(20_000_000);
+            return (l + k * SEC + step / 2 - half_rtt).max(now + 20_000_000);
+        }
         let mid = (l + h) / 2;
         // the next tick at least 300 ms away, reached when the request is half-way there
         let k = ((now + 300_000_000 - mid) as f64 / SEC as f64).ceil() as i64;
-        mid + k * SEC - i.rtt / 2
+        mid + k * SEC - half_rtt
     }
 
     pub fn estimate(&self) -> Option<Estimate> {
@@ -299,6 +344,33 @@ mod tests {
         d.start(base);
         d.add_ticks(base + SEC, base + SEC + rtt, 0);
         assert!(d.estimate().is_none());
+    }
+
+    /// Stepping through the window: within 30 ms about 3 s after the first tick is seen.
+    #[test]
+    fn ticks_ready_quickly() {
+        let d = DevSync::new(Method::Ticks);
+        let base = clock::now_ns() - 30 * SEC;
+        d.start(base);
+        let t0 = base + 2_345 * MS;
+        let rtt = 8 * MS;
+        let mut now = base;
+        let mut ready_at = None;
+        while now < base + 20 * SEC && ready_at.is_none() {
+            now = d.next_tick_poll(now).max(now + 10 * MS);
+            let secs = ((now + rtt / 2 - t0) as f64 / SEC as f64).floor() as i64;
+            d.add_ticks(now, now + rtt, secs);
+            now += rtt;
+            if d.ready() {
+                ready_at = Some(now);
+            }
+        }
+        let ready_at = ready_at.expect("never ready");
+        // first tick (position 1) is heard at t0 + 1 s
+        let after = (ready_at - (t0 + SEC)) as f64 / 1e9;
+        assert!(after < 3.5, "ready {after:.2} s after the first tick");
+        let e = d.estimate().unwrap();
+        assert!((e.delay_ms - 2345.0).abs() < 30.0, "{e:?}");
     }
 
     #[test]

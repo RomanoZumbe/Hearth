@@ -251,6 +251,14 @@ impl Sink for UpnpSink {
         self.end_at = 0;
     }
 
+    fn insert_silence(&mut self, ns: i64) {
+        let Some(s) = &self.session else { return };
+        let frames = clock::ns_to_frames(ns.max(0), self.out_rate) as usize;
+        s.push(&vec![0u8; frames * OUT_CHANNELS as usize * (self.bits as usize / 8)]);
+        self.end_at += clock::frames_to_ns(frames as u64, self.out_rate);
+        self.sync.shift(ns);
+    }
+
     fn drain(&mut self) {
         if self.session.is_some() {
             self.end_session();

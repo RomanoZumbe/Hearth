@@ -176,7 +176,23 @@ pub(super) struct Player {
     /// (`None`: the queue ends there).
     switch_at: Option<(i64, Option<usize>)>,
     last_emit: Instant,
+    /// A group with self-buffering devices is starting on silence until they are measured.
+    priming: Option<Prime>,
+    /// The measured start: Hearth's outputs play this much (ns) behind Hearth's clock, like
+    /// the slowest device; the faster devices got the difference as silence.
+    sync_lock: Option<i64>,
 }
+
+/// Starting a group on silence (group sync phase 5).
+struct Prime {
+    /// Give up waiting for measurements here (clock ns).
+    deadline: i64,
+}
+
+/// How long a group waits for its devices to be measured before it starts anyway.
+const PRIME_TIMEOUT_NS: i64 = 10_000_000_000;
+/// Silence chunks while priming (frames per second / this).
+const PRIME_CHUNKS_PER_S: u32 = 20;
 
 impl Player {
     pub(super) fn new(
@@ -215,6 +231,8 @@ impl Player {
             path_emitted: Instant::now(),
             health_reset: false,
             last_emit: Instant::now(),
+            priming: None,
+            sync_lock: None,
         }
     }
 
@@ -588,7 +606,11 @@ impl Player {
         self.pause_at = None;
         self.drain_at = None;
         self.switch_at = None;
-        self.state.lock().live_title = None;
+        self.priming = None;
+        self.sync_lock = None;
+        let mut st = self.state.lock();
+        st.live_title = None;
+        st.measured_sync = None;
     }
 
     /// Commands while the speakers play from their own queue. Returns the command back if it
@@ -1032,6 +1054,109 @@ impl Player {
         self.sinks.iter().filter(|s| !s.failed).map(|s| output_ahead_ns(&s.output)).max().unwrap_or(AHEAD_NS)
     }
 
+    /// Extra delay (ns) per output. After a measured start Hearth's outputs play as late as
+    /// the slowest device (the faster ones were padded with silence); otherwise the calibrated
+    /// plan.
+    fn delays(&self) -> Vec<i64> {
+        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
+        match self.sync_lock {
+            Some(target) => outputs.iter().map(|o| if o.synced { target - o.effective_latency_ms() * 1_000_000 } else { 0 }).collect(),
+            None => crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000),
+        }
+    }
+
+    /// Whether this stream should start on silence: a self-buffering device that can be
+    /// measured, together with something to line it up with.
+    fn wants_priming(&self) -> bool {
+        let live: Vec<&OpenSink> = self.sinks.iter().filter(|s| !s.failed).collect();
+        let measurable = live.iter().filter(|s| !s.output.synced && crate::devsync::get(&s.output.id).is_some()).count();
+        measurable > 0 && (live.iter().any(|s| s.output.synced) || live.iter().filter(|s| !s.output.synced).count() >= 2)
+    }
+
+    /// While priming: once every device is measured (or the wait is over), pad the faster
+    /// devices with silence and let the music start.
+    fn check_priming(&mut self) {
+        let Some(p) = &self.priming else { return };
+        let now = clock::now_ns();
+        let devices: Vec<(usize, Arc<crate::devsync::DevSync>)> = self
+            .sinks
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.failed && !s.output.synced)
+            .filter_map(|(i, s)| crate::devsync::get(&s.output.id).filter(|d| d.active()).map(|d| (i, d)))
+            .collect();
+        let has_synced = self.sinks.iter().any(|s| !s.failed && s.output.synced);
+        if devices.is_empty() || (!has_synced && devices.len() < 2) {
+            // nothing to measure after all (e.g. only Sonos followers): start as before
+            self.priming = None;
+            self.state.lock().measured_sync = None;
+            return;
+        }
+        if !devices.iter().all(|(_, d)| d.ready()) && now < p.deadline {
+            return;
+        }
+        // When each device plays Hearth's stream (its measured delay, or the calibration).
+        let mut heard: Vec<(usize, i64, bool)> = Vec::new();
+        for (i, s) in self.sinks.iter().enumerate().filter(|(_, s)| !s.failed && !s.output.synced) {
+            let tune = s.output.sync_offset_ms() * 1_000_000;
+            match devices.iter().find(|(j, _)| *j == i).and_then(|(_, d)| d.estimate()) {
+                Some(e) => heard.push((i, (e.delay_ms * 1e6) as i64 + tune, true)),
+                None if s.output.effective_latency_ms() > 0 => heard.push((i, s.output.effective_latency_ms() * 1_000_000, false)),
+                None => {}
+            }
+        }
+        let synced_max = self.sinks.iter().filter(|s| !s.failed && s.output.synced).map(|s| s.output.effective_latency_ms() * 1_000_000).max().unwrap_or(0);
+        let target = heard.iter().map(|h| h.1).max().unwrap_or(0).max(synced_max).max(0);
+        let mut report = Vec::new();
+        for &(i, d, measured) in &heard {
+            let pad = target - d;
+            if measured && pad > 1_000_000 {
+                self.sinks[i].sink.insert_silence(pad);
+            }
+            report.push(format!("{} {:.0} ms{}", self.sinks[i].output.name(), d as f64 / 1e6, if measured && pad > 1_000_000 { format!(" (+{:.0} ms silence)", pad as f64 / 1e6) } else if measured { String::new() } else { " (calibrated)".into() }));
+        }
+        let waited = now - (p.deadline - PRIME_TIMEOUT_NS);
+        tracing::info!("zone {}: group starts together after {:.1} s: {} → everyone at {:.0} ms", self.zone_id, waited as f64 / 1e9, report.join(", "), target as f64 / 1e6);
+        self.priming = None;
+        self.sync_lock = heard.iter().any(|h| h.2).then_some(target);
+        self.state.lock().measured_sync = self.sync_lock.map(|t| crate::zone::MeasuredSync { starting: false, target_ms: (t as f64 / 1e5).round() / 10.0 });
+        self.emit_zone();
+    }
+
+    /// Write one chunk: straight to outputs whose turn it is, into the hold queue of those
+    /// with a shorter write-ahead than the zone's.
+    fn write_chunk(&mut self, play_at: i64, pcm: &[f32], fmt: Format) {
+        let mut eq_changed = false;
+        let mut clipped = false;
+        let delays = self.delays();
+        let horizon = self.lead_ns + self.ahead_ns();
+        let now = clock::now_ns();
+        let priming = self.priming.is_some();
+        for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
+            let own = self.lead_ns + output_ahead_ns(&s.output);
+            // Hearth's own outputs wait while the devices are measured; afterwards each
+            // output gets audio when its turn comes.
+            if (priming && s.output.synced) || (own < horizon && (play_at + delay - now > own || !s.held.is_empty())) {
+                s.held.push_back((play_at, pcm.to_vec()));
+                continue;
+            }
+            let (c, e) = write_to(s, play_at, delay, pcm, fmt, &mut self.scaled);
+            clipped |= c;
+            eq_changed |= e;
+        }
+        let frames = (pcm.len() / fmt.channels.max(1) as usize) as u64;
+        self.written += frames;
+        if clipped {
+            self.note_clip(play_at, frames, fmt.rate);
+        }
+        if eq_changed {
+            self.eq_switched();
+        } else if self.path_checked.elapsed() >= Duration::from_millis(250) {
+            self.path_checked = Instant::now();
+            self.refresh_signal_path();
+        }
+    }
+
     /// Hand held-back audio to Hearth's own outputs once it is within their write-ahead.
     fn release_held(&mut self) {
         if self.sinks.iter().all(|s| s.held.is_empty()) {
@@ -1039,16 +1164,24 @@ impl Player {
         }
         let Some(fmt) = self.format else { return };
         let now = clock::now_ns();
-        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
-        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        let delays = self.delays();
+        let priming = self.priming.is_some();
         let (mut clipped_at, mut eq_changed) = (None, false);
         for (s, delay) in self.sinks.iter_mut().zip(delays) {
             if s.failed {
                 s.held.clear();
                 continue;
             }
+            if priming && s.output.synced {
+                continue;
+            }
             let horizon = self.lead_ns + output_ahead_ns(&s.output);
-            while s.held.front().is_some_and(|(t, _)| *t - now <= horizon) {
+            // Audio whose time has passed (silence held while the devices were measured)
+            // is dropped, so the first write starts the output at the right moment.
+            while s.held.front().is_some_and(|(t, _)| *t + delay < now + 20_000_000) {
+                s.held.pop_front();
+            }
+            while s.held.front().is_some_and(|(t, _)| *t + delay - now <= horizon) {
                 let (t, pcm) = s.held.pop_front().unwrap();
                 let (c, e) = write_to(s, t, delay, &pcm, fmt, &mut self.scaled);
                 eq_changed |= e;
@@ -1092,13 +1225,15 @@ impl Player {
 
     /// Extra time (ns) until audio with a given play time is heard: the slowest output's delay.
     fn output_delay_ns(&self) -> i64 {
-        self.sinks
+        let planned = self
+            .sinks
             .iter()
             .filter(|s| !s.failed)
             .map(|s| if s.output.synced { s.output.latency_ms().max(0) } else { s.output.latency_ms().max(2000) })
             .max()
             .unwrap_or(0)
-            * 1_000_000
+            * 1_000_000;
+        planned.max(self.sync_lock.unwrap_or(0))
     }
 
     fn step(&mut self) {
@@ -1147,7 +1282,8 @@ impl Player {
         }
         // Pace: don't run further ahead than lead + the zone's write-ahead.
         if let Some(t) = self.play_time(self.written) {
-            if t - clock::now_ns() > self.lead_ns + self.ahead_ns() {
+            let ahead = if self.priming.is_some() { AHEAD_NS } else { self.ahead_ns() };
+            if t - clock::now_ns() > self.lead_ns + ahead {
                 std::thread::sleep(Duration::from_millis(5));
                 self.update_position();
                 return;
@@ -1231,6 +1367,23 @@ impl Player {
         }
         if self.stream_start.is_none() {
             self.stream_start = Some(clock::now_ns() + self.lead_ns);
+            self.sync_lock = None;
+            self.priming = self.wants_priming().then(|| Prime { deadline: clock::now_ns() + PRIME_TIMEOUT_NS });
+            let starting = self.priming.as_ref().map(|_| crate::zone::MeasuredSync { starting: true, target_ms: 0.0 });
+            self.state.lock().measured_sync = starting;
+            if self.priming.is_some() {
+                self.emit_zone();
+            }
+        }
+        if self.priming.is_some() {
+            // Silence while the devices are measured; the decoded chunk waits.
+            let n = (fmt.rate / PRIME_CHUNKS_PER_S).max(1) as usize;
+            let silence = vec![0.0f32; n * fmt.channels as usize];
+            let play_at = self.play_time(self.written).expect("stream started");
+            self.write_chunk(play_at, &silence, fmt);
+            self.pcm_format = Some(fmt);
+            self.check_priming();
+            return;
         }
         if let Some(base) = self.pending_segment.take() {
             let index = self.decode_index.unwrap_or(0);
@@ -1246,34 +1399,9 @@ impl Player {
         if self.analyzer.active() || self.ahead_ns() > AHEAD_NS {
             self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
         }
-        let mut eq_changed = false;
-        let mut clipped = false;
-        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
-        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
-        let horizon = self.lead_ns + self.ahead_ns();
-        let now = clock::now_ns();
-        for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
-            // Outputs with a shorter write-ahead than the zone's get it when their turn comes.
-            let own = self.lead_ns + output_ahead_ns(&s.output);
-            if own < horizon && (play_at - now > own || !s.held.is_empty()) {
-                s.held.push_back((play_at, self.pcm.clone()));
-                continue;
-            }
-            let (c, e) = write_to(s, play_at, delay, &self.pcm, fmt, &mut self.scaled);
-            clipped |= c;
-            eq_changed |= e;
-        }
-        let frames = (self.pcm.len() / fmt.channels as usize) as u64;
-        self.written += frames;
-        if clipped {
-            self.note_clip(play_at, frames, fmt.rate);
-        }
-        if eq_changed {
-            self.eq_switched();
-        } else if self.path_checked.elapsed() >= Duration::from_millis(250) {
-            self.path_checked = Instant::now();
-            self.refresh_signal_path();
-        }
+        let pcm = std::mem::take(&mut self.pcm);
+        self.write_chunk(play_at, &pcm, fmt);
+        self.pcm = pcm;
         if self.sinks.iter().all(|s| s.failed) {
             tracing::error!("zone {}: no working outputs, stopping", self.zone_id);
             self.stop();
@@ -1296,7 +1424,7 @@ impl Player {
         }
         // End of queue. Far ahead of play time (network buffer): wait without blocking first.
         if let Some(t) = self.play_time(self.written) {
-            let wait_until = t - self.lead_ns - AHEAD_NS;
+            let wait_until = t + self.sync_lock.unwrap_or(0) - self.lead_ns - AHEAD_NS;
             if wait_until > clock::now_ns() {
                 self.drain_at = Some(wait_until);
                 return;
@@ -1317,7 +1445,7 @@ impl Player {
 
     fn update_position(&mut self) {
         let (Some(fmt), Some(start)) = (self.format, self.stream_start) else { return };
-        let elapsed = clock::now_ns() - start;
+        let elapsed = clock::now_ns() - start - self.sync_lock.unwrap_or(0);
         let played = (clock::ns_to_frames(elapsed.max(0), fmt.rate) as u64).min(self.written);
         while self.segments.len() > 1 && self.segments[1].start_frame <= played {
             self.segments.pop_front();

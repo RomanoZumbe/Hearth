@@ -31,6 +31,10 @@ pub trait Sink: Send {
     fn output_bits(&self) -> Option<u16> {
         None
     }
+    /// Add this much silence (ns) to what is already queued, so everything after it plays that
+    /// much later. Only self-buffering network devices do something with it: lining a group
+    /// up while it starts on silence. Others ignore it.
+    fn insert_silence(&mut self, _ns: i64) {}
     /// Running playback statistics (counters only grow while the sink lives).
     fn stats(&self) -> SinkStats {
         SinkStats::default()

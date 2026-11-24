@@ -191,8 +191,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       the second tick) really are while they play its stream: delay behind Hearth's clock and
       drift, shown in the signal path and at `/api/zones/{id}/sync` (`src/devsync.rs`); in
       mixed groups network speakers get their full buffer again, while Hearth's own outputs
-      get each chunk just in time (volume and EQ still react at once). Next: starting groups
-      together from the measurements.
+      get each chunk just in time (volume and EQ still react at once); mixed groups start on
+      silence, measure their devices, pad the faster ones and start the music together (MPD
+      within about 1 ms, Sonos within a few ms of Hearth's outputs in tests). Next: following
+      drift while playing.
 - [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
       zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
       `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages

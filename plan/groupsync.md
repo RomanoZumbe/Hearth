@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phases 1–4 done** (2026-11-24); phases 5–7 open. Self-contained.
+Status: **phases 1–5 done** (2026-11-24); phases 6–7 open. Self-contained.
 
 ## Context
 
@@ -198,6 +198,41 @@ The approach is unchanged from the first draft.
      7.7 s ahead (before: 0.9 s); the card gets chunks 0.9 s before play; a volume change on the
      card is heard 1.0 s later.
 5. **Prime and place.**
+   *As built (phase 5):*
+   - **When:** a fresh stream (start, seek, skip, format change) in a zone with a measurable
+     device (it has a `DevSync`) plus a Hearth output or a second device starts with
+     **priming**.
+   - **Priming:**
+     - The decoded chunk waits. 50 ms silence chunks are written, paced only lead + 0.5 s
+       ahead.
+     - Devices play them; Hearth's outputs hold them.
+     - `check_priming` waits until every active device is `ready()` (MPD: 3 position
+       readings; ticks: accuracy ≤ 30 ms), at most 10 s.
+   - **Lining up:**
+     - Each device's heard delay = measured delay + its sync offset (a device without a
+       measurement uses its calibration).
+     - The target is the largest of those and of the Hearth outputs' calibrated latencies.
+     - Faster devices get `Sink::insert_silence(target − delay)`: zeros into the stream, and
+       `DevSync::shift`, which moves frame0 and ignores position readings until the silence
+       has played.
+   - **Hearth's outputs:**
+     - Delay = target − their own latency (`delays()`, the `sync_lock`).
+     - Held silence whose time has passed is dropped, so their first write anchors at the
+       right moment. Sound cards anchor once, which is why they wait.
+   - **Also aware of the target:** position, end-of-queue drain, the output delay (fades,
+     queue switches).
+   - **Shown in:** the snapshot gets `measured_sync {starting, target_ms}`; `in_sync` is true
+     once measured.
+   - **Tick polling** steps through the window of the next tick (step w/8, at least 20 ms), so
+     Sonos is ready about 3 s after its first tick. A sharper reading replaces the second's
+     sample, and much coarser older samples are dropped.
+   - **Measured** (`groupsync`, 29 checks; the fakes report where the music starts in their
+     stream):
+     - MPD + card: 0.2 ms apart.
+     - MPD + Sonos + card: card − Sonos 3.9 ms, card − MPD 0.9 ms; MPD got +1598 ms silence.
+     - Start: about 1.3 s of measuring with MPD, 4.4 s with Sonos (music after 7.2 s in
+       total).
+   - **Not yet:** following drift during playback (phase 6). Seeks prime again.
 6. **Following and hard correction on rebuffer;** `in_sync()` understands measured groups.
 7. **Calibration against the reported position** (`src/calibrate.rs`); old device values
    flagged "recalibrate"; docs.

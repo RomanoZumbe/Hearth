@@ -30,13 +30,20 @@ def pull(url, rec):
             if h[:4] == b"RIFF":
                 ch, rate = struct.unpack("<HI", h[22:28]); bits = struct.unpack("<H", h[34:36])[0]
                 rec["fmt"] = [rate, bits, ch]
-            n = 0; rest = b""
+            n = 0; rest = b""; pos = 0  # pos: whole samples' bytes looked at so far
             while not stop.is_set():
                 b = r.read(8192)
                 if not b: rec["eof"] = True; break
                 n += len(b); rec["bytes"] = n
                 bps = rec.get("fmt", [0, 16])[1] // 8
                 b = rest + b; usable = len(b) - len(b) % bps; rest = b[usable:]
+                if "first_sound_s" not in rec and "fmt" in rec:
+                    # where the music starts in the stream (after any leading silence)
+                    i = next((i for i in range(0, usable, bps) if abs(int.from_bytes(b[i:i+bps], "little", signed=True)) > (1 << (8 * bps - 13))), None)
+                    if i is not None:
+                        rate_, bits_, ch_ = rec["fmt"]
+                        rec["first_sound_s"] = ((pos + i) // (bps * ch_)) / rate_
+                pos += usable
                 cp = max((abs(int.from_bytes(b[i:i+bps], "little", signed=True)) for i in range(0, usable, bps)), default=0)
                 rec["peak"] = max(rec.get("peak", 0), cp)
                 rec.setdefault("_hist", []).append(cp); rec["_hist"] = rec["_hist"][-12:]

@@ -248,6 +248,17 @@ pub struct ZoneState {
     pub repeat: Repeat,
     pub shuffle: bool,
     pub stream: Option<StreamInfo>,
+    /// A group with self-buffering devices started together from measurements.
+    pub measured_sync: Option<MeasuredSync>,
+}
+
+/// How a group with self-buffering devices (MPD, Sonos) was lined up at its start.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct MeasuredSync {
+    /// Still measuring the devices (on silence) before the music starts.
+    pub starting: bool,
+    /// Delay everything plays at behind Hearth's clock (ms): the slowest device's.
+    pub target_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -281,8 +292,10 @@ pub struct ZoneSnapshot {
     pub icon: Option<String>,
     /// The icon was set for exactly this zone.
     pub custom_icon: bool,
-    /// All outputs share one clock domain (see [`crate::output::sync_domain`]).
+    /// All outputs share one clock domain (see [`crate::output::sync_domain`]), or the group
+    /// was lined up from measurements.
     pub in_sync: bool,
+    pub measured_sync: Option<MeasuredSync>,
 }
 
 impl ZoneState {
@@ -302,6 +315,7 @@ impl ZoneState {
             repeat: Repeat::Off,
             shuffle: false,
             stream: None,
+            measured_sync: None,
         }
     }
 
@@ -327,7 +341,8 @@ impl ZoneState {
             shuffle: self.shuffle,
             stream: self.stream,
             signal_path: self.signal_path.clone(),
-            in_sync: crate::output::in_sync(&self.outputs),
+            in_sync: crate::output::in_sync(&self.outputs) || self.measured_sync.is_some_and(|m| !m.starting),
+            measured_sync: self.measured_sync,
         }
     }
 }
