@@ -272,8 +272,8 @@ suite_snapcastgui() { server basic "null_outputs = 1" "endpoint_port = 19361" "s
 suite_groupsync() {
     FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE
     FAKE_SONOS_DELAY_MS=2300 FAKE_SONOS_PPM=-200 fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
-    server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
-    run python3 tests/api/groupsync.py "$WORK/mpd-fake.json" "$WORK/sonos-fake.json"
+    server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES" "endpoint_port = 19362"
+    HEARTH_EP_PORT=19362 run python3 tests/api/groupsync.py "$WORK/mpd-fake.json" "$WORK/sonos-fake.json"
 }
 suite_groupsyncgui() { FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/groupsync.mjs web; }
 suite_parity()   { server basic "null_outputs = 1" "endpoint_port = 19358" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; HEARTH_EP_PORT=19358 run python3 tests/api/parity.py "$WORK"; }

@@ -4,8 +4,15 @@ A fake MPD (starts 700 ms after its first stream bytes, runs 300 ppm fast, repor
 in ms) and a fake Sonos (2.3 s, 200 ppm slow, whole-second RelTime) play Hearth's stream in
 their own zones at the same time. The fakes log when position 0 was "heard"; Hearth's measured
 delay and drift (GET /api/zones/{id}/sync, and the signal path's health line) must match that
-truth: MPD within 5 ms, Sonos within 25 ms. Hearth's own outputs report its clock."""
+truth: MPD within 5 ms, Sonos within 25 ms. Hearth's own outputs report its clock.
+
+Phase 4: in a group of the MPD player and a (fake) bridge card, the player gets the full
+network buffer again while the card still gets each chunk shortly before it plays, so its
+volume reacts at once."""
 import json, os, sys, time, urllib.request
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fakes"))
+from fake_bridge import FakeBridge  # noqa: E402
+EP_PORT = int(os.environ.get("HEARTH_EP_PORT", "19362"))
 
 B = os.environ.get("HEARTH_URL", "http://127.0.0.1:9350")
 MPD_LOG, SONOS_LOG = sys.argv[1], sys.argv[2]
@@ -115,5 +122,46 @@ check("MPD listed as measured", o["clock"] == "measured", o)
 for z in (zm, zs, zn):
     api(f"/api/zones/{z}/control", {"action": "stop"})
 check("stopped: no measurement", wait(lambda: measured(zm, MPD) is None and measured(zs, SONOS) is None, 6))
+
+# ---- phase 4: a mixed group feeds the player far ahead and the card just in time
+fb = FakeBridge(EP_PORT, id="loft", name="Loft", outputs=[{"dev": "virtual-1", "name": "DAC", "max_rate": 192000}])
+C = "br:loft:virtual-1"
+check("fake bridge card online", wait(lambda: any(o["id"] == C for o in api("/api/outputs")), 10))
+call("PUT", "/api/bridges/loft/devices/virtual-1", {"format": "s16"})
+time.sleep(1.5)
+zm, zc = zone_of(MPD), zone_of(C)
+api(f"/api/zones/{zc}/group", {"zones": [zm]})
+g = zone_of(C)
+check("MPD player grouped with the bridge card", g == zone_of(MPD))
+card = fb.cards["virtual-1"]
+n_streams = len(json.load(open(MPD_LOG))["streams"])
+n0 = len(card.chunks)
+api(f"/api/zones/{g}/queue", {"album_id": album["id"], "mode": "replace"})
+check("group plays", wait(lambda: next(x for x in api("/api/zones") if x["id"] == g)["state"] == "playing" and len(card.chunks) > n0 + 10, 8))
+time.sleep(4)
+rec = json.load(open(MPD_LOG))["streams"][-1]
+first_byte = rec["zero_unix"] - MPD_DELAY / 1000
+rate, bits, ch = rec["fmt"]
+ahead_s = rec["bytes"] / (rate * ch * bits / 8) - (time.time() - first_byte)
+check("the player gets the full network buffer again (≥ 6 s ahead)", len(json.load(open(MPD_LOG))["streams"]) > n_streams and ahead_s >= 6, round(ahead_s, 2))
+print("  measured:", round(ahead_s, 2))
+# the card: each chunk arrives no earlier than lead (0.4 s) + 0.5 s + a little before it plays
+leads = [(t - (a + fb.offset)) / 1e6 for (t, _), a in zip(card.chunks[n0 + 5:], card.arrivals[n0 + 5:])]
+check("the bridge card still gets audio just in time (≤ 1.05 s ahead)", leads and max(leads) <= 1050 and min(leads) > 0, (min(leads), max(leads)) if leads else None)
+print("  measured:", (round(min(leads)), round(max(leads))) if leads else None)
+# its software volume applies to audio played about a second later, not 8 s
+peak = lambda xs: max(abs(x) for x in xs)
+before = peak(card.chunks[-1][1])
+t_set = time.monotonic_ns() + fb.offset
+call("POST", f"/api/outputs/{C}/volume", {"volume": 50})
+quiet = wait(lambda: next((t for (t, s), a in zip(card.chunks, card.arrivals) if a + fb.offset > t_set + 50_000_000 and peak(s) < before * 0.2), None), 4)
+check("bridge card volume: heard within about a second", quiet is not None and (quiet - t_set) / 1e6 < 1300, ((quiet - t_set) / 1e6) if quiet else None)
+print("  measured:", round((quiet - t_set) / 1e6) if quiet else None)
+br = lambda oid: next((b for b in (next(x for x in api("/api/zones") if x["id"] == g).get("signal_path") or {}).get("outputs", []) if b["output_id"] == oid), {})
+step = lambda oid: next((s for s in br(oid).get("steps", []) if s["kind"] == "buffer"), None)
+check("signal path: the player is sent 8 s ahead, the card isn't", (step(MPD) or {}).get("label", "").startswith("Sent up to 8 s") and step(C) is None, (step(MPD), step(C)))
+api(f"/api/zones/{g}/control", {"action": "stop"})
+check("stop: the card gets nothing more", wait(lambda: (lambda n: (time.sleep(1), len(card.chunks) == n)[1])(len(card.chunks)), 5))
+fb.close()
 
 print(json.dumps({"failures": fail, "ok": ok}, separators=(",", ":")))

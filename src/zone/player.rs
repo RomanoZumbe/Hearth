@@ -34,6 +34,19 @@ pub fn set_browser_buffer_ms(ms: u64) {
     BROWSER_AHEAD_NS.store((ms.min(30_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// How far ahead of play time an output takes audio: network speakers that buffer on their
+/// own as much as `network_buffer_ms`, browsers `browser_buffer_ms`, everything else 0.5 s.
+fn output_ahead_ns(o: &Output) -> i64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !o.synced {
+        DEVICE_AHEAD_NS.load(Relaxed)
+    } else if o.kind == crate::output::OutputKind::Browser {
+        BROWSER_AHEAD_NS.load(Relaxed)
+    } else {
+        AHEAD_NS
+    }
+}
+
 /// A fade, timed by the audio's play time (not by when it is decoded, which can be well ahead).
 #[derive(Clone, Copy)]
 struct Fade {
@@ -49,6 +62,37 @@ struct OpenSink {
     failed: bool,
     eq: crate::eq::EqProcessor,
     health: HealthState,
+    /// Decoded audio waiting for this output (play-at time without its delay, samples). In a
+    /// zone that runs far ahead for network speakers, Hearth's own outputs get each chunk only
+    /// shortly before it plays, with volume and EQ applied then, so they still react at once.
+    held: VecDeque<(i64, Vec<f32>)>,
+}
+
+/// Write one chunk to an output: its delay, volume and EQ applied. Returns (clipped, EQ
+/// switched on or off).
+fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format, scaled: &mut Vec<f32>) -> (bool, bool) {
+    if s.health.delay_ns.is_some_and(|d| (d - delay).abs() > 15_000_000) {
+        s.health.quiet_until = Some(Instant::now() + Duration::from_secs(3));
+    }
+    s.health.delay_ns = Some(delay);
+    let play_at = play_at + delay;
+    let gain = s.output.gain();
+    let was = s.eq.active();
+    s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
+    let eq_changed = was != s.eq.active();
+    let (clipped, res) = if gain == 1.0 && !s.eq.active() {
+        (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
+    } else {
+        scaled.clear();
+        scaled.extend(pcm.iter().map(|x| x * gain));
+        s.eq.process(scaled);
+        (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
+    };
+    if let Err(e) = res {
+        tracing::error!("output {} failed: {e:#}", s.output.id);
+        s.failed = true;
+    }
+    (clipped, eq_changed)
 }
 
 /// Dropout/interruption bookkeeping for one output (signal path health).
@@ -225,6 +269,7 @@ impl Player {
 
     fn shutdown(&mut self) {
         for s in &mut self.sinks {
+            s.held.clear();
             s.sink.flush();
         }
         self.sinks.clear();
@@ -243,7 +288,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default() }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default(), held: VecDeque::new() }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -529,6 +574,7 @@ impl Player {
 
     fn reset_stream(&mut self) {
         for s in &mut self.sinks {
+            s.held.clear();
             s.sink.flush();
         }
         self.analyzer.reset();
@@ -841,6 +887,7 @@ impl Player {
                 steps.push(Step::new("delay", None, format!("Sync fine-tuned {tune:+} ms")).detail("applies when this speaker plays together with others"));
             }
             let browser = o.kind == crate::output::OutputKind::Browser;
+            let ahead = output_ahead_ns(o).min(ahead);
             if (!o.synced || browser) && ahead > AHEAD_NS {
                 let why = if browser { "so the browser keeps playing when its tab is in the background" } else { "the speaker's buffer rides out Wi-Fi hiccups" };
                 steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail(why));
@@ -979,19 +1026,68 @@ impl Player {
         Some(self.stream_start? + clock::frames_to_ns(frame, self.format?.rate))
     }
 
-    /// Decode (if needed) and write one chunk to all sinks, pacing against the clock.
-    /// How far ahead of play time audio may be written: far for network speakers only.
+    /// How far ahead of play time the zone decodes: as far as its most patient output wants
+    /// (network speakers buffer `network_buffer_ms`, browsers `browser_buffer_ms`).
     fn ahead_ns(&self) -> i64 {
-        let devices_only = !self.sinks.is_empty() && self.sinks.iter().filter(|s| !s.failed).all(|s| !s.output.synced);
-        let browsers_only = !self.sinks.is_empty()
-            && self.sinks.iter().filter(|s| !s.failed).all(|s| s.output.kind == crate::output::OutputKind::Browser);
-        if devices_only {
-            DEVICE_AHEAD_NS.load(std::sync::atomic::Ordering::Relaxed)
-        } else if browsers_only {
-            BROWSER_AHEAD_NS.load(std::sync::atomic::Ordering::Relaxed)
-        } else {
-            AHEAD_NS
+        self.sinks.iter().filter(|s| !s.failed).map(|s| output_ahead_ns(&s.output)).max().unwrap_or(AHEAD_NS)
+    }
+
+    /// Hand held-back audio to Hearth's own outputs once it is within their write-ahead.
+    fn release_held(&mut self) {
+        if self.sinks.iter().all(|s| s.held.is_empty()) {
+            return;
         }
+        let Some(fmt) = self.format else { return };
+        let now = clock::now_ns();
+        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
+        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        let (mut clipped_at, mut eq_changed) = (None, false);
+        for (s, delay) in self.sinks.iter_mut().zip(delays) {
+            if s.failed {
+                s.held.clear();
+                continue;
+            }
+            let horizon = self.lead_ns + output_ahead_ns(&s.output);
+            while s.held.front().is_some_and(|(t, _)| *t - now <= horizon) {
+                let (t, pcm) = s.held.pop_front().unwrap();
+                let (c, e) = write_to(s, t, delay, &pcm, fmt, &mut self.scaled);
+                eq_changed |= e;
+                if c {
+                    clipped_at = Some((t, (pcm.len() / fmt.channels.max(1) as usize) as u64));
+                }
+                if s.failed {
+                    s.held.clear();
+                }
+            }
+        }
+        if let Some((t, frames)) = clipped_at {
+            self.note_clip(t, frames, fmt.rate);
+        }
+        if eq_changed {
+            self.eq_switched();
+        }
+    }
+
+    /// Audio went over full scale after volume/EQ at play time `play_at`.
+    fn note_clip(&mut self, play_at: i64, frames: u64, rate: u32) {
+        // Consecutive clipped chunks extend one window (audio is written ahead of play time,
+        // so a window starting at the newest chunk would always lie in the future).
+        let end = play_at + clock::frames_to_ns(frames, rate) + 450_000_000;
+        self.clip_window = Some(match self.clip_window {
+            Some((start, until)) if play_at <= until => (start, end),
+            _ => (play_at, end),
+        });
+    }
+
+    /// An equalizer was switched on or off: the samples are (no longer) altered.
+    fn eq_switched(&mut self) {
+        self.path_checked = Instant::now();
+        self.refresh_signal_path();
+        let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
+        if let Some(info) = self.state.lock().stream.as_mut() {
+            info.bit_perfect = bit_perfect;
+        }
+        self.emit_zone();
     }
 
     /// Extra time (ns) until audio with a given play time is heard: the slowest output's delay.
@@ -1006,6 +1102,7 @@ impl Player {
     }
 
     fn step(&mut self) {
+        self.release_held();
         // The queue changed under already decoded audio: switch once the valid part is heard.
         if let Some((t, next)) = self.switch_at {
             if clock::now_ns() >= t {
@@ -1150,59 +1247,32 @@ impl Player {
             self.analyzer.feed(&self.pcm, fmt.channels as usize, fmt.rate, play_at);
         }
         let mut eq_changed = false;
-        let (mut clipped, mut pcm_checked) = (false, false);
+        let mut clipped = false;
         let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
         let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        let horizon = self.lead_ns + self.ahead_ns();
+        let now = clock::now_ns();
         for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
-            if s.health.delay_ns.is_some_and(|d| (d - delay).abs() > 15_000_000) {
-                s.health.quiet_until = Some(Instant::now() + Duration::from_secs(3));
+            // Outputs with a shorter write-ahead than the zone's get it when their turn comes.
+            let own = self.lead_ns + output_ahead_ns(&s.output);
+            if own < horizon && (play_at - now > own || !s.held.is_empty()) {
+                s.held.push_back((play_at, self.pcm.clone()));
+                continue;
             }
-            s.health.delay_ns = Some(delay);
-            let play_at = play_at + delay;
-            let gain = s.output.gain();
-            let was = s.eq.active();
-            s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
-            eq_changed |= was != s.eq.active();
-            let res = if gain == 1.0 && !s.eq.active() {
-                if !pcm_checked {
-                    pcm_checked = true;
-                    clipped |= self.pcm.iter().any(|x| x.abs() > 1.0);
-                }
-                s.sink.write(play_at, &self.pcm)
-            } else {
-                self.scaled.clear();
-                self.scaled.extend(self.pcm.iter().map(|x| x * gain));
-                s.eq.process(&mut self.scaled);
-                clipped |= self.scaled.iter().any(|x| x.abs() > 1.0);
-                s.sink.write(play_at, &self.scaled)
-            };
-            if let Err(e) = res {
-                tracing::error!("output {} failed: {e:#}", s.output.id);
-                s.failed = true;
-            }
+            let (c, e) = write_to(s, play_at, delay, &self.pcm, fmt, &mut self.scaled);
+            clipped |= c;
+            eq_changed |= e;
         }
         let frames = (self.pcm.len() / fmt.channels as usize) as u64;
         self.written += frames;
         if clipped {
-            // Consecutive clipped chunks extend one window (audio is written ahead of play time,
-            // so a window starting at the newest chunk would always lie in the future).
-            let end = play_at + clock::frames_to_ns(frames, fmt.rate) + 450_000_000;
-            self.clip_window = Some(match self.clip_window {
-                Some((start, until)) if play_at <= until => (start, end),
-                _ => (play_at, end),
-            });
-        }
-        if eq_changed || self.path_checked.elapsed() >= Duration::from_millis(250) {
-            self.path_checked = Instant::now();
-            self.refresh_signal_path();
+            self.note_clip(play_at, frames, fmt.rate);
         }
         if eq_changed {
-            // An equalizer means the samples are altered: no longer bit-perfect.
-            let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
-            if let Some(info) = self.state.lock().stream.as_mut() {
-                info.bit_perfect = bit_perfect;
-            }
-            self.emit_zone();
+            self.eq_switched();
+        } else if self.path_checked.elapsed() >= Duration::from_millis(250) {
+            self.path_checked = Instant::now();
+            self.refresh_signal_path();
         }
         if self.sinks.iter().all(|s| s.failed) {
             tracing::error!("zone {}: no working outputs, stopping", self.zone_id);

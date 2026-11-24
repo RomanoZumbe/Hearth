@@ -12,7 +12,10 @@ st = {"volume": 40, "state": "stop", "queue": {}, "next": 1, "songid": None, "ev
 lock = threading.Lock()
 def log(**e):
     e["t"] = round(time.time(), 3); st["events"].append(e)
-    json.dump({k: v for k, v in st.items() if k != "queue"} | {"queue": list(st["queue"].items())}, open(LOG, "w"))
+    # written whole, then renamed: readers never see half a file
+    with open(LOG + ".tmp", "w") as f:
+        json.dump({k: v for k, v in st.items() if k != "queue"} | {"queue": list(st["queue"].items())}, f)
+    os.replace(LOG + ".tmp", LOG)
 cur = {"stop": None}
 def pull(url, rec):
     stop = threading.Event()
@@ -37,6 +40,9 @@ def pull(url, rec):
                 cp = max((abs(int.from_bytes(b[i:i+bps], "little", signed=True)) for i in range(0, usable, bps)), default=0)
                 rec["peak"] = max(rec.get("peak", 0), cp)
                 rec.setdefault("_hist", []).append(cp); rec["_hist"] = rec["_hist"][-12:]
+                # loudness along the stream's first seconds: (stream second, peak) per read
+                secs = (n - len(b)) / max(1, rec.get("fmt", [1])[0] * bps * rec.get("fmt", [0, 0, 2])[2])
+                if secs < 12: rec.setdefault("peaks", []).append([round(secs, 3), cp])
                 rec["recent"] = max(rec["_hist"])
         except Exception as e:
             rec["error"] = str(e)

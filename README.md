@@ -189,8 +189,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Devices); Hearth
       measures where MPD players (`elapsed`, ms) and Sonos/UPnP speakers (`RelTime`, timed at
       the second tick) really are while they play its stream: delay behind Hearth's clock and
-      drift, shown in the signal path and at `/api/zones/{id}/sync` (`src/devsync.rs`). Next:
-      using it to line groups up.
+      drift, shown in the signal path and at `/api/zones/{id}/sync` (`src/devsync.rs`); in
+      mixed groups network speakers get their full buffer again, while Hearth's own outputs
+      get each chunk just in time (volume and EQ still react at once). Next: starting groups
+      together from the measurements.
 - [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
       zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
       `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages

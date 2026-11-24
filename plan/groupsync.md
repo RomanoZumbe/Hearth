@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phases 1–3 done** (2026-11-24); phases 4–7 open. Self-contained.
+Status: **phases 1–4 done** (2026-11-24); phases 5–7 open. Self-contained.
 
 ## Context
 
@@ -182,6 +182,21 @@ The approach is unchanged from the first draft.
    - **Not yet tried with your real speakers:** whether a real Sonos reports `RelTime` for
      Hearth's stream as it plays.
 4. **Per-output write-ahead and hold queue** for mixed groups (`src/zone/player.rs`).
+   *As built (phase 4):*
+   - **Write-ahead per output:** `output_ahead_ns` gives `network_buffer_ms` for
+     self-buffering devices, `browser_buffer_ms` for browsers and 0.5 s otherwise. The zone
+     decodes as far ahead as its most patient output.
+   - **Hold queue:** an output with a shorter write-ahead gets each chunk in its `held` queue
+     (play-at without delay, raw samples). `release_held`, at the start of every `step`, hands
+     chunks over once they are within lead + its own write-ahead. Delay, volume and EQ are
+     applied at release (`write_to`), so Hearth's outputs still react within about 1 s.
+   - Flush, stop and shutdown clear the queues. Clipping and EQ bookkeeping were moved into
+     `note_clip` / `eq_switched`.
+   - **Side effect:** browsers grouped with sound cards now keep their 3 s buffer (before:
+     0.5 s).
+   - **Measured** (`groupsync`, 22 checks): MPD in a group with a bridge card gets its stream
+     7.7 s ahead (before: 0.9 s); the card gets chunks 0.9 s before play; a volume change on the
+     card is heard 1.0 s later.
 5. **Prime and place.**
 6. **Following and hard correction on rebuffer;** `in_sync()` understands measured groups.
 7. **Calibration against the reported position** (`src/calibrate.rs`); old device values

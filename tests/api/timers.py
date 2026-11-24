@@ -84,9 +84,17 @@ time.sleep(1.5)
 z = zone(mpd["id"])
 check("alarm grouped the speakers and plays", len(z["outputs"]) == 2 and z["state"] == "playing", (len(z["outputs"]), z["state"]))
 check("alarm volume", all(o["volume"] == 35 for o in z["outputs"]), [o["volume"] for o in z["outputs"]])
-early = level()
+# The stream reaches the player well ahead of play time (network buffer), so judge the fade
+# by the stream itself: quiet at its start, full after the 6 s fade.
 time.sleep(5)
-late = level()
+
+
+def stream_level(a, b):
+    peaks = [p for t, p in json.load(open(LOG))["streams"][-1].get("peaks", []) if a <= t < b]
+    return 20 * math.log10(max(peaks) / 2 ** 23) if peaks and max(peaks) else -120
+
+
+early, late = stream_level(0.2, 0.8), stream_level(5.5, 6.5)
 check("fades in", late > early + 6, (round(early, 1), round(late, 1)))
 api(f"/api/zones/{z['id']}/control", {"action": "stop"})
 api(f"/api/zones/{z['id']}/ungroup", {})

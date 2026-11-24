@@ -38,6 +38,7 @@ class Card:
         self.bridge, self.dev, self.fmt = bridge, dev, fmt
         self.configs, self.types, self.samples = [], [], []
         self.chunks = []  # s16 audio: (play_at, samples)
+        self.arrivals = []  # monotonic ns when each of those chunks arrived
         self.closed_by_server = False
         self.sock = socket.create_connection(bridge.addr)
         hello = {"protocol": 1, "id": f"{bridge.id}/{dev}", "name": dev, "version": "test", "parent": bridge.id, "device": dev, "max_rate": 192000, "key": bridge.key}
@@ -70,6 +71,7 @@ class Card:
                         (play_at,) = struct.unpack_from("<q", p)
                         d = p[8:]
                         self.chunks.append((play_at, struct.unpack(f"<{len(d) // 2}h", d)))
+                        self.arrivals.append(time.monotonic_ns())
                     if ty == 13:
                         d = p[8:]
                         self.samples.extend(int.from_bytes(d[i:i + 3], "little", signed=True) for i in range(0, len(d) - 2, 3))
