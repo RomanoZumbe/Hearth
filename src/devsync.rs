@@ -97,6 +97,8 @@ fn fit(s: &VecDeque<Sample>, at: i64) -> Option<(f64, Option<f64>)> {
 pub struct DevSync {
     pub method: Method,
     inner: parking_lot::Mutex<Inner>,
+    /// The estimate when the last stream ended, and when.
+    last: parking_lot::Mutex<Option<(std::time::Instant, Estimate)>>,
 }
 
 /// What the measurements say now.
@@ -143,7 +145,7 @@ pub fn unix_ms(t: i64) -> f64 {
 
 impl DevSync {
     pub fn new(method: Method) -> Self {
-        Self { method, inner: parking_lot::Mutex::new(Inner { rtt: 20_000_000, ..Default::default() }) }
+        Self { method, inner: parking_lot::Mutex::new(Inner { rtt: 20_000_000, ..Default::default() }), last: Default::default() }
     }
 
     /// A new stream starts on the device; `frame0` is Hearth's play-at time of its first frame.
@@ -153,8 +155,16 @@ impl DevSync {
         *i = Inner { frame0: Some(frame0), rtt, ..Default::default() };
     }
 
+    /// The current estimate, or the one from a stream that ended at most `max_age` ago.
+    pub fn recent(&self, max_age: std::time::Duration) -> Option<Estimate> {
+        self.estimate().or_else(|| self.last.lock().as_ref().filter(|(t, _)| t.elapsed() <= max_age).map(|(_, e)| e.clone()))
+    }
+
     /// The stream ended: nothing to measure until the next one.
     pub fn stop(&self) {
+        if let Some(e) = self.estimate() {
+            *self.last.lock() = Some((std::time::Instant::now(), e));
+        }
         let mut i = self.inner.lock();
         let rtt = i.rtt;
         *i = Inner { rtt, ..Default::default() };

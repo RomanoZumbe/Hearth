@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phases 1–6 done** (2026-11-24); phase 7 open. Self-contained.
+Status: **all phases done (1–7)** (2026-11-24). Open: the real snapclient (0.26) disconnects after 2.3 s; real devices not yet tried with measured sync. Self-contained.
 
 ## Context
 
@@ -268,6 +268,30 @@ The approach is unchanged from the first draft.
 - Snapcast and bridges: about 1 ms.
 - MPD: a few ms.
 - Sonos: ±10–20 ms (whole-second positions). The UI shows that accuracy.
+
+   *As built (phase 7):*
+   - **Calibrating a measured device:** while it plays the signal, the device is measured as
+     usual; for those devices the signal runs on with silence to 14 s, so the measurement
+     settles and is still running when the app reports. The stored latency = heard − its
+     measured delay at that time (`DevSync::recent`, which keeps the last estimate for 60 s
+     after a stream ends). `Outcome` gets `basis: "position"` and `device_delay_ms`.
+   - **Stored and applied:**
+     - Kept per output (`Output::latency_after_position`, settings kv
+       `latency_after_position`).
+     - Added for devices wherever their heard delay is used: start, reference target,
+       followers (`after_position_ns`).
+   - **Shown in:** `OutputInfo` gets `latency_basis` (position / stream) and `recalibrate` (an
+     MPD/UPnP device with an old stream-based value). The signal path now shows the delay
+     actually applied.
+   - **The app is unchanged:** chirps at 1–5 s, 12 s recording.
+   - **Fixed on the way:** ungrouping three or more outputs left one in two zones (`ungroup`
+     split one at a time against a member list that updates asynchronously). It now sends one
+     SetOutputs and spawns the rest.
+   - **Tests:**
+     - `calibrate` (23 checks): fake MPD heard + 45 ms → stores 45 ms "position", with the
+       device's own delay reported.
+     - `groupsync` (38 checks): after that calibration the card sounds with the player's sound
+       card within about 2 ms.
 
 ## Later (not in this plan)
 - A client package (bridge + Snapcast-free Hearth client) for hifiberrykeller.

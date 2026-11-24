@@ -165,7 +165,7 @@ fn follow_device<'a>(s: &mut OpenSink, target: i64, sync: &crate::devsync::DevSy
     use std::borrow::Cow;
     let Some(est) = sync.estimate().filter(|e| e.samples >= 3) else { return Cow::Borrowed(pcm) };
     let now = clock::now_ns();
-    let heard = (est.delay_ms * 1e6) as i64 + s.output.sync_offset_ms() * 1_000_000 + sync.pending(now);
+    let heard = (est.delay_ms * 1e6) as i64 + s.output.sync_offset_ms() * 1_000_000 + s.output.after_position_ns() + sync.pending(now);
     let e = target - heard;
     let ch = fmt.channels.max(1) as usize;
     let frames = pcm.len() / ch;
@@ -991,8 +991,17 @@ impl Player {
         } else if self.pause_at.is_some() {
             source.push(Step::new("fade", Some(Quality::Enhanced), "Faded out").detail("pausing once it has been heard"));
         }
-        let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
-        let delays = crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000);
+        // the delay actually applied (after a measured start: what the output follows)
+        let rate = self.format.map_or(48_000, |f| f.rate) as f64;
+        let delays: Vec<i64> = self
+            .sinks
+            .iter()
+            .zip(self.delays())
+            .map(|(s, d)| match s.base_delay.filter(|_| s.output.synced && self.sync_lock.is_some()) {
+                Some(b) => b + (s.slip as f64 * 1e9 / rate) as i64,
+                None => d,
+            })
+            .collect();
         let ahead = self.ahead_ns();
         let mut outs = Vec::new();
         for (s, delay) in self.sinks.iter().zip(delays).filter(|(s, _)| !s.failed) {
@@ -1205,7 +1214,7 @@ impl Player {
     fn target_now(&self) -> Option<i64> {
         let lock = self.sync_lock?;
         let r = self.sync_ref.as_ref().and_then(|id| {
-            let tune = self.sinks.iter().find(|s| &s.output.id == id).map_or(0, |s| s.output.sync_offset_ms() * 1_000_000);
+            let tune = self.sinks.iter().find(|s| &s.output.id == id).map_or(0, |s| s.output.sync_offset_ms() * 1_000_000 + s.output.after_position_ns());
             crate::devsync::get(id).and_then(|d| d.estimate()).filter(|e| e.samples >= 3).map(|e| (e.delay_ms * 1e6) as i64 + tune)
         });
         Some(r.unwrap_or(lock))
@@ -1277,7 +1286,7 @@ impl Player {
         for (i, s) in self.sinks.iter().enumerate().filter(|(_, s)| !s.failed && !s.output.synced) {
             let tune = s.output.sync_offset_ms() * 1_000_000;
             match devices.iter().find(|(j, _)| *j == i).and_then(|(_, d)| d.estimate()) {
-                Some(e) => heard.push((i, (e.delay_ms * 1e6) as i64 + tune, true)),
+                Some(e) => heard.push((i, (e.delay_ms * 1e6) as i64 + tune + s.output.after_position_ns(), true)),
                 None if s.output.effective_latency_ms() > 0 => heard.push((i, s.output.effective_latency_ms() * 1_000_000, false)),
                 None => {}
             }

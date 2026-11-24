@@ -399,6 +399,9 @@ struct Gone {
     at: std::time::Instant,
 }
 
+/// Settings key: outputs whose calibration is the delay after their reported position.
+const LATENCY_POSITION: &str = "latency_after_position";
+
 /// How long a returning output gets its volume and group back.
 const COMEBACK: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -500,8 +503,22 @@ impl ZoneManager {
 
     /// Store a calibration result (or with `None`, forget it).
     pub fn set_latency(&self, output_id: &str, ms: Option<i64>) -> Result<()> {
+        self.set_latency_measured(output_id, ms, false)
+    }
+
+    /// Store a calibration result; `after_position`: measured against the device's reported
+    /// position (MPD, Sonos), so it is the delay after that.
+    pub fn set_latency_measured(&self, output_id: &str, ms: Option<i64>, after_position: bool) -> Result<()> {
         let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
         self.settings.set_output_latency(output_id, ms)?;
+        let mut ids: std::collections::BTreeSet<String> = self.settings.kv(LATENCY_POSITION).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        if after_position && ms.is_some() {
+            ids.insert(output_id.to_string());
+        } else {
+            ids.remove(output_id);
+        }
+        self.settings.set_kv(LATENCY_POSITION, &serde_json::to_string(&ids)?)?;
+        output.set_latency_after_position(after_position && ms.is_some());
         output.set_latency_ms(ms.unwrap_or(0));
         if let Some(z) = self.zone_of_output(output_id) {
             let _ = self.send(&z, Cmd::Refresh);
@@ -794,16 +811,20 @@ impl ZoneManager {
 
     /// Split a grouped zone back into one zone per output. The first output keeps the queue.
     pub fn ungroup(&self, zone: &str) -> Result<Vec<String>> {
-        let outs = {
+        let outs: Vec<Arc<Output>> = {
             let zones = self.zones.lock();
             let z = zones.get(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))?;
-            z.output_ids()
+            let outs = z.state.lock().outputs.clone();
+            outs
         };
-        let mut new = Vec::new();
-        for o in outs.iter().skip(1) {
-            new.push(self.split(zone, o)?);
+        if outs.len() < 2 {
+            return Ok(Vec::new());
         }
-        Ok(new)
+        // One change for the old zone: its outputs only update once its player has handled the
+        // command, so splitting one output after another would read a stale list (with three
+        // or more, an output ended up in two zones).
+        self.send(zone, Cmd::SetOutputs(vec![outs[0].clone()]))?;
+        Ok(outs[1..].iter().map(|o| self.spawn_zone(vec![o.clone()])).collect())
     }
 
     /// Move the queue (and playback position) from one zone to another.
@@ -938,6 +959,8 @@ impl ZoneManager {
 fn apply_range(settings: &Settings, o: &Output) {
     if let Some(ms) = settings.output_latency(&o.id) {
         o.set_latency_ms(ms);
+        let ids: std::collections::BTreeSet<String> = settings.kv(LATENCY_POSITION).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        o.set_latency_after_position(ids.contains(&o.id));
     }
     if let Some(ms) = settings.output_sync_offset(&o.id) {
         o.set_sync_offset_ms(ms);

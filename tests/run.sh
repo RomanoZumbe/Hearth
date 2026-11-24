@@ -213,7 +213,7 @@ suite_tagsgui()  { server basic "null_outputs = 1"; run node tests/ui/tags.mjs w
 suite_librarygui() { server basic "null_outputs = 1"; run node tests/ui/library.mjs web; }
 suite_timers()   { fake $MPD_FAKE; server basic "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/timers.py "$WORK/mpd-fake.json"; }
 suite_timersgui() { server basic "null_outputs = 2"; run node tests/ui/timers.mjs web; }
-suite_calibrate() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run python3 tests/api/calibrate.py; }
+suite_calibrate() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run python3 tests/api/calibrate.py "$WORK/mpd-fake.json"; }
 suite_cast()     {
     [ -f "$WORK/cast.pem" ] || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=fake-cast \
         -keyout "$WORK/cast.key" -out "$WORK/cast.pem" 2> /dev/null

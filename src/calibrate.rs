@@ -2,6 +2,10 @@
 //! output at known play-at times; the Hearth app records them, finds them in the recording and
 //! reports when each was heard (server clock). The median difference is that output's latency,
 //! used by `output::delay_plan` to line up mixed groups.
+//!
+//! Self-buffering devices (MPD, Sonos) are measured while they play the signal (see
+//! [`crate::devsync`]); their stored latency is only what comes after their reported position
+//! (sound card, amplifier), since the rest changes with every start and is measured live.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -17,6 +21,9 @@ pub const CHIRP_MS: u32 = 60;
 pub const F0: f64 = 1000.0;
 pub const F1: f64 = 6000.0;
 const TOTAL_MS: u32 = 6500;
+/// For measured devices the signal goes on with silence, so the measurement settles (a Sonos
+/// needs a few seconds) and is still running when the app reports.
+const DEVICE_TOTAL_MS: u32 = 14_000;
 
 #[derive(Debug, Serialize)]
 pub struct Signal {
@@ -42,6 +49,12 @@ pub struct Outcome {
     /// Spread of the individual measurements (ms); large values mean an unreliable result.
     pub spread_ms: f64,
     pub matched: usize,
+    /// "position": the delay after the device's reported position (MPD, Sonos); "stream":
+    /// from the stream start (everything else).
+    pub basis: &'static str,
+    /// The device's own measured delay at the time (measured devices only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_delay_ms: Option<f64>,
 }
 
 /// One chirp sample: logarithmic sweep F0→F1 with a Hann envelope (also used by the app).
@@ -59,12 +72,12 @@ pub fn chirp(i: usize) -> f32 {
 }
 
 /// The calibration signal as a WAV file (mono 16-bit), written once to the temp directory.
-fn signal_file() -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("hearth-calibration-{}.wav", std::process::id()));
+fn signal_file(total_ms: u32) -> Result<PathBuf> {
+    let path = std::env::temp_dir().join(format!("hearth-calibration-{}-{total_ms}.wav", std::process::id()));
     if path.exists() {
         return Ok(path);
     }
-    let frames = (RATE as u64 * TOTAL_MS as u64 / 1000) as usize;
+    let frames = (RATE as u64 * total_ms as u64 / 1000) as usize;
     let mut pcm = vec![0i16; frames];
     for off in OFFSETS_MS {
         let start = (off as usize) * RATE as usize / 1000;
@@ -105,14 +118,16 @@ pub fn start(zones: &ZoneManager, output_id: &str) -> Result<Signal> {
         bail!("{} is playing; stop it before calibrating", snap.name);
     }
     let before = zones.item_started_at(&zone);
+    let measured = zones.output(output_id).is_some_and(|o| !o.synced && crate::devsync::get(&o.id).is_some());
+    let total = if measured { DEVICE_TOTAL_MS } else { TOTAL_MS };
     let item = QueueItem {
         track_id: 0,
         title: "Calibration".into(),
         artist: "Hearth".into(),
         album: "Speaker calibration".into(),
         album_id: 0,
-        duration_ms: TOTAL_MS as i64,
-        path: signal_file()?,
+        duration_ms: total as i64,
+        path: signal_file(total)?,
         art_url: None,
         source: Some("calibration".into()),
         replaygain: None,
@@ -160,13 +175,21 @@ pub fn finish(zones: &ZoneManager, output_id: &str, report: &Report) -> Result<O
     }
     // The signal was already shifted by the current compensation; measure the raw latency.
     let applied = crate::output::delay_plan(std::slice::from_ref(&output), i64::MAX)[0] as f64 / 1e6;
-    let latency = (median - applied).round() as i64;
-    zones.set_latency(output_id, Some(latency))?;
+    // A measured device: what its position reports explain is measured live; keep the rest.
+    let device = (!output.synced).then(|| crate::devsync::get(output_id)).flatten().and_then(|d| d.recent(Duration::from_secs(60)));
+    let (latency, after_position, device_ms) = match &device {
+        Some(e) => ((median - e.delay_ms).round() as i64, true, Some(e.delay_ms)),
+        None => ((median - applied).round() as i64, false, None),
+    };
+    zones.set_latency_measured(output_id, Some(latency), after_position)?;
     if let Some(z) = zones.zone_of_output(output_id) {
         let _ = zones.send(&z, Cmd::Clear);
     }
-    tracing::info!("calibration of {output_id}: {latency} ms (spread {spread:.1} ms, {} chirps)", diffs.len());
-    Ok(Outcome { latency_ms: latency, spread_ms: spread, matched: diffs.len() })
+    match device_ms {
+        Some(d) => tracing::info!("calibration of {output_id}: heard {median:.0} ms late, the device reported {d:.0} ms: {latency} ms after its position (spread {spread:.1} ms, {} chirps)", diffs.len()),
+        None => tracing::info!("calibration of {output_id}: {latency} ms (spread {spread:.1} ms, {} chirps)", diffs.len()),
+    }
+    Ok(Outcome { latency_ms: latency, spread_ms: spread, matched: diffs.len(), basis: if after_position { "position" } else { "stream" }, device_delay_ms: device_ms })
 }
 
 #[cfg(test)]

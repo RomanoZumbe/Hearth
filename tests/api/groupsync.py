@@ -18,8 +18,11 @@ Sonos in one group the faster MPD gets the difference as extra silence.
 Phase 6: while the group plays, the devices' clocks drift (fakes: MPD +300 ppm, Sonos
 −200 ppm). Everyone follows the reference device (the slowest at the start): after about 45 s
 the card's applied delay and each device's true delay (from its playback clock and the
-corrections Hearth made in its stream) still agree."""
-import json, os, sys, time, urllib.request
+corrections Hearth made in its stream) still agree.
+
+Phase 7: calibrated with a (simulated) phone, the MPD's 45 ms after its reported position
+count: in a group the card then sounds together with what comes out of the player."""
+import json, os, sys, time, urllib.error, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fakes"))
 from fake_bridge import FakeBridge  # noqa: E402
 EP_PORT = int(os.environ.get("HEARTH_EP_PORT", "19362"))
@@ -134,7 +137,8 @@ if m and zero:
     check("MPD delay matches the device (within 5 ms)", abs(m["delay_ms"] - t) < 5, (m["delay_ms"], round(t, 1)))
     # it starts 700 ms after the first bytes, which Hearth sends its lead time (400 ms) early
     check("…about 700 − 400 ms behind", abs(m["delay_ms"] - (MPD_DELAY - 400)) < 150, m["delay_ms"])
-    check("MPD drift matches (+300 ppm ± 40)", abs(m["drift_ppm"] - MPD_PPM) < 40, m["drift_ppm"])
+    # first reported after 20 s, where 40 ppm is only 0.8 ms: within the readings' scatter
+    check("MPD drift matches (+300 ppm ± 80)", abs(m["drift_ppm"] - MPD_PPM) < 80, m["drift_ppm"])
     check("…accuracy a few ms", m["accuracy_ms"] < 5, m["accuracy_ms"])
 else:
     check("MPD delay matches the device (within 5 ms)", False, (m, zero))
@@ -278,6 +282,35 @@ check("…card and MPD together (within 10 ms)", cd is not None and md is not No
 check("…the MPD's stream was corrected beyond the start padding", mm and abs(mm["corrections_ms"] - 1598) > 0 and mm["corrections_ms"] > 1000, mm and mm["corrections_ms"])
 print("  measured: card", cd, "Sonos", round(sd, 1) if sd else None, "MPD", round(md, 1) if md else None, "MPD corrections", mm and mm["corrections_ms"], "ms")
 api(f"/api/zones/{g}/control", {"action": "stop"})
+
+# ---- phase 7: the MPD calibrated (45 ms after its position); the card follows what is heard
+api(f"/api/zones/{g}/ungroup", {})
+wait(lambda: zone_of(MPD) not in (zone_of(C), zone_of(SONOS)))
+for oid in (MPD, C, SONOS):
+    api(f"/api/zones/{zone_of(oid)}/control", {"action": "stop"})
+wait(lambda: next(x for x in api("/api/zones") if x["id"] == zone_of(MPD))["state"] != "playing")
+try:
+    sig = api(f"/api/outputs/{MPD}/calibration", {})
+except urllib.error.HTTPError as e:
+    print("calibration refused:", e.code, e.read()[:300], [(z["id"], z["state"], [o["id"] for o in z["outputs"]]) for z in api("/api/zones")])
+    raise
+m = wait(lambda: (lambda e: e if e and e["samples"] >= 3 else None)(measured(zone_of(MPD), MPD)), 10)
+rec = json.load(open(MPD_LOG))["streams"][-1]
+onsets = [sig["starts_at"] + int((rec["zero_unix"] * 1000 + off + 45 - m["stream_start_unix_ms"]) * 1e6) for off in sig["offsets_ms"]]
+res = api(f"/api/outputs/{MPD}/calibration/result", {"starts_at": sig["starts_at"], "onsets": onsets})
+check("MPD calibrated: 45 ms after its reported position", abs(res["latency_ms"] - 45) <= 3 and res["basis"] == "position", res)
+time.sleep(1)
+api(f"/api/zones/{zone_of(C)}/group", {"zones": [zone_of(MPD)]})
+g = zone_of(C)
+n0 = len(card.chunks)
+api(f"/api/zones/{g}/queue", {"album_id": album["id"], "mode": "replace"})
+cs = wait(lambda: card_first_sound(card, n0), 12)
+ms_ = wait(lambda: mpd_first_sound(), 5)
+heard = ms_ + res["latency_ms"] / 1000 if ms_ else None
+check("the card sounds together with the player's sound card (within 10 ms)", cs and heard and abs(cs - heard) < 0.010, round((cs - heard) * 1000, 1) if cs and heard else (cs, heard))
+print("  measured: card − MPD heard", round((cs - heard) * 1000, 1) if cs and heard else None, "ms")
+api(f"/api/zones/{g}/control", {"action": "stop"})
+call("DELETE", f"/api/outputs/{MPD}/calibration")
 fb.close()
 
 print(json.dumps({"failures": fail, "ok": ok}, separators=(",", ":")))

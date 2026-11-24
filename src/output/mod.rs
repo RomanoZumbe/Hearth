@@ -55,6 +55,9 @@ pub struct Output {
     eq_version: std::sync::atomic::AtomicU64,
     /// Measured delay from play-at time to sound in the room (ms; calibration with a phone).
     latency_ms: std::sync::atomic::AtomicI64,
+    /// For self-buffering devices: the calibration was measured against the device's reported
+    /// position (the delay after it: sound card, amplifier), not against the stream start.
+    latency_after_position: AtomicBool,
     /// Manual fine-tuning by ear (ms; positive = this speaker sounds later than the rest).
     sync_offset_ms: std::sync::atomic::AtomicI64,
     /// Device-side volume; `None`: Hearth scales the samples (software volume). Can change
@@ -86,6 +89,12 @@ pub struct OutputInfo {
     pub eq_active: bool,
     /// Measured play-at → sound delay (ms), 0 when not calibrated.
     pub latency_ms: i64,
+    /// What the calibration was measured against: "position" (MPD/Sonos: the delay after
+    /// the device's reported position) or "stream" (from the stream start).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_basis: Option<&'static str>,
+    /// A device calibrated the old way (against the stream start): measure it again.
+    pub recalibrate: bool,
     /// Manual sync fine-tuning (ms).
     pub sync_offset_ms: i64,
     /// The bridge this card belongs to.
@@ -162,6 +171,7 @@ impl Output {
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
+            latency_after_position: AtomicBool::new(false),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: parking_lot::RwLock::new(None),
             volume_control: parking_lot::RwLock::new(None),
@@ -194,6 +204,7 @@ impl Output {
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
+            latency_after_position: AtomicBool::new(false),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: parking_lot::RwLock::new(Some(volume_ctl)),
             volume_control: parking_lot::RwLock::new(None),
@@ -243,6 +254,8 @@ impl Output {
             volume_max: self.range().max,
             eq_active: self.eq().is_some_and(|e| e.is_active()),
             latency_ms: self.latency_ms(),
+            latency_basis: (self.latency_ms() != 0).then(|| if self.latency_after_position() { "position" } else { "stream" }),
+            recalibrate: !self.synced && matches!(self.kind, OutputKind::Mpd | OutputKind::Upnp) && self.latency_ms() != 0 && !self.latency_after_position(),
             sync_offset_ms: self.sync_offset_ms(),
             bridge: crate::bridge::of_output(&self.id).map(str::to_string),
             volume_control: self.volume_control(),
@@ -267,6 +280,25 @@ impl Output {
     }
 
     /// Delay used for lining up speakers: calibrated latency plus manual fine-tuning.
+    /// Whether the calibrated latency is the delay after the device's reported position.
+    pub fn latency_after_position(&self) -> bool {
+        self.latency_after_position.load(Ordering::Relaxed)
+    }
+
+    pub fn set_latency_after_position(&self, v: bool) {
+        self.latency_after_position.store(v, Ordering::Relaxed);
+    }
+
+    /// Delay (ns) a measured device adds after its reported position (its calibration, when it
+    /// was measured that way).
+    pub fn after_position_ns(&self) -> i64 {
+        if self.latency_after_position() {
+            self.latency_ms() * 1_000_000
+        } else {
+            0
+        }
+    }
+
     pub fn effective_latency_ms(&self) -> i64 {
         self.latency_ms() + self.sync_offset_ms()
     }

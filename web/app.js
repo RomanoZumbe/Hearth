@@ -1045,7 +1045,11 @@ function syncPopover(anchor, o) {
       val.textContent = ms === 0 ? "0 ms" : `${ms > 0 ? "+" : ""}${ms} ms`;
       hint.textContent = ms > 0 ? "This speaker sounded late: it now plays earlier." : ms < 0 ? "This speaker sounded early: it now plays later." : "No fine-tuning.";
       const total = (out.latency_ms || 0) + ms;
-      cal.textContent = out.latency_ms ? `Calibrated delay ${out.latency_ms} ms → used ${total} ms` : (ms ? `Used delay ${total} ms (not calibrated)` : "Not calibrated (the Android app can measure it)");
+      cal.textContent = out.recalibrate
+        ? `Calibrated the old way (${out.latency_ms} ms from the stream start): calibrate it again in the Android app, so only the delay after its reported position is kept`
+        : out.latency_basis === "position"
+          ? `Calibrated ${out.latency_ms} ms after its reported position (the rest is measured while it plays) → used ${total} ms`
+          : out.latency_ms ? `Calibrated delay ${out.latency_ms} ms → used ${total} ms` : (ms ? `Used delay ${total} ms (not calibrated)` : "Not calibrated (the Android app can measure it)");
     };
     const cal = h("div", { class: "small muted" });
     const apply = () => {
@@ -5464,7 +5468,7 @@ function deviceRow(o, { extra = [] } = {}) {
     await loadOutputs();
   } }, icon("pencil"));
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.device_name && o.device_name !== o.name ? o.device_name : null, o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.latency_ms ? `calibrated ${o.latency_ms} ms` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const meta = [o.device_name && o.device_name !== o.name ? o.device_name : null, o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.recalibrate ? "calibrated the old way: calibrate again" : o.latency_ms ? `calibrated ${o.latency_ms} ms${o.latency_basis === "position" ? " after its position" : ""}` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
   return h("div", { class: `device-row stack${o.enabled ? "" : " off"}`, "data-output": o.id },
     h("div", { class: "drow-main" },
       icon("speaker"),
