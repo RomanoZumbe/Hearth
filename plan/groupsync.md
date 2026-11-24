@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phases 1–5 done** (2026-11-24); phases 6–7 open. Self-contained.
+Status: **phases 1–6 done** (2026-11-24); phase 7 open. Self-contained.
 
 ## Context
 
@@ -234,6 +234,33 @@ The approach is unchanged from the first draft.
        total).
    - **Not yet:** following drift during playback (phase 6). Seeks prime again.
 6. **Following and hard correction on rebuffer;** `in_sync()` understands measured groups.
+   *As built (phase 6):*
+   - **Reference:** the slowest measured device at the start (`sync_ref`). `target_now()` is
+     its fitted delay plus its sync offset, falling back to the start value.
+   - **Hearth's outputs** (`follow_delay`): the first chunk fixes `base_delay`. Differences
+     after that are made up with `slip_frames` (repeat or drop up to 1 + frames/1000 frames
+     per chunk, spread out), with a 1 ms deadband; 50 ms or more is corrected at once
+     (silence, or skipped audio). The chunk's play-at stays base + slip, so timestamp-based
+     sinks (Snapcast) and anchor-once sinks (cards, bridges) agree.
+   - **Other devices** (`follow_device`): error = target − (fitted delay + sync offset +
+     corrections still in their buffer). Slips are applied in their stream (deadband 2 ms for
+     position readings, 8 ms for ticks); ±80 ms or more gets inserted silence or skipped
+     audio. Every change is recorded with `DevSync::correct(stream position, ns)`; the sinks
+     report `stream_pos_ns`.
+   - **DevSync:**
+     - Fits the device's raw delay; the estimate adds the corrections up to its current
+       position (`last_pos`). `pending` gives the ones still in its buffer. That way inserted
+       silence never looks like a jump and isn't added twice. That was a bug in the first
+       try: the start padding got inserted again.
+     - Three readings in a row more than 30 ms (ticks: 60 ms) off the fit replace it
+       (`jumps`).
+   - **Shown in:** `measured_sync` gets `reference` and per-output `delay_ms`, published about
+     once a second.
+   - **Measured** (`groupsync`, 36 checks):
+     - MPD + card, after 45 s: card 295.9 vs MPD 295.0 ms (13 ms drift followed).
+     - MPD + Sonos + card, after 45 s: 1912.0 / 1915.9 / 1911.0 ms; MPD corrections
+       1602 + 17.5 ms.
+     - MPD rebuffers by 200 ms: the card waits 199 ms and is within 1 ms again.
 7. **Calibration against the reported position** (`src/calibrate.rs`); old device values
    flagged "recalibrate"; docs.
 

@@ -59,8 +59,38 @@ struct Inner {
     last_tick_sample: Option<i64>,
     /// Round trip of recent requests (ns), to aim polls.
     rtt: i64,
-    /// Position readings before this time still describe the stream before inserted silence.
-    ignore_until: Option<i64>,
+    /// Corrections Hearth made in the device's stream: (stream position ns, ns added; negative:
+    /// removed). Audio after such a point plays that much later (earlier) than planned.
+    corrections: Vec<(i64, i64)>,
+    /// Latest known device position: (time, stream position ns).
+    last_pos: Option<(i64, i64)>,
+    /// Samples that disagree with the fit; three in a row mean the device jumped.
+    suspect: Vec<Sample>,
+    /// Jumps seen (rebuffering, a skipped stretch).
+    jumps: u64,
+}
+
+/// Net correction (ns) at stream position `pos`.
+fn cum(corr: &[(i64, i64)], pos: i64) -> i64 {
+    corr.iter().filter(|(q, _)| *q <= pos).map(|(_, d)| d).sum()
+}
+
+/// Least-squares line through samples: (delay at time `at`, slope).
+fn fit(s: &VecDeque<Sample>, at: i64) -> Option<(f64, Option<f64>)> {
+    let first = s.front()?;
+    let last = s.back()?;
+    let span = (last.t - first.t) as f64;
+    let n = s.len() as f64;
+    let tbar = s.iter().map(|x| x.t as f64).sum::<f64>() / n;
+    let dbar = s.iter().map(|x| x.delay).sum::<f64>() / n;
+    if s.len() >= 3 && span >= 5.0 * SEC as f64 {
+        let sxx: f64 = s.iter().map(|x| (x.t as f64 - tbar).powi(2)).sum();
+        let sxy: f64 = s.iter().map(|x| (x.t as f64 - tbar) * (x.delay - dbar)).sum();
+        let b = sxy / sxx;
+        Some((dbar + b * (at as f64 - tbar), Some(b)))
+    } else {
+        Some((dbar, None))
+    }
 }
 
 /// Measurements for one output.
@@ -85,6 +115,10 @@ pub struct Estimate {
     pub span_s: f64,
     /// When Hearth meant the stream's first frame to play (Unix ms), for comparisons.
     pub stream_start_unix_ms: f64,
+    /// Audio Hearth added to the device's stream to keep it in step (ms; negative: removed).
+    pub corrections_ms: f64,
+    /// Times the device jumped (rebuffered) during this stream.
+    pub jumps: u64,
 }
 
 fn registry() -> &'static parking_lot::Mutex<HashMap<String, Arc<DevSync>>> {
@@ -139,13 +173,32 @@ impl DevSync {
         let mut i = self.inner.lock();
         let Some(frame0) = i.frame0 else { return };
         let rtt = recv - sent;
-        if !(0..=MAX_RTT).contains(&rtt) || pos_ns <= 0 || i.ignore_until.is_some_and(|u| sent < u) {
+        if !(0..=MAX_RTT).contains(&rtt) || pos_ns <= 0 {
             return;
         }
         Self::note_rtt(&mut i, rtt);
         let mid = sent + rtt / 2;
-        i.samples.push_back(Sample { t: mid, delay: (mid - (frame0 + pos_ns)) as f64, err: rtt as f64 / 2.0 + 500_000.0 });
-        Self::trim(&mut i, mid);
+        i.last_pos = Some((mid, pos_ns));
+        // the device's own delay: corrections Hearth made in its stream are added when reported
+        let delay = (mid - (frame0 + pos_ns)) as f64;
+        Self::push(&mut i, Sample { t: mid, delay, err: rtt as f64 / 2.0 + 500_000.0 }, 30e6);
+    }
+
+    /// Add a sample, unless it disagrees with the fit: then it waits as a suspect, and three
+    /// disagreeing samples in a row replace the fit (the device jumped).
+    fn push(i: &mut Inner, x: Sample, jump: f64) {
+        let pred = if i.samples.len() >= 5 { fit(&i.samples, x.t).map(|f| f.0) } else { None };
+        if pred.is_some_and(|p| (x.delay - p).abs() > jump) {
+            i.suspect.push(x);
+            if i.suspect.len() >= 3 {
+                i.samples = std::mem::take(&mut i.suspect).into();
+                i.jumps += 1;
+            }
+            return;
+        }
+        i.suspect.clear();
+        i.samples.push_back(x);
+        Self::trim(i, x.t);
     }
 
     /// A whole-second reading: the device said `secs` somewhere between `sent` and `recv`.
@@ -188,22 +241,28 @@ impl DevSync {
             }
             // Coarse early samples say much less than this one: let them go.
             i.samples.retain(|s| s.err <= (err * 3.0).max(5_000_000.0));
-            i.samples.push_back(Sample { t: sent, delay: (t0 - frame0) as f64, err });
-            Self::trim(&mut i, sent);
+            let pos = sent - t0;
+            i.last_pos = Some((sent, pos));
+            let delay = (t0 - frame0) as f64;
+            Self::push(&mut i, Sample { t: sent, delay, err }, 60e6);
         }
     }
 
-    /// `ns` of silence went into the stream at its current end: what follows plays that much
-    /// later, so the delay grows by `ns` once it is reached. Tick constraints stay valid (they
-    /// describe when position 0 was heard); position readings restart once it has played.
-    pub fn shift(&self, ns: i64) {
-        let mut i = self.inner.lock();
-        let Some(f) = i.frame0 else { return };
-        i.frame0 = Some(f - ns);
-        let pending = i.samples.back().map_or(0, |s| s.delay as i64).max(0);
-        i.ignore_until = Some(clock::now_ns() + 1_500_000_000 + pending + ns);
-        i.samples.clear();
-        i.last_tick_sample = None;
+    /// Hearth added `ns` of audio (silence, repeated frames; negative: removed frames) at
+    /// stream position `pos_ns`: what follows plays that much later. Readings of positions
+    /// after it are mapped back onto Hearth's timeline.
+    pub fn correct(&self, pos_ns: i64, ns: i64) {
+        if ns != 0 {
+            self.inner.lock().corrections.push((pos_ns, ns));
+        }
+    }
+
+    /// Corrections made but not yet heard (ns): they are in the device's buffer.
+    pub fn pending(&self, now: i64) -> i64 {
+        let i = self.inner.lock();
+        let Some((t, pos)) = i.last_pos else { return i.corrections.iter().map(|c| c.1).sum() };
+        let here = pos + (now - t);
+        i.corrections.iter().filter(|(q, _)| *q > here).map(|(_, d)| d).sum()
     }
 
     /// Whether the measurement is good enough to start a group on.
@@ -248,6 +307,8 @@ impl DevSync {
     pub fn estimate(&self) -> Option<Estimate> {
         let i = self.inner.lock();
         let frame0 = i.frame0?;
+        let corrections_ms = i.corrections.iter().map(|c| c.1).sum::<i64>() as f64 / 1e6;
+        let jumps = i.jumps;
         let s: Vec<Sample> = i.samples.iter().copied().collect();
         let first = s.first()?;
         let last = s.last()?;
@@ -272,6 +333,9 @@ impl DevSync {
             Method::Position => s.iter().map(|x| x.err).sum::<f64>() / n,
             Method::Ticks => last.err,
         };
+        // Audio Hearth added (or removed) up to where the device is now plays that much later.
+        let played = i.last_pos.map_or(0, |(t, pos)| cum(&i.corrections, pos + (now - t)));
+        let delay = delay + played as f64;
         Some(Estimate {
             method: self.method,
             delay_ms: (delay / 1e5).round() / 10.0,
@@ -281,6 +345,8 @@ impl DevSync {
             samples: s.len(),
             span_s: (span / 1e8).round() / 10.0,
             stream_start_unix_ms: unix_ms(frame0),
+            corrections_ms: (corrections_ms * 10.0).round() / 10.0,
+            jumps,
         })
     }
 }
@@ -371,6 +437,40 @@ mod tests {
         assert!(after < 3.5, "ready {after:.2} s after the first tick");
         let e = d.estimate().unwrap();
         assert!((e.delay_ms - 2345.0).abs() < 30.0, "{e:?}");
+    }
+
+    /// Corrections in the stream are mapped back; a lasting jump replaces the fit.
+    #[test]
+    fn corrections_and_jumps() {
+        let d = DevSync::new(Method::Position);
+        let base = clock::now_ns() - 40 * SEC;
+        d.start(base);
+        // 500 ms late; Hearth adds 200 ms at stream position 10 s
+        d.correct(10 * SEC, 200 * MS);
+        for k in 1..30 {
+            let mid = base + 500 * MS + k * SEC;
+            let heard = k * SEC; // stream position playing now
+            d.add_position(mid - MS, mid + MS, heard);
+        }
+        // positions past 10 s include the 200 ms: the delay grows by it from there
+        let e = d.estimate().unwrap();
+        assert!((e.delay_ms - 700.0).abs() < 60.0 || e.jumps == 1, "{e:?}");
+        assert_eq!(e.corrections_ms, 200.0);
+        // a device that suddenly plays 300 ms later (rebuffered) for three readings: a jump
+        let d = DevSync::new(Method::Position);
+        d.start(base);
+        for k in 1..20 {
+            let mid = base + 500 * MS + k * SEC;
+            d.add_position(mid - MS, mid + MS, k * SEC);
+        }
+        for k in 20..23 {
+            let mid = base + 800 * MS + k * SEC;
+            d.add_position(mid - MS, mid + MS, k * SEC);
+        }
+        let e = d.estimate().unwrap();
+        assert_eq!(e.jumps, 1);
+        assert!((e.delay_ms - 800.0).abs() < 2.0, "{e:?}");
+        assert!(d.pending(base + 30 * SEC) == 0);
     }
 
     #[test]

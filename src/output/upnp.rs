@@ -110,6 +110,8 @@ pub struct UpnpSink {
     /// Where the speaker really is (group sync), and the flag that ends its position poller.
     sync: Arc<crate::devsync::DevSync>,
     poll_stop: Option<Arc<AtomicBool>>,
+    /// Audio in the current stream so far (ns), inserted silence included.
+    pushed_ns: i64,
 }
 
 impl UpnpSink {
@@ -133,11 +135,13 @@ impl UpnpSink {
             end_at: 0, restarts_done: 0,
             sync,
             poll_stop: None,
+            pushed_ns: 0,
         }
     }
 
     /// Read the speaker's position while it plays this stream (aimed at its second ticks).
     fn start_polling(&mut self, frame0: i64) {
+        self.pushed_ns = 0;
         self.sync.start(frame0);
         let stop = Arc::new(AtomicBool::new(false));
         self.poll_stop = Some(stop.clone());
@@ -240,6 +244,7 @@ impl Sink for UpnpSink {
             s.push(&self.bytes);
         }
         self.end_at = play_at + clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
+        self.pushed_ns += clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
         Ok(())
     }
 
@@ -256,7 +261,12 @@ impl Sink for UpnpSink {
         let frames = clock::ns_to_frames(ns.max(0), self.out_rate) as usize;
         s.push(&vec![0u8; frames * OUT_CHANNELS as usize * (self.bits as usize / 8)]);
         self.end_at += clock::frames_to_ns(frames as u64, self.out_rate);
-        self.sync.shift(ns);
+        self.sync.correct(self.pushed_ns, ns);
+        self.pushed_ns += clock::frames_to_ns(frames as u64, self.out_rate);
+    }
+
+    fn stream_pos_ns(&self) -> Option<i64> {
+        self.session.as_ref().map(|_| self.pushed_ns)
     }
 
     fn drain(&mut self) {

@@ -252,13 +252,25 @@ pub struct ZoneState {
     pub measured_sync: Option<MeasuredSync>,
 }
 
-/// How a group with self-buffering devices (MPD, Sonos) was lined up at its start.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+/// How a group with self-buffering devices (MPD, Sonos) is kept together.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct MeasuredSync {
     /// Still measuring the devices (on silence) before the music starts.
     pub starting: bool,
-    /// Delay everything plays at behind Hearth's clock (ms): the slowest device's.
+    /// Delay everything plays at behind Hearth's clock (ms): the reference device's, followed
+    /// while playing.
     pub target_ms: f64,
+    /// The device everyone follows (the slowest at the start).
+    pub reference: Option<String>,
+    /// Each output's current delay behind Hearth's clock (ms): applied for Hearth's outputs,
+    /// measured (plus corrections on their way) for devices.
+    pub outputs: Vec<OutputDelay>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct OutputDelay {
+    pub output_id: String,
+    pub delay_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -341,8 +353,8 @@ impl ZoneState {
             shuffle: self.shuffle,
             stream: self.stream,
             signal_path: self.signal_path.clone(),
-            in_sync: crate::output::in_sync(&self.outputs) || self.measured_sync.is_some_and(|m| !m.starting),
-            measured_sync: self.measured_sync,
+            in_sync: crate::output::in_sync(&self.outputs) || self.measured_sync.as_ref().is_some_and(|m| !m.starting),
+            measured_sync: self.measured_sync.clone(),
         }
     }
 }

@@ -193,8 +193,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       mixed groups network speakers get their full buffer again, while Hearth's own outputs
       get each chunk just in time (volume and EQ still react at once); mixed groups start on
       silence, measure their devices, pad the faster ones and start the music together (MPD
-      within about 1 ms, Sonos within a few ms of Hearth's outputs in tests). Next: following
-      drift while playing.
+      within about 1 ms, Sonos within a few ms of Hearth's outputs in tests); while playing
+      everyone follows the slowest device's drift by repeating or dropping single samples, and
+      catches up at once when a device rebuffers. Next: calibration against the reported
+      position.
 - [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
       zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
       `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages

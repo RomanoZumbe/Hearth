@@ -35,6 +35,11 @@ pub trait Sink: Send {
     /// much later. Only self-buffering network devices do something with it: lining a group
     /// up while it starts on silence. Others ignore it.
     fn insert_silence(&mut self, _ns: i64) {}
+    /// How much audio (ns) the current stream holds so far, for sinks whose device reports
+    /// its position in that stream (group sync maps it back onto play times).
+    fn stream_pos_ns(&self) -> Option<i64> {
+        None
+    }
     /// Running playback statistics (counters only grow while the sink lives).
     fn stats(&self) -> SinkStats {
         SinkStats::default()

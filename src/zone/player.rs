@@ -66,6 +66,132 @@ struct OpenSink {
     /// zone that runs far ahead for network speakers, Hearth's own outputs get each chunk only
     /// shortly before it plays, with volume and EQ applied then, so they still react at once.
     held: VecDeque<(i64, Vec<f32>)>,
+    /// Following a measured group: the delay this output started the stream with, and the
+    /// frames added (negative: dropped) since to keep up with the reference device.
+    base_delay: Option<i64>,
+    slip: i64,
+}
+
+/// Repeat (`n` > 0) or drop (`n` < 0) |n| frames spread evenly over a chunk: one frame in a
+/// thousand at most, which can't be heard.
+fn slip_frames(pcm: &[f32], ch: usize, n: i64) -> Vec<f32> {
+    let frames = pcm.len() / ch;
+    let k = n.unsigned_abs() as usize;
+    if k == 0 || frames == 0 {
+        return pcm.to_vec();
+    }
+    let at: Vec<usize> = (1..=k).map(|j| (frames * j / (k + 1)).min(frames - 1)).collect();
+    let mut out = Vec::with_capacity((frames as i64 + n).max(0) as usize * ch);
+    let mut next = at.iter().peekable();
+    for f in 0..frames {
+        let frame = &pcm[f * ch..(f + 1) * ch];
+        let mut hits = 0;
+        while next.peek().is_some_and(|&&a| a == f) {
+            next.next();
+            hits += 1;
+        }
+        if n > 0 {
+            for _ in 0..=hits {
+                out.extend_from_slice(frame);
+            }
+        } else if hits == 0 {
+            out.extend_from_slice(frame);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::slip_frames;
+
+    #[test]
+    fn slips_spread_over_the_chunk() {
+        let pcm: Vec<f32> = (0..2000).flat_map(|i| [i as f32, -(i as f32)]).collect();
+        let more = slip_frames(&pcm, 2, 2);
+        assert_eq!(more.len(), pcm.len() + 4);
+        let less = slip_frames(&pcm, 2, -3);
+        assert_eq!(less.len(), pcm.len() - 6);
+        // frames stay whole (left = −right) and in order
+        assert!(more.chunks(2).all(|f| f[0] == -f[1]) && less.chunks(2).all(|f| f[0] == -f[1]));
+        assert!(less.chunks(2).zip(less.chunks(2).skip(1)).all(|(a, b)| b[0] > a[0]));
+        assert_eq!(slip_frames(&pcm, 2, 0), pcm);
+    }
+}
+
+/// Above this, a correction happens at once (silence, or skipped audio) instead of slowly.
+const JUMP_NS: i64 = 50_000_000;
+
+/// Keep one of Hearth's outputs at `desired` delay: the first chunk fixes its delay; later
+/// differences (the reference device drifts) are made up by repeating or dropping single
+/// frames, big ones (the device rebuffered) at once. Returns the chunk to write and the delay
+/// its first frame plays at, consistent with what the output already has.
+fn follow_delay<'a>(s: &mut OpenSink, desired: i64, pcm: &'a [f32], fmt: Format) -> (std::borrow::Cow<'a, [f32]>, i64) {
+    use std::borrow::Cow;
+    let ch = fmt.channels.max(1) as usize;
+    let Some(base) = s.base_delay else {
+        s.base_delay = Some(desired);
+        s.slip = 0;
+        return (Cow::Borrowed(pcm), desired);
+    };
+    let eff = base + (s.slip as f64 * 1e9 / fmt.rate as f64) as i64;
+    let e = desired - eff;
+    let frames = pcm.len() / ch;
+    if e.abs() >= JUMP_NS {
+        let k = clock::ns_to_frames(e.abs(), fmt.rate) as usize;
+        tracing::info!("output {}: {} {} ms to stay with the group", s.output.id, if e > 0 { "waits" } else { "skips" }, e.abs() / 1_000_000);
+        if e > 0 {
+            let mut out = vec![0.0f32; k * ch];
+            out.extend_from_slice(pcm);
+            s.slip += k as i64;
+            return (Cow::Owned(out), eff);
+        }
+        let k = k.min(frames);
+        s.slip -= k as i64;
+        return (Cow::Owned(pcm[k * ch..].to_vec()), eff);
+    }
+    if e.abs() > 1_000_000 {
+        let n = (1 + frames as i64 / 1000).min(clock::ns_to_frames(e.abs(), fmt.rate).max(1));
+        let n = if e > 0 { n } else { -n };
+        s.slip += n;
+        return (Cow::Owned(slip_frames(pcm, ch, n)), eff);
+    }
+    (Cow::Borrowed(pcm), eff)
+}
+
+/// Keep a device that isn't the reference at the group's delay: corrections go into its
+/// stream (it plays them after its buffer) and are recorded, so its readings stay mapped.
+fn follow_device<'a>(s: &mut OpenSink, target: i64, sync: &crate::devsync::DevSync, pcm: &'a [f32], fmt: Format) -> std::borrow::Cow<'a, [f32]> {
+    use std::borrow::Cow;
+    let Some(est) = sync.estimate().filter(|e| e.samples >= 3) else { return Cow::Borrowed(pcm) };
+    let now = clock::now_ns();
+    let heard = (est.delay_ms * 1e6) as i64 + s.output.sync_offset_ms() * 1_000_000 + sync.pending(now);
+    let e = target - heard;
+    let ch = fmt.channels.max(1) as usize;
+    let frames = pcm.len() / ch;
+    let pos = s.sink.stream_pos_ns().unwrap_or(0);
+    let deadband = match est.method {
+        crate::devsync::Method::Position => 2_000_000,
+        crate::devsync::Method::Ticks => 8_000_000,
+    };
+    if e >= 80_000_000 {
+        tracing::info!("output {}: {} ms of silence to stay with the group", s.output.id, e / 1_000_000);
+        s.sink.insert_silence(e);
+        return Cow::Borrowed(pcm);
+    }
+    if e <= -80_000_000 {
+        let k = (clock::ns_to_frames(-e, fmt.rate) as usize).min(frames);
+        tracing::info!("output {}: skips {} ms to stay with the group", s.output.id, clock::frames_to_ns(k as u64, fmt.rate) / 1_000_000);
+        sync.correct(pos, -clock::frames_to_ns(k as u64, fmt.rate));
+        return Cow::Owned(pcm[k * ch..].to_vec());
+    }
+    if e.abs() > deadband {
+        let n = (1 + frames as i64 / 1000).min(clock::ns_to_frames(e.abs(), fmt.rate).max(1));
+        let n = if e > 0 { n } else { -n };
+        sync.correct(pos, (n as f64 * 1e9 / fmt.rate as f64) as i64);
+        return Cow::Owned(slip_frames(pcm, ch, n));
+    }
+    Cow::Borrowed(pcm)
 }
 
 /// Write one chunk to an output: its delay, volume and EQ applied. Returns (clipped, EQ
@@ -178,6 +304,10 @@ pub(super) struct Player {
     last_emit: Instant,
     /// A group with self-buffering devices is starting on silence until they are measured.
     priming: Option<Prime>,
+    /// The device everyone follows after a measured start.
+    sync_ref: Option<String>,
+    /// Last time the measured sync state was published.
+    sync_published: Instant,
     /// The measured start: Hearth's outputs play this much (ns) behind Hearth's clock, like
     /// the slowest device; the faster devices got the difference as silence.
     sync_lock: Option<i64>,
@@ -233,6 +363,8 @@ impl Player {
             last_emit: Instant::now(),
             priming: None,
             sync_lock: None,
+            sync_ref: None,
+            sync_published: Instant::now(),
         }
     }
 
@@ -306,7 +438,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default(), held: VecDeque::new() }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -593,8 +725,11 @@ impl Player {
     fn reset_stream(&mut self) {
         for s in &mut self.sinks {
             s.held.clear();
+            s.base_delay = None;
+            s.slip = 0;
             s.sink.flush();
         }
+        self.sync_ref = None;
         self.analyzer.reset();
         self.decoder = None;
         self.decode_index = None;
@@ -1059,10 +1194,52 @@ impl Player {
     /// plan.
     fn delays(&self) -> Vec<i64> {
         let outputs: Vec<Arc<Output>> = self.sinks.iter().map(|s| s.output.clone()).collect();
-        match self.sync_lock {
+        match self.target_now() {
             Some(target) => outputs.iter().map(|o| if o.synced { target - o.effective_latency_ms() * 1_000_000 } else { 0 }).collect(),
             None => crate::output::delay_plan(&outputs, self.lead_ns - 50_000_000),
         }
+    }
+
+    /// The group's delay now: the reference device's measured delay (it drifts), or the start
+    /// value while it can't be measured.
+    fn target_now(&self) -> Option<i64> {
+        let lock = self.sync_lock?;
+        let r = self.sync_ref.as_ref().and_then(|id| {
+            let tune = self.sinks.iter().find(|s| &s.output.id == id).map_or(0, |s| s.output.sync_offset_ms() * 1_000_000);
+            crate::devsync::get(id).and_then(|d| d.estimate()).filter(|e| e.samples >= 3).map(|e| (e.delay_ms * 1e6) as i64 + tune)
+        });
+        Some(r.unwrap_or(lock))
+    }
+
+    /// Measured sync state for the zone snapshot, about once a second.
+    fn publish_sync(&mut self, force: bool) {
+        if self.sync_lock.is_none() || (!force && self.sync_published.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.sync_published = Instant::now();
+        let rate = self.format.map_or(48_000, |f| f.rate) as f64;
+        let now = clock::now_ns();
+        let outputs = self
+            .sinks
+            .iter()
+            .filter(|s| !s.failed)
+            .filter_map(|s| {
+                let d = if s.output.synced {
+                    s.base_delay.map(|b| b as f64 + s.slip as f64 * 1e9 / rate)
+                } else {
+                    let sync = crate::devsync::get(&s.output.id)?;
+                    sync.estimate().map(|e| e.delay_ms * 1e6 + sync.pending(now) as f64)
+                }?;
+                Some(crate::zone::OutputDelay { output_id: s.output.id.clone(), delay_ms: (d / 1e5).round() / 10.0 })
+            })
+            .collect();
+        let target = self.target_now().unwrap_or(0);
+        self.state.lock().measured_sync = Some(crate::zone::MeasuredSync {
+            starting: false,
+            target_ms: (target as f64 / 1e5).round() / 10.0,
+            reference: self.sync_ref.clone(),
+            outputs,
+        });
     }
 
     /// Whether this stream should start on silence: a self-buffering device that can be
@@ -1119,7 +1296,12 @@ impl Player {
         tracing::info!("zone {}: group starts together after {:.1} s: {} → everyone at {:.0} ms", self.zone_id, waited as f64 / 1e9, report.join(", "), target as f64 / 1e6);
         self.priming = None;
         self.sync_lock = heard.iter().any(|h| h.2).then_some(target);
-        self.state.lock().measured_sync = self.sync_lock.map(|t| crate::zone::MeasuredSync { starting: false, target_ms: (t as f64 / 1e5).round() / 10.0 });
+        // the slowest measured device sets the pace from here on
+        self.sync_ref = heard.iter().filter(|h| h.2).max_by_key(|h| h.1).map(|h| self.sinks[h.0].output.id.clone());
+        if self.sync_lock.is_none() {
+            self.state.lock().measured_sync = None;
+        }
+        self.publish_sync(true);
         self.emit_zone();
     }
 
@@ -1132,6 +1314,7 @@ impl Player {
         let horizon = self.lead_ns + self.ahead_ns();
         let now = clock::now_ns();
         let priming = self.priming.is_some();
+        let target = self.target_now();
         for (s, delay) in self.sinks.iter_mut().zip(delays).filter(|(s, _)| !s.failed) {
             let own = self.lead_ns + output_ahead_ns(&s.output);
             // Hearth's own outputs wait while the devices are measured; afterwards each
@@ -1140,10 +1323,26 @@ impl Player {
                 s.held.push_back((play_at, pcm.to_vec()));
                 continue;
             }
-            let (c, e) = write_to(s, play_at, delay, pcm, fmt, &mut self.scaled);
+            let (c, e) = match target {
+                Some(_) if s.output.synced => {
+                    let (chunk, eff) = follow_delay(s, delay, pcm, fmt);
+                    write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled)
+                }
+                Some(t) if Some(&s.output.id) != self.sync_ref.as_ref() => {
+                    match crate::devsync::get(&s.output.id).filter(|d| d.active()) {
+                        Some(sync) => {
+                            let chunk = follow_device(s, t, &sync, pcm, fmt);
+                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled)
+                        }
+                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled),
+                    }
+                }
+                _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled),
+            };
             clipped |= c;
             eq_changed |= e;
         }
+        self.publish_sync(false);
         let frames = (pcm.len() / fmt.channels.max(1) as usize) as u64;
         self.written += frames;
         if clipped {
@@ -1166,6 +1365,7 @@ impl Player {
         let now = clock::now_ns();
         let delays = self.delays();
         let priming = self.priming.is_some();
+        let locked = self.sync_lock.is_some();
         let (mut clipped_at, mut eq_changed) = (None, false);
         for (s, delay) in self.sinks.iter_mut().zip(delays) {
             if s.failed {
@@ -1183,7 +1383,12 @@ impl Player {
             }
             while s.held.front().is_some_and(|(t, _)| *t + delay - now <= horizon) {
                 let (t, pcm) = s.held.pop_front().unwrap();
-                let (c, e) = write_to(s, t, delay, &pcm, fmt, &mut self.scaled);
+                let (c, e) = if locked && s.output.synced {
+                    let (chunk, eff) = follow_delay(s, delay, &pcm, fmt);
+                    write_to(s, t, eff, &chunk, fmt, &mut self.scaled)
+                } else {
+                    write_to(s, t, delay, &pcm, fmt, &mut self.scaled)
+                };
                 eq_changed |= e;
                 if c {
                     clipped_at = Some((t, (pcm.len() / fmt.channels.max(1) as usize) as u64));
@@ -1359,6 +1564,10 @@ impl Player {
             self.format = Some(fmt);
             self.written = 0;
             self.stream_start = None;
+            for s in &mut self.sinks {
+                s.base_delay = None;
+                s.slip = 0;
+            }
             self.segments.clear();
             let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
             self.state.lock().stream =
@@ -1369,7 +1578,7 @@ impl Player {
             self.stream_start = Some(clock::now_ns() + self.lead_ns);
             self.sync_lock = None;
             self.priming = self.wants_priming().then(|| Prime { deadline: clock::now_ns() + PRIME_TIMEOUT_NS });
-            let starting = self.priming.as_ref().map(|_| crate::zone::MeasuredSync { starting: true, target_ms: 0.0 });
+            let starting = self.priming.as_ref().map(|_| crate::zone::MeasuredSync { starting: true, target_ms: 0.0, reference: None, outputs: Vec::new() });
             self.state.lock().measured_sync = starting;
             if self.priming.is_some() {
                 self.emit_zone();

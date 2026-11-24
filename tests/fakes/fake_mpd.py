@@ -7,6 +7,17 @@ stream record logs `zero_unix`, the moment position 0 was "heard"."""
 import json, os, socket, struct, sys, threading, time, urllib.request
 DELAY = float(os.environ.get("FAKE_MPD_DELAY_MS", "700")) / 1000
 PPM = float(os.environ.get("FAKE_MPD_PPM", "0"))
+# Rebuffer simulation: LOG + ".jump" holds a total of ms the player has fallen behind (it
+# paused to rebuffer); each increase pushes the playing stream's zero that much later.
+jumped = {"ms": 0.0}
+def check_jump():
+    try:
+        want = float(open(LOG + ".jump").read().strip() or 0)
+    except (OSError, ValueError):
+        return
+    if want != jumped["ms"] and st["streams"] and "zero_unix" in st["streams"][-1]:
+        st["streams"][-1]["zero_unix"] += (want - jumped["ms"]) / 1000
+        jumped["ms"] = want
 PORT = int(sys.argv[2]); LOG = sys.argv[1]
 st = {"volume": 40, "state": "stop", "queue": {}, "next": 1, "songid": None, "events": [], "streams": []}
 lock = threading.Lock()
@@ -62,6 +73,7 @@ def handle(c):
         cmd, _, arg = line.partition(" "); arg = arg.strip().strip('"')
         with lock:
             if cmd == "status":
+                check_jump()
                 out = [f"volume: {st['volume']}", f"state: {st['state']}", f"playlistlength: {len(st['queue'])}"] + ([f"songid: {st['songid']}"] if st["songid"] else [])
                 zero = st["streams"][-1].get("zero_unix") if st["streams"] and st["state"] == "play" else None
                 if zero:

@@ -13,7 +13,12 @@ volume reacts at once.
 Phase 5: such groups start on silence, are measured, and start the music together: the card's
 first sound and the moment each fake device "hears" the start of the music (where it is in its
 stream, from its playback clock) agree: MPD within 10 ms, Sonos within 30 ms. With MPD and
-Sonos in one group the faster MPD gets the difference as extra silence."""
+Sonos in one group the faster MPD gets the difference as extra silence.
+
+Phase 6: while the group plays, the devices' clocks drift (fakes: MPD +300 ppm, Sonos
+−200 ppm). Everyone follows the reference device (the slowest at the start): after about 45 s
+the card's applied delay and each device's true delay (from its playback clock and the
+corrections Hearth made in its stream) still agree."""
 import json, os, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fakes"))
 from fake_bridge import FakeBridge  # noqa: E402
@@ -88,12 +93,26 @@ def sonos_first_sound(who="B"):
     return zero[-1]["zero_unix"] + snd[-1]["secs"] / (1 + SONOS_PPM * 1e-6)
 
 
+def device_delay(zero_unix, ppm, start_ms, corr_ms, now):
+    """True delay (ms) of a device now: where it is in its stream (from its clock) against
+    Hearth's plan, with the audio Hearth added to its stream mapped back."""
+    p_now = (now - zero_unix) * (1 + ppm * 1e-6) * 1000  # stream position playing now (ms)
+    return (now * 1000 - start_ms) - p_now + corr_ms
+
+
+def card_delay(zid):
+    ms = next(x for x in api("/api/zones") if x["id"] == zid).get("measured_sync") or {}
+    return next((o["delay_ms"] for o in ms.get("outputs", []) if o["output_id"] == C), None), ms
+
+
 def truth(zero_unix, start_ms, ppm, now):
     """Delay (ms) of a device that heard position 0 at `zero_unix` (s) and runs `ppm` fast, for
     a stream Hearth meant to start at `start_ms` (Unix ms), at time `now` (s)."""
     return (zero_unix * 1000 - start_ms) - (now - zero_unix) * 1000 * ppm * 1e-6
 
 
+with open(MPD_LOG + ".jump", "w") as f:  # no rebuffer left over from an earlier run
+    f.write("0")
 MPD = wait(lambda: next((o["id"] for o in api("/api/outputs") if o["kind"] == "mpd"), None))
 SONOS = wait(lambda: next((o["id"] for o in api("/api/outputs") if o["kind"] == "upnp" and o["name"] == "Fake Kitchen"), None))
 NUL = "null-1"
@@ -196,6 +215,34 @@ print("  measured:", round((quiet - t_set) / 1e6) if quiet else None)
 br = lambda oid: next((b for b in (next(x for x in api("/api/zones") if x["id"] == g).get("signal_path") or {}).get("outputs", []) if b["output_id"] == oid), {})
 step = lambda oid: next((s for s in br(oid).get("steps", []) if s["kind"] == "buffer"), None)
 check("signal path: the player is sent 8 s ahead, the card isn't", (step(MPD) or {}).get("label", "").startswith("Sent up to 8 s") and step(C) is None, (step(MPD), step(C)))
+# phase 6: 45 s later the card has followed the player's drift
+start_target = zg["measured_sync"]["target_ms"]
+time.sleep(max(0, 45 - (time.time() - cs)))
+time.sleep(1.2)  # the zone publishes its sync state once a second
+now = time.time()
+cd, ms = card_delay(g)
+m = measured(g, MPD)
+rec = json.load(open(MPD_LOG))["streams"][-1]
+dd = device_delay(rec["zero_unix"], MPD_PPM, m["stream_start_unix_ms"], m["corrections_ms"], now) if m else None
+check("after 45 s the card still matches the player (within 3 ms)", cd is not None and dd is not None and abs(cd - dd) < 3, (cd, dd))
+check("…having followed its drift (moved ≥ 8 ms since the start)", cd is not None and start_target - cd >= 8, (start_target, cd))
+print("  measured: card", cd, "MPD", round(dd, 1) if dd else None, "start", start_target, "ms")
+# the player rebuffers: it suddenly plays 200 ms later; the card catches up at once
+with open(MPD_LOG + ".jump", "w") as f:
+    f.write("200")
+def caught_up():
+    time.sleep(0.3)
+    now = time.time()
+    cd, _ = card_delay(g)
+    m = measured(g, MPD)
+    rec = json.load(open(MPD_LOG))["streams"][-1]
+    dd = device_delay(rec["zero_unix"], MPD_PPM, m["stream_start_unix_ms"], m["corrections_ms"], now)
+    return (cd, dd) if m and m["jumps"] >= 1 and cd is not None and abs(cd - dd) < 5 else None
+r = wait(caught_up, 10)
+check("player rebuffered (200 ms): the card catches up within a few seconds", r is not None, (card_delay(g)[0], measured(g, MPD)))
+print("  measured: after the jump card", r and r[0], "MPD", r and round(r[1], 1), "ms")
+with open(MPD_LOG + ".jump", "w") as f:
+    f.write("200")
 api(f"/api/zones/{g}/control", {"action": "stop"})
 check("stop: the card gets nothing more", wait(lambda: (lambda n: (time.sleep(1), len(card.chunks) == n)[1])(len(card.chunks)), 5))
 call("POST", f"/api/outputs/{C}/volume", {"volume": 100})
@@ -216,6 +263,20 @@ check("card and MPD together (within 10 ms)", cs and ms_ and abs(cs - ms_) < 0.0
 print("  measured: card − Sonos", round((cs - ss) * 1000, 1) if cs and ss else None, "ms, card − MPD", round((cs - ms_) * 1000, 1) if cs and ms_ else None, "ms")
 zg = next(x for x in api("/api/zones") if x["id"] == g)
 check("everyone at the Sonos's delay", zg.get("measured_sync") and zg["measured_sync"]["target_ms"] > 1500, zg.get("measured_sync"))
+check("the Sonos is the reference", zg["measured_sync"].get("reference") == SONOS, zg["measured_sync"].get("reference"))
+# phase 6: 45 s later card, Sonos and MPD are still together
+time.sleep(max(0, 45 - (time.time() - cs)) + 1.2)
+now = time.time()
+cd, ms = card_delay(g)
+sm, mm = measured(g, SONOS), measured(g, MPD)
+zs_ = [e for e in json.load(open(SONOS_LOG))["events"] if e["ev"] == "zero" and e["who"] == "B"][-1]["zero_unix"]
+rec = json.load(open(MPD_LOG))["streams"][-1]
+sd = device_delay(zs_, SONOS_PPM, sm["stream_start_unix_ms"], sm["corrections_ms"], now) if sm else None
+md = device_delay(rec["zero_unix"], MPD_PPM, mm["stream_start_unix_ms"], mm["corrections_ms"], now) if mm else None
+check("after 45 s: card and Sonos together (within 15 ms)", cd is not None and sd is not None and abs(cd - sd) < 15, (cd, sd))
+check("…card and MPD together (within 10 ms)", cd is not None and md is not None and abs(cd - md) < 10, (cd, md))
+check("…the MPD's stream was corrected beyond the start padding", mm and abs(mm["corrections_ms"] - 1598) > 0 and mm["corrections_ms"] > 1000, mm and mm["corrections_ms"])
+print("  measured: card", cd, "Sonos", round(sd, 1) if sd else None, "MPD", round(md, 1) if md else None, "MPD corrections", mm and mm["corrections_ms"], "ms")
 api(f"/api/zones/{g}/control", {"action": "stop"})
 fb.close()
 

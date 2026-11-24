@@ -29,12 +29,14 @@ pub struct MpdSink {
     /// Where the player really is (group sync), and the flag that ends its position poller.
     sync: Arc<crate::devsync::DevSync>,
     poll_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Audio in the current stream so far (ns), inserted silence included.
+    pushed_ns: i64,
 }
 
 impl MpdSink {
     pub fn new(player: Arc<MpdPlayer>) -> Self {
         let sync = crate::devsync::for_output(&crate::mpd::output_id_for(&player.addr), crate::devsync::Method::Position);
-        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0, sync, poll_stop: None }
+        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0, sync, poll_stop: None, pushed_ns: 0 }
     }
 
     fn end_session(&mut self) {
@@ -66,6 +68,7 @@ impl Sink for MpdSink {
             self.player.send(MpdCtl::Play { url: format!("{}/stream/{}.wav", self.player.base_url, session.id) });
             self.session = Some(session);
             // measure where the player really is in this stream
+            self.pushed_ns = 0;
             self.sync.start(play_at);
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             crate::mpd::poll_position(self.player.clone(), self.sync.clone(), stop.clone());
@@ -82,6 +85,7 @@ impl Sink for MpdSink {
             s.push(&self.bytes);
         }
         self.end_at = play_at + clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
+        self.pushed_ns += clock::frames_to_ns((samples.len() / src.channels as usize) as u64, src.rate);
         Ok(())
     }
 
@@ -112,7 +116,12 @@ impl Sink for MpdSink {
         let frames = clock::ns_to_frames(ns.max(0), src.rate) as usize;
         s.push(&vec![0u8; frames * OUT_CHANNELS as usize * (BITS as usize / 8)]);
         self.end_at += clock::frames_to_ns(frames as u64, src.rate);
-        self.sync.shift(ns);
+        self.sync.correct(self.pushed_ns, ns);
+        self.pushed_ns += clock::frames_to_ns(frames as u64, src.rate);
+    }
+
+    fn stream_pos_ns(&self) -> Option<i64> {
+        self.session.as_ref().map(|_| self.pushed_ns)
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
