@@ -81,8 +81,10 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
   with `snapcast = true` (or Settings → Devices) Hearth listens on TCP 1704 like a Snapcast
   server. Each client becomes an output (`snap:<client ID>`) on Hearth's clock: chunks carry
   their play-at time minus `bufferMs`, clients find the server's clock from Time messages.
-  16-bit stereo PCM for now; a seek or skip sends a fresh Codec Header so clients drop what
-  they buffered.
+  FLAC (24-bit, Hearth's own encoder) or 16-bit PCM; a seek or skip sends a fresh Codec Header
+  so clients drop what they buffered. Volume and mute go both ways (Server Settings out,
+  Client Info in) and are remembered per client. The server announces itself over mDNS
+  (`_snapcast._tcp`, switchable), so clients started without an address find it.
 * **Bit-perfect**: a local sink opens the card at the source rate and channel count when it can.
   Otherwise it falls back to the card default with a linear resampler. `stream.bit_perfect`
   reports which path is active. Software volume below 100 % obviously alters samples.
@@ -119,7 +121,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
 | PUT / DELETE | `/api/bridges/{id}` | `{name}` (empty: the name it reports) / forget a bridge that isn't connected |
 | PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?, device_volume?}` for a card (`format`: f32, s24, s16, flac; `device_volume`: use the card's own mixer) or input; `server` = this server's devices |
-| GET / PUT | `/api/settings/snapcast` | Snapcast server: `{enabled, port}`; GET adds `running`, `error` and the connected `clients` |
+| GET / PUT | `/api/settings/snapcast` | Snapcast server: `{enabled, port, codec: flac\|pcm, announce}` (PUT: any of them); GET adds `running`, `announced`, `error` and the connected `clients` |
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
@@ -182,9 +184,9 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       `mpd_hosts`; Hearth adds its live 24-bit WAV stream with `addid`/`playid` and removes only
       its own queue entry again; volume via `setvol`. Probed every 30 s, removed after two misses.
       Not sample-synced with other outputs.
-- [ ] Group sync (`plan/groupsync.md`). Phase 1 done: Snapcast server, PCM, clients as synced
-      outputs, Settings → Devices (on/off, port, clients). Next: FLAC, volume both ways,
-      mDNS, then measured sync for MPD and Sonos.
+- [ ] Group sync (`plan/groupsync.md`). Phases 1–2 done: Snapcast server (clients as synced
+      outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Devices). Next:
+      measured sync for MPD and Sonos.
 - [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
       zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
       `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages

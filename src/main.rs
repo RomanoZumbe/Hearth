@@ -108,7 +108,7 @@ async fn main() -> Result<()> {
     if cfg.endpoint_port != 0 {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port, access_key.clone())?;
     }
-    hearth::snapcast::init(zones.clone(), cfg.snapcast, cfg.snapcast_port, cfg.lead_ms);
+    hearth::snapcast::init(zones.clone(), cfg.snapcast, cfg.snapcast_port, cfg.snapcast_announce, cfg.lead_ms, &cfg.name);
     let hub = Arc::new(StreamHub::default());
     let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port, cfg.upnp_allow.clone(), cfg.upnp_devices.clone()));
     if cfg.cast || !cfg.cast_devices.is_empty() {

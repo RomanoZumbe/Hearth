@@ -387,6 +387,9 @@ pub struct ZoneManager {
     /// Outputs that went away recently (an endpoint or bridge card reconnecting): their
     /// software volume, mute and group, given back when they return.
     gone: Mutex<std::collections::HashMap<String, Gone>>,
+    /// Held while an output is added or removed, so a connection that is being replaced can't
+    /// remove its successor (check-then-remove in `remove_output_if` must be one step).
+    membership: Mutex<()>,
     last_saved: Mutex<String>,
     lead_ns: i64,
     zones: Mutex<BTreeMap<String, Zone>>,
@@ -407,6 +410,7 @@ impl ZoneManager {
             names: Names::new(settings.clone()),
             pending: Mutex::new(Vec::new()),
             gone: Mutex::new(Default::default()),
+            membership: Mutex::new(()),
             last_saved: Mutex::new(String::new()),
             settings,
             lead_ns: lead_ms as i64 * 1_000_000,
@@ -619,7 +623,8 @@ impl ZoneManager {
     /// An existing output with the same id is replaced.
     /// Returns the new zone id, or `None` if the user has hidden this output.
     pub fn add_output(&self, output: Arc<Output>) -> Option<String> {
-        self.remove_output(&output.id);
+        let _m = self.membership.lock();
+        self.remove_output_now(&output.id);
         apply_range(&self.settings, &output);
         output.set_name(self.names.custom(&output.id).as_deref());
         // Back within a few minutes (reconnected): its software volume and mute as they were.
@@ -656,14 +661,20 @@ impl ZoneManager {
     /// Unregister this exact output, unless it was already replaced by a newer one with the
     /// same id (an endpoint that reconnected before its old connection timed out).
     pub fn remove_output_if(&self, output: &Arc<Output>) {
+        let _m = self.membership.lock();
         let current = self.outputs.lock().iter().any(|o| Arc::ptr_eq(o, output));
         if current {
-            self.remove_output(&output.id);
+            self.remove_output_now(&output.id);
         }
     }
 
     /// Unregister an output; its zone shrinks, or disappears if it was the only output.
     pub fn remove_output(&self, output_id: &str) {
+        let _m = self.membership.lock();
+        self.remove_output_now(output_id);
+    }
+
+    fn remove_output_now(&self, output_id: &str) {
         if let Some(o) = self.output(output_id) {
             let peers = self
                 .zone_of_output(output_id)

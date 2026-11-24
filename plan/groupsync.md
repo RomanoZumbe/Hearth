@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phase 1 done** (2026-11-24); phases 2–7 open. Self-contained.
+Status: **phases 1–2 done** (2026-11-24); phases 3–7 open. Self-contained.
 
 ## Context
 
@@ -101,6 +101,36 @@ as a bridge card. That covers the many Pi audio systems that include snapclient.
    `snapcastgui` (16 checks). Not yet tried with a real snapclient.
 2. **FLAC, volume/mute both ways, latency/calibration, mDNS, returning clients, UI polish,
    docs.**
+   *As built:*
+   - **FLAC** is the default: Codec Header "flac" with `flac::stream_header` (fLaC +
+     STREAMINFO, 24-bit stereo); each Wire Chunk holds the frames from `flac::encode` for up
+     to 1024 frames, numbered from the last Codec Header. Changing the codec in Settings takes
+     effect at the next chunk with a new Codec Header, without a restart.
+   - **Volume** is the client's device volume (`attach_volume`): Hearth sends Server Settings,
+     and Client Info from the client updates the slider. The level is kept per client in the
+     settings table (kv `snapcast_levels`) and sent in the first Server Settings on connect.
+   - **mDNS:** `_snapcast._tcp` with the server's name, through `mdns-sd`, while the server
+     runs and `announce` is on (`snapcast_announce` in hearth.toml, the switch in Settings).
+     Test servers always have it off.
+   - **Calibration and sync offset** need nothing special: they go through `delay_plan` like
+     any synced output.
+   - **A returning client** rejoins its group through the zone manager's existing logic.
+   - **Settings:** PUT `/api/settings/snapcast` takes any of `enabled, port, codec, announce`.
+   - **Tests:** `snapcast` (51 checks: FLAC decoded with ffmpeg and compared with the bridge
+     card, codec switch while playing, volume both ways and remembered, sync offset −40 ms
+     exact, calibration, rejoining the group) and `snapcastgui` (20).
+   - **Real client (hifiberrykeller, Snapclient 0.26.0, 2026-11-24):**
+     - It connects, and the announcement works.
+     - The first try dropped after exactly 2 s: Server Settings must answer the Hello
+       (`refersTo` = the Hello's id). Fixed.
+     - It still disconnects about 2.3 s after connecting, although every Time request is
+       answered. It closes cleanly, with nothing left unanswered.
+     - Open: the client's own log is needed. A guess: it expects audio (silence) to keep
+       coming while nothing plays.
+     - Debug logging of the exchange: `RUST_LOG=info,hearth::snapcast=debug`.
+   - **Also fixed:** `ZoneManager::remove_output_if` was check-then-remove. A connection being
+     replaced could remove its successor. Output add and remove are now serialised by a
+     `membership` lock.
 
 ## Part B – measured sync for MPD and Sonos/UPnP (phases 3–7)
 

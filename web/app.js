@@ -3972,21 +3972,27 @@ async function fillSnapcast(box) {
   const draw = (st) => {
     const sw = h("input", { type: "checkbox", checked: st.enabled, "aria-label": "Snapcast server" });
     const port = h("input", { type: "number", min: 1, max: 65535, value: st.port, class: "snap-port", "aria-label": "Snapcast port" });
-    const save = async () => {
-      sw.disabled = port.disabled = true;
-      const r = await attempt(() => api("/settings/snapcast", { method: "PUT", body: { enabled: sw.checked, port: +port.value } }), sw.checked ? "Snapcast server on" : "Snapcast server off");
+    const codec = h("select", { class: "snap-codec", "aria-label": "Snapcast audio format" },
+      h("option", { value: "flac", selected: st.codec === "flac" }, "FLAC (lossless, 24-bit)"),
+      h("option", { value: "pcm", selected: st.codec === "pcm" }, "PCM 16-bit (for slow clients)"));
+    const ann = h("input", { type: "checkbox", checked: st.announce, "aria-label": "Announce on the network" });
+    const save = async (body, msg) => {
+      sw.disabled = port.disabled = codec.disabled = ann.disabled = true;
+      const r = await attempt(() => api("/settings/snapcast", { method: "PUT", body }), msg);
       if (r) snapCache = r;
       draw(r || snapCache || st);
     };
-    sw.addEventListener("change", save);
-    port.addEventListener("change", save);
+    sw.addEventListener("change", () => save({ enabled: sw.checked, port: +port.value }, sw.checked ? "Snapcast server on" : "Snapcast server off"));
+    port.addEventListener("change", () => save({ enabled: sw.checked, port: +port.value }, `Snapcast port ${port.value}`));
+    codec.addEventListener("change", () => save({ codec: codec.value }, codec.value === "flac" ? "Clients get FLAC" : "Clients get 16-bit PCM"));
+    ann.addEventListener("change", () => save({ announce: ann.checked }, ann.checked ? "Announced on the network" : "No longer announced"));
     const clients = S.outputs.filter((o) => o.kind === "snapcast").sort((a, b) => a.name.localeCompare(b.name));
     const info = new Map(st.clients.map((c) => [c.output_id, c]));
-    const state = st.error ? `Not running: ${st.error}` : !st.enabled ? "Off" : st.running ? `Running on port ${st.port} · ${plural(st.clients.length, "client")} connected` : "Starting…";
+    const state = st.error ? `Not running: ${st.error}` : !st.enabled ? "Off" : st.running ? `Running on port ${st.port}${st.announced ? ", announced on the network" : ""} · ${plural(st.clients.length, "client")} connected` : "Starting…";
     box.replaceChildren(
       h("div", { class: "section-title", style: { marginTop: 0 } }, "Snapcast clients"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
-        "Hearth can be the server for Snapcast clients (snapclient on HiFiBerry OS, moOde, Raspberry Pi players, phones and desktops). Each client becomes a speaker here and plays in sync with Hearth's own speakers. Point the client at this machine and the port below."),
+        "Hearth can be the server for Snapcast clients (snapclient on HiFiBerry OS, moOde, Raspberry Pi players, phones and desktops). Each client becomes a speaker here and plays in sync with Hearth's own speakers; its volume follows Hearth's slider and the other way round. Clients connect to Hearth: with the announcement on, a client started without a server address finds it by itself; otherwise point it at this machine and the port below."),
       h("div", { class: "device-list" },
         h("div", { class: `device-row stack${st.enabled ? "" : " off"}`, "data-snapcast": "server" },
           h("div", { class: "drow-main" },
@@ -3994,7 +4000,10 @@ async function fillSnapcast(box) {
             h("div", { class: "dbody" }, h("div", { class: "dname" }, "Snapcast server"),
               h("div", { class: `dmeta${st.error ? " error-text" : ""}` }, state)),
             port,
-            h("label", { class: "switch" }, sw, h("span", { class: "track" })))),
+            h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
+          h("div", { class: "dcontrols" },
+            codec,
+            h("label", { class: "snap-announce" }, ann, " Announce on the network"))),
         clients.map((o) => {
           const c = info.get(o.id);
           return deviceRow(c ? { ...o, model: [c.address, c.client && c.version ? `${c.client} ${c.version}` : c.version].filter(Boolean).join(" · ") } : o);

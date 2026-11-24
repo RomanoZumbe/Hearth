@@ -34,6 +34,15 @@ const serverRow = () => section()?.querySelector('[data-snapcast="server"]');
 check("Snapcast section in Settings → Devices", !!section() && text(section()).includes("Snapcast clients"));
 check("…server row: running on its port, no clients", await until(() => text(serverRow()).includes(`Running on port ${PORT}`) && text(serverRow()).includes("0 clients")), text(serverRow()));
 check("…port field and switch", section().querySelector('input[aria-label="Snapcast port"]').value === String(PORT) && section().querySelector('input[aria-label="Snapcast server"]').checked);
+// the announcement stays off in tests (a real client on the network must never find a test server)
+const ann = () => section().querySelector('input[aria-label="Announce on the network"]');
+check("…announce switch, off here", ann() && !ann().checked && !text(serverRow()).includes("announced"));
+const codec = () => section().querySelector('select[aria-label="Snapcast audio format"]');
+check("…audio format: FLAC by default", codec()?.value === "flac");
+codec().value = "pcm"; codec().dispatchEvent(new w.Event("change"));
+check("switch to 16-bit PCM: saved, server keeps running", await until(async () => (await api("/settings/snapcast")).codec === "pcm" && codec()?.value === "pcm") && (await api("/settings/snapcast")).running);
+codec().value = "flac"; codec().dispatchEvent(new w.Event("change"));
+check("…and back to FLAC", await until(async () => (await api("/settings/snapcast")).codec === "flac"));
 
 const c1 = client("aa:bb:cc:dd:ee:01", "living-room-pi");
 const row = () => section()?.querySelector('[data-output="snap:aa:bb:cc:dd:ee:01"]');

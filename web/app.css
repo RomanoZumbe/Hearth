@@ -972,3 +972,5 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .zp-click { color: var(--accent); }
 .rename-row { display: flex; gap: calc(8px * var(--space)); align-items: center; max-width: 420px; }
 .rename-row .rename-input { flex: 1; }
+.device-row .snap-announce { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
+.device-row .dcontrols select.snap-codec { width: auto; }

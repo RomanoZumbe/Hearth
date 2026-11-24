@@ -47,6 +47,8 @@ class FakeSnapClient:
         hello = {"Arch": "x86_64", "ClientName": "Snapclient", "HostName": host, "ID": id, "Instance": instance,
                  "MAC": id, "OS": "test", "SnapStreamProtocolVersion": 2, "Version": version}
         self.send(HELLO, self.json(hello))
+        self.hello_id = self.ids
+        self.settings_refers = []  # refersTo of each Server Settings
         threading.Thread(target=self.read, daemon=True).start()
         if time_sync:
             threading.Thread(target=self.sync, daemon=True).start()
@@ -81,10 +83,11 @@ class FakeSnapClient:
             while True:
                 h = HDR.unpack(recv_exact(self.sock, HDR.size))
                 received = self.now()
-                typ, _, _, ss, su, _, _, size = h
+                typ, _, refers, ss, su, _, _, size = h
                 p = recv_exact(self.sock, size) if size else b""
                 if typ == SERVER_SETTINGS:
                     self.settings.append(json.loads(lp(p)[0]))
+                    self.settings_refers.append(refers)
                 elif typ == CODEC_HEADER:
                     codec, at = lp(p)
                     header, _ = lp(p, at)

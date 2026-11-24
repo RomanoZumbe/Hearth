@@ -88,6 +88,10 @@ pub struct Config {
     /// TCP port for Snapcast clients.
     #[serde(default = "default_snapcast_port")]
     pub snapcast_port: u16,
+    /// Announce the Snapcast server on the network (mDNS `_snapcast._tcp`), so clients started
+    /// without a server address find it.
+    #[serde(default = "default_true")]
+    pub snapcast_announce: bool,
     /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]

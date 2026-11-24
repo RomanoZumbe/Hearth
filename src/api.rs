@@ -514,7 +514,7 @@ async fn snapcast_get() -> ApiResult<Value> {
     Ok(Json(crate::snapcast::status()))
 }
 
-async fn snapcast_put(Json(b): Json<crate::snapcast::Config>) -> ApiResult<Value> {
+async fn snapcast_put(Json(b): Json<crate::snapcast::Patch>) -> ApiResult<Value> {
     crate::snapcast::set(b).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     // Give the listener a moment so the answer says whether it runs.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;

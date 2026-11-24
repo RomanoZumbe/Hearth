@@ -54,9 +54,10 @@ pub const ERROR: u16 = 8;
 pub const HEADER_LEN: usize = 26;
 /// Largest payload accepted from a client (Hello and Client Info are small JSON objects).
 const MAX_IN: u32 = 1 << 20;
-/// Channels and bits sent (phase 1: 16-bit stereo PCM).
+/// Channels sent: clients get stereo.
 const OUT_CHANNELS: u16 = 2;
-const BITS: u16 = 16;
+/// mDNS service type Snapcast clients look for when no server address is given.
+pub const MDNS_TYPE: &str = "_snapcast._tcp.local.";
 /// Largest Wire Chunk (frames); Hearth's decoder chunks are split into pieces of this size.
 const CHUNK_FRAMES: usize = 1024;
 
@@ -134,9 +135,35 @@ pub fn codec_header(codec: &str, header: &[u8]) -> Vec<u8> {
     v
 }
 
+/// How audio goes to clients: FLAC (lossless 24-bit, the default) or 16-bit PCM.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Codec {
+    #[default]
+    Flac,
+    Pcm,
+}
+
+impl Codec {
+    pub fn bits(self) -> u16 {
+        match self {
+            Codec::Flac => crate::flac::BITS as u16,
+            Codec::Pcm => 16,
+        }
+    }
+
+    /// The Codec Header payload for stereo audio at `rate`.
+    pub fn header(self, rate: u32) -> Vec<u8> {
+        match self {
+            Codec::Flac => codec_header("flac", &crate::flac::stream_header(rate, OUT_CHANNELS)),
+            Codec::Pcm => pcm_header(rate),
+        }
+    }
+}
+
 /// The Codec Header payload for 16-bit stereo PCM at `rate`.
 pub fn pcm_header(rate: u32) -> Vec<u8> {
-    codec_header("pcm", &crate::stream::Session::header_for(rate, OUT_CHANNELS, BITS))
+    codec_header("pcm", &crate::stream::Session::header_for(rate, OUT_CHANNELS, 16))
 }
 
 /// Wire Chunk payload.
@@ -267,17 +294,50 @@ impl Client {
             .map_err(|_| anyhow!("Snapcast client {} is not reading", self.hello.display_name()))
     }
 
+    /// Send a message that answers `request` (its id in `refersTo`).
+    pub fn reply(&self, typ: u16, request: &Header, payload: Vec<u8>) -> Result<()> {
+        self.tx
+            .send_timeout(Out { typ, refers_to: request.id, received: request.received, payload }, Duration::from_secs(3))
+            .map_err(|_| anyhow!("Snapcast client {} is not reading", self.hello.display_name()))
+    }
+
     fn close(&self) {
         self.alive.store(false, Ordering::Relaxed);
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
     }
 }
 
-/// Settings → Devices: whether the Snapcast server runs and on which port.
+/// Settings → Devices: whether the Snapcast server runs, on which port, how audio is sent and
+/// whether the server announces itself on the network (mDNS) so clients find it on their own.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub enabled: bool,
     pub port: u16,
+    #[serde(default)]
+    pub codec: Codec,
+    #[serde(default = "yes")]
+    pub announce: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A change from Settings: fields left out stay as they are.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+pub struct Patch {
+    pub enabled: Option<bool>,
+    pub port: Option<u16>,
+    pub codec: Option<Codec>,
+    pub announce: Option<bool>,
+}
+
+/// Volume and mute a client had, given back when it connects again (like snapserver, which
+/// keeps them in its configuration).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Level {
+    volume: u32,
+    muted: bool,
 }
 
 struct State {
@@ -288,11 +348,16 @@ struct State {
     running: bool,
     error: Option<String>,
     clients: HashMap<String, Arc<Client>>,
+    /// Full mDNS name of the announcement, while announced.
+    announced: Option<String>,
+    levels: HashMap<String, Level>,
 }
 
 struct Ctx {
     zones: Arc<ZoneManager>,
     buffer_ms: i64,
+    /// Instance name in the mDNS announcement (the server's name).
+    name: String,
 }
 
 static CTX: OnceLock<Ctx> = OnceLock::new();
@@ -302,47 +367,70 @@ fn state() -> &'static parking_lot::Mutex<State> {
     static S: OnceLock<parking_lot::Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
         parking_lot::Mutex::new(State {
-            cfg: Config { enabled: false, port: DEFAULT_PORT },
+            cfg: Config { enabled: false, port: DEFAULT_PORT, codec: Codec::Flac, announce: true },
             generation: 0,
             running: false,
             error: None,
             clients: HashMap::new(),
+            announced: None,
+            levels: HashMap::new(),
         })
     })
 }
 
 const KV: &str = "snapcast";
+const KV_LEVELS: &str = "snapcast_levels";
 
 /// Start the Snapcast server as configured: the setting saved in Settings → Devices wins over
-/// hearth.toml (`snapcast`, `snapcast_port`). `lead_ms` is the zones' lead time; chunks are
-/// sent up to lead + 0.5 s ahead, so `bufferMs` covers that.
-pub fn init(zones: Arc<ZoneManager>, enabled: bool, port: u16, lead_ms: u64) {
+/// hearth.toml (`snapcast`, `snapcast_port`, `snapcast_announce`). `lead_ms` is the zones' lead
+/// time; chunks are sent up to lead + 0.5 s ahead, so `bufferMs` covers that.
+pub fn init(zones: Arc<ZoneManager>, enabled: bool, port: u16, announce: bool, lead_ms: u64, name: &str) {
     let saved: Option<Config> = zones.settings().kv(KV).and_then(|j| serde_json::from_str(&j).ok());
-    let cfg = saved.unwrap_or(Config { enabled, port });
+    let cfg = saved.unwrap_or(Config { enabled, port, codec: Codec::Flac, announce });
+    if let Some(levels) = zones.settings().kv(KV_LEVELS).and_then(|j| serde_json::from_str(&j).ok()) {
+        state().lock().levels = levels;
+    }
     let buffer_ms = (lead_ms as i64 + 600).max(1000);
-    let _ = CTX.set(Ctx { zones, buffer_ms });
+    let _ = CTX.set(Ctx { zones, buffer_ms, name: name.to_string() });
+    // Started fresh: whatever is configured has to be applied, so begin from "off".
+    state().lock().cfg.enabled = false;
     apply(cfg);
 }
 
 /// Change and save the configuration (Settings → Devices).
-pub fn set(cfg: Config) -> Result<()> {
+pub fn set(patch: Patch) -> Result<()> {
+    let ctx = CTX.get().ok_or_else(|| anyhow!("Snapcast server not initialised"))?;
+    let mut cfg = state().lock().cfg;
+    cfg.enabled = patch.enabled.unwrap_or(cfg.enabled);
+    cfg.port = patch.port.unwrap_or(cfg.port);
+    cfg.codec = patch.codec.unwrap_or(cfg.codec);
+    cfg.announce = patch.announce.unwrap_or(cfg.announce);
     if cfg.port == 0 {
         bail!("port must be between 1 and 65535");
     }
-    let ctx = CTX.get().ok_or_else(|| anyhow!("Snapcast server not initialised"))?;
     ctx.zones.settings().set_kv(KV, &serde_json::to_string(&cfg)?)?;
     apply(cfg);
     Ok(())
+}
+
+/// The codec sinks use from their next chunk on.
+fn codec() -> Codec {
+    state().lock().cfg.codec
 }
 
 fn apply(cfg: Config) {
     let Some(ctx) = CTX.get() else { return };
     let (old_clients, generation) = {
         let mut st = state().lock();
-        if st.cfg == cfg && (st.running || !cfg.enabled) {
+        let old = st.cfg;
+        st.cfg = cfg;
+        let same_server = old.enabled == cfg.enabled && old.port == cfg.port;
+        if same_server && (st.running || !cfg.enabled) {
+            // Only the codec or the announcement changed: no restart.
+            drop(st);
+            announce(ctx, cfg);
             return;
         }
-        st.cfg = cfg;
         st.generation = GEN.fetch_add(1, Ordering::SeqCst) + 1;
         st.running = false;
         st.error = None;
@@ -354,6 +442,7 @@ fn apply(cfg: Config) {
     }
     if !cfg.enabled {
         tracing::info!("Snapcast server off");
+        announce(ctx, cfg);
         return;
     }
     match TcpListener::bind(("0.0.0.0", cfg.port)) {
@@ -368,6 +457,63 @@ fn apply(cfg: Config) {
             tracing::warn!("Snapcast server: can't listen on tcp/{}: {e}", cfg.port);
             state().lock().error = Some(format!("can't listen on port {}: {e}", cfg.port));
         }
+    }
+    announce(ctx, cfg);
+}
+
+fn mdns() -> Option<&'static mdns_sd::ServiceDaemon> {
+    static D: OnceLock<Option<mdns_sd::ServiceDaemon>> = OnceLock::new();
+    D.get_or_init(|| match mdns_sd::ServiceDaemon::new() {
+        Ok(d) => Some(d),
+        Err(e) => {
+            tracing::warn!("Snapcast server: no mDNS announcement: {e}");
+            None
+        }
+    })
+    .as_ref()
+}
+
+/// The mDNS announcement for a server on `port`, named after the Hearth server.
+pub fn service_info(name: &str, port: u16) -> Result<mdns_sd::ServiceInfo> {
+    let host = hearth_core::hostname("hearth");
+    let host = host.split('.').next().unwrap_or("hearth");
+    Ok(mdns_sd::ServiceInfo::new(MDNS_TYPE, name, &format!("{host}.local."), "", port, None::<std::collections::HashMap<String, String>>)?.enable_addr_auto())
+}
+
+/// Announce the running server on the network, or withdraw the announcement.
+fn announce(ctx: &Ctx, cfg: Config) {
+    let want = {
+        let st = state().lock();
+        (cfg.enabled && cfg.announce && st.running).then_some(cfg.port)
+    };
+    let current = state().lock().announced.take();
+    if let (Some(full), Some(d)) = (&current, mdns()) {
+        let _ = d.unregister(full);
+    }
+    let Some(port) = want else { return };
+    let Some(d) = mdns() else { return };
+    match service_info(&ctx.name, port).and_then(|info| {
+        let full = info.get_fullname().to_string();
+        d.register(info)?;
+        Ok(full)
+    }) {
+        Ok(full) => {
+            tracing::info!("Snapcast server announced on the network as {full}");
+            state().lock().announced = Some(full);
+        }
+        Err(e) => tracing::warn!("Snapcast server: mDNS announcement failed: {e:#}"),
+    }
+}
+
+/// Remember a client's volume and mute for its next connection.
+fn remember_level(output_id: &str, volume: u32, muted: bool) {
+    let json = {
+        let mut st = state().lock();
+        st.levels.insert(output_id.to_string(), Level { volume, muted });
+        serde_json::to_string(&st.levels).ok()
+    };
+    if let (Some(ctx), Some(j)) = (CTX.get(), json) {
+        let _ = ctx.zones.settings().set_kv(KV_LEVELS, &j);
     }
 }
 
@@ -405,9 +551,9 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
-    let (h, p) = read_msg(&mut reader)?;
-    if h.typ != HELLO {
-        bail!("expected Hello, got message type {}", h.typ);
+    let (hello_hdr, p) = read_msg(&mut reader)?;
+    if hello_hdr.typ != HELLO {
+        bail!("expected Hello, got message type {}", hello_hdr.typ);
     }
     let hello: Hello = serde_json::from_value(parse_json_payload(&p)?)?;
     // Time requests come about once a second; a long silence means the client is gone.
@@ -442,10 +588,12 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
         }
     }
 
-    // Settings first, then a codec header so the client is ready; the sink sends the real
-    // format once something plays.
-    client.send(SERVER_SETTINGS, json_payload(&server_settings(buffer_ms, 100, false)))?;
-    client.send(CODEC_HEADER, pcm_header(48_000))?;
+    // Server Settings answer the Hello (`refersTo` = the Hello's id; clients wait for that
+    // reply and reconnect without it), with the volume it had last time. Then a codec header so
+    // the client is ready; the sink sends the real format once something plays.
+    let level = state().lock().levels.get(&client.output_id).copied().unwrap_or(Level { volume: 100, muted: false });
+    client.reply(SERVER_SETTINGS, &hello_hdr, json_payload(&server_settings(buffer_ms, level.volume, level.muted)))?;
+    client.send(CODEC_HEADER, codec().header(48_000))?;
 
     let sink_client = client.clone();
     let output = Output::new(
@@ -454,6 +602,17 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
         OutputKind::Snapcast,
         Box::new(move || Ok(Box::new(SnapSink::new(sink_client.clone())) as Box<dyn Sink>)),
     );
+    // The client sets its own volume (its mixer, or its software volume) from Server Settings.
+    let vol_client = client.clone();
+    output.attach_volume(
+        Box::new(move |volume, muted| {
+            let _ = vol_client.send(SERVER_SETTINGS, json_payload(&server_settings(vol_client.buffer_ms, volume, muted)));
+            remember_level(&vol_client.output_id, volume, muted);
+        }),
+        level.volume,
+        level.muted,
+    );
+    output.set_volume_control(Some("Snapcast client volume".into()));
     tracing::info!(
         "Snapcast client connected: {} ({}, {} {}) from {peer}",
         client.hello.display_name(),
@@ -466,6 +625,15 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
     let result = (|| -> Result<()> {
         loop {
             let (h, p) = read_msg(&mut reader)?;
+            tracing::debug!(
+                "Snapcast {} → type {} id {} refersTo {} size {}{}",
+                client.hello.display_name(),
+                h.typ,
+                h.id,
+                h.refers_to,
+                h.size,
+                if h.typ == TIME || h.typ == WIRE_CHUNK { String::new() } else { format!(" {:?}", String::from_utf8_lossy(p.get(4..).unwrap_or(&[]))) }
+            );
             if !client.alive.load(Ordering::Relaxed) {
                 return Ok(());
             }
@@ -479,8 +647,14 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
                     let _ = client.tx.try_send(Out { typ: TIME, refers_to: h.id, received: h.received, payload });
                 }
                 CLIENT_INFO => {
+                    // Volume changed on the client itself (its mixer, volume keys).
                     if let Ok(v) = parse_json_payload(&p) {
-                        tracing::debug!("Snapcast client {}: client info {v}", client.hello.display_name());
+                        if let Some(volume) = v["volume"].as_u64().map(|x| x.min(100) as u32) {
+                            let muted = v["muted"].as_bool().unwrap_or(output.muted());
+                            output.note_device_level(volume, muted);
+                            remember_level(&client.output_id, volume, muted);
+                            crate::output::volume_changed(&client.output_id);
+                        }
                     }
                 }
                 HELLO => {}
@@ -489,6 +663,9 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
         }
     })();
 
+    if let Err(e) = &result {
+        tracing::debug!("Snapcast {}: connection ended: {e:#}", client.hello.display_name());
+    }
     client.close();
     let (replaced, stopped) = {
         let mut st = state().lock();
@@ -524,6 +701,9 @@ fn writer_loop(stream: TcpStream, rx: Receiver<Out>, client: &Client) {
                 received: m.received,
                 size: m.payload.len() as u32,
             };
+            if m.typ != WIRE_CHUNK {
+                tracing::debug!("Snapcast {} ← type {} id {} refersTo {} size {}", client.hello.display_name(), h.typ, h.id, h.refers_to, h.size);
+            }
             w.write_all(&h.encode())?;
             w.write_all(&m.payload)?;
             if rx.is_empty() {
@@ -554,6 +734,9 @@ pub fn status() -> Value {
     json!({
         "enabled": st.cfg.enabled,
         "port": st.cfg.port,
+        "codec": st.cfg.codec,
+        "announce": st.cfg.announce,
+        "announced": st.announced.is_some(),
         "running": st.running,
         "error": st.error,
         "clients": clients.iter().map(|c| json!({
@@ -571,10 +754,14 @@ pub fn status() -> Value {
 
 // ---------- sink ----------
 
-/// Sends a zone's audio to one client as timestamped 16-bit PCM Wire Chunks.
+/// Sends a zone's audio to one client as timestamped Wire Chunks (FLAC or 16-bit PCM).
 pub struct SnapSink {
     client: Arc<Client>,
     fmt: Option<Format>,
+    /// Codec of the last Codec Header; a change in Settings takes effect at the next chunk.
+    codec: Codec,
+    /// Frames sent since the last Codec Header (FLAC frame numbering).
+    sent: u64,
     /// The client's decoder must be (re)initialised before the next chunk: after a format
     /// change, and after a flush (a new Codec Header also drops what the client buffered).
     need_header: bool,
@@ -586,7 +773,7 @@ pub struct SnapSink {
 
 impl SnapSink {
     pub fn new(client: Arc<Client>) -> Self {
-        Self { client, fmt: None, need_header: true, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, clock: clock::local() }
+        Self { client, fmt: None, codec: codec(), sent: 0, need_header: true, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, clock: clock::local() }
     }
 }
 
@@ -605,9 +792,12 @@ impl Sink for SnapSink {
 
     fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
         let fmt = self.fmt.ok_or_else(|| anyhow!("not configured"))?;
-        if self.need_header {
-            self.client.send(CODEC_HEADER, pcm_header(fmt.rate))?;
+        let codec = codec();
+        if self.need_header || codec != self.codec {
+            self.codec = codec;
+            self.client.send(CODEC_HEADER, codec.header(fmt.rate))?;
             self.need_header = false;
+            self.sent = 0;
         }
         let mut data = samples;
         if fmt.channels != OUT_CHANNELS {
@@ -620,10 +810,20 @@ impl Sink for SnapSink {
         let mut at = 0;
         while at < frames {
             let n = (frames - at).min(CHUNK_FRAMES);
-            self.bytes.clear();
-            to_s16le(&data[at * ch..(at + n) * ch], &mut self.bytes);
+            let part = &data[at * ch..(at + n) * ch];
             let ts = play_at + clock::frames_to_ns(at as u64, fmt.rate) - buffer_ns;
-            self.client.send(WIRE_CHUNK, wire_chunk(ts, &self.bytes))?;
+            match codec {
+                Codec::Pcm => {
+                    self.bytes.clear();
+                    to_s16le(part, &mut self.bytes);
+                    self.client.send(WIRE_CHUNK, wire_chunk(ts, &self.bytes))?;
+                }
+                Codec::Flac => {
+                    let frames = crate::flac::encode(part, ch, fmt.rate, self.sent);
+                    self.client.send(WIRE_CHUNK, wire_chunk(ts, &frames))?;
+                }
+            }
+            self.sent += n as u64;
             at += n;
         }
         self.end_at = play_at + clock::frames_to_ns(frames as u64, fmt.rate);
@@ -646,7 +846,8 @@ impl Sink for SnapSink {
     }
 
     fn bit_perfect(&self) -> bool {
-        false
+        // FLAC carries 24 bits losslessly; stereo sources pass unchanged.
+        self.codec == Codec::Flac && self.fmt.is_some_and(|f| f.channels == OUT_CHANNELS)
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
@@ -657,12 +858,16 @@ impl Sink for SnapSink {
                 v.push(channels_step(f.channels, OUT_CHANNELS));
             }
         }
-        v.push(Step::new("transport", None, format!("Snapcast stream · PCM {BITS}-bit")).detail("timestamped audio, played in sync by the Snapcast client"));
+        let label = match self.codec {
+            Codec::Flac => "Snapcast stream · FLAC, lossless 24-bit",
+            Codec::Pcm => "Snapcast stream · PCM 16-bit",
+        };
+        v.push(Step::new("transport", None, label).detail("timestamped audio, played in sync by the Snapcast client"));
         v
     }
 
     fn output_bits(&self) -> Option<u16> {
-        Some(BITS)
+        Some(self.codec.bits())
     }
 }
 
@@ -710,6 +915,21 @@ mod tests {
         let s = parse_json_payload(&json_payload(&server_settings(1000, 120, true))).unwrap();
         assert_eq!(s, json!({ "bufferMs": 1000, "latency": 0, "volume": 100, "muted": true }));
         assert!(parse_json_payload(&[9, 0, 0, 0, b'{']).is_err());
+    }
+
+    #[test]
+    fn codecs_and_settings() {
+        let f = Codec::Flac.header(48_000);
+        assert_eq!(&f[4..8], b"flac");
+        assert_eq!(&f[12..16], b"fLaC");
+        assert_eq!(Codec::Flac.bits(), 24);
+        assert_eq!(&Codec::Pcm.header(48_000)[4..7], b"pcm");
+        let c: Config = serde_json::from_str(r#"{"enabled":true,"port":1704}"#).unwrap();
+        assert_eq!((c.codec, c.announce), (Codec::Flac, true));
+        assert_eq!(serde_json::to_value(Codec::Pcm).unwrap(), json!("pcm"));
+        let info = service_info("Hearth", 1704).unwrap();
+        assert_eq!(info.get_fullname(), "Hearth._snapcast._tcp.local.");
+        assert_eq!(info.get_port(), 1704);
     }
 
     #[test]

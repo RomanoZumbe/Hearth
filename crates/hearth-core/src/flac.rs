@@ -272,6 +272,27 @@ fn rate_code(rate: u32) -> (u64, Option<(u32, u64)>) {
     }
 }
 
+/// The start of a FLAC stream for frames from [`encode`]: the `fLaC` marker and a STREAMINFO
+/// block (block sizes 16..65535, frame sizes, length and MD5 unknown).
+pub fn stream_header(rate: u32, channels: u16) -> Vec<u8> {
+    let mut out = b"fLaC".to_vec();
+    out.extend([0x80, 0, 0, 34]); // last metadata block, STREAMINFO, 34 bytes
+    let mut si = BitWriter::new(Vec::new());
+    si.put(16, 16);
+    si.put(16, MAX_BLOCK as u64);
+    si.put(24, 0);
+    si.put(24, 0);
+    si.put(20, rate as u64);
+    si.put(3, channels.clamp(1, 8) as u64 - 1);
+    si.put(5, BITS as u64 - 1);
+    si.put(4, 0);
+    si.put(32, 0);
+    let mut si = si.finish();
+    si.extend([0u8; 16]);
+    out.extend(si);
+    out
+}
+
 /// Encode interleaved float samples as FLAC frames (24-bit) starting at `sample_number`
 /// (per channel). Blocks longer than FLAC allows become several frames.
 pub fn encode(samples: &[f32], channels: usize, rate: u32, sample_number: u64) -> Vec<u8> {
@@ -591,6 +612,18 @@ mod tests {
         let mid = enc.len() / 2;
         enc[mid] ^= 0x10;
         assert!(decode(&enc).is_err());
+    }
+
+    #[test]
+    fn stream_header_layout() {
+        let h = stream_header(44_100, 2);
+        assert_eq!(&h[..8], &[b'f', b'L', b'a', b'C', 0x80, 0, 0, 34]);
+        assert_eq!(h.len(), 42);
+        // sample rate (20 bits), channels − 1 (3 bits), bits − 1 (5 bits)
+        let v = u32::from_be_bytes(h[18..22].try_into().unwrap());
+        assert_eq!(v >> 12, 44_100);
+        assert_eq!((v >> 9) & 7, 1);
+        assert_eq!((v >> 4) & 31, 23);
     }
 
     /// The frames are standard FLAC: symphonia decodes a stream made of them identically.
