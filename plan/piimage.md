@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phase 1 done** (2026-11-24); phases 2–7 open. Self-contained.
+Status: **phases 1–2 done** (2026-11-24); phases 3–7 open. Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -68,6 +68,32 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
      token) to `/run/hearth/kiosk.url`, which the kiosk service waits for.
    - **Tests:** a jsdom UI suite for kiosk mode; a fake bridge for the token message.
 
+   *As built:*
+   - **Protocol:** Hello gets `kiosk: bool`, which older servers ignore. HEP 22 `Kiosk`
+     `{http_port, path}` (srv→br) is sent only to such bridges, so older bridges never see it.
+   - **Server** (`src/bridge.rs`):
+     - `kiosk_for` builds `/?kiosk=1&output=<first enabled card>&token=…#/now`, sent with every
+       config push when it changed (`kiosk_sent`).
+     - The web port comes from `bridge::set_web` (main).
+   - **Tokens:**
+     - One kiosk token per bridge (kv `kiosk_tokens`, 128-bit random), dropped when the
+       bridge is forgotten.
+     - `auth::authorized` and `login` accept it like the key; the cookie then holds the token.
+   - **Bridge:** `--kiosk-url-file FILE` writes `http://<server>:<port><path>` atomically
+     (tmp + rename) when it changes. The token is left out of the log.
+   - **Web:**
+     - `KIOSK` from `location.search`: `output`, `token`, `idle` (60 s); light effects when
+       `deviceMemory` ≤ 1.
+     - `kioskFollow` in `scheduleZoneRender` selects the zone holding the output.
+     - `kioskStart` opens `#/now` expanded and goes back after the idle time.
+     - `kioskLogin` logs in with the token and removes it from the address. No pointer, no
+       "Log out".
+   - **Tests:**
+     - `kiosk` (13 checks): the real bridge, server with a key, token login, the card switch,
+       a bridge without a screen getting no kiosk message.
+     - `kioskgui` (9 checks): following the zone through group and ungroup, expanded view,
+       going back after idle.
+     - Not covered: the page's own token login (the API test covers the request).
 3. **The image** (pi-gen in Docker; `tools/pi-image/`, custom stage `stage-hearth`).
    - **Contents:**
      - Pi OS Lite arm64 (Pi 3/4/5);

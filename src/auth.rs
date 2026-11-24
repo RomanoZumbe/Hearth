@@ -62,7 +62,7 @@ pub fn presented(headers: &HeaderMap, query: Option<&str>) -> Option<String> {
 pub fn authorized(s: &AppState, headers: &HeaderMap, query: Option<&str>) -> bool {
     match &s.access_key {
         None => true,
-        Some(key) => presented(headers, query).is_some_and(|k| same(&k, key)),
+        Some(key) => presented(headers, query).is_some_and(|k| same(&k, key) || crate::bridge::kiosk_token_valid(&k)),
     }
 }
 
@@ -88,7 +88,14 @@ fn cookie(value: &str, max_age: u64) -> HeaderValue {
 
 pub async fn login(State(s): State<AppState>, Json(b): Json<LoginBody>) -> Response {
     let Some(key) = &s.access_key else { return StatusCode::NO_CONTENT.into_response() };
-    if !same(b.key.trim(), key) {
+    // A bridge screen logs in with its kiosk token; the cookie then holds that token.
+    let given = b.key.trim();
+    if crate::bridge::kiosk_token_valid(given) {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        res.headers_mut().insert(header::SET_COOKIE, cookie(given, 365 * 24 * 3600));
+        return res;
+    }
+    if !same(given, key) {
         // Slow down guessing.
         tokio::time::sleep(std::time::Duration::from_millis(600)).await;
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "wrong access key" }))).into_response();

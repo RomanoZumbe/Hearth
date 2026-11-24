@@ -49,6 +49,9 @@ pub struct Options {
     pub format: Option<String>,
     /// State file (stable id, last server).
     pub state: Option<PathBuf>,
+    /// A screen shows Hearth: write the page it should open here (server address, web port,
+    /// this bridge's zone), whenever it changes.
+    pub kiosk_url_file: Option<PathBuf>,
 }
 
 /// Saved between runs.
@@ -219,6 +222,31 @@ fn send_devices(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> Result<boo
     Ok(true)
 }
 
+/// Write the page the screen should show (atomically: the kiosk watches the file).
+fn write_kiosk_url(sh: &Shared, k: &proto::Kiosk) {
+    let Some(path) = &sh.opts.kiosk_url_file else { return };
+    let host = match sh.addr.ip() {
+        std::net::IpAddr::V6(ip) => format!("[{ip}]"),
+        ip => ip.to_string(),
+    };
+    let url = format!("http://{host}:{}{}\n", k.http_port, k.path);
+    if std::fs::read_to_string(path).is_ok_and(|old| old == url) {
+        return;
+    }
+    let tmp = path.with_extension("tmp");
+    let res = (|| -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&tmp, &url)?;
+        std::fs::rename(&tmp, path)
+    })();
+    match res {
+        Ok(()) => tracing::info!("screen: {}", url.trim().split("token=").next().unwrap_or("")),
+        Err(e) => tracing::warn!("writing {}: {e}", path.display()),
+    }
+}
+
 /// One control connection, until it closes.
 fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()> {
     let stream = client::connect(addr)?;
@@ -236,6 +264,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         parent: None,
         device: None,
         host: client::machine_id(),
+        kiosk: opts.kiosk_url_file.is_some(),
     };
     proto::write_msg(&mut &stream, &Msg::Hello(hello))?;
     let sh = Arc::new(Shared {
@@ -292,6 +321,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     }
                 }
                 Msg::BridgeConfig(cfg) => apply_config(&sh, cfg),
+                Msg::Kiosk(k) => write_kiosk_url(&sh, &k),
                 Msg::Volume(v) => match sh.controls.lock().get(&v.dev) {
                     Some(c) => c.set(Level { volume: v.volume.min(100), muted: v.muted }),
                     None => tracing::debug!("volume for {} ignored: Hearth doesn't use its mixer", v.dev),
@@ -489,6 +519,7 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
         parent: Some(sh.id.clone()),
         device: Some(dev.to_string()),
         host: None,
+        kiosk: false,
     };
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     proto::write_msg(&mut *writer.lock(), &Msg::Hello(hello))?;

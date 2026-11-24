@@ -370,6 +370,25 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 
+// ---------- kiosk (a bridge's screen) ----------
+/// `?kiosk=1&output=<id>[&token=…][&idle=s]`: the page a Hearth bridge's screen opens. It
+/// shows the zone of that output (following it when grouped or ungrouped), opens Now Playing
+/// expanded, goes back there after `idle` seconds without a touch (60), and logs in with the
+/// bridge's kiosk token when the server needs an access key.
+const KIOSK = (() => {
+  let q;
+  try { q = new URLSearchParams(location.search); } catch { return null; }
+  if (q.get("kiosk") !== "1") return null;
+  return {
+    output: q.get("output"),
+    token: q.get("token"),
+    idleMs: Math.max(5, +q.get("idle") || 60) * 1000,
+    // a Pi 3 (1 GB): lighter wave effects
+    light: (navigator.deviceMemory ?? 8) <= 1,
+    lastTouch: Date.now(),
+  };
+})();
+
 // ---------- state ----------
 const S = {
   zones: new Map(), // id -> snapshot
@@ -559,6 +578,7 @@ function scheduleZoneRender() {
   zoneRenderQueued = true;
   requestAnimationFrame(() => {
     zoneRenderQueued = false;
+    kioskFollow();
     renderPlayer();
     renderZonePanel();
     rerenderIfZoneDependent();
@@ -1164,7 +1184,7 @@ const WFX = { now: Wave.createFx(), bar: Wave.createFx() };
 /** "Reduce motion" turns the moving effects off; touch devices get lighter ones. */
 function motionOpts() {
   const mq = (q) => { try { return !!window.matchMedia?.(q)?.matches; } catch { return false; } };
-  return { reduced: mq("(prefers-reduced-motion: reduce)"), light: mq("(pointer: coarse)") };
+  return { reduced: mq("(prefers-reduced-motion: reduce)"), light: mq("(pointer: coarse)") || !!KIOSK?.light };
 }
 /** Advance a place's effects from the music: the player bar from the shared stream, Now
  *  Playing from its own spectrum connection. */
@@ -3818,7 +3838,7 @@ function renderSettings() {
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
-  const logout = S.auth ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
+  const logout = S.auth && !KIOSK ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
@@ -5588,8 +5608,52 @@ if (!location.hash || location.hash === "#" || location.hash === "#/") history.r
   } catch { /* no stored theme */ }
   refreshIcons();
 })();
-render();
-connect();
+/// Kiosk: select the zone that holds the bridge's output (its id changes when it is grouped).
+function kioskFollow() {
+  if (!KIOSK?.output) return;
+  const z = [...S.zones.values()].find((z) => z.outputs.some((o) => o.id === KIOSK.output));
+  if (z && S.zoneId !== z.id) {
+    S.zoneId = z.id;
+    store.set("hearth.zone", z.id);
+    rerenderIfZoneDependent();
+  }
+}
+
+function kioskStart() {
+  document.documentElement.classList.add("kiosk");
+  const home = () => {
+    if (route().name !== "now") location.hash = "#/now";
+    if (!document.documentElement.classList.contains("np-expanded")) setTimeout(() => npSetExpanded(true), 0);
+  };
+  home();
+  for (const ev of ["pointerdown", "keydown", "touchstart", "wheel"]) addEventListener(ev, () => { KIOSK.lastTouch = Date.now(); }, { passive: true, capture: true });
+  // back to Now Playing, expanded, after a while without a touch
+  setInterval(() => {
+    const away = route().name !== "now" || !document.documentElement.classList.contains("np-expanded");
+    if (away && Date.now() - KIOSK.lastTouch > KIOSK.idleMs) {
+      document.querySelector(".backdrop")?.click();
+      home();
+    }
+  }, 1000);
+}
+
+/// Log in with the bridge's kiosk token, then drop it from the address.
+async function kioskLogin() {
+  try {
+    await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: KIOSK.token }) });
+  } catch { /* the server is still starting; the login screen will show */ }
+  const q = new URLSearchParams(location.search);
+  q.delete("token");
+  try { history.replaceState(null, "", `${location.pathname}?${q}${location.hash}`); } catch { /* ignore */ }
+}
+
+const boot = () => {
+  if (KIOSK) kioskStart();
+  render();
+  connect();
+};
+if (KIOSK?.token) kioskLogin().finally(boot);
+else boot();
 
 // ---------- This Browser: the web app as a speaker (web/endpoint.js) ----------
 // On per browser (`hearth.endpoint.enabled`), never inside the Android app (it has its own

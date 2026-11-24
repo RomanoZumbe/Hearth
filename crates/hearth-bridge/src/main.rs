@@ -42,6 +42,10 @@ struct Args {
     /// State file (stable id, last server). Default: ~/.local/state/hearth-bridge/state.json
     #[arg(long)]
     state: Option<std::path::PathBuf>,
+    /// For a screen showing Hearth (the Pi image's kiosk): write the page to open to this
+    /// file, kept up to date (server address, web port, this bridge's zone).
+    #[arg(long, value_name = "FILE")]
+    kiosk_url_file: Option<std::path::PathBuf>,
     /// List sound cards and inputs and exit.
     #[arg(long)]
     list_devices: bool,
@@ -68,5 +72,6 @@ fn main() {
         system_sound: !a.no_system_sound,
         format: a.format.filter(|f| f != "f32"),
         state: a.state,
+        kiosk_url_file: a.kiosk_url_file,
     });
 }

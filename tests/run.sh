@@ -257,6 +257,7 @@ suite_bridgearm64() {
     server basic "null_outputs = 1" "endpoint_port = 19363"
     HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" HEARTH_EP_PORT=19363 run python3 tests/api/bridgeprog.py "$WORK"
 }
+suite_kioskarm64() { server basic "null_outputs = 1" "endpoint_port = 19365" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19365 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/kiosk.py "$WORK"; }
 suite_serverarm64() {
     BIN_NATIVE=$BIN; BIN="$ARM64/qemu/hearth"
     server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"
@@ -289,6 +290,8 @@ suite_groupsync() {
     HEARTH_EP_PORT=19362 run python3 tests/api/groupsync.py "$WORK/mpd-fake.json" "$WORK/sonos-fake.json"
 }
 suite_groupsyncgui() { FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/groupsync.mjs web; }
+suite_kiosk()    { server basic "null_outputs = 1" "endpoint_port = 19364" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19364 run python3 tests/api/kiosk.py "$WORK"; }
+suite_kioskgui() { server basic "null_outputs = 3"; run node tests/ui/kiosk.mjs web; }
 suite_parity()   { server basic "null_outputs = 1" "endpoint_port = 19358" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; HEARTH_EP_PORT=19358 run python3 tests/api/parity.py "$WORK"; }
 suite_waveeditorgui() {
     d="$WORK/themes-waveeditor-$$"; mkdir -p "$d"; cp -r "$ROOT/themes/." "$d/"
@@ -301,9 +304,9 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
-[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 serverarm64"
+[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 serverarm64"
 SUITES=${*:-$ALL}
 
 say "unit tests"

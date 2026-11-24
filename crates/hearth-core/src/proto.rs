@@ -34,6 +34,7 @@
 //! | 19 InputStop    | srv→br | JSON `{"dev": id}` |
 //! | 20 InputData    | br→srv | `u16 index, u8 format, i64 captured_at (server clock ns), samples` |
 //! | 21 Volume       | both   | JSON [`Volume`]: srv→br set a card's mixer; br→srv its level (also when changed on the machine) |
+//! | 22 Kiosk        | srv→br | JSON [`Kiosk`]: what a screen on the bridge shows (only to bridges whose Hello has `kiosk: true`) |
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -95,6 +96,18 @@ pub struct Hello {
     /// server's own machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// A bridge with a screen: wants [`Msg::Kiosk`] (servers that don't know it ignore it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kiosk: bool,
+}
+
+/// Message 22: the page a bridge's screen shows, on the server's web port.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Kiosk {
+    pub http_port: u16,
+    /// Path and query, e.g. `/?kiosk=1&output=br%3Aloft%3Ahw0#/now` (with `token=` when the
+    /// server needs an access key: a token only good for this, not the key).
+    pub path: String,
 }
 
 /// A bridge's sound cards and inputs (message 16).
@@ -206,6 +219,7 @@ pub enum Msg {
     /// Captured audio from a bridge input.
     InputData { index: u16, format: SampleFormat, captured_at: i64, data: Vec<u8> },
     Volume(Volume),
+    Kiosk(Kiosk),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -415,6 +429,10 @@ impl Msg {
                 p.extend(serde_json::to_vec(v).unwrap());
                 21
             }
+            Msg::Kiosk(k) => {
+                p.extend(serde_json::to_vec(k).unwrap());
+                22
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -524,6 +542,7 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
             }
         }
         21 => Msg::Volume(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        22 => Msg::Kiosk(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -621,7 +640,7 @@ mod tests {
             Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
             other => panic!("{other:?}"),
         }
-        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None };
+        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false };
         assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
     }
 
@@ -640,6 +659,7 @@ mod tests {
             Msg::InputStart(InputStart { dev: "x".into(), rate: 96000, channels: 2, format: "flac".into() }),
             Msg::InputStop { dev: "x".into() },
             Msg::Volume(Volume { dev: "x".into(), volume: 37, muted: true }),
+            Msg::Kiosk(Kiosk { http_port: 9330, path: "/?kiosk=1&output=br%3Ax%3Ay#/now".into() }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

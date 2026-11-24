@@ -79,6 +79,78 @@ struct Online {
     cards: HashMap<String, Arc<EndpointConn>>,
     /// Mixer levels the bridge reported, by card.
     levels: HashMap<String, (u32, bool)>,
+    /// The bridge has a screen (Hello `kiosk`), and what it was last told to show.
+    kiosk: bool,
+    kiosk_sent: Option<proto::Kiosk>,
+}
+
+/// The web port and whether an access key is needed, for kiosk pages (set at startup).
+static WEB: OnceLock<(u16, bool)> = OnceLock::new();
+
+pub fn set_web(http_port: u16, access_key: bool) {
+    let _ = WEB.set((http_port, access_key));
+}
+
+const KIOSK_TOKENS: &str = "kiosk_tokens";
+
+/// Kiosk tokens by bridge: each bridge's screen logs in with its own token, never the key.
+fn kiosk_tokens() -> &'static Mutex<Option<BTreeMap<String, String>>> {
+    static T: OnceLock<Mutex<Option<BTreeMap<String, String>>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(None))
+}
+
+fn kiosk_token(settings: &Settings, key: &str) -> String {
+    let mut g = kiosk_tokens().lock();
+    let map = g.get_or_insert_with(|| settings.kv(KIOSK_TOKENS).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default());
+    if let Some(t) = map.get(key) {
+        return t.clone();
+    }
+    let t = crate::auth::random_token();
+    map.insert(key.to_string(), t.clone());
+    let _ = settings.set_kv(KIOSK_TOKENS, &serde_json::to_string(&*map).unwrap_or_default());
+    t
+}
+
+/// Whether `token` is a bridge's kiosk token (accepted like the access key).
+pub fn kiosk_token_valid(token: &str) -> bool {
+    let mut g = kiosk_tokens().lock();
+    if g.is_none() {
+        let loaded = registry().lock().as_ref().and_then(|r| r.settings.kv(KIOSK_TOKENS)).and_then(|j| serde_json::from_str(&j).ok());
+        *g = Some(loaded.unwrap_or_default());
+    }
+    g.as_ref().is_some_and(|m| m.values().any(|t| crate::auth::same(t, token)))
+}
+
+fn drop_kiosk_token(settings: &Settings, key: &str) {
+    let mut g = kiosk_tokens().lock();
+    if let Some(map) = g.as_mut() {
+        if map.remove(key).is_some() {
+            let _ = settings.set_kv(KIOSK_TOKENS, &serde_json::to_string(&*map).unwrap_or_default());
+        }
+    } else if let Some(mut map) = settings.kv(KIOSK_TOKENS).and_then(|j| serde_json::from_str::<BTreeMap<String, String>>(&j).ok()) {
+        if map.remove(key).is_some() {
+            let _ = settings.set_kv(KIOSK_TOKENS, &serde_json::to_string(&map).unwrap_or_default());
+        }
+    }
+}
+
+/// What a bridge's screen shows: the zone of its first card that is switched on.
+fn kiosk_for(r: &Registry, key: &str) -> Option<proto::Kiosk> {
+    let &(http_port, auth) = WEB.get()?;
+    let cfg = config_for(r, key);
+    let card = cfg.outputs.iter().find(|(_, c)| c.enabled).map(|(dev, _)| output_id(key, dev));
+    let mut q = vec!["kiosk=1".to_string()];
+    if let Some(c) = card {
+        q.push(format!("output={}", url_encode(&c)));
+    }
+    if auth {
+        q.push(format!("token={}", kiosk_token(&r.settings, key)));
+    }
+    Some(proto::Kiosk { http_port, path: format!("/?{}#/now", q.join("&")) })
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 struct Registry {
@@ -189,9 +261,17 @@ fn attach(o: &crate::output::Output, conn: &Arc<EndpointConn>, dev: &str, level:
     }), v, m);
 }
 
-fn push_config(r: &Registry, key: &str) {
+fn push_config(r: &mut Registry, key: &str) {
     if let Some(on) = r.online.get(key) {
         let _ = on.conn.send(Msg::BridgeConfig(config_for(r, key)));
+    }
+    // A bridge with a screen: what it shows follows its cards.
+    let kiosk = r.online.get(key).filter(|o| o.kiosk).and_then(|_| kiosk_for(r, key));
+    if let (Some(k), Some(on)) = (kiosk, r.online.get_mut(key)) {
+        if on.kiosk_sent.as_ref() != Some(&k) {
+            let _ = on.conn.send(Msg::Kiosk(k.clone()));
+            on.kiosk_sent = Some(k);
+        }
     }
 }
 
@@ -284,7 +364,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
         s.address = peer.split(':').next().unwrap_or(peer).to_string();
         s.version = hello.version.clone();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new() });
+        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None });
         persist(r, &key);
         notify(r);
         Ok(())
@@ -755,6 +835,7 @@ pub fn forget(key: &str) -> Result<()> {
             bail!("no such bridge: {key}");
         }
         r.settings.delete_bridge(key)?;
+        drop_kiosk_token(&r.settings, key);
         notify(r);
         Ok(())
     })

@@ -155,6 +155,8 @@ class FakeBridge:
                     dev = json.loads(p)["dev"]
                     self.log.append(("input_stop", dev))
                     self.sending.pop(dev, None)
+                elif ty == 22:
+                    self.log.append(("kiosk", json.loads(p)))
         except (EOFError, OSError):
             pass
         self.ended.set()

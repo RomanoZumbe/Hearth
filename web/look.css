@@ -331,3 +331,6 @@
 .te-contrast-row { display: flex; gap: 6px; }
 .te-foot { position: sticky; bottom: -16px; display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 0 16px; margin-top: auto; background: var(--bg-raised); border-top: 1px solid var(--line); }
 .te-delete { margin-left: auto; color: var(--danger); }
+
+/* A bridge's screen (?kiosk=1): no pointer. */
+.kiosk, .kiosk * { cursor: none !important; }

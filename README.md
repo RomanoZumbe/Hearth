@@ -14,6 +14,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 # offers all its sound cards, its system sound and audio inputs; choose what Hearth uses in
 # Settings -> Devices. --list-devices shows them; --only-device ID, --no-inputs and
 # --no-system-sound restrict what the machine offers; --device ID offers exactly one card.
+# --kiosk-url-file FILE: for a screen on the bridge, writes the page to open (Now Playing,
+# expanded, this bridge's zone; with an access key a kiosk token instead of the key).
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
 tools/build_arm64.sh                   # Raspberry Pi 3/4/5 (64-bit) builds of server and bridge,
                                        # in a Docker container: target/arm64/dist/
