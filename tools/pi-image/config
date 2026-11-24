@@ -1,0 +1,13 @@
+# pi-gen settings for the Hearth image (copied into pi-gen by tools/pi-image/build.sh).
+IMG_NAME="hearth-pi"
+RELEASE="trixie"
+DEPLOY_COMPRESSION="xz"
+STAGE_LIST="stage0 stage1 stage2 stage-hearth"
+TARGET_HOSTNAME="hearth"
+# The user, Wi-Fi, SSH, locale and time zone come from Raspberry Pi Imager's settings. No
+# first-boot user wizard (it would wait on a screen without a keyboard): the default user gets
+# a random password at build time that is never stored (build.sh adds FIRST_USER_PASS).
+FIRST_USER_NAME="pi"
+DISABLE_FIRST_BOOT_USER_RENAME=1
+ENABLE_SSH=0
+PI_GEN_RELEASE="Hearth"

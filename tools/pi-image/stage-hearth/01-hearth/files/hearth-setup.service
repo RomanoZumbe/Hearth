@@ -1,0 +1,14 @@
+[Unit]
+Description=Hearth: apply hearth.txt (bridge, screen, DAC, data partition, read-only system)
+DefaultDependencies=no
+After=local-fs.target systemd-remount-fs.service
+Before=hearth-bridge.service hearth-kiosk.service
+Wants=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/hearth/bin/hearth-setup
+
+[Install]
+WantedBy=multi-user.target

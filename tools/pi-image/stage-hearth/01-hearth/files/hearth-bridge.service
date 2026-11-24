@@ -1,0 +1,18 @@
+[Unit]
+Description=Hearth bridge (this Pi's sound cards for the Hearth server)
+After=network-online.target sound.target hearth-setup.service
+Wants=network-online.target
+Requires=hearth-setup.service
+ConditionPathExists=/run/hearth/role-bridge
+
+[Service]
+User=hearth
+Group=hearth
+SupplementaryGroups=audio
+ExecStart=/opt/hearth/bin/hearth-bridge-start
+Restart=always
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

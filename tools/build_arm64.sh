@@ -20,6 +20,8 @@ docker run --rm -u "$(id -u):$(id -g)" \
 out=target/arm64/aarch64-unknown-linux-gnu/release
 mkdir -p target/arm64/dist
 cp "$out/hearth" "$out/hearth-bridge" target/arm64/dist/
+# no debug symbols on the Pi (the server shrinks from ~24 MB to ~13 MB)
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -w /src "$IMAGE" aarch64-linux-gnu-strip target/arm64/dist/hearth target/arm64/dist/hearth-bridge
 # The Pi's libraries from the container, and launchers that run the binaries here under
 # qemu-user (for tests): target/arm64/qemu/hearth-bridge ...
 mkdir -p target/arm64/sysroot target/arm64/qemu

@@ -1,0 +1,172 @@
+"""Pi image phase 3: the first-boot setup (tools/pi-image/.../hearth-setup) and the image's
+shell scripts, tested here without a Pi: hearth.txt parsing, the bridge's arguments (names
+with spaces and quotes survive the start script), config.txt and cmdline.txt edits, planning
+the /data partition, and a dry run of the whole setup against a fake file system."""
+import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest, warnings
+
+warnings.simplefilter("ignore", ResourceWarning)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FILES = os.path.join(ROOT, "tools/pi-image/stage-hearth/01-hearth/files")
+SETUP = os.path.join(FILES, "hearth-setup")
+loader = importlib.machinery.SourceFileLoader("hearth_setup", SETUP)
+spec = importlib.util.spec_from_loader("hearth_setup", loader)
+hs = importlib.util.module_from_spec(spec)
+loader.exec_module(hs)
+
+
+class Config(unittest.TestCase):
+    def test_template_is_valid(self):
+        cfg, problems = hs.parse_config(open(os.path.join(FILES, "hearth.txt")).read())
+        self.assertEqual(problems, [])
+        self.assertEqual(cfg, hs.DEFAULTS)
+
+    def test_values_comments_and_problems(self):
+        cfg, problems = hs.parse_config(
+            "# a comment\nname = Living Room  # after a value\nserver=192.168.1.5:9331\n"
+            "key = ab#cd\nDISPLAY = Off\nrotate = 45\ncolour = red\nnonsense\ndac = hifiberry-dacplus\n")
+        self.assertEqual(cfg["name"], "Living Room")
+        self.assertEqual(cfg["server"], "192.168.1.5:9331")
+        self.assertEqual(cfg["key"], "ab#cd")  # '#' without a space before it is part of the key
+        self.assertEqual(cfg["display"], "off")
+        self.assertEqual(cfg["rotate"], "0")  # bad value: default
+        self.assertEqual(cfg["dac"], "hifiberry-dacplus")
+        self.assertEqual(len(problems), 3, problems)  # rotate, colour, nonsense
+        _, p = hs.parse_config("dac = evil; rm -rf /\n")
+        self.assertTrue(any("overlay" in x for x in p))
+
+
+class Bridge(unittest.TestCase):
+    def test_start_script_keeps_arguments_whole(self):
+        cfg = dict(hs.DEFAULTS, name="Max's \"Den\" $HOME", server="hearth.local", key="k3y with space")
+        with tempfile.TemporaryDirectory() as d:
+            conf = os.path.join(d, "bridge.conf")
+            open(conf, "w").write(hs.bridge_conf(cfg, "/data/hearth"))
+            script = open(os.path.join(FILES, "hearth-bridge-start")).read()
+            script = script.replace("/run/hearth/bridge.conf", conf).replace("exec /opt/hearth/bin/hearth-bridge", 'printf "%s\\n" "$HEARTH_KEY"; printf "[%s]\\n"')
+            out = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(out[0], "k3y with space")
+        self.assertEqual(out[1:], [f"[{a}]" for a in ["--state", "/data/hearth/bridge-state.json", "--name", "Max's \"Den\" $HOME",
+                                                      "--server", "hearth.local", "--kiosk-url-file", "/run/hearth/kiosk.url"]])
+
+    def test_no_screen_no_kiosk_file(self):
+        self.assertNotIn("--kiosk-url-file", hs.bridge_args(dict(hs.DEFAULTS, display="off"), "/x"))
+        self.assertNotIn("HEARTH_KEY", hs.bridge_conf(hs.DEFAULTS, "/x"))
+
+
+class BootFiles(unittest.TestCase):
+    def test_config_txt(self):
+        base = "dtparam=audio=on\n[pi4]\narm_boost=1\n"
+        once = hs.config_txt(base, "hifiberry-dacplus")
+        self.assertTrue(once.startswith(base))
+        self.assertIn("[all]\ndtoverlay=hifiberry-dacplus\n", once)
+        self.assertEqual(hs.config_txt(once, "hifiberry-dacplus"), once)  # unchanged when run again
+        auto = hs.config_txt(once, "auto")
+        self.assertNotIn("dtoverlay=hifiberry", auto)
+        self.assertEqual(auto.count(hs.MARK), 1)
+
+    def test_cmdline_txt(self):
+        line = "console=tty1 root=PARTUUID=abc-02 rootfstype=ext4 fsck.repair=yes rootwait resize quiet\n"
+        ro = hs.cmdline_txt(line, True)
+        self.assertNotIn("resize", ro.split())
+        self.assertTrue(ro.strip().endswith("overlayroot=tmpfs:recurse=0"))
+        self.assertEqual(ro.count("\n"), 1)
+        self.assertEqual(hs.cmdline_txt(ro, True), ro)
+        self.assertNotIn("overlayroot", hs.cmdline_txt(ro, False))
+
+    def test_data_partition(self):
+        table = {"partitiontable": {"sectorsize": 512, "lastlba": 62521343, "partitions": [
+            {"start": 16384, "size": 1048576}, {"start": 1064960, "size": 6291456}]}}
+        start, size = hs.data_partition(table)
+        self.assertEqual(start % 16384, 0)
+        self.assertGreaterEqual(start, 1064960 + 6291456)
+        self.assertEqual(start + size - 1, 62521343)
+        # an MBR table, as pi-gen makes it: no lastlba, the card's size comes from the system
+        mbr = {"partitiontable": {"label": "dos", "sectorsize": 512, "partitions": table["partitiontable"]["partitions"]}}
+        self.assertIsNone(hs.data_partition(mbr))
+        start2, size2 = hs.data_partition(mbr, 16777216)  # an 8 GB card
+        self.assertEqual(start2, start)
+        self.assertEqual(start2 + size2, 16777216)
+        full = {"partitiontable": dict(table["partitiontable"], lastlba=1064960 + 6291456 + 1000)}
+        self.assertIsNone(hs.data_partition(full))  # no room
+        three = {"partitiontable": dict(table["partitiontable"], partitions=table["partitiontable"]["partitions"] + [{"start": 9e6, "size": 1}])}
+        self.assertIsNone(hs.data_partition(three))  # already there
+
+
+class DryRun(unittest.TestCase):
+    def test_first_boot(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = lambda p, t: (os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True), open(os.path.join(d, p), "w").write(t))
+            w("boot/firmware/hearth.txt", "name = Kitchen\ndac = hifiberry-dac\n")
+            w("boot/firmware/config.txt", "dtparam=audio=on\n")
+            w("boot/firmware/cmdline.txt", "console=tty1 root=PARTUUID=x-02 rootwait resize\n")
+            w("etc/fstab", "proc /proc proc defaults 0 0\n")
+            w("sys/class/drm/card1-HDMI-A-1/status", "connected\n")
+            w("run/hearth-test/sfdisk.json", json.dumps({"partitiontable": {"label": "dos", "sectorsize": 512, "partitions": [
+                {"start": 16384, "size": 1048576}, {"start": 1064960, "size": 6291456}]}}))
+            w("run/hearth-test/size", "30000000\n")
+            out = subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True).stdout
+            r = lambda p: open(os.path.join(d, p)).read()
+            self.assertIn("sfdisk --append", out)
+            self.assertIn("mkfs.ext4 -q -F -L hearthdata /dev/mmcblk0p3", out)
+            self.assertIn("LABEL=hearthdata /data ext4", r("etc/fstab"))
+            self.assertIn("dtoverlay=hifiberry-dac", r("boot/firmware/config.txt"))
+            self.assertIn("overlayroot=tmpfs:recurse=0", r("boot/firmware/cmdline.txt"))
+            self.assertNotIn(" resize", r("boot/firmware/cmdline.txt"))
+            self.assertIn("--name Kitchen", r("run/hearth/bridge.conf"))
+            self.assertIn("/data/hearth/bridge-state.json", r("run/hearth/bridge.conf"))
+            self.assertEqual(r("run/hearth/display"), "rotate=0\n")
+            self.assertIn("made /data", r("data/hearth/setup.log"))
+            self.assertIn("--unit=hearth-reboot --property=After=cloud-final.service /usr/bin/systemctl reboot", out)
+            # the next boot: nothing more to change, no reboot
+            out2 = subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True).stdout
+            self.assertNotIn("reboot", out2)
+            self.assertNotIn("sfdisk", out2)
+
+    def test_no_screen(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "boot/firmware"))
+            os.makedirs(os.path.join(d, "data"))
+            subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True)
+            self.assertFalse(os.path.exists(os.path.join(d, "run/hearth/display")))
+            self.assertTrue(os.path.exists(os.path.join(d, "run/hearth/role-bridge")))
+
+
+class Scripts(unittest.TestCase):
+    def test_shell_syntax(self):
+        stage = os.path.join(ROOT, "tools/pi-image/stage-hearth")
+        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk")]
+        for dirpath, _, names in os.walk(stage):
+            scripts += [os.path.join(dirpath, n) for n in names if n.endswith(".sh")]
+        scripts.append(os.path.join(ROOT, "tools/pi-image/build.sh"))
+        for s in scripts:
+            shell = "bash" if open(s).readline().strip().endswith("bash -e") else "sh"
+            r = subprocess.run([shell, "-n", s], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f"{s}: {r.stderr}")
+            self.assertTrue(os.access(s, os.X_OK), f"{s} is not executable")
+
+    def test_units_point_at_installed_files(self):
+        for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service"):
+            text = open(os.path.join(FILES, unit)).read()
+            for line in text.splitlines():
+                if line.startswith("ExecStart="):
+                    for word in line.split("=", 1)[1].split():
+                        if word.startswith("/opt/hearth/bin/"):
+                            self.assertTrue(os.path.exists(os.path.join(FILES, os.path.basename(word))), word)
+
+
+class Result(unittest.TextTestResult):
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        print("PASS", test.id().split(".", 1)[1], flush=True)
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        print("FAIL", test.id().split(".", 1)[1], self._exc_info_to_string(err, test), flush=True)
+
+    addError = addFailure
+
+
+if __name__ == "__main__":
+    r = unittest.main(exit=False, testRunner=unittest.TextTestRunner(resultclass=Result, verbosity=0)).result
+    print(json.dumps({"failures": len(r.failures) + len(r.errors)}, separators=(",", ":")))

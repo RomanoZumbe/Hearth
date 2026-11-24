@@ -1,0 +1,30 @@
+# Hearth on this Raspberry Pi.
+# Edit this file on any computer before the first start (it is on the card's boot partition),
+# or later: changes apply at the next start. Wi-Fi, host name and SSH are set with
+# Raspberry Pi Imager ("Edit settings") as usual.
+
+# bridge: this Pi is a speaker (and screen) for your Hearth server.
+role = bridge
+
+# Name shown in Hearth (empty: the host name set in Raspberry Pi Imager).
+name =
+
+# Your Hearth server, "host" or "host:port" (empty: found automatically on the network).
+server =
+
+# The server's access key, if it has one.
+key =
+
+# Show Hearth on an attached screen: auto (when one is connected), on, off.
+display = auto
+
+# Turn the picture: 0, 90, 180 or 270.
+rotate = 0
+
+# Sound card: auto (the Pi's own audio, or a HAT that identifies itself), or the overlay of
+# your DAC, e.g. hifiberry-dacplus, hifiberry-dac, iqaudio-dacplus, allo-boss-dac-pcm512x-audio.
+dac = auto
+
+# Read-only system: yes keeps the card safe when the power is cut (settings live on a
+# separate data partition). Set no to update the system with apt, then back to yes.
+readonly = yes

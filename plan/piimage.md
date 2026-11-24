@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phases 1–2 done** (2026-11-24); phases 3–7 open. Self-contained.
+Status: **phases 1–3 done** (2026-11-25); phases 4–7 open. Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -117,6 +117,45 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
    - **Output:** `hearth-pi-<version>-arm64.img.xz`.
    - **Building it runs pi-gen's privileged Docker container.** I'll ask before running that.
 
+   *As built:*
+   - **Build:**
+     - `tools/pi-image/build.sh`: arm64 build, pi-gen `arm64` branch cloned into
+       `target/pi-image/pi-gen`, our `stage-hearth` and `config` copied into its tree, then
+       `build-docker.sh` with `PIGEN_DOCKER_OPTS="-v /dev:/dev"`.
+     - Without the live `/dev` the export fails ("losetup … (lost)"): a privileged
+       container's `/dev` is filled at its start, before the loop device exists.
+     - `PRESERVE_CONTAINER=1` / `CONTINUE=1` for quick rebuilds. A full build takes about
+       40 min; the image is 0.82 GB compressed, 4 GB unpacked.
+   - **Packages:** cage, chromium, wlr-randr, Noto fonts, overlayroot, initramfs-tools, ALSA.
+   - **First boot:**
+     - The hearth user is in audio/video/render/input.
+     - `rpi-resize` and the `resize` in cmdline.txt are off (that space becomes `/data`).
+     - The journal is volatile.
+     - No user wizard: `DISABLE_FIRST_BOOT_USER_RENAME=1` and a random, unstored
+       `FIRST_USER_PASS`. Without that, `userconfig.service` waits on the console forever.
+     - The user, Wi-Fi and SSH come from Raspberry Pi Imager (cloud-init).
+   - **`hearth-setup`** (Python, at every boot):
+     - parses `hearth.txt` and writes `/run/hearth/bridge.conf` (quoted; the key goes in the
+       environment) and `/run/hearth/display`;
+     - on first boot appends the `hearthdata` partition after the system partition. The card
+       size comes from `/sys/block/*/size`: MBR tables have no `lastlba`, which was a bug
+       found in the QEMU boot;
+     - sets the DAC overlay block in config.txt and `overlayroot=tmpfs:recurse=0` in
+       cmdline.txt (only once `/data` exists);
+     - keeps `/data/hearth/setup.log`;
+     - when something changed, restarts once, after `cloud-final.service`.
+   - **The screen:** `hearth-kiosk.service` runs Cage + Chromium on tty1 (PAM session). The
+     `hearth-kiosk` script shows a waiting page, opens the page from `kiosk.url` and reopens
+     it when the file changes. The profile is in `/run`, and `wlr-randr` applies the rotation.
+   - **Tests:**
+     - suite `piimage` (11 checks): parsing, argument quoting through the start script,
+       config/cmdline edits, MBR and GPT partition planning, dry runs, shell syntax, units;
+     - `tools/pi-image/check.py`: 25 checks on the built image (debugfs, mtools);
+     - `tools/pi-image/smoke.py`: QEMU raspi3b first boot (console ttyAMA1, no initramfs,
+       watchdog driver off: QEMU's watchdog resets at once) gives `/data`, fstab, cmdline and
+       config edits, the setup log and one restart.
+   - **Not yet tested:** the read-only second boot (needs the initramfs), screen, sound and
+     network on real hardware.
 4. **Setup from the server** (HEP: BridgeConfig gets `display` and `system` parts; Settings →
    Bridges gets a Display section).
    - Display on/off and which output's zone it shows.

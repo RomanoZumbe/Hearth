@@ -9,7 +9,7 @@ RUN dpkg --add-architecture arm64 \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl build-essential pkgconf \
       gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-      libasound2-dev:arm64 \
+      libasound2-dev:arm64 mtools \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH

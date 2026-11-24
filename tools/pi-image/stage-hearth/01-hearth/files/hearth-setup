@@ -1,0 +1,277 @@
+#!/usr/bin/python3
+"""Hearth on a Raspberry Pi: applies /boot/firmware/hearth.txt at every boot.
+
+* writes how the bridge starts (/run/hearth/bridge.conf) and whether the screen shows Hearth
+  (/run/hearth/display) for the hearth-bridge and hearth-kiosk services;
+* sets the DAC overlay in config.txt;
+* first boot: makes the writable /data partition (state, updates) in the space after the
+  system, then switches the system to read-only (overlayroot), so pulling the plug can't
+  damage it; `readonly=no` in hearth.txt switches that off again (for system updates).
+
+Changes that need a restart (DAC, read-only, the new partition) reboot once.
+`--root DIR` runs against a copy of the file system and only prints system commands (tests).
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+DEFAULTS = {
+    "role": "bridge",
+    "name": "",
+    "server": "",
+    "key": "",
+    "display": "auto",
+    "rotate": "0",
+    "dac": "auto",
+    "readonly": "yes",
+}
+CHOICES = {
+    "role": {"bridge", "server"},
+    "display": {"auto", "on", "off"},
+    "rotate": {"0", "90", "180", "270"},
+    "readonly": {"yes", "no"},
+}
+DATA_LABEL = "hearthdata"
+MARK = "# hearth (managed by hearth-setup, edit hearth.txt instead)"
+
+
+def parse_config(text):
+    """hearth.txt: `setting = value` lines. Comments: lines starting with `#`, and anything
+    after whitespace + `#` (so a key may contain `#`). Unknown settings and bad values are
+    reported and left at their defaults."""
+    cfg, problems = dict(DEFAULTS), []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = re.split(r"\s+#", line, maxsplit=1)[0].strip()
+        if "=" not in line:
+            problems.append(f"line {n}: no '=': {raw.strip()}")
+            continue
+        k, v = (x.strip() for x in line.split("=", 1))
+        k = k.lower()
+        if k not in DEFAULTS:
+            problems.append(f"line {n}: unknown setting {k!r}")
+            continue
+        if k in CHOICES and v.lower() not in CHOICES[k]:
+            problems.append(f"line {n}: {k} must be one of {', '.join(sorted(CHOICES[k]))}, not {v!r}")
+            continue
+        cfg[k] = v.lower() if k in CHOICES else v
+    if cfg["dac"] != "auto" and not re.fullmatch(r"[A-Za-z0-9_,=.-]+", cfg["dac"]):
+        problems.append(f"dac: not an overlay name: {cfg['dac']!r}")
+        cfg["dac"] = "auto"
+    return cfg, problems
+
+
+def bridge_args(cfg, data_dir):
+    """Arguments for hearth-bridge (the key goes in the environment, not the arguments)."""
+    args = ["--state", f"{data_dir}/bridge-state.json"]
+    if cfg["name"]:
+        args += ["--name", cfg["name"]]
+    if cfg["server"]:
+        args += ["--server", cfg["server"]]
+    if cfg["display"] != "off":
+        args += ["--kiosk-url-file", "/run/hearth/kiosk.url"]
+    return args
+
+
+def bridge_conf(cfg, data_dir):
+    """Shell fragment sourced by hearth-bridge-start (values quoted)."""
+    lines = ["# written by hearth-setup at boot", f"HEARTH_ARGS={shlex.quote(shlex.join(bridge_args(cfg, data_dir)))}"]
+    if cfg["key"]:
+        lines.append(f"HEARTH_KEY={shlex.quote(cfg['key'])}")
+        lines.append("export HEARTH_KEY")
+    return "\n".join(lines) + "\n"
+
+
+def config_txt(text, dac):
+    """config.txt with Hearth's block at the end: the DAC overlay (none for `auto`: HATs with
+    an EEPROM load their own)."""
+    lines = text.splitlines()
+    if MARK in lines:
+        lines = lines[: lines.index(MARK)]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    block = [MARK, "[all]"] + ([f"dtoverlay={dac}"] if dac != "auto" else [])
+    return "\n".join(lines + ["", *block]) + "\n"
+
+
+def cmdline_txt(text, readonly):
+    """cmdline.txt (one line): no first-boot resize (the space after the system becomes
+    /data), and overlayroot for a read-only system."""
+    words = [w for w in text.split() if w != "resize" and not w.startswith("overlayroot=")]
+    if readonly:
+        words.append("overlayroot=tmpfs:recurse=0")
+    return " ".join(words) + "\n"
+
+
+def data_partition(table, disk_sectors=0):
+    """sfdisk --json of the card and its size in 512-byte sectors: the new partition for /data
+    (start sector, size in sectors), or None if there is one already or no room (at least
+    256 MiB). MBR tables (what pi-gen makes) have no `lastlba`, hence the size."""
+    pt = table["partitiontable"]
+    parts = pt["partitions"]
+    if len(parts) >= 3:
+        return None
+    last = max(parts, key=lambda p: p["start"])
+    align = 8 * 1024 * 1024 // pt.get("sectorsize", 512)
+    start = (last["start"] + last["size"] + align - 1) // align * align
+    end = pt.get("lastlba") or (disk_sectors * 512 // pt.get("sectorsize", 512) - 1)
+    size = end - start + 1
+    if size * pt.get("sectorsize", 512) < 256 * 1024 * 1024:
+        return None
+    return start, size
+
+
+def connected_display(root):
+    """A screen is plugged in (HDMI or DSI reports `connected`)."""
+    drm = os.path.join(root, "sys/class/drm")
+    try:
+        names = os.listdir(drm)
+    except OSError:
+        return False
+    for n in names:
+        try:
+            with open(os.path.join(drm, n, "status")) as f:
+                if f.read().strip() == "connected":
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+class System:
+    """File and command access, below `root` (tests run with a copy and print commands)."""
+
+    def __init__(self, root):
+        self.root = root
+        self.dry = root != "/"
+        self.reboot = False
+
+    def path(self, p):
+        return os.path.join(self.root, p.lstrip("/"))
+
+    def read(self, p, default=""):
+        try:
+            with open(self.path(p)) as f:
+                return f.read()
+        except OSError:
+            return default
+
+    def write(self, p, text, mode=None):
+        full = self.path(p)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        if self.read(p, None) == text:
+            return False
+        tmp = full + ".hearth-tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, full)
+        return True
+
+    def run(self, *cmd, check=True):
+        print("+", " ".join(cmd), flush=True)
+        if self.dry:
+            return ""
+        return subprocess.run(cmd, check=check, capture_output=True, text=True).stdout
+
+
+def make_data(sysm, log):
+    """First boot: the /data partition in the space after the system."""
+    if sysm.dry:
+        dev, disk, table = "/dev/mmcblk0p2", "/dev/mmcblk0", json.loads(sysm.read("/run/hearth-test/sfdisk.json", "{}") or "{}")
+        sectors = int(sysm.read("/run/hearth-test/size", "0") or 0)
+    else:
+        dev = sysm.run("findmnt", "-no", "SOURCE", "/").strip()
+        disk = "/dev/" + sysm.run("lsblk", "-no", "PKNAME", dev).strip()
+        table = json.loads(sysm.run("sfdisk", "--json", disk))
+        sectors = int(sysm.read(f"/sys/block/{os.path.basename(disk)}/size", "0") or 0)
+    if not table:
+        return False
+    plan = data_partition(table, sectors)
+    if not plan:
+        log("no room for a /data partition; Hearth keeps its data on the system partition")
+        return False
+    start, size = plan
+    sysm.run("sh", "-c", f"echo '{start},{size},83' | sfdisk --append --no-reread {disk}")
+    sysm.run("partx", "-a", disk, check=False)
+    part = f"{disk}p3" if disk[-1].isdigit() else f"{disk}3"
+    sysm.run("mkfs.ext4", "-q", "-F", "-L", DATA_LABEL, part)
+    fstab = sysm.read("/etc/fstab")
+    if DATA_LABEL not in fstab:
+        sysm.write("/etc/fstab", fstab.rstrip("\n") + f"\nLABEL={DATA_LABEL} /data ext4 defaults,noatime,commit=30 0 2\n")
+    os.makedirs(sysm.path("/data"), exist_ok=True)
+    sysm.run("mount", "/data")
+    log(f"made /data ({size * 512 // (1024 * 1024)} MiB) on {part}")
+    return True
+
+
+def main():
+    root = "/"
+    if len(sys.argv) > 2 and sys.argv[1] == "--root":
+        root = sys.argv[2]
+    sysm = System(root)
+    lines = []
+
+    def log(m):
+        print(f"hearth-setup: {m}", flush=True)
+        lines.append(m)
+    text = sysm.read("/boot/firmware/hearth.txt")
+    cfg, problems = parse_config(text)
+    for p in problems:
+        log(f"hearth.txt {p}")
+
+    # where Hearth keeps its data: /data, made on the first boot
+    have_data = os.path.ismount(sysm.path("/data")) or (sysm.dry and os.path.isdir(sysm.path("/data")))
+    if not have_data and not os.path.exists(sysm.path("/var/lib/hearth/no-data-partition")):
+        if make_data(sysm, log):
+            have_data = True
+        else:
+            sysm.write("/var/lib/hearth/no-data-partition", "")
+    data_dir = "/data/hearth" if have_data else "/var/lib/hearth"
+    os.makedirs(sysm.path(data_dir), exist_ok=True)
+    sysm.run("chown", "-R", "hearth:hearth", data_dir, check=False)
+
+    # boot settings: DAC overlay, no resize, read-only system (only once /data exists)
+    if sysm.write("/boot/firmware/config.txt", config_txt(sysm.read("/boot/firmware/config.txt"), cfg["dac"])):
+        log(f"DAC: {cfg['dac']}")
+        sysm.reboot = True
+    readonly = cfg["readonly"] == "yes" and have_data
+    if sysm.write("/boot/firmware/cmdline.txt", cmdline_txt(sysm.read("/boot/firmware/cmdline.txt"), readonly)):
+        log("read-only system " + ("on" if readonly else "off"))
+        sysm.reboot = True
+
+    # what runs: the bridge (server role: phase 7), the screen
+    os.makedirs(sysm.path("/run/hearth"), exist_ok=True)
+    if cfg["role"] == "bridge":
+        sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir), 0o600)
+        sysm.write("/run/hearth/role-bridge", "")
+        sysm.run("chown", "hearth:hearth", "/run/hearth", "/run/hearth/bridge.conf", check=False)
+    else:
+        log("role=server is not available in this image yet; starting as a bridge")
+        sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir), 0o600)
+        sysm.write("/run/hearth/role-bridge", "")
+    screen = cfg["display"] == "on" or (cfg["display"] == "auto" and connected_display(root))
+    if screen:
+        sysm.write("/run/hearth/display", f"rotate={cfg['rotate']}\n")
+    log(f"{cfg['role']}, name {cfg['name'] or '(host name)'}, server {cfg['server'] or '(found automatically)'}, screen {'yes' if screen else 'no'}, data in {data_dir}")
+
+    # the journal lives in RAM: keep the last runs' messages with Hearth's data
+    old = sysm.read(f"{data_dir}/setup.log").splitlines()[-200:]
+    stamp = subprocess.run(["date", "-Is"], capture_output=True, text=True).stdout.strip() if not sysm.dry else "test"
+    sysm.write(f"{data_dir}/setup.log", "\n".join(old + [f"{stamp} {m}" for m in lines]) + "\n")
+
+    if sysm.reboot:
+        # after cloud-init (Raspberry Pi Imager's user, Wi-Fi, SSH) has finished, if it runs
+        log("restarting once to apply that")
+        sysm.run("systemd-run", "--no-block", "--unit=hearth-reboot", "--property=After=cloud-final.service",
+                 "/usr/bin/systemctl", "reboot")
+
+
+if __name__ == "__main__":
+    main()

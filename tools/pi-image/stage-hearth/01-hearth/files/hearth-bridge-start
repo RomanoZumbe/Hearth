@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts the bridge with the settings hearth-setup wrote from hearth.txt at boot.
+set -e
+. /run/hearth/bridge.conf
+eval "set -- $HEARTH_ARGS"
+exec /opt/hearth/bin/hearth-bridge "$@"

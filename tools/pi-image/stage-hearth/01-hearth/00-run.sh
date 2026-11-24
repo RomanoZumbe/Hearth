@@ -1,0 +1,12 @@
+#!/bin/bash -e
+# Hearth's files into the image (runs on the build host; files/ is filled by tools/pi-image/build.sh).
+F="${STAGE_DIR}/01-hearth/files"
+install -d "${ROOTFS_DIR}/opt/hearth/bin" "${ROOTFS_DIR}/opt/hearth/share"
+install -m 755 "$F/bin/hearth" "$F/bin/hearth-bridge" "${ROOTFS_DIR}/opt/hearth/bin/"
+install -m 755 "$F/hearth-setup" "$F/hearth-bridge-start" "$F/hearth-kiosk" "${ROOTFS_DIR}/opt/hearth/bin/"
+install -m 644 "$F/waiting.html" "${ROOTFS_DIR}/opt/hearth/share/"
+install -m 644 "$F/VERSION" "${ROOTFS_DIR}/opt/hearth/VERSION"
+install -m 644 "$F/hearth-setup.service" "$F/hearth-bridge.service" "$F/hearth-kiosk.service" "${ROOTFS_DIR}/etc/systemd/system/"
+install -m 644 "$F/hearth.txt" "${ROOTFS_DIR}/boot/firmware/hearth.txt"
+# no growing the system partition over the whole card on first boot: that space becomes /data
+sed -i 's/ resize//' "${ROOTFS_DIR}/boot/firmware/cmdline.txt"

@@ -1,0 +1,35 @@
+#!/bin/sh
+# The screen: runs inside Cage (one app, full screen). Shows a waiting page until the bridge
+# has found the server and written the page to open (/run/hearth/kiosk.url), then Chromium in
+# kiosk mode; opens the new page whenever the bridge writes another one.
+URLFILE=/run/hearth/kiosk.url
+WAITING=file:///opt/hearth/share/waiting.html
+PROFILE=/run/hearth/chromium   # in RAM: nothing written to the card
+rotate=$(sed -n 's/^rotate=//p' /run/hearth/display 2>/dev/null)
+
+if [ -n "$rotate" ] && [ "$rotate" != 0 ]; then
+    out=$(wlr-randr 2>/dev/null | awk 'NR==1 {print $1}')
+    [ -n "$out" ] && wlr-randr --output "$out" --transform "$rotate" || true
+fi
+
+browser() {
+    chromium --kiosk --app="$1" --user-data-dir="$PROFILE" \
+        --ozone-platform=wayland --noerrdialogs --disable-infobars --no-first-run \
+        --disable-session-crashed-bubble --disable-features=Translate,MediaRouter \
+        --check-for-update-interval=31536000 --password-store=basic \
+        --autoplay-policy=no-user-gesture-required &
+    echo $!
+}
+
+current=""
+pid=""
+while true; do
+    want=$(cat "$URLFILE" 2>/dev/null)
+    [ -n "$want" ] || want=$WAITING
+    if [ "$want" != "$current" ] || ! kill -0 "$pid" 2>/dev/null; then
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+        pid=$(browser "$want")
+        current=$want
+    fi
+    sleep 2
+done

@@ -1,0 +1,74 @@
+# Hearth image for Raspberry Pi
+
+A card image that turns a Raspberry Pi 3, 4 or 5 into a Hearth speaker. With a screen attached,
+it also shows Hearth: Now Playing, expanded, with its own zone. It is Raspberry Pi OS Lite
+(64-bit, trixie) plus the Hearth bridge, built with pi-gen.
+
+## Building it
+
+```
+tools/pi-image/build.sh                      # → target/pi-image/hearth-pi-<version>-arm64.img.xz
+tools/pi-image/check.py target/pi-image/hearth-pi-*.img.xz   # what the image contains (no root)
+tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz   # first boot in QEMU's Pi 3 (~10 min)
+```
+
+**Requirements:**
+- Docker usable by your user;
+- about 15 GB free;
+- network access.
+
+**How it builds:**
+- pi-gen runs in a **privileged** container: it needs loop devices and chroots. A full build
+  takes about 40 minutes.
+- `PRESERVE_CONTAINER=1` keeps the build container. `CONTINUE=1` then continues a stopped or
+  changed build in a few minutes.
+- The default user gets a random password at build time that isn't stored anywhere.
+
+## Putting it on a card
+
+1. **Flash** with Raspberry Pi Imager ("Use custom"). Set Wi-Fi, host name, user and SSH in
+   its settings as usual.
+2. **Edit `hearth.txt`** on the card's boot partition, if needed. Every setting is explained in
+   the file:
+   - `name`: the name shown in Hearth;
+   - `server`: your server's address (left empty, the server is found automatically);
+   - `key`: the server's access key, if it has one;
+   - `display`: auto, on or off;
+   - `rotate`: turn the picture (0, 90, 180, 270);
+   - `dac`: your DAC's overlay, e.g. `hifiberry-dacplus`;
+   - `readonly`: yes or no.
+3. **First start:**
+   - The Pi makes the `/data` partition from the rest of the card.
+   - It switches the system to read-only and restarts once.
+   - The Pi then appears in Hearth under Settings → Devices; switch its sound cards on there.
+
+## Read-only system
+
+The system partition is read-only (overlayroot), so cutting the power can't damage it. Writes go
+to RAM and are gone after a restart.
+
+**What survives on `/data`:**
+- the bridge's id and settings;
+- later, updates;
+- `hearth/setup.log`, the messages of the last starts (the journal is kept in RAM).
+
+**To update the system with apt:**
+1. Set `readonly = no` in `hearth.txt` and restart.
+2. Update.
+3. Set it back to `yes`.
+
+## How it fits together
+
+| Path | What |
+|---|---|
+| `/opt/hearth/bin/hearth-setup` | runs at every start: reads `hearth.txt`, writes `/run/hearth/*`, makes `/data` the first time, sets the DAC overlay and the read-only switch |
+| `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`) |
+| `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url`, and shows a waiting page until then |
+| `/boot/firmware/hearth.txt` | the settings |
+
+## Tested so far
+
+- **On this machine:** `tests/pi/test_setup.py` (suite `piimage`), `check.py` and `smoke.py`.
+  The emulated Pi 3 runs the first start: `/data` made, read-only switch set, one restart.
+- **Emulation limits:** QEMU can't use the initramfs or the watchdog, so the read-only second
+  start, the screen and the sound are for a real Pi.

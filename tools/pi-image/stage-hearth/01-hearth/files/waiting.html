@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearth</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #14110f; color: #e9e2d8; cursor: none;
+    font: 18px/1.5 system-ui, sans-serif; }
+  body { display: grid; place-items: center; text-align: center; }
+  .flame { width: 72px; height: 72px; margin: 0 auto 18px; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+    background: radial-gradient(circle at 50% 70%, #ffd27a, #f08a24 55%, #a8461a);
+    animation: glow 2.4s ease-in-out infinite; }
+  @keyframes glow { 50% { transform: scale(1.06); filter: brightness(1.15); } }
+  h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; }
+  p { margin: 0; opacity: .7; }
+</style>
+</head>
+<body>
+  <div>
+    <div class="flame"></div>
+    <h1>Looking for your Hearth server…</h1>
+    <p>This screen shows Hearth as soon as the server is found.</p>
+  </div>
+</body>
+</html>
