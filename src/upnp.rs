@@ -543,7 +543,30 @@ pub fn parse_track_meta(didl: &str, origin_url: &str) -> (Option<String>, Option
     (text("title"), text("creator"), text("album"), art)
 }
 
+/// `RelTime` as milliseconds, and whether it had a fraction ("0:01:02.345") or whole seconds.
+pub fn rel_time_ms(s: &str) -> Option<(u64, bool)> {
+    let (whole, frac) = s.trim().split_once('.').map_or((s.trim(), None), |(a, b)| (a, Some(b)));
+    let parts: Vec<u64> = whole.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let secs = match parts.as_slice() {
+        [h, m, s] => h * 3600 + m * 60 + s,
+        [m, s] => m * 60 + s,
+        _ => return None,
+    };
+    let ms = frac.filter(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit())).map(|f| {
+        let f = &f[..f.len().min(3)];
+        f.parse::<u64>().unwrap_or(0) * 10u64.pow(3 - f.len() as u32)
+    });
+    Some((secs * 1000 + ms.unwrap_or(0), ms.is_some()))
+}
+
 impl Controller {
+    /// Only the playback position (one SOAP request, for timing): ms and whether it had a
+    /// fraction of a second.
+    pub fn rel_time(&self) -> Result<(u64, bool)> {
+        let pos = soap(&self.renderer.av_transport, "GetPositionInfo", &[("InstanceID", "0")])?;
+        response_value(&pos, "RelTime").as_deref().and_then(rel_time_ms).ok_or_else(|| anyhow::anyhow!("no RelTime"))
+    }
+
     /// Poll the speaker's own playback state (blocking SOAP; a few ms on a LAN).
     pub fn position(&self) -> Result<PositionInfo> {
         let av = &self.renderer.av_transport;
@@ -770,7 +793,7 @@ pub struct Household {
     pub pairs: Vec<SonosPair>,
 }
 
-fn output_id_for(udn: &str) -> String {
+pub fn output_id_for(udn: &str) -> String {
     format!("upnp:{}", udn.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect::<String>())
 }
 

@@ -121,6 +121,7 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 | GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
 | PUT / DELETE | `/api/bridges/{id}` | `{name}` (empty: the name it reports) / forget a bridge that isn't connected |
 | PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?, device_volume?}` for a card (`format`: f32, s24, s16, flac; `device_volume`: use the card's own mixer) or input; `server` = this server's devices |
+| GET | `/api/zones/{id}/sync` | per output: `clock` (`hearth`, `measured`, `device`), `calibrated_ms`, and for MPD/Sonos while they play `measured` (`method`, `delay_ms`, `drift_ppm`, `accuracy_ms`, `samples`, `span_s`, `stream_start_unix_ms`) |
 | GET / PUT | `/api/settings/snapcast` | Snapcast server: `{enabled, port, codec: flac\|pcm, announce}` (PUT: any of them); GET adds `running`, `announced`, `error` and the connected `clients` |
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
@@ -184,9 +185,12 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
       `mpd_hosts`; Hearth adds its live 24-bit WAV stream with `addid`/`playid` and removes only
       its own queue entry again; volume via `setvol`. Probed every 30 s, removed after two misses.
       Not sample-synced with other outputs.
-- [ ] Group sync (`plan/groupsync.md`). Phases 1–2 done: Snapcast server (clients as synced
-      outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Devices). Next:
-      measured sync for MPD and Sonos.
+- [ ] Group sync (`plan/groupsync.md`). Phases 1–3 done: Snapcast server (clients as synced
+      outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Devices); Hearth
+      measures where MPD players (`elapsed`, ms) and Sonos/UPnP speakers (`RelTime`, timed at
+      the second tick) really are while they play its stream: delay behind Hearth's clock and
+      drift, shown in the signal path and at `/api/zones/{id}/sync` (`src/devsync.rs`). Next:
+      using it to line groups up.
 - [x] Live inputs: a device's system audio (what plays on its standard output) as a source any
       zone can play. The server captures its own default output (PipeWire monitor via `pw-record`,
       `parec` as fallback); endpoints started with `--capture` send theirs over HEP (messages

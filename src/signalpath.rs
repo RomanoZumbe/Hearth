@@ -33,6 +33,14 @@ pub struct Health {
     pub sync_error_ms: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buffered_ms: Option<f64>,
+    /// Self-buffering devices (MPD, Sonos/UPnP): their measured delay behind Hearth's clock,
+    /// drift and the uncertainty (group sync).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_delay_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drift_ppm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measure_accuracy_ms: Option<f64>,
     /// Browser speakers: audio is blocked until someone clicks or presses a key on that page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_gesture: bool,
@@ -138,6 +146,9 @@ pub fn health(
         interruptions: now.interruptions.saturating_sub(base.interruptions),
         recent_interruptions,
         latency_ms: round(now.latency_ms, 1.0),
+        measured_delay_ms: None,
+        drift_ppm: None,
+        measure_accuracy_ms: None,
         sync_error_ms: round(now.sync_error_ms, 0.1),
         buffered_ms: round(now.buffered_ms, 10.0),
         needs_gesture: now.needs_gesture,

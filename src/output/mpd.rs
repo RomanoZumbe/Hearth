@@ -26,14 +26,22 @@ pub struct MpdSink {
     end_at: i64,
     /// Stream restarts by the device in earlier sessions of this sink.
     restarts_done: u64,
+    /// Where the player really is (group sync), and the flag that ends its position poller.
+    sync: Arc<crate::devsync::DevSync>,
+    poll_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl MpdSink {
     pub fn new(player: Arc<MpdPlayer>) -> Self {
-        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0 }
+        let sync = crate::devsync::for_output(&crate::mpd::output_id_for(&player.addr), crate::devsync::Method::Position);
+        Self { player, clock: clock::local(), src: None, session: None, mapped: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0, sync, poll_stop: None }
     }
 
     fn end_session(&mut self) {
+        if let Some(stop) = self.poll_stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.sync.stop();
+        }
         if let Some(s) = self.session.take() {
             self.restarts_done += s.restarts.load(std::sync::atomic::Ordering::Relaxed);
             self.player.hub.remove(&s.id);
@@ -57,6 +65,11 @@ impl Sink for MpdSink {
             let session = self.player.hub.create(src.rate, OUT_CHANNELS, BITS);
             self.player.send(MpdCtl::Play { url: format!("{}/stream/{}.wav", self.player.base_url, session.id) });
             self.session = Some(session);
+            // measure where the player really is in this stream
+            self.sync.start(play_at);
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            crate::mpd::poll_position(self.player.clone(), self.sync.clone(), stop.clone());
+            self.poll_stop = Some(stop);
         }
         let mut data = samples;
         if src.channels != OUT_CHANNELS {

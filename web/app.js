@@ -749,6 +749,9 @@ function signalPathView(p) {
 }
 
 /// Playback health of one output: measurements and dropouts (not part of the rating).
+/** A delay for people: "45 ms" or "2.41 s". */
+const fmtDelay = (ms) => (Math.abs(ms) < 1000 ? `${Math.round(Math.abs(ms))} ms` : `${(Math.abs(ms) / 1000).toFixed(2)} s`);
+
 function spHealth(o) {
   const hl = o.health;
   if (!hl) return null;
@@ -757,6 +760,9 @@ function spHealth(o) {
     hl.latency_ms != null ? `latency ${Math.round(hl.latency_ms)} ms` : null,
     hl.buffered_ms != null ? `buffer ${(hl.buffered_ms / 1000).toFixed(2)} s` : null,
     hl.sync_error_ms != null ? `sync ${hl.sync_error_ms >= 0 ? "±" : "-"}${Math.abs(hl.sync_error_ms).toFixed(1)} ms` : null,
+    // self-buffering speakers: where they really are, measured from their position reports
+    hl.measured_delay_ms != null ? `plays ${fmtDelay(hl.measured_delay_ms)} ${hl.measured_delay_ms >= 0 ? "behind" : "ahead of"} Hearth's clock (±${hl.measure_accuracy_ms ?? "?"} ms)` : null,
+    hl.drift_ppm != null ? `its clock ${hl.drift_ppm >= 0 ? "+" : "−"}${Math.abs(hl.drift_ppm)} ppm` : null,
   ].filter(Boolean);
   let line = null;
   if (["upnp", "cast", "mpd"].includes(kind)) {

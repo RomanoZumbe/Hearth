@@ -707,6 +707,11 @@ impl Player {
             let (rd, ri) = h.window.iter().fold((0, 0), |(a, b), (_, d, i)| (a + d, b + i));
             let totals = crate::output::SinkStats { dropouts: h.acc.dropouts, dropout_ms: h.acc.dropout_ms, interruptions: h.acc.interruptions, ..st };
             h.current = crate::signalpath::health(s.output.kind, &totals, &Default::default(), rd, ri);
+            if let Some(e) = crate::devsync::get(&s.output.id).and_then(|d| d.estimate()) {
+                h.current.measured_delay_ms = Some(e.delay_ms.round());
+                h.current.drift_ppm = e.drift_ppm.map(f64::round);
+                h.current.measure_accuracy_ms = Some(e.accuracy_ms.round().max(1.0));
+            }
         }
     }
 

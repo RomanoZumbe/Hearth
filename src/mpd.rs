@@ -123,6 +123,9 @@ pub enum MpdCtl {
 pub struct MpdPlayer {
     pub name: String,
     pub addr: SocketAddr,
+    pub password: Option<String>,
+    /// Id of Hearth's entry in the player's queue while it plays Hearth's stream.
+    pub current: Arc<parking_lot::Mutex<Option<String>>>,
     pub hub: Arc<StreamHub>,
     /// Hearth's HTTP base URL as reachable from this player.
     pub base_url: String,
@@ -134,11 +137,13 @@ impl MpdPlayer {
         let (tx, rx) = unbounded();
         let thread_name = format!("mpd-{addr}");
         let label = name.clone();
+        let current: Arc<parking_lot::Mutex<Option<String>>> = Default::default();
+        let (pw, cur) = (password.clone(), current.clone());
         std::thread::Builder::new()
             .name(thread_name)
-            .spawn(move || control_loop(&label, addr, password.as_deref(), rx))
+            .spawn(move || control_loop(&label, addr, pw.as_deref(), rx, cur))
             .expect("spawn mpd controller");
-        Arc::new(Self { name, addr, hub, base_url, tx })
+        Arc::new(Self { name, addr, password, current, hub, base_url, tx })
     }
 
     pub fn send(&self, c: MpdCtl) {
@@ -146,7 +151,7 @@ impl MpdPlayer {
     }
 }
 
-fn control_loop(name: &str, addr: SocketAddr, password: Option<&str>, rx: Receiver<MpdCtl>) {
+fn control_loop(name: &str, addr: SocketAddr, password: Option<&str>, rx: Receiver<MpdCtl>, current: Arc<parking_lot::Mutex<Option<String>>>) {
     let mut conn: Option<Conn> = None;
     // Queue entry Hearth added, so only that one is removed again.
     let mut our_id: Option<String> = None;
@@ -171,9 +176,11 @@ fn control_loop(name: &str, addr: SocketAddr, password: Option<&str>, rx: Receiv
                         let id = field(&res, "Id").ok_or_else(|| anyhow!("addid returned no Id"))?.to_string();
                         conn.cmd(&format!("playid {id}"))?;
                         tracing::info!("{name}: playing {url}");
+                        *current.lock() = Some(id.clone());
                         our_id = Some(id);
                     }
                     MpdCtl::Stop => {
+                        *current.lock() = None;
                         if let Some(id) = our_id.take() {
                             // Only stop if our entry is still what's playing.
                             let st = conn.cmd("status")?;
@@ -214,6 +221,46 @@ fn control_loop(name: &str, addr: SocketAddr, password: Option<&str>, rx: Receiv
     }
 }
 
+/// Reads the player's position about once a second while it plays Hearth's stream (group
+/// sync: where the device really is). Ends when `stop` is set.
+pub fn poll_position(player: Arc<MpdPlayer>, sync: Arc<crate::devsync::DevSync>, stop: Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::Ordering;
+    let name = format!("mpd-pos-{}", player.addr);
+    let _ = std::thread::Builder::new().name(name).spawn(move || {
+        let mut conn: Option<Conn> = None;
+        let started = std::time::Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            // quicker at first, so the first numbers come soon
+            let pause = if started.elapsed() < std::time::Duration::from_secs(5) { 250 } else { 1000 };
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            if conn.is_none() {
+                conn = Conn::open(player.addr, player.password.as_deref()).ok();
+            }
+            let Some(c) = conn.as_mut() else { continue };
+            let sent = crate::clock::now_ns();
+            let st = match c.cmd("status") {
+                Ok(st) => st,
+                Err(_) => {
+                    conn = None;
+                    continue;
+                }
+            };
+            let recv = crate::clock::now_ns();
+            let ours = player.current.lock().clone();
+            let playing = field(&st, "state") == Some("play") && ours.is_some() && field(&st, "songid") == ours.as_deref();
+            if let (true, Some(e)) = (playing, field(&st, "elapsed").and_then(|e| e.parse::<f64>().ok())) {
+                sync.add_position(sent, recv, (e * 1e9) as i64);
+            }
+        }
+        if let Some(mut c) = conn {
+            let _ = c.cmd("close");
+        }
+    });
+}
+
 // ---------- discovery ----------
 
 struct Candidate {
@@ -235,7 +282,7 @@ pub fn display_name(instance: &str) -> String {
     }
 }
 
-fn output_id_for(addr: &SocketAddr) -> String {
+pub fn output_id_for(addr: &SocketAddr) -> String {
     let s = addr.to_string();
     format!("mpd:{}", s.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' }).collect::<String>())
 }

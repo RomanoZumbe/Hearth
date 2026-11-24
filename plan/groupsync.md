@@ -1,6 +1,6 @@
 # Plan: group sync – Snapcast clients as outputs, measured sync for MPD and Sonos
 
-Status: **phases 1–2 done** (2026-11-24); phases 3–7 open. Self-contained.
+Status: **phases 1–3 done** (2026-11-24); phases 4–7 open. Self-contained.
 
 ## Context
 
@@ -147,6 +147,40 @@ The approach is unchanged from the first draft.
 3. **Measure and show:** `GET /api/zones/:id/sync`, a sync line per output, and fakes
    (`tests/fakes/fake_mpd.py`, `tests/fakes/fake_sonos.py`) that really consume the stream
    with a set delay and drift.
+   *As built (phase 3):*
+   - **`src/devsync.rs`:** one `DevSync` per output, registered by output id. `start(frame0)`
+     is called when a device stream starts, with Hearth's play-at time of its first frame;
+     `stop()` when it ends.
+   - **Position readings (MPD):** the delay sample is the request's midpoint minus
+     (frame0 + elapsed). Requests over 250 ms are dropped.
+   - **Tick readings (UPnP `RelTime`, whole seconds):** each reading bounds T0, the moment
+     position 0 was heard, to [sent − (s+1) s, recv − s s]. Readings from the last 20 s are
+     intersected. `next_tick_poll` aims at the middle of the predicted next tick, which halves
+     the interval per reading; it converges to about the round trip in roughly 10 s. A sample
+     (T0 mid − frame0) is taken once the interval is under 200 ms, at most one per second.
+     Position 0 is ignored, since it also means "buffering". A `RelTime` with a fraction is
+     treated as a position reading.
+   - **Fit:** a least-squares line over the last 120 s gives the delay now. Drift (ppm, positive
+     = device fast) is reported after a 20 s span.
+   - **Pollers:**
+     - MPD: `mpd::poll_position` runs on its own connection, every 250 ms for the first 5 s,
+       then every 1 s, and only counts while `songid` is Hearth's entry.
+     - UPnP: a thread in `UpnpSink`, using `Controller::rel_time` (one SOAP call).
+     - Both end with the stream.
+   - **Shown in:** health fields `measured_delay_ms`, `drift_ppm`, `measure_accuracy_ms` in the
+     signal path (web: "plays 300 ms behind Hearth's clock (±1 ms) · its clock +300 ppm"), and
+     `GET /api/zones/{id}/sync`.
+   - **Fakes:**
+     - `fake_mpd`: `FAKE_MPD_DELAY_MS` / `FAKE_MPD_PPM`, reports `elapsed`, logs `zero_unix`.
+     - `fake_sonos`: `FAKE_SONOS_DELAY_MS` / `FAKE_SONOS_PPM` for Hearth's stream only, logs a
+       "zero" event.
+   - **Tests:**
+     - `groupsync` (14 checks): MPD within 5 ms of the truth and drift +300 ± 40 ppm; Sonos
+       within 25 ms.
+     - `groupsyncgui` (5 checks).
+     - Unit tests for the fit and the tick convergence.
+   - **Not yet tried with your real speakers:** whether a real Sonos reports `RelTime` for
+     Hearth's stream as it plays.
 4. **Per-output write-ahead and hold queue** for mixed groups (`src/zone/player.rs`).
 5. **Prime and place.**
 6. **Following and hard correction on rebuffer;** `in_sync()` understands measured groups.

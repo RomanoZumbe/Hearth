@@ -1,6 +1,12 @@
 """Fake MPD for testing Hearth: speaks the protocol subset Hearth uses, downloads the stream URL
-it's told to play and parses the WAV header, logging everything. Never produces sound."""
-import json, socket, struct, sys, threading, time, urllib.request
+it's told to play and parses the WAV header, logging everything. Never produces sound.
+
+Playback clock (group sync tests): "playing" starts FAKE_MPD_DELAY_MS after the stream's first
+bytes arrive and runs FAKE_MPD_PPM fast; `status` reports `elapsed` from that clock, and the
+stream record logs `zero_unix`, the moment position 0 was "heard"."""
+import json, os, socket, struct, sys, threading, time, urllib.request
+DELAY = float(os.environ.get("FAKE_MPD_DELAY_MS", "700")) / 1000
+PPM = float(os.environ.get("FAKE_MPD_PPM", "0"))
 PORT = int(sys.argv[2]); LOG = sys.argv[1]
 st = {"volume": 40, "state": "stop", "queue": {}, "next": 1, "songid": None, "events": [], "streams": []}
 lock = threading.Lock()
@@ -16,6 +22,7 @@ def pull(url, rec):
         try:
             r = urllib.request.urlopen(url, timeout=10)
             h = r.read(44)
+            rec["zero_unix"] = time.time() + DELAY
             rec["status"] = r.status; rec["ctype"] = r.headers.get("content-type"); rec["clen"] = r.headers.get("content-length")
             if h[:4] == b"RIFF":
                 ch, rate = struct.unpack("<HI", h[22:28]); bits = struct.unpack("<H", h[34:36])[0]
@@ -43,6 +50,9 @@ def handle(c):
         with lock:
             if cmd == "status":
                 out = [f"volume: {st['volume']}", f"state: {st['state']}", f"playlistlength: {len(st['queue'])}"] + ([f"songid: {st['songid']}"] if st["songid"] else [])
+                zero = st["streams"][-1].get("zero_unix") if st["streams"] and st["state"] == "play" else None
+                if zero:
+                    out.append(f"elapsed: {max(0.0, (time.time() - zero) * (1 + PPM * 1e-6)):.3f}")
             elif cmd == "outputs": out = ["outputid: 0", "outputname: FakeDAC", "plugin: null", "outputenabled: 1"]
             elif cmd == "close": return
             elif cmd == "addid":

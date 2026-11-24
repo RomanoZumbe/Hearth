@@ -269,6 +269,13 @@ suite_bridgesgui() {
 # Every per-output/per-input feature on a real bridge card and input (virtual devices only).
 suite_snapcast() { server basic "null_outputs = 1" "endpoint_port = 19360" "snapcast = true" "snapcast_port = 11704"; HEARTH_EP_PORT=19360 HEARTH_SNAP_PORT=11704 run python3 tests/api/snapcast.py; }
 suite_snapcastgui() { server basic "null_outputs = 1" "endpoint_port = 19361" "snapcast = true" "snapcast_port = 11705"; HEARTH_EP_PORT=19361 HEARTH_SNAP_PORT=11705 run node tests/ui/snapcast.mjs web; }
+suite_groupsync() {
+    FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE
+    FAKE_SONOS_DELAY_MS=2300 FAKE_SONOS_PPM=-200 fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
+    server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]' "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
+    run python3 tests/api/groupsync.py "$WORK/mpd-fake.json" "$WORK/sonos-fake.json"
+}
+suite_groupsyncgui() { FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/groupsync.mjs web; }
 suite_parity()   { server basic "null_outputs = 1" "endpoint_port = 19358" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"; HEARTH_EP_PORT=19358 run python3 tests/api/parity.py "$WORK"; }
 suite_waveeditorgui() {
     d="$WORK/themes-waveeditor-$$"; mkdir -p "$d"; cp -r "$ROOT/themes/." "$d/"
@@ -281,7 +288,7 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity snapcast snapcastgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 SUITES=${*:-$ALL}
 

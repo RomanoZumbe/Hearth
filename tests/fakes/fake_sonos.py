@@ -5,7 +5,13 @@ B: "Fake Kitchen" standalone
 C: "Fake Den"     visible, but does NOT answer SSDP (must be found via topology Location)
 D: "Fake Sub"     invisible bonded speaker (must be skipped)
 """
-import json, re, socket, struct, sys, threading, time, urllib.request
+import json, os, re, socket, struct, sys, threading, time, urllib.request
+# Playback clock for Hearth's own stream (group sync tests): "playing" starts
+# FAKE_SONOS_DELAY_MS after the first bytes and runs FAKE_SONOS_PPM fast; RelTime (whole
+# seconds) comes from that clock, and a "zero" event logs when position 0 was "heard".
+DELAY = float(os.environ.get("FAKE_SONOS_DELAY_MS", "2300")) / 1000
+PPM = float(os.environ.get("FAKE_SONOS_PPM", "0"))
+zero = {}
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = sys.argv[1]
@@ -62,6 +68,8 @@ def pull(k, url):
             req = urllib.request.Request(url, headers={"Range": "bytes=0-"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 h = r.read(44)
+                zero[k] = (url, time.time() + DELAY)
+                log(ev="zero", who=k, zero_unix=zero[k][1])
                 log(ev="stream_open", who=k, status=r.status, content_length=r.headers.get("content-length"),
                     content_range=r.headers.get("content-range"), accept_ranges=r.headers.get("accept-ranges"),
                     chunked=r.headers.get("transfer-encoding"), rate=struct.unpack("<I", h[24:28])[0],
@@ -135,7 +143,11 @@ def handler_for(k):
                 if action == "Pause": cur[k]["state"] = "PAUSED_PLAYBACK"
                 log(ev=action.lower(), who=k)
             elif action == "GetPositionInfo":
-                if cur[k]["state"] == "PLAYING": cur[k]["pos"] += 1
+                z = zero.get(k)
+                if z and uri.get(k) == z[0] and cur[k]["state"] == "PLAYING":
+                    # Hearth's stream: position from the playback clock
+                    cur[k]["pos"] = max(0, int((time.time() - z[1]) * (1 + PPM * 1e-6)))
+                elif cur[k]["state"] == "PLAYING": cur[k]["pos"] += 1
                 c = cur[k]; secs = c["pos"]
                 didl = f'<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item><dc:title>Speaker Track {c["track"]}</dc:title><dc:creator>Speaker Artist</dc:creator><upnp:album>Speaker Album</upnp:album><upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI></item></DIDL-Lite>'
                 out = f"<Track>{c['track']}</Track><TrackDuration>0:04:00</TrackDuration><TrackMetaData>{esc(didl)}</TrackMetaData><RelTime>0:{secs//60:02d}:{secs%60:02d}</RelTime>"

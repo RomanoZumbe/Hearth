@@ -107,12 +107,16 @@ pub struct UpnpSink {
     /// Stream restarts by the device in earlier sessions of this sink.
     restarts_done: u64,
     end_at: i64,
+    /// Where the speaker really is (group sync), and the flag that ends its position poller.
+    sync: Arc<crate::devsync::DevSync>,
+    poll_stop: Option<Arc<AtomicBool>>,
 }
 
 impl UpnpSink {
     pub fn new(ctl: Arc<Controller>, followers: Vec<Arc<Controller>>) -> Self {
         // A group can only go as high as its least capable member.
         let all_24 = ctl.renderer.supports_24bit && followers.iter().all(|f| f.renderer.supports_24bit);
+        let sync = crate::devsync::for_output(&crate::upnp::output_id_for(&ctl.renderer.udn), crate::devsync::Method::Ticks);
         Self {
             ctl,
             followers,
@@ -127,7 +131,46 @@ impl UpnpSink {
             resampled: Vec::new(),
             bytes: Vec::new(),
             end_at: 0, restarts_done: 0,
+            sync,
+            poll_stop: None,
         }
+    }
+
+    /// Read the speaker's position while it plays this stream (aimed at its second ticks).
+    fn start_polling(&mut self, frame0: i64) {
+        self.sync.start(frame0);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.poll_stop = Some(stop.clone());
+        let (ctl, sync) = (self.ctl.clone(), self.sync.clone());
+        let _ = std::thread::Builder::new().name("upnp-pos".into()).spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let at = sync.next_tick_poll(clock::now_ns());
+                // sleep in short steps so a stop ends the thread soon
+                while !stop.load(Ordering::Relaxed) && clock::now_ns() < at {
+                    std::thread::sleep(std::time::Duration::from_nanos(((at - clock::now_ns()).clamp(0, 50_000_000)) as u64));
+                }
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let sent = clock::now_ns();
+                let Ok((ms, fraction)) = ctl.rel_time() else {
+                    // no position from this renderer: ask again in a second, not at full rate
+                    for _ in 0..20 {
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    continue;
+                };
+                let recv = clock::now_ns();
+                if fraction {
+                    sync.add_position(sent, recv, ms as i64 * 1_000_000);
+                } else {
+                    sync.add_ticks(sent, recv, (ms / 1000) as i64);
+                }
+            }
+        });
     }
 
     fn start_session(&mut self, src: Format) {
@@ -151,6 +194,10 @@ impl UpnpSink {
 
     /// End the current stream: the device gets EOF and plays out what it has buffered.
     fn end_session(&mut self) {
+        if let Some(stop) = self.poll_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+            self.sync.stop();
+        }
         if let Some(s) = self.session.take() {
             self.restarts_done += s.restarts.load(std::sync::atomic::Ordering::Relaxed);
             self.ctl.hub.remove(&s.id);
@@ -171,6 +218,7 @@ impl Sink for UpnpSink {
         let src = self.src.expect("configured");
         if self.session.is_none() {
             self.start_session(src);
+            self.start_polling(play_at);
         }
         let mut data = samples;
         if src.channels != OUT_CHANNELS {
