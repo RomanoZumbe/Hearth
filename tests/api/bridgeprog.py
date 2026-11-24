@@ -61,7 +61,9 @@ TONE = "ffmpeg -loglevel quiet -re -f lavfi -i sine=frequency=440:sample_rate=48
 def start_bridge(*extra):
     env = dict(os.environ, HEARTH_FAKE_DEVICES=DEVICES, HEARTH_CAPTURE_CMD=TONE)
     env.pop("HEARTH_KEY", None)
-    return subprocess.Popen([ROOT + "/target/release/hearth-bridge", "--server", f"127.0.0.1:{EP_PORT}", "--name", "Den", "--state", STATE, *extra],
+    # HEARTH_BRIDGE_BIN: another build (the arm64 one under qemu-user, suite bridgearm64)
+    binary = os.environ.get("HEARTH_BRIDGE_BIN", ROOT + "/target/release/hearth-bridge")
+    return subprocess.Popen([binary, "--server", f"127.0.0.1:{EP_PORT}", "--name", "Den", "--state", STATE, *extra],
                             env=env, stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
 
 

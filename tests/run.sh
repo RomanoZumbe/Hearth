@@ -250,6 +250,19 @@ suite_inputsgui() {
 suite_bridge()   { server basic "null_outputs = 1" "endpoint_port = 19354" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 HEARTH_EP_PORT=19354 run python3 tests/api/bridge.py; }
 # The real hearth-bridge with virtual devices only (HEARTH_FAKE_DEVICES is set by the test).
 suite_bridgeprog() { server basic "null_outputs = 1" "endpoint_port = 19355"; HEARTH_EP_PORT=19355 run python3 tests/api/bridgeprog.py "$WORK"; }
+# The Raspberry Pi builds (tools/build_arm64.sh) under qemu-user: the bridge program suite with
+# the arm64 bridge, and an API suite against the arm64 server.
+ARM64="$ROOT/target/arm64"
+suite_bridgearm64() {
+    server basic "null_outputs = 1" "endpoint_port = 19363"
+    HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" HEARTH_EP_PORT=19363 run python3 tests/api/bridgeprog.py "$WORK"
+}
+suite_serverarm64() {
+    BIN_NATIVE=$BIN; BIN="$ARM64/qemu/hearth"
+    server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"
+    run python3 tests/api/query.py
+    BIN=$BIN_NATIVE
+}
 # Card mixers (fake ones in files) for Hearth's volume: the server's own card and a bridge's.
 suite_volume()   {
     dev="$WORK/volume-devices-$$.json" mix="$WORK/volume-mixer-$$.json"
@@ -290,6 +303,7 @@ suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'
 
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
+[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 serverarm64"
 SUITES=${*:-$ALL}
 
 say "unit tests"

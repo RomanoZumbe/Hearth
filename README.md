@@ -15,6 +15,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 # Settings -> Devices. --list-devices shows them; --only-device ID, --no-inputs and
 # --no-system-sound restrict what the machine offers; --device ID offers exactly one card.
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
+tools/build_arm64.sh                   # Raspberry Pi 3/4/5 (64-bit) builds of server and bridge,
+                                       # in a Docker container: target/arm64/dist/
 
 # run as systemd user services (see the script's header for options):
 contrib/systemd/install.sh && systemctl --user enable --now hearth
