@@ -1091,7 +1091,7 @@ async fn spectrum_session(zone: String, mut socket: WebSocket) {
                         return;
                     }
                 }
-                let msg = json!({ "type": "frame", "seq": f.seq, "bands": f.bands, "peak_db": f.peak_db, "rms_db": f.rms_db, "wave": f.wave });
+                let msg = json!({ "type": "frame", "seq": f.seq, "bands": f.bands, "peak_db": f.peak_db, "rms_db": f.rms_db, "ch_peak_db": f.ch_peak_db, "ch_rms_db": f.ch_rms_db, "wave": f.wave });
                 if socket.send(Message::Text(msg.to_string().into())).await.is_err() {
                     return;
                 }

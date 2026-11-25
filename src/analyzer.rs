@@ -35,6 +35,10 @@ pub struct Frame {
     /// Peak and RMS of the frame in dBFS.
     pub peak_db: f32,
     pub rms_db: f32,
+    /// Per channel (left, right, …), over the audio since the previous frame (~33 ms): what
+    /// a VU or peak meter follows. dBFS, one decimal.
+    pub ch_peak_db: Vec<f32>,
+    pub ch_rms_db: Vec<f32>,
     /// The waveform being heard (oscilloscope view): `WAVE_POINTS` samples of about 25 ms,
     /// starting at a rising zero crossing so consecutive frames line up; −127..127 = full scale.
     pub wave: Vec<i8>,
@@ -107,10 +111,18 @@ fn fft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
+/// At most this many channels get their own levels (more are rare and wouldn't fit a meter).
+const MAX_CH: usize = 8;
+
 struct State {
     rate: u32,
     ring: VecDeque<f32>,
     since_hop: usize,
+    /// Per-channel peak and sum of squares since the last frame.
+    ch_peak: [f32; MAX_CH],
+    ch_sum2: [f64; MAX_CH],
+    ch_count: usize,
+    channels: usize,
     window: Vec<f64>,
     re: Vec<f64>,
     im: Vec<f64>,
@@ -135,6 +147,10 @@ impl ZoneAnalyzer {
                 rate: 0,
                 ring: VecDeque::with_capacity(FFT_SIZE),
                 since_hop: 0,
+                ch_peak: [0.0; MAX_CH],
+                ch_sum2: [0.0; MAX_CH],
+                ch_count: 0,
+                channels: 0,
                 window,
                 re: vec![0.0; FFT_SIZE],
                 im: vec![0.0; FFT_SIZE],
@@ -154,14 +170,23 @@ impl ZoneAnalyzer {
             return;
         }
         let mut st = self.state.lock();
-        if st.rate != rate {
+        if st.rate != rate || st.channels != channels.min(MAX_CH) {
             st.rate = rate;
             st.ring.clear();
             st.since_hop = 0;
+            st.channels = channels.min(MAX_CH);
+            st.ch_peak = [0.0; MAX_CH];
+            st.ch_sum2 = [0.0; MAX_CH];
+            st.ch_count = 0;
         }
         let hop = (rate as usize / 30).max(256);
         for (i, frame) in samples.chunks_exact(channels).enumerate() {
             let mono = frame.iter().sum::<f32>() / channels as f32;
+            for (c, s) in frame.iter().take(MAX_CH).enumerate() {
+                st.ch_peak[c] = st.ch_peak[c].max(s.abs());
+                st.ch_sum2[c] += (*s as f64) * (*s as f64);
+            }
+            st.ch_count += 1;
             if st.ring.len() == FFT_SIZE {
                 st.ring.pop_front();
             }
@@ -181,6 +206,13 @@ impl ZoneAnalyzer {
     }
 
     fn analyze(&self, st: &mut State) -> Frame {
+        let db1 = |x: f64| ((20.0 * x.max(1e-9).log10()).max(FLOOR_DB) * 10.0).round() as f32 / 10.0;
+        let n = st.ch_count.max(1) as f64;
+        let ch_peak_db: Vec<f32> = (0..st.channels).map(|c| db1(st.ch_peak[c] as f64)).collect();
+        let ch_rms_db: Vec<f32> = (0..st.channels).map(|c| db1((st.ch_sum2[c] / n).sqrt())).collect();
+        st.ch_peak = [0.0; MAX_CH];
+        st.ch_sum2 = [0.0; MAX_CH];
+        st.ch_count = 0;
         let State { rate, ring, window, re, im, .. } = st;
         let rate = *rate;
         let wave = scope(ring, rate);
@@ -221,6 +253,8 @@ impl ZoneAnalyzer {
             bands,
             peak_db: db(peak as f64),
             rms_db: db((sum2 / FFT_SIZE as f64).sqrt()),
+            ch_peak_db,
+            ch_rms_db,
             wave,
         }
     }
@@ -304,6 +338,29 @@ mod tests {
         assert!((0..=35).contains(&fr.wave[0]) && fr.wave[1] > fr.wave[0], "{:?}", &fr.wave[..4]);
         let top = *fr.wave.iter().max().unwrap();
         assert!((55..=64).contains(&top), "amplitude {top}");
+    }
+
+    #[test]
+    fn levels_per_channel() {
+        // a tone on the left only, at half scale: the left meter reads it, the right is silent
+        let a = ZoneAnalyzer::new();
+        let rate = 48_000u32;
+        let samples: Vec<f32> = (0..rate as usize).flat_map(|i| {
+            let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin()) as f32;
+            [v, 0.0]
+        }).collect();
+        a.feed(&samples, 2, rate, clock::now_ns() - 10_000_000_000);
+        let fr = a.current().expect("frame due");
+        assert_eq!((fr.ch_peak_db.len(), fr.ch_rms_db.len()), (2, 2));
+        assert!((fr.ch_peak_db[0] - -6.0).abs() < 0.2, "left peak {}", fr.ch_peak_db[0]);
+        assert!((fr.ch_rms_db[0] - -9.0).abs() < 0.3, "left RMS {} (a sine's RMS is 3 dB under its peak)", fr.ch_rms_db[0]);
+        assert_eq!((fr.ch_peak_db[1], fr.ch_rms_db[1]), (FLOOR_DB as f32, FLOOR_DB as f32), "right silent");
+        // mono sources have one level
+        let m = ZoneAnalyzer::new();
+        m.feed(&vec![0.25f32; 48_000], 1, rate, clock::now_ns() - 10_000_000_000);
+        let fr = m.current().expect("frame due");
+        assert_eq!(fr.ch_rms_db.len(), 1);
+        assert!((fr.ch_rms_db[0] - -12.0).abs() < 0.1, "{}", fr.ch_rms_db[0]);
     }
 
     #[test]

@@ -85,6 +85,16 @@ const range = () => disp().querySelector('input[type="range"]');
 check("brightness slider (it has a backlight)", await until(() => !!range()));
 range().value = "35"; range().dispatchEvent(new w.Event("input"));
 check("brightness saved", await untilAsync(async () => (await bridge("kitchen")).display.brightness === 35));
+change(dsel("View"), "vu");
+check("a view of its own: saved", await untilAsync(async () => (await bridge("kitchen")).display.view === "vu"));
+change(dsel("View"), "");
+check("…back to the profile's", await untilAsync(async () => (await bridge("kitchen")).display.view === null));
+const ap = () => disp().querySelector('.display-check input[type="checkbox"]');
+check("appliance look: on by default", ap()?.checked === true);
+ap().checked = false; ap().dispatchEvent(new w.Event("change"));
+check("…switched off: saved", await untilAsync(async () => (await bridge("kitchen")).display.appliance === false));
+ap().checked = true; ap().dispatchEvent(new w.Event("change"));
+check("…on again", await untilAsync(async () => (await bridge("kitchen")).display.appliance === true));
 const dsw = () => disp().querySelector('input[type="checkbox"]');
 dsw().checked = false; dsw().dispatchEvent(new w.Event("change"));
 check("screen switched off", await untilAsync(async () => (await bridge("kitchen")).display.on === false));
@@ -100,6 +110,19 @@ const csw = () => ctl().querySelector('input[type="checkbox"]');
 csw().checked = false; csw().dispatchEvent(new w.Event("change"));
 check("switched off: saved", await untilAsync(async () => (await bridge("kitchen")).controls.enabled === false));
 check("…shown as ignored", await until(() => ctl()?.classList.contains("off") && text(ctl()).includes("ignored")));
+
+// ---- the Display panel in Now Playing lists the bridge's screen
+await go("#/now"); await sleep(800);
+$(".np-view-btns .np-display-btn")?.click();
+const dscreen = () => $('.popover.display-panel .dp-screen[data-screen="kitchen"]');
+check("Display panel: the bridge's screen under Other screens", await until(() => !!dscreen()), text($(".popover.display-panel")));
+const vsel = () => dscreen().querySelector("select");
+vsel().value = "vu"; vsel().dispatchEvent(new w.Event("change"));
+check("…its view set from there", await untilAsync(async () => (await bridge("kitchen")).display.view === "vu"));
+vsel().value = ""; vsel().dispatchEvent(new w.Event("change"));
+check("…and back to the profile's", await untilAsync(async () => (await bridge("kitchen")).display.view === null));
+w.document.querySelector(".backdrop")?.click(); await sleep(150);
+await go("#/settings/devices"); await sleep(800);
 
 // ---- updates: the server has a build for its architecture (9.9.9-ui)
 const upd = () => sec("kitchen")?.querySelector('button[data-update]');

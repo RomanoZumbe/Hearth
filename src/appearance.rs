@@ -212,6 +212,11 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("np_colors", Value::String(s)) if ["cover", "theme"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("np_colors", Value::Null) => Some(None),
             ("np_colors", _) => return bad("np_colors: cover or theme"),
+            ("np_display", Value::String(s)) if ["cover", "vu"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_display", Value::Null) => Some(None),
+            ("np_display", _) => return bad("np_display: cover (the usual view) or vu (only the VU meter)"),
+            ("vu", Value::Null) => Some(None),
+            ("vu", vu) => Some(Some(check_vu(vu)?)),
             ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("layout", Value::Null) => Some(None),
             ("wave", Value::Null) => Some(None),
@@ -228,6 +233,32 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
         }
     }
     Ok(out)
+}
+
+/// The VU meter's look: `{"style": "vintage", "channels": "stereo", "ref_db": -18, "peak_hold": true, "light": "warm"}`
+/// (the web app's web/vu.js). Missing keys stay out (the defaults apply).
+fn check_vu(v: &Value) -> Result<Value, Error> {
+    let Value::Object(o) = v else { return bad("vu: an object like {\"style\": \"vintage\"}") };
+    let mut out = Map::new();
+    for (k, x) in o {
+        let ok = match (k.as_str(), x) {
+            ("style", Value::String(s)) if ["vintage", "led", "ppm", "neon"].contains(&s.as_str()) => true,
+            ("channels", Value::String(s)) if s == "stereo" || s == "combined" => true,
+            ("ref_db", Value::Number(n)) if n.as_f64().is_some_and(|d| (-24.0..=-9.0).contains(&d)) => true,
+            ("peak_hold", Value::Bool(_)) => true,
+            ("light", Value::String(s)) if ["bright", "warm", "dim"].contains(&s.as_str()) => true,
+            ("light", _) => return bad("vu.light: bright, warm or dim"),
+            ("style", _) => return bad("vu.style: vintage, led, ppm or neon"),
+            ("channels", _) => return bad("vu.channels: stereo or combined"),
+            ("ref_db", _) => return bad("vu.ref_db: -24 to -9"),
+            ("peak_hold", _) => return bad("vu.peak_hold: true or false"),
+            _ => false, // unknown keys are dropped
+        };
+        if ok {
+            out.insert(k.clone(), x.clone());
+        }
+    }
+    Ok(Value::Object(out))
 }
 
 fn clean_name(name: &str) -> Result<String, Error> {
@@ -407,6 +438,14 @@ mod tests {
         ] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
         }
+        // the VU meter
+        let p = update(&s, "default", None, Some(&obj(json!({ "np_display": "vu", "vu": { "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim", "x": 1 } })))).unwrap();
+        assert_eq!(p.data["np_display"], "vu");
+        assert_eq!(p.data["vu"], json!({ "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim" }));
+        for bad_vu in [json!({ "style": "plasma" }), json!({ "light": "disco" }), json!({ "ref_db": -40 }), json!({ "channels": 2 }), json!("vintage")] {
+            assert!(update(&s, "default", None, Some(&obj(json!({ "vu": bad_vu.clone() })))).is_err(), "{bad_vu}");
+        }
+        assert!(update(&s, "default", None, Some(&obj(json!({ "np_display": "both" })))).is_err());
         // Now Playing colours
         assert_eq!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "theme" })))).unwrap().data["np_colors"], "theme");
         assert!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "rainbow" })))).is_err());

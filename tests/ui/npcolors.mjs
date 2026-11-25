@@ -23,15 +23,18 @@ await nativeFetch(`${BASE}/api/zones/${nullZone.id}/queue`, { method: "POST", he
 
 check("from the cover by default", mode() === "cover");
 await go("#/now"); await sleep(800);
-const btn = () => $(".np-view-btns .np-colors-btn");
-check("Now Playing: a colours button", !!btn() && btn().getAttribute("aria-pressed") === "false", btn()?.outerHTML.slice(0, 120));
-btn().click();
-check("…switches to the theme's colours", await until(() => mode() === "theme" && btn()?.getAttribute("aria-pressed") === "true"));
+const openPanel = async () => { $(".np-view-btns .np-display-btn").click(); await sleep(300); return $(".popover.display-panel"); };
+const panel = await openPanel();
+check("Now Playing: the Display panel with the colours", !!panel?.querySelector(".seg.dp-colors"));
+panel.querySelector('.seg.dp-colors [data-value="theme"]').click();
+check("…switches to the theme's colours", await until(() => mode() === "theme" && $(".popover.display-panel .seg.dp-colors [data-value=theme]")?.classList.contains("on")));
+w.document.querySelector(".backdrop")?.click(); await sleep(200);
 check("…saved in the profile", await untilAsync(async () => (await profile()).np_colors === "theme"));
-check("…the blurred cover isn't set behind", await until(() => !$(".np-bg")?.style.backgroundImage));
+check("…the backdrop stays: the blurred cover behind", await until(() => ($(".np-bg")?.style.backgroundImage || "").includes(`/api/albums/${album.id}/art`)));
+check("…the accent is the theme's", await until(() => w.getComputedStyle($(".np-view")).getPropertyValue("--np-accent").trim() === "var(--accent)" || !$(".np-view").style.getPropertyValue("--np-accent")));
 w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "c", bubbles: true }));
 check("C switches back", await until(() => mode() === "cover"));
-check("…the cover behind again", await until(() => ($(".np-bg")?.style.backgroundImage || "").includes(`/api/albums/${album.id}/art`)), $(".np-bg")?.style.backgroundImage);
+check("…the cover behind, as before", await until(() => ($(".np-bg")?.style.backgroundImage || "").includes(`/api/albums/${album.id}/art`)), $(".np-bg")?.style.backgroundImage);
 
 await go("#/settings/appearance"); await sleep(1200);
 const seg = () => $(".seg.np-colors");

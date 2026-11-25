@@ -1,5 +1,6 @@
 // Hearth web client. No build step: plain ES module, talks to /api and /api/ws.
 import * as Wave from "./wave.js";
+import * as Vu from "./vu.js";
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -219,6 +220,65 @@ function npColorsControl() {
     h("button", { type: "button", class: npColors() === v ? "on" : "", "data-value": v, onclick: () => setNpColors(v) }, l)));
 }
 
+// Now Playing has two views: the usual one (cover, track, controls) and one with only the VU
+// meter, filling it. And how the meter looks (web/vu.js). Per browser, kept in the appearance
+// profile.
+const NP_DISPLAYS = [["cover", "Now Playing"], ["vu", "VU meter"]];
+function npDisplay() {
+  if (KIOSK?.view) return KIOSK.view; // a screen with its own view
+  const v = store.get("hearth.npDisplay", "cover");
+  return NP_DISPLAYS.some(([k]) => k === v) ? v : "cover";
+}
+function setNpDisplay(v, fromProfile = false) {
+  if (!NP_DISPLAYS.some(([k]) => k === v)) return;
+  if (KIOSK?.view) {
+    // this screen keeps its own view: the profile doesn't change it, and switching here
+    // (V) stays on this screen
+    if (fromProfile) return;
+    KIOSK.view = v;
+    if (route().name === "now") { NP.key = null; render(); }
+    return;
+  }
+  store.set("hearth.npDisplay", v);
+  for (const b of document.querySelectorAll(".seg.np-display button")) b.classList.toggle("on", b.dataset.value === v);
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_display: v });
+}
+function vuSettings() { try { return Vu.settings(JSON.parse(store.get("hearth.vu", "{}"))); } catch { return Vu.settings(); } }
+function setVuSettings(patch, fromProfile = false) {
+  // from the profile: its settings as a whole; here: a change on top of the current ones
+  const v = Vu.settings(fromProfile ? patch : { ...vuSettings(), ...patch });
+  store.set("hearth.vu", JSON.stringify(v));
+  if (NP.vu) NP.vu.opts = v;
+  if (route().name === "now" && npDisplay() !== "cover") { NP.key = null; render(); } // the box's shape follows the style
+  if (!fromProfile) savePref({ vu: v });
+  return v;
+}
+function vuSection() {
+  const v = vuSettings();
+  const seg = (cls, label, items, cur, pick) => h("div", { class: `seg ${cls}`, role: "group", "aria-label": label },
+    items.map(([k, l]) => h("button", { type: "button", class: cur === k ? "on" : "", "data-value": k, onclick: (e) => {
+      for (const b of e.currentTarget.parentNode.children) b.classList.toggle("on", b === e.currentTarget);
+      pick(k);
+    } }, l)));
+  const ref = h("select", { class: "vu-ref", "aria-label": "Reference level" }, [-24, -22, -20, -18, -16, -14, -12, -9].map((d) => h("option", { value: d, selected: d === v.ref_db }, `0 VU = ${d} dBFS`)));
+  ref.addEventListener("change", () => setVuSettings({ ref_db: +ref.value }));
+  const hold = h("input", { type: "checkbox", checked: v.peak_hold, "aria-label": "Peak hold" });
+  hold.addEventListener("change", () => setVuSettings({ peak_hold: hold.checked }));
+  return [
+    h("div", { class: "section-title" }, "Now Playing display"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
+      "The usual Now Playing view, or one that shows only a VU meter. V switches between them in Now Playing. The meter follows what the zone plays, left and right or combined. The reference sets where 0 VU sits: -18 dBFS is the broadcast standard; loud modern recordings read better at -12 or -9. The needle meter's peak lamp lights when the level goes past +3 VU."),
+    h("div", { class: "vu-settings" },
+      seg("np-display", "Now Playing shows", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+      seg("vu-style", "VU meter style", Vu.STYLES, v.style, (k) => setVuSettings({ style: k })),
+      seg("vu-channels", "VU meter channels", [["stereo", "Left and right"], ["combined", "Combined"]], v.channels, (k) => setVuSettings({ channels: k })),
+      seg("vu-light", "VU meter lighting", Vu.LIGHTS, v.light, (k) => setVuSettings({ light: k })),
+      h("label", { class: "vu-opt" }, ref),
+      h("label", { class: "vu-opt" }, hold, h("span", {}, "Peak hold"))),
+  ];
+}
+
 // Per-browser card size (Albums view: S / M / L), independent of the theme.
 const GRID_SIZES = [["", "Auto"], ["small", "S"], ["medium", "M"], ["large", "L"]];
 function gridSize() { return store.get("hearth.gridSize", ""); }
@@ -403,6 +463,17 @@ const KIOSK = (() => {
     output: q.get("output"),
     token: q.get("token"),
     idleMs: Math.max(5, +q.get("idle") || 60) * 1000,
+    // how often to look for a new version of the web app (it reloads itself: nobody is there to)
+    updateMs: Math.max(1, +q.get("update") || 60) * 1000,
+    // the screen looks like an appliance: the VU view fills it, edge to edge, without buttons
+    // (Settings → Devices → its screen → Appliance look)
+    appliance: q.get("appliance") === "1",
+    // a view this screen always shows, whatever the appearance profile says (Settings →
+    // Devices → its screen → View): "cover" or "vu"
+    view: ["cover", "vu"].includes(q.get("view")) ? q.get("view") : null,
+    // the bridge whose screen this is: its view and appliance look come from the server and
+    // change live (Settings → Devices, or the Display panel on another device)
+    screen: q.get("screen"),
     // a Pi 3 (1 GB): lighter wave effects
     light: (navigator.deviceMemory ?? 8) <= 1,
     lastTouch: Date.now(),
@@ -497,6 +568,7 @@ function connect() {
     loadServices();
     loadLinked();
     initProfiles();
+    if (KIOSK) kioskCheckUpdate(); // back after a server restart: maybe with a new web app
   };
   ws.onmessage = (ev) => {
     let m;
@@ -550,7 +622,7 @@ function onEvent(m) {
     case "bridges_changed":
       // A bridge connected, disconnected, or its devices or settings changed.
       clearTimeout(onEvent.brTimer);
-      onEvent.brTimer = setTimeout(() => refreshDevices?.(), 150);
+      onEvent.brTimer = setTimeout(() => { refreshDevices?.(); kioskScreen(); }, 150);
       break;
     case "inputs_changed":
       // An input was added, removed, switched on or off, or started/stopped recording.
@@ -761,6 +833,9 @@ let popAnchor = null;
 function placePopover(pop, anchor) {
   if (!anchor.getClientRects().length && popAnchor?.isConnected) anchor = popAnchor;
   popAnchor = null;
+  // an anchor that is gone (redrawn meanwhile) would put the popover in the top left corner:
+  // keep it where it is
+  if (!anchor.isConnected && pop.style.left) return;
   const r = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
   const left = Math.min(Math.max(12, r.right - pw), innerWidth - pw - 12);
@@ -1191,10 +1266,10 @@ function waveTokens(el, nowPlaying = false) {
   const c = WAVE_TOKENS.get(el);
   if (c && performance.now() - c.at < 1000) return c.t;
   const rgb = (name, fb, root) => [...cssRgb(name, fb, root), 1];
-  const t = nowPlaying && npColors() === "cover"
+  // (--np-accent is the theme's accent when Now Playing takes its colours from the theme)
+  const t = nowPlaying
     ? { cover: rgb("--np-accent", "#e8743b", el), accent: rgb("--accent", "#e8743b"), "accent-2": [255, 255, 255, 1], text: [255, 255, 255, 1], "text-2": [255, 255, 255, 0.8], "text-3": [255, 255, 255, 0.6], line: [255, 255, 255, 0.3], bg: [0, 0, 0, 1] }
-    : { accent: rgb("--accent", "#e8743b"), "accent-2": rgb("--accent-2", "#f39a5e"), text: rgb("--text", "#eee"), "text-2": rgb("--text-2", "#bbb"), "text-3": rgb("--text-3", "#888"), line: rgb("--line", "#333"), bg: rgb("--bg", "#111"),
-      ...(nowPlaying ? { cover: rgb("--accent", "#e8743b") } : {}) };
+    : { accent: rgb("--accent", "#e8743b"), "accent-2": rgb("--accent-2", "#f39a5e"), text: rgb("--text", "#eee"), "text-2": rgb("--text-2", "#bbb"), "text-3": rgb("--text-3", "#888"), line: rgb("--line", "#333"), bg: rgb("--bg", "#111") };
   WAVE_TOKENS.set(el, { at: performance.now(), t });
   return t;
 }
@@ -3012,6 +3087,7 @@ function renderNow() {
   const bg = h("div", { class: "np-bg" });
   root.append(bg, h("div", { class: "np-shade" }));
   if (!z || !np) {
+    root.append(npViewButtons()); // the Display panel is there even when nothing plays
     root.append(h("div", { class: "np-empty" }, h("h2", {}, "Nothing playing"), h("p", { class: "muted" }, z ? `Pick an album to play in ${z.name}.` : "No zones available.")));
     show(root);
     return;
@@ -3022,9 +3098,9 @@ function renderNow() {
   if (local) { cover.title = "Album details"; cover.addEventListener("click", () => openAlbumDetail(np.album_id)); }
   const img = cover.querySelector("img");
   const coverUrl = local ? `/api/albums/${np.album_id}/art` : np.art_url;
-  const fromCover = npColors() === "cover";
-  if (coverUrl && fromCover) bg.style.backgroundImage = `url("${coverUrl}")`;
-  if (img && fromCover) img.addEventListener("load", () => npCoverColor(img, root));
+  if (coverUrl) bg.style.backgroundImage = `url("${coverUrl}")`;
+  // the cover's colour for the glow and the accents, unless the theme's is wanted
+  if (img && npColors() === "cover") img.addEventListener("load", () => npCoverColor(img, root));
   if (local) npArtistId(np.album_id).then((aid) => {
     if (!aid || !bg.isConnected) return;
     const pic = document.createElement("img");
@@ -3054,7 +3130,28 @@ function renderNow() {
     control("seek", { position_ms: Math.round(((e.clientX - r.left) / (r.width || 1)) * np.duration_ms) });
   } }, NP.ui.bar, NP.ui.wf);
   const playing = z.state === "playing";
-  root.append(npViewButtons());
+  const display = npDisplay();
+  if (!(display === "vu" && KIOSK?.appliance)) root.append(npViewButtons());
+  root.dataset.display = display;
+  if (!NP.vu) NP.vu = Vu.meter(vuSettings());
+  NP.vu.opts = vuSettings();
+  if (display === "vu") {
+    // the cover's colour for the meter's accents, read from the picture without showing it
+    if (coverUrl && npColors() === "cover") {
+      const pic = document.createElement("img");
+      pic.onload = () => npCoverColor(pic, root);
+      pic.src = coverUrl;
+    }
+    // the VU view: only the meter, filling the view
+    NP.ui.vu = h("canvas", { class: "np-vu-canvas", role: "img", "aria-label": `VU meter: ${np.title} · ${np.artist}` });
+    root.append(h("div", { class: "np-vu", "data-style": vuSettings().style }, NP.ui.vu));
+    show(root);
+    npConnect(z.id);
+    cancelAnimationFrame(NP.raf);
+    NP.raf = requestAnimationFrame(npFrame);
+    return;
+  }
+  NP.ui.vu = null;
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
@@ -3078,15 +3175,59 @@ function renderNow() {
   NP.raf = requestAnimationFrame(npFrame);
 }
 
+/// The Display panel of Now Playing: what this device shows (view, colours, the meter's look)
+/// and what the other screens show (their own view, the appliance look), all in one place.
+function openDisplayPanel(anchor) {
+  popover(anchor, (pop) => {
+    pop.classList.add("display-panel");
+    pop.setAttribute("aria-label", "Display");
+    const draw = async () => {
+      const seg = (label, cls, items, cur, pick) => h("div", { class: "dp-row" }, h("span", { class: "dp-label" }, label),
+        h("div", { class: `seg ${cls}`, role: "group", "aria-label": label }, items.map(([k, l]) => h("button", { type: "button", class: cur === k ? "on" : "", "data-value": k,
+          onclick: () => { pick(k); draw(); } }, l))));
+      const v = vuSettings();
+      const here = [
+        h("div", { class: "ph" }, KIOSK ? "This screen" : "This device"),
+        seg("View", "dp-view", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+        seg("Colours", "dp-colors", [["cover", "From the cover"], ["theme", "From the theme"]], npColors(), (k) => setNpColors(k)),
+        npDisplay() === "vu" ? [
+          seg("Meter", "dp-style", Vu.STYLES, v.style, (k) => setVuSettings({ style: k })),
+          seg("Lighting", "dp-light", Vu.LIGHTS, v.light, (k) => setVuSettings({ light: k })),
+          seg("Channels", "dp-channels", [["stereo", "Left and right"], ["combined", "Combined"]], v.channels, (k) => setVuSettings({ channels: k })),
+        ] : null,
+        KIOSK?.view ? null : h("p", { class: "dp-note" }, "Kept in this device's appearance profile: devices on the same profile follow it."),
+      ];
+      pop.replaceChildren(...here.flat().filter(Boolean), h("div", { class: "ph" }, "Other screens"), h("div", { class: "dp-screens" }, h("div", { class: "dp-note" }, "…")));
+      let list = [];
+      try { list = (await api("/bridges")).filter((b) => !b.this_server && b.online && (b.features || []).includes("display")); } catch { /* offline */ }
+      const box = pop.querySelector(".dp-screens");
+      if (!box) return;
+      box.replaceChildren(...(list.length ? list.map((b) => {
+        const d = b.display || {};
+        const viewSel = h("select", { "aria-label": `What ${b.name}'s screen shows` }, [["", "Like the profile"], ["cover", "Now Playing"], ["vu", "VU meter"]].map(([k, l]) => h("option", { value: k, selected: (d.view || "") === k }, l)));
+        viewSel.addEventListener("change", () => putDisplay(b, { view: viewSel.value || null }, `${b.name}: ${viewSel.value === "vu" ? "VU meter" : viewSel.value === "cover" ? "Now Playing" : "like the profile"}`));
+        const ap = h("input", { type: "checkbox", checked: d.appliance !== false, "aria-label": `Appliance look on ${b.name}` });
+        ap.addEventListener("change", () => putDisplay(b, { appliance: ap.checked }, `${b.name}: appliance look ${ap.checked ? "on" : "off"}`));
+        return h("div", { class: "dp-screen", "data-screen": b.id },
+          h("span", { class: "dp-label ellipsis", title: b.name }, b.name), viewSel,
+          h("label", { class: "dp-check", title: "The VU view fills that screen, edge to edge, without buttons" }, ap, h("span", {}, "Appliance")));
+      }) : [h("div", { class: "dp-note" }, "No other screens. A Hearth Pi with a screen appears here.")]));
+      // a change redraws Now Playing and with it this panel's button: stay at the new one
+      if (!anchor.isConnected) anchor = document.querySelector(".np-view-btns .np-display-btn") || anchor;
+      placePopover(pop, anchor);
+    };
+    draw();
+  });
+}
+
 /// Expand (cover the whole window) and browser fullscreen toggles for the now playing view.
 function npViewButtons() {
   const expanded = document.documentElement.classList.contains("np-expanded");
   const fs = !!document.fullscreenElement;
   const style = waveSource("now"), next = WAVE_SOURCES[(WAVE_SOURCES.findIndex(([k]) => k === style) + 1) % WAVE_SOURCES.length];
-  const colors = npColors();
   return h("div", { class: "np-view-btns" },
-    h("button", { class: "icon-btn np-colors-btn", title: colors === "cover" ? "Colours from the cover (click: from the theme, C)" : "Colours from the theme (click: from the cover, C)",
-      "aria-pressed": String(colors === "theme"), onclick: () => setNpColors(colors === "cover" ? "theme" : "cover") }, icon("palette")),
+    h("button", { class: "icon-btn np-display-btn", title: "Display: what this device and the other screens show (V, C)", "aria-haspopup": "dialog",
+      "data-display": npDisplay(), onclick: (e) => openDisplayPanel(e.currentTarget) }, icon("vu")),
     h("button", { class: "icon-btn np-seekstyle", title: `Wave bar here: ${WAVE_SOURCES.find(([k]) => k === style)[1]} (click for ${next[1].toLowerCase()}, W)`, onclick: () => cycleWaveSource("now") }, icon("wave")),
     document.fullscreenEnabled ? h("button", { class: "icon-btn np-fs", title: fs ? "Exit full screen" : "Full screen", onclick: npToggleFullscreen }, icon("fullscreen")) : null,
     h("button", { class: "icon-btn np-expand", title: expanded ? "Restore (Esc)" : "Expand", onclick: () => npSetExpanded(!expanded) }, icon(expanded ? "collapse" : "expand")));
@@ -3124,6 +3265,9 @@ function cycleWaveSource(place) {
 }
 document.addEventListener("keydown", (e) => {
   if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleWaveSource(route().name === "now" ? "now" : "bar");
+  if ((e.key === "v" || e.key === "V") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    setNpDisplay(NP_DISPLAYS[(NP_DISPLAYS.findIndex(([k]) => k === npDisplay()) + 1) % NP_DISPLAYS.length][0]);
+  }
   if ((e.key === "c" || e.key === "C") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) setNpColors(npColors() === "cover" ? "theme" : "cover");
 });
 
@@ -3163,6 +3307,8 @@ function npConnect(zoneId) {
     } else if (m.type === "frame" && NP.spec) {
       NP.spec.target.set(m.bands);
       NP.spec.last = performance.now();
+      // per channel levels for the VU meter (servers before it send only peak_db/rms_db)
+      NP.levels = Array.isArray(m.ch_rms_db) && m.ch_rms_db.length ? { rms: m.ch_rms_db, peak: m.ch_peak_db } : { rms: [m.rms_db], peak: [m.peak_db] };
     }
   };
   ws.onclose = () => { if (NP.ws === ws) { NP.ws = null; if (route().name === "now") setTimeout(() => route().name === "now" && currentZone() && npConnect(currentZone().id), 1500); } };
@@ -3171,11 +3317,12 @@ function npDisconnect() { const ws = NP.ws; NP.ws = null; if (ws) try { ws.close
 
 let npLast = 0;
 function npFrame(t) {
-  if (route().name !== "now" || !NP.ui?.canvas.isConnected) { npDisconnect(); NP.ui = null; return; }
+  if (route().name !== "now" || !NP.ui?.root.isConnected) { npDisconnect(); NP.ui = null; return; }
   NP.raf = requestAnimationFrame(npFrame);
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
   const z = currentZone(), np = z?.now_playing;
+  if (NP.ui.vu) { npSpectrumStep(dt); npVu(performance.now() - (NP.spec?.last || 0) < 1200 ? NP.levels : null, dt, t); return; }
   const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
   prog?.classList.toggle("has-scope", !!scope);
@@ -3196,19 +3343,56 @@ function npFrame(t) {
     prog?.classList.add("has-wf");
     paintWaveOn("now", NP.ui.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, NP.ui.root);
   }
-  const sp = NP.spec, live = sp && performance.now() - sp.last < 1200;
+  const live = npSpectrumStep(dt);
+  const sp = NP.spec;
   let bass = 0;
   if (sp) {
-    for (let i = 0; i < sp.shown.length; i++) {
-      const target = live ? sp.target[i] : -96;
-      sp.shown[i] = target > sp.shown[i] ? sp.shown[i] + (target - sp.shown[i]) * 0.5 : Math.max(target, sp.shown[i] - 40 * dt);
-    }
     let n = 0;
     sp.centers.forEach((f, i) => { if (f < 150) { bass += Math.max(0, (sp.shown[i] + 60) / 60); n++; } });
     bass = n ? bass / n : 0;
   }
   NP.ui.root.style.setProperty("--np-beat", bass.toFixed(3));
-  npDraw(live);
+  if (NP.ui.vu) npVu(live ? NP.levels : null, dt, t);
+  else npDraw(live);
+}
+
+/// The VU meter's photorealistic materials: an SVG (with lighting filters) rendered by the
+/// browser at the canvas's pixel size.
+function vuPicture(svg, w, h) {
+  return new Promise((resolve, reject) => {
+    const img = Object.assign(document.createElement("img"), { width: w, height: h });
+    img.onload = () => (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(() => resolve(img));
+    img.onerror = reject;
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/width="[\d.]+" height="[\d.]+" viewBox/, `width="${w}" height="${h}" viewBox`))}`;
+  });
+}
+
+/// Move the spectrum bars towards the latest frame; whether frames are coming in.
+function npSpectrumStep(dt) {
+  const sp = NP.spec, live = !!sp && performance.now() - sp.last < 1200;
+  if (sp) {
+    for (let i = 0; i < sp.shown.length; i++) {
+      const target = live ? sp.target[i] : -96;
+      sp.shown[i] = target > sp.shown[i] ? sp.shown[i] + (target - sp.shown[i]) * 0.5 : Math.max(target, sp.shown[i] - 40 * dt);
+    }
+  }
+  return live;
+}
+
+/// The VU meter: ballistics every frame, drawn at display rate (every other frame on a Pi 3).
+function npVu(levels, dt, t) {
+  Vu.step(NP.vu, levels, dt);
+  if (KIOSK?.light && t - (NP.vuAt || 0) < 30) return;
+  NP.vuAt = t;
+  const c = NP.ui.vu, ctx = c.getContext?.("2d");
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth || 600, hh = c.clientHeight || 200;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hh * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hh * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cs = getComputedStyle(NP.ui.root), text = cs.color || "#fff";
+  const colors = { accent: cs.getPropertyValue("--np-accent").trim() || "#e8743b", accent2: getComputedStyle(document.documentElement).getPropertyValue("--accent-2").trim() || "#f39a5e",
+    text, text2: text.replace(/^rgb\((.*)\)$/, "rgba($1, .7)"), bg: cs.getPropertyValue("--bg").trim() };
+  Vu.draw(ctx, w, hh, NP.vu, colors, { dpr, bleed: !!KIOSK?.appliance, loadImage: vuPicture, makeCanvas: (cw, ch) => Object.assign(document.createElement("canvas"), { width: cw, height: ch }) });
 }
 
 function npDraw(live) {
@@ -4297,6 +4481,16 @@ function bridgeDisplay(b) {
     d.output || "", (v) => putDisplay(b, { output: v || null }, "Screen follows another zone"));
   const rotate = sel("Rotation", [["", "As set on the device"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], d.rotate ?? "",
     (v) => putDisplay(b, { rotate: v === "" ? null : Number(v) }, "Rotation set"));
+  const view = sel("View", [["", "Like the profile"], ["cover", "Always Now Playing"], ["vu", "Always the VU meter"]], d.view || "",
+    (v) => putDisplay(b, { view: v || null }, v === "vu" ? "This screen shows the VU meter" : v === "cover" ? "This screen shows Now Playing" : "This screen follows the profile"));
+  const ap = h("input", { type: "checkbox", checked: d.appliance !== false, "aria-label": `Appliance look on ${b.name}'s screen` });
+  ap.addEventListener("change", async () => {
+    ap.disabled = true;
+    if (!(await putDisplay(b, { appliance: ap.checked }, ap.checked ? "Appliance look on" : "Appliance look off"))) ap.checked = !ap.checked;
+    ap.disabled = false;
+  });
+  const appliance = h("label", { class: "display-field display-check", title: "The VU view fills this screen, edge to edge, without buttons" }, h("span", { class: "muted small" }, "Appliance look"),
+    h("span", { class: "check-row" }, ap, h("span", { class: "small" }, "VU view edge to edge, no buttons")));
   const sleep = sel("Off when idle", SLEEP_CHOICES, d.sleep_minutes || 0, (v) => putDisplay(b, { sleep_minutes: Number(v) }, Number(v) ? "The screen goes off when idle" : "The screen stays on"));
   let brightness = null;
   if ((b.features || []).includes("brightness")) {
@@ -4317,7 +4511,7 @@ function bridgeDisplay(b) {
           h("div", { class: "dbody" }, h("div", { class: "dname" }, "Shows Hearth"),
             h("div", { class: "dmeta" }, d.on === false ? "off" : "Now Playing; wakes when its zone plays or when touched")),
           h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
-        h("div", { class: "dcontrols display-controls" }, shows, rotate, sleep, brightness))),
+        h("div", { class: "dcontrols display-controls" }, shows, view, rotate, sleep, brightness, appliance))),
   ];
 }
 
@@ -4688,8 +4882,9 @@ async function loadThemes(box) {
     ...iconSection(themes),
     h("div", { class: "section-title" }, "Now Playing colours"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
-      "From the cover: the album's blurred cover behind, its colour for the glow and the controls. From the theme: the theme's background, accent and text colours (the artist picture behind stays, if switched on under Layout). C switches it in Now Playing."),
+      "Where the accent colour of Now Playing comes from (the glow around the cover, the play button's shadow, the spectrum and the wave): the album cover's own colour, or the theme's accent. Everything else stays the same. C switches it in Now Playing."),
     npColorsControl(),
+    ...vuSection(),
     ...waveSection(box)].flat(Infinity).filter((n) => n != null && n !== false));
 }
 
@@ -5487,9 +5682,14 @@ async function savePref(patch) {
     upsertProfile(p);
   } catch (e) { toast(`Couldn't save to the profile: ${e.message}`, true); }
 }
+/// The newest state of each profile seen (its updated_at): several quick changes here are saved
+/// one after the other, and the server announces each; a late announcement of an earlier save
+/// must not undo a later change.
+const profileSeen = new Map();
 function upsertProfile(p) {
   const i = AP.list.findIndex((x) => x.id === p.id);
   if (i >= 0) AP.list[i] = p; else AP.list.push(p);
+  if (p.updated_at) profileSeen.set(p.id, Math.max(profileSeen.get(p.id) || 0, p.updated_at));
 }
 
 /** Apply a profile's choices here (keys it doesn't have are left as they are). */
@@ -5515,6 +5715,8 @@ async function applyProfileData(data = {}) {
     if (lb?.isConnected) lb.replaceWith(settingsLayout());
   }
   if (typeof data.np_colors === "string" && data.np_colors !== npColors()) { setNpColors(data.np_colors, true); changed = true; }
+  if (typeof data.np_display === "string" && data.np_display !== npDisplay()) { setNpDisplay(data.np_display, true); changed = true; }
+  if (data.vu && typeof data.vu === "object" && JSON.stringify(Vu.settings(data.vu)) !== JSON.stringify(vuSettings())) { setVuSettings(data.vu, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
     store.set("hearth.gridSize", data.grid_size);
     applyGridSize(data.grid_size);
@@ -5532,6 +5734,8 @@ function localPrefs() {
     if (waveChosen()) out.wave = waveForProfile();
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
     if (localStorage.getItem("hearth.npColors") !== null) out.np_colors = npColors();
+    if (localStorage.getItem("hearth.npDisplay") !== null) out.np_display = npDisplay();
+    if (localStorage.getItem("hearth.vu") !== null) out.vu = vuSettings();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
     if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();
   } catch { /* storage unavailable */ }
@@ -5555,6 +5759,7 @@ async function followProfile() {
 }
 function onProfileEvent(m) {
   if (m.type === "appearance_changed") {
+    if (m.profile.updated_at && m.profile.updated_at < (profileSeen.get(m.profile.id) || 0)) return; // older than what is known
     upsertProfile(m.profile);
     if (m.profile.id === profileId()) applyProfileData(m.profile.data);
     else if (AP.box?.isConnected) loadThemes(AP.box);
@@ -5588,7 +5793,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), wave: waveForProfile(), grid_size: gridSize(), np_colors: npColors(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), wave: waveForProfile(), grid_size: gridSize(), np_colors: npColors(), np_display: npDisplay(), vu: vuSettings(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };
@@ -5857,8 +6062,44 @@ function kioskFollow() {
   }
 }
 
+/// The web app's files as they are now (their ETags): when they change, a kiosk reloads itself.
+const KIOSK_FILES = ["/", "/app.js", "/vu.js", "/wave.js", "/app.css", "/look.css"];
+async function kioskStamp() {
+  try {
+    const r = await Promise.all(KIOSK_FILES.map((f) => fetch(f, { method: "HEAD", cache: "no-store" })));
+    return r.every((x) => x.ok) ? r.map((x) => x.headers.get("etag") || x.headers.get("last-modified") || "").join("|") : null;
+  } catch { return null; } // the server is away: check again later
+}
+let kioskLoaded = null;
+async function kioskCheckUpdate() {
+  const now = await kioskStamp();
+  if (!now) return;
+  if (!kioskLoaded) { kioskLoaded = now; return; }
+  if (now !== kioskLoaded) (window.hearthReload || (() => location.reload()))();
+}
+
+/// A bridge's screen: take its view and appliance look from the server (and again whenever
+/// bridges change), without reloading the page.
+async function kioskScreen() {
+  if (!KIOSK?.screen) return;
+  let b;
+  try { b = (await api("/bridges")).find((x) => x.id === KIOSK.screen); } catch { return; }
+  if (!b) return;
+  const d = b.display || {};
+  const view = ["cover", "vu"].includes(d.view) ? d.view : null, appliance = d.appliance !== false;
+  if (view === KIOSK.view && appliance === KIOSK.appliance) return;
+  KIOSK.view = view;
+  KIOSK.appliance = appliance;
+  document.documentElement.classList.toggle("appliance", appliance);
+  if (route().name === "now") { NP.key = null; render(); }
+}
+
 function kioskStart() {
   document.documentElement.classList.add("kiosk");
+  document.documentElement.classList.toggle("appliance", KIOSK.appliance);
+  kioskScreen();
+  kioskCheckUpdate();
+  setInterval(kioskCheckUpdate, KIOSK.updateMs);
   const home = () => {
     if (route().name !== "now") location.hash = "#/now";
     if (!document.documentElement.classList.contains("np-expanded")) setTimeout(() => npSetExpanded(true), 0);

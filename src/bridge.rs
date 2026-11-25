@@ -78,6 +78,14 @@ struct DisplaySaved {
     brightness: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sleep_minutes: Option<u32>,
+    /// The screen looks like an appliance (on unless switched off): the VU view fills it,
+    /// edge to edge, without buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    appliance: Option<bool>,
+    /// The view this screen always shows ("cover": Now Playing, "vu": the VU meter); `None`:
+    /// the one chosen in the appearance profile, like other devices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<String>,
 }
 
 impl DisplaySaved {
@@ -213,6 +221,9 @@ fn kiosk_for(r: &Registry, key: &str) -> Option<proto::Kiosk> {
     if let Some(c) = card {
         q.push(format!("output={}", url_encode(&c)));
     }
+    // which screen this is: the page reads its view and look from the bridge list and follows
+    // changes live (they would otherwise change the address and restart the browser)
+    q.push(format!("screen={}", url_encode(key)));
     if auth {
         q.push(format!("token={}", kiosk_token(&r.settings, key)));
     }
@@ -762,6 +773,8 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
             "display": json!({
                 "on": s.display.on.unwrap_or(true), "output": s.display.output, "shown_output": shown_output(r, key),
                 "rotate": s.display.rotate, "brightness": s.display.brightness, "sleep_minutes": s.display.sleep_minutes.unwrap_or(0),
+                "appliance": s.display.appliance != Some(false),
+                "view": s.display.view,
             }),
         }));
     }
@@ -961,6 +974,11 @@ pub struct DisplayPatch {
     #[serde(default, deserialize_with = "present")]
     pub brightness: Option<Option<u8>>,
     pub sleep_minutes: Option<u32>,
+    /// The appliance look of the screen's VU view (on by default).
+    pub appliance: Option<bool>,
+    /// The view the screen always shows: "cover" or "vu"; `null`: the profile's.
+    #[serde(default, deserialize_with = "present")]
+    pub view: Option<Option<String>>,
 }
 
 /// A field that is there, even as `null` (`Some(None)`), versus one left out (`None`).
@@ -977,6 +995,11 @@ pub fn set_display(key: &str, p: DisplayPatch) -> Result<()> {
     if let Some(Some(b)) = p.brightness {
         if b > 100 {
             bail!("brightness is 0–100");
+        }
+    }
+    if let Some(Some(v)) = &p.view {
+        if v != "cover" && v != "vu" {
+            bail!("view: cover (Now Playing) or vu (the VU meter), or null for the profile's");
         }
     }
     if p.sleep_minutes.is_some_and(|m| m > 24 * 60) {
@@ -1004,6 +1027,12 @@ pub fn set_display(key: &str, p: DisplayPatch) -> Result<()> {
         }
         if let Some(m) = p.sleep_minutes {
             d.sleep_minutes = (m > 0).then_some(m);
+        }
+        if let Some(a) = p.appliance {
+            d.appliance = (!a).then_some(false);
+        }
+        if let Some(v) = p.view {
+            d.view = v;
         }
         persist(r, key);
         push_config(r, key);

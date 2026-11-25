@@ -131,6 +131,19 @@ try:
     r = api("/api/bridges/den/display", {"output": None}, "PUT")
     check("…and back to its own", r["display"]["shown_output"] == "br:den:virtual-1" and wait(lambda: "output=br%3Aden%3Avirtual-1" in open(URLFILE).read()))
 
+    # the appliance look and a view of its own: settings of the screen, read by its page; the
+    # page's address stays the same, so the screen's browser doesn't restart
+    url_before = open(URLFILE).read()
+    check("the page names its screen", "screen=den" in url_before, url_before)
+    check("appliance look on by default", r["display"]["appliance"] is True)
+    r = api("/api/bridges/den/display", {"appliance": False, "view": "vu"}, "PUT")
+    check("…switched off, and the VU meter as its own view", r["display"]["appliance"] is False and r["display"]["view"] == "vu", r["display"])
+    time.sleep(1)
+    check("…the page's address unchanged (no browser restart)", open(URLFILE).read() == url_before, open(URLFILE).read())
+    check("…unknown views refused", status("/api/bridges/den/display", {"view": "radio"}) == 400)
+    r = api("/api/bridges/den/display", {"appliance": True, "view": None}, "PUT")
+    check("…back to the defaults", r["display"]["appliance"] is True and r["display"]["view"] is None, r["display"])
+
     # restart and shut down: the power command is run (here it only notes it)
     check("restart", api("/api/bridges/den/power", {"action": "reboot"}) == 202)
     check("…reaches the power command", wait(lambda: open(POWERLOG).read() == "reboot\n"), os.path.exists(POWERLOG) and open(POWERLOG).read())

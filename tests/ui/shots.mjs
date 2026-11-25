@@ -155,12 +155,58 @@ for (const scheme of ["dark", "light"]) {
   m = await page(`np-theme-${scheme}`, kiosk, 1280, 800, colorProbe, 3000, { scheme });
   check(`theme colours (${scheme}): chosen`, m?.mode === "theme", m);
   check(`…the theme's accent, not the cover's`, m && m.accent === m.themeAccent, m);
-  check(`…no blurred cover behind`, m && !m.coverBg, m);
+  check(`…the backdrop stays (the blurred cover, transparent over the page)`, m && m.coverBg && /rgba\(0, 0, 0, 0\)|transparent/.test(m.viewBg), m);
   check(`…readable title (contrast ≥ 4.5)`, m && m.contrast >= 4.5, m);
 }
 await setProfile({ np_colors: "cover" });
 m = await page("np-cover", kiosk, 1280, 800, colorProbe, 3000);
 check("cover colours: the blurred cover behind", m?.mode === "cover" && m.coverBg, m);
+
+// the VU view: only the meter, filling Now Playing; every style draws something
+const vuProbe = `() => { ${H}
+  const c = q(".np-vu-canvas"), view = q(".np-view");
+  let ink = 0;
+  if (c && c.width) { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 16) if (d[i] > 20) ink++; }
+  return { display: view?.dataset.display, meter: box(c), cover: shown(q(".np-cover")), info: shown(q(".np-info")), vw: innerWidth, vh: innerHeight, ink,
+    below: view ? [...view.querySelectorAll("*")].filter((el) => shown(el) && el.getBoundingClientRect().bottom > innerHeight + 1 && !el.closest(".np-bg, .np-shade")).map((el) => el.className).slice(0, 4) : [] };
+}`;
+await api(`/zones/${zone.id}/queue`, { album_id: album.id, mode: "replace" });
+for (const [style, size] of [["vintage", [1920, 480]], ["led", [1280, 800]], ["ppm", [1920, 480]], ["neon", [390, 844]]]) {
+  await setProfile({ np_display: "vu", vu: { style, channels: "stereo" } });
+  m = await page(`vu-${style}-${size.join("x")}`, kiosk, size[0], size[1], vuProbe, 3500);
+  check(`VU view (${style}, ${size.join("×")}): only the meter`, m?.display === "vu" && m.meter && !m.cover && !m.info, m);
+  check(`…filling the view`, m?.meter && m.meter.w >= m.vw * 0.8 && m.meter.h >= m.vh * 0.5, m?.meter);
+  check(`…on screen, nothing cut off`, m?.meter && m.meter.b <= m.vh + 1 && m.meter.r <= m.vw + 1 && m.below.length === 0, m);
+  check(`…drawn`, m?.ink > 50, m?.ink);
+}
+// the Display panel stays at its button when a choice redraws Now Playing
+const panelProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  q(".np-view-btns .np-display-btn").click(); await wait(800);
+  const btn = box(q(".np-view-btns .np-display-btn")), p1 = box(q(".popover.display-panel"));
+  q('.popover.display-panel .seg.dp-style [data-value="led"]').click(); await wait(800);
+  const p2 = box(q(".popover.display-panel")), btn2 = box(q(".np-view-btns .np-display-btn"));
+  return { btn, btn2, p1, p2, vw: innerWidth };
+}`;
+await setProfile({ np_display: "vu", vu: { style: "vintage" } });
+m = await page("display-panel", kiosk, 1280, 800, panelProbe, 3000);
+check("Display panel: opens at its button (top right)", m?.p1 && m.btn && m.p1.r > m.vw / 2 && Math.abs(m.p1.t - m.btn2.b) < 40, m);
+check("…another meter chosen: still at its button, not in the corner", m?.p2 && Math.abs(m.p2.l - m.p1.l) < 2 && Math.abs(m.p2.t - m.p1.t) < 2 && m.p2.l > 20, m);
+
+// the appliance look (a Hearth Pi's screen): the VU view edge to edge, no buttons
+await setProfile({ np_display: "vu", vu: { style: "vintage", channels: "stereo" } });
+const appProbe = `() => { ${H} const c = q(".np-vu-canvas"); return { meter: box(c), btns: shown(q(".np-view-btns")), vw: innerWidth, vh: innerHeight, appliance: document.documentElement.classList.contains("appliance") }; }`;
+m = await page("vu-appliance-1920x480", kiosk.replace("kiosk=1", "kiosk=1&appliance=1"), 1920, 480, appProbe, 3500);
+check("appliance look: the VU view fills the whole screen", m?.appliance && m.meter && m.meter.l <= 0.5 && m.meter.t <= 0.5 && m.meter.r >= m.vw - 0.5 && m.meter.b >= m.vh - 0.5, m);
+check("…without buttons", m && !m.btns, m);
+// a screen with its own view: the VU meter although the profile says Now Playing
+await setProfile({ np_display: "cover" });
+m = await page("vu-own-view", kiosk.replace("kiosk=1", "kiosk=1&appliance=1&view=vu"), 1920, 480, appProbe, 3500); // (a manual address; Pis get theirs from the server)
+check("a screen with its own view: the VU meter, the profile says Now Playing", m?.meter && m.appliance && !m.btns, m);
+await setProfile({ np_display: "vu" });
+m = await page("vu-panel-1920x480", kiosk, 1920, 480, appProbe, 3500);
+check("without it (other devices): the panel with a margin, and the buttons", m && !m.appliance && m.btns && m.meter && m.meter.t > 4, m);
+await setProfile({ np_display: "cover" });
 
 await api(`/zones/${zone.id}/control`, { action: "stop" });
 function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }

@@ -1020,21 +1020,39 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .inputs-link:hover { text-decoration: underline; }
 .inputs-empty a { color: var(--accent); }
 
-/* Now Playing in the theme's colours (Settings → Appearance → Now Playing colours) */
-html[data-np-colors="theme"] .np-view { --np-accent: var(--accent); color: var(--text);
-  background: radial-gradient(110% 90% at 22% 18%, var(--accent-soft), transparent 62%), var(--bg); }
-html[data-np-colors="theme"] .np-bg:not(.artist) { display: none; }
-html[data-np-colors="theme"] .np-shade { background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 55%, transparent), color-mix(in srgb, var(--bg) 85%, transparent)); }
-html[data-np-colors="theme"] .np-main, html[data-np-colors="theme"] .np-empty { color: var(--text); }
-html[data-np-colors="theme"] .np-info { text-shadow: none; }
-html[data-np-colors="theme"] .np-zone .zone-icon { color: var(--text); }
-html[data-np-colors="theme"] .np-album { color: var(--text-2); }
-html[data-np-colors="theme"] a.np-album:hover { color: var(--text); }
-html[data-np-colors="theme"] .np-chip { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
-html[data-np-colors="theme"] .np-progress { background: color-mix(in srgb, var(--text) 18%, transparent); }
-html[data-np-colors="theme"] .np-progress-fill { background: var(--accent); }
-html[data-np-colors="theme"] .np-controls .icon-btn { color: var(--text); }
-html[data-np-colors="theme"] .np-controls .play.big { background: var(--accent); color: var(--accent-ink); }
-html[data-np-colors="theme"] .np-view-btns .icon-btn { color: var(--text); background: color-mix(in srgb, var(--bg) 60%, transparent); }
-html[data-np-colors="theme"] .np-cover { box-shadow: var(--shadow); }
+/* Now Playing in the theme's colours (Settings → Appearance → Now Playing colours): only what
+   comes from the cover's colour changes (the glow, the play button's shadow, the spectrum, the
+   wave's cover colour); the backdrop, its transparency and the text stay as they are */
+html[data-np-colors="theme"] .np-view { --np-accent: var(--accent); }
 .np-view-btns .np-colors-btn[aria-pressed="true"] { color: var(--accent); }
+
+/* VU view of Now Playing (Settings → Appearance → Now Playing display; V in Now Playing): only
+   the meter, filling the view */
+.np-view[data-display="vu"] { justify-content: center; }
+.np-vu { flex: 1; min-height: 0; display: flex; align-items: stretch; justify-content: center; padding: calc(28px * var(--space)) 0 calc(36px * var(--space)); }
+.np-vu-canvas { display: block; width: 100%; height: 100%; min-height: 160px; }
+html.np-expanded .np-vu { padding: 24px 0 32px; }
+@media (max-height: 560px) { html.np-expanded .np-vu { padding: 12px 0 16px; } }
+.vu-settings { display: flex; flex-wrap: wrap; gap: calc(10px * var(--space)) calc(14px * var(--space)); align-items: center; margin-bottom: calc(18px * var(--space)); }
+.vu-opt { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px * var(--font-scale)); }
+.vu-opt select { font: inherit; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--bg-sunk); color: var(--text); border: 1px solid var(--line); }
+
+/* a screen with the appliance look (a Hearth Pi): the VU view fills it, edge to edge */
+html.appliance .np-view[data-display="vu"], html.appliance.np-expanded .np-view[data-display="vu"] { padding: 0; }
+html.appliance .np-view[data-display="vu"] .np-vu { padding: 0; }
+html.appliance .np-view[data-display="vu"] .np-vu-canvas { min-height: 0; }
+.display-check .check-row { display: inline-flex; align-items: center; gap: 6px; }
+
+/* popovers above the expanded Now Playing (the Display panel, the signal path) */
+html.np-expanded .backdrop { z-index: 56; }
+html.np-expanded .popover { z-index: 57; }
+/* the Display panel */
+.popover.display-panel { min-width: min(420px, calc(100vw - 24px)); max-width: min(480px, calc(100vw - 24px)); padding: calc(8px * var(--space)) calc(10px * var(--space)); }
+.display-panel .dp-row { display: flex; align-items: center; gap: calc(10px * var(--space)); padding: calc(5px * var(--space)) calc(4px * var(--space)); flex-wrap: wrap; }
+.display-panel .dp-label { flex: 0 0 76px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
+.display-panel .seg { flex-wrap: wrap; }
+.display-panel .dp-note { font-size: calc(12px * var(--font-scale)); color: var(--text-3); padding: calc(4px * var(--space)); margin: 0; }
+.display-panel .dp-screen { display: flex; align-items: center; gap: calc(8px * var(--space)); padding: calc(5px * var(--space)) calc(4px * var(--space)); }
+.display-panel .dp-screen .dp-label { flex: 1 1 auto; min-width: 0; color: var(--text); }
+.display-panel .dp-screen select { font: inherit; font-size: calc(13px * var(--font-scale)); padding: 4px 8px; border-radius: var(--radius-sm); background: var(--bg-sunk); color: var(--text); border: 1px solid var(--line); }
+.display-panel .dp-check { display: inline-flex; align-items: center; gap: 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
