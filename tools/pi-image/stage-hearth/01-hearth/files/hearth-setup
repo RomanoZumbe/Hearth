@@ -264,7 +264,8 @@ def config_txt(text, dac, extra=()):
         lines = lines[: lines.index(MARK)]
     while lines and not lines[-1].strip():
         lines.pop()
-    block = [MARK, "[all]"] + ([f"dtoverlay={dac}"] if dac != "auto" else []) + list(extra)
+    # with a DAC named, the Pi's own headphone output goes (it would only compete with it)
+    block = [MARK, "[all]"] + ([f"dtoverlay={dac}", "dtparam=audio=off"] if dac != "auto" else []) + list(extra)
     return "\n".join(lines + ["", *block]) + "\n"
 
 

@@ -50,12 +50,14 @@ apply_screen() {
     done
 }
 
+# Starts Chromium and prints its pid. Its output goes to the journal (stderr): left on stdout,
+# Chromium would hold the $(browser …) pipe open and the loop would wait for it forever.
 browser() {
     chromium --kiosk --app="$1" --user-data-dir="$PROFILE" \
         --ozone-platform=wayland --noerrdialogs --disable-infobars --no-first-run \
         --disable-session-crashed-bubble --disable-features=Translate,MediaRouter \
         --check-for-update-interval=31536000 --password-store=basic \
-        --autoplay-policy=no-user-gesture-required &
+        --autoplay-policy=no-user-gesture-required > /dev/null 2>&2 < /dev/null &
     echo $!
 }
 

@@ -1582,6 +1582,12 @@ impl Player {
             self.state.lock().stream =
                 Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
             self.emit_zone();
+        } else if self.state.lock().stream.is_none() {
+            // Playing again after a stop in the same format: the outputs are still set up, but
+            // the stop cleared what the zone reports (the player bar's quality chain needs it).
+            let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
+            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
+            self.emit_zone();
         }
         if self.stream_start.is_none() {
             self.stream_start = Some(clock::now_ns() + self.lead_ns);

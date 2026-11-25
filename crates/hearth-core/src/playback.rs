@@ -48,6 +48,35 @@ pub struct DeviceEntry {
     pub name: String,
 }
 
+/// ALSA lists some cards twice, by name (`hw:CARD=Headphones,DEV=0`) and by number
+/// (`hw:CARD=0,DEV=0`; seen on Raspberry Pis). The numbered id's named twin, from
+/// `<proc>/asound/card<N>/id`: the name is the stable one (numbers can change between boots).
+pub(crate) fn named_twin(id: &str, proc_root: &str) -> Option<String> {
+    let rest = id.strip_prefix("alsa:hw:CARD=")?;
+    let (card, dev) = rest.split_once(',')?;
+    if card.is_empty() || !card.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let name = std::fs::read_to_string(format!("{proc_root}/asound/card{card}/id")).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| format!("alsa:hw:CARD={name},{dev}"))
+}
+
+/// Ids to leave out because their named twin is listed too.
+pub(crate) fn duplicates<'a>(ids: impl Iterator<Item = &'a str> + Clone) -> std::collections::HashSet<String> {
+    let all: std::collections::HashSet<&str> = ids.clone().collect();
+    ids.filter(|id| named_twin(id, "/proc").is_some_and(|t| all.contains(t.as_str()))).map(str::to_string).collect()
+}
+
+/// "bcm2835 Headphones, bcm2835 Headphones" → "bcm2835 Headphones" (ALSA repeats the card
+/// name as the device name).
+pub(crate) fn tidy_name(name: &str) -> String {
+    match name.split_once(", ") {
+        Some((a, b)) if a == b => a.to_string(),
+        _ => name.to_string(),
+    }
+}
+
 pub fn list_devices(all: bool) -> Vec<DeviceEntry> {
     let host = cpal::default_host();
     let devices = match host.output_devices() {
@@ -64,13 +93,35 @@ pub fn list_devices(all: bool) -> Vec<DeviceEntry> {
         if !wanted(&id, all) {
             continue;
         }
-        let mut name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.clone());
+        let mut name = tidy_name(&dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.clone()));
         if id == "alsa:default" {
             name = format!("System Output ({name})");
         }
         out.push(DeviceEntry { id, name });
     }
+    let dup = duplicates(out.iter().map(|d| d.id.as_str()));
+    out.retain(|d| !dup.contains(&d.id));
     out
+}
+
+#[cfg(test)]
+mod twin_tests {
+    use super::*;
+
+    #[test]
+    fn numbered_cards_and_names() {
+        let root = std::env::temp_dir().join(format!("hearth-proc-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("asound/card0")).unwrap();
+        std::fs::write(root.join("asound/card0/id"), "Headphones\n").unwrap();
+        let r = root.to_str().unwrap();
+        assert_eq!(named_twin("alsa:hw:CARD=0,DEV=0", r).as_deref(), Some("alsa:hw:CARD=Headphones,DEV=0"));
+        assert_eq!(named_twin("alsa:hw:CARD=Headphones,DEV=0", r), None, "already named");
+        assert_eq!(named_twin("alsa:hw:CARD=3,DEV=0", r), None, "no such card");
+        assert_eq!(named_twin("alsa:default", r), None);
+        assert_eq!(tidy_name("bcm2835 Headphones, bcm2835 Headphones"), "bcm2835 Headphones");
+        assert_eq!(tidy_name("vc4-hdmi, MAI PCM i2s-hifi-0"), "vc4-hdmi, MAI PCM i2s-hifi-0");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 fn find_device(id: &str) -> Result<cpal::Device> {

@@ -144,12 +144,14 @@ pub fn inputs(all: bool) -> Vec<InputDevice> {
         };
         out.extend(info);
     }
+    let dup = playback::duplicates(out.iter().map(|d| d.id.as_str()));
+    out.retain(|d| !dup.contains(&d.id));
     out
 }
 
 /// Name and capture format of a real input (`None` if it has no usable configuration).
 fn describe(dev: &cpal::Device, id: &str) -> Option<InputDevice> {
-    let mut name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.to_string());
+    let mut name = playback::tidy_name(&dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.to_string()));
     if id == "alsa:default" {
         // ALSA describes the default PCM as an output ("Default ALSA Output (currently
         // PipeWire Media Server)"); as an input it's the system mixer's default source.

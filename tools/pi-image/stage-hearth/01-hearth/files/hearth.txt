@@ -28,6 +28,9 @@ rotate = 0
 
 # Sound card: auto (the Pi's own audio, or a HAT that identifies itself), or the overlay of
 # your DAC, e.g. hifiberry-dacplus, hifiberry-dac, iqaudio-dacplus, allo-boss-dac-pcm512x-audio.
+# HiFiBerry: DAC+ / DAC+ Pro / Amp2 → hifiberry-dacplus; DAC+ Zero / MiniAmp / DAC+ Light →
+# hifiberry-dac; DAC2 HD → hifiberry-dacplushd; Digi+ → hifiberry-digi. With a DAC named
+# here, the Pi's own headphone output is switched off.
 dac = auto
 
 # Read-only system: yes keeps the card safe when the power is cut (settings live on a

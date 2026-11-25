@@ -114,4 +114,14 @@ p = wait(lambda: (lambda p: p if p["quality"] == "high" else None)(path("null-1"
 q = {o["name"]: o["quality"] for o in p["outputs"]} if p else {}
 check("per-branch quality; zone takes the worst", q == {"Virtual Output 1": "lossless", "Virtual Output 2": "high"} and p["quality"] == "high", q)
 api(f"/api/zones/{z1}/control", {"action": "stop"})
+# stop, then the same format again: the zone reports its stream (the player bar's quality chain)
+z = zone_of(null1)["id"]
+play(null1, "First Light")
+check("playing: the zone reports its stream", wait(lambda: zone_of(null1).get("stream")) is not None)
+api(f"/api/zones/{z}/control", {"action": "stop"})
+wait(lambda: zone_of(null1)["state"] == "stopped" and zone_of(null1).get("stream") is None)
+play(null1, "First Light")
+st = wait(lambda: (lambda z: z.get("stream") if z["state"] == "playing" else None)(zone_of(null1)))
+check("…again after a stop, in the same format", st is not None and st["sample_rate"] == 44100, zone_of(null1).get("stream"))
+api(f"/api/zones/{z}/control", {"action": "stop"})
 print(json.dumps({"ok": ok, "fail": fail}))

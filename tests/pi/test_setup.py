@@ -2,7 +2,7 @@
 shell scripts, tested here without a Pi: hearth.txt parsing, the bridge's arguments (names
 with spaces and quotes survive the start script), config.txt and cmdline.txt edits, planning
 the /data partition, and a dry run of the whole setup against a fake file system."""
-import importlib.machinery, importlib.util, json, os, re, subprocess, sys, tempfile, unittest, warnings
+import importlib.machinery, importlib.util, json, os, re, subprocess, sys, tempfile, time, unittest, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
 
@@ -198,6 +198,8 @@ class Server(unittest.TestCase):
 
 class BootFiles(unittest.TestCase):
     def test_config_txt(self):
+        self.assertIn("dtoverlay=hifiberry-dacplus\ndtparam=audio=off", hs.config_txt("", "hifiberry-dacplus"))
+        self.assertNotIn("dtparam=audio=off", hs.config_txt("", "auto"))
         base = "dtparam=audio=on\n[pi4]\narm_boost=1\n"
         once = hs.config_txt(base, "hifiberry-dacplus")
         self.assertTrue(once.startswith(base))
@@ -321,6 +323,41 @@ class Scripts(unittest.TestCase):
             self.assertEqual(apply("screen=on\nrotate=90\nbrightness=40\n"), ("--output DSI-1 --on --transform 90", "102", "0"))
             self.assertEqual(apply("screen=on\nrotate=0\n"), ("--output DSI-1 --on --transform normal", "102", "0"))
             self.assertEqual(apply("screen=off\nrotate=0\nbrightness=40\n"), ("--output DSI-1 --off", "102", "4"))
+
+    def test_kiosk_follows_changes(self):
+        """The real loop: a new page from the bridge restarts the browser with it, and screen
+        changes are applied while the browser runs (it must not wait for the browser)."""
+        with tempfile.TemporaryDirectory() as d:
+            run, bindir = os.path.join(d, "run"), os.path.join(d, "bin")
+            os.makedirs(run)
+            os.makedirs(bindir)
+            log, calls = os.path.join(d, "browser.log"), os.path.join(d, "calls")
+            open(os.path.join(bindir, "chromium"), "w").write(f'#!/bin/sh\nfor a; do case "$a" in --app=*) echo "${{a#--app=}}" >> {log};; esac; done\necho chatty\nexec sleep 300\n')
+            open(os.path.join(bindir, "wlr-randr"), "w").write(f'#!/bin/sh\n[ $# -eq 0 ] && {{ echo "HDMI-A-1 \\"Monitor\\""; exit 0; }}\necho "$*" >> {calls}\n')
+            for f in ("chromium", "wlr-randr"):
+                os.chmod(os.path.join(bindir, f), 0o755)
+            open(os.path.join(run, "kiosk.url"), "w").write("http://srv:9330/?kiosk=1&output=a#/now\n")
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], HEARTH_RUN=run, HEARTH_BACKLIGHT=os.path.join(d, "none"))
+            p = subprocess.Popen(["sh", os.path.join(FILES, "hearth-kiosk")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                def until(cond, t=6):
+                    end = time.time() + t
+                    while time.time() < end:
+                        if cond():
+                            return True
+                        time.sleep(0.1)
+                    return False
+                read = lambda f: open(f).read().splitlines() if os.path.exists(f) else []
+                self.assertTrue(until(lambda: read(log) == ["http://srv:9330/?kiosk=1&output=a#/now"]), read(log))
+                open(os.path.join(run, "kiosk.url"), "w").write("http://srv:9330/?kiosk=1&output=b#/now\n")
+                self.assertTrue(until(lambda: read(log)[-1:] == ["http://srv:9330/?kiosk=1&output=b#/now"]), read(log))
+                open(os.path.join(run, "screen"), "w").write("screen=on\nrotate=90\n")
+                self.assertTrue(until(lambda: "--output HDMI-A-1 --on --transform 90" in read(calls)), read(calls))
+                open(os.path.join(run, "screen"), "w").write("screen=off\nrotate=90\n")
+                self.assertTrue(until(lambda: read(calls)[-1:] == ["--output HDMI-A-1 --off"]), read(calls))
+            finally:
+                os.killpg(p.pid, 15)
+                p.wait(5)
 
     def test_ir_setup(self):
         """hearth-ir sets each receiver's protocols, and the keymap when there is one."""

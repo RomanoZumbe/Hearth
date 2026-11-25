@@ -599,7 +599,9 @@ fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>) -> CardHandl
                     if !stop.load(Ordering::SeqCst) {
                         tracing::debug!("card {dev}: {e:#}");
                     }
-                    backoff = (backoff * 2).min(Duration::from_secs(5));
+                    // A card that can't be opened (HDMI without a screen, in use elsewhere)
+                    // keeps failing: try less and less often, up to every 30 s.
+                    backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
             }
             if stop.load(Ordering::SeqCst) {
