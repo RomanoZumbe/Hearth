@@ -209,6 +209,9 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("theme", _) => return bad("theme: a theme id like \"nord\" or \"neon-tokyo:glass\", or null"),
             ("seek_style", Value::String(s)) if ["waveform", "scope", "plain"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("grid_size", Value::String(s)) if ["", "small", "medium", "large"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_colors", Value::String(s)) if ["cover", "theme"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_colors", Value::Null) => Some(None),
+            ("np_colors", _) => return bad("np_colors: cover or theme"),
             ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("layout", Value::Null) => Some(None),
             ("wave", Value::Null) => Some(None),
@@ -404,6 +407,9 @@ mod tests {
         ] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
         }
+        // Now Playing colours
+        assert_eq!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "theme" })))).unwrap().data["np_colors"], "theme");
+        assert!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "rainbow" })))).is_err());
         // the Inputs view: in the sidebar order, hideable, a start page
         let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "nav": { "order": ["radio", "inputs"], "hidden": ["inputs"] }, "start": "inputs" } })))).unwrap();
         assert_eq!(p.data["layout"], json!({ "nav": { "order": ["radio", "inputs"], "hidden": ["inputs"] }, "start": "inputs" }));

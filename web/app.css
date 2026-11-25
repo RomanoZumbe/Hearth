@@ -1019,3 +1019,22 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .inputs-link { display: inline-block; margin: 0 0 14px; color: var(--accent); text-decoration: none; }
 .inputs-link:hover { text-decoration: underline; }
 .inputs-empty a { color: var(--accent); }
+
+/* Now Playing in the theme's colours (Settings → Appearance → Now Playing colours) */
+html[data-np-colors="theme"] .np-view { --np-accent: var(--accent); color: var(--text);
+  background: radial-gradient(110% 90% at 22% 18%, var(--accent-soft), transparent 62%), var(--bg); }
+html[data-np-colors="theme"] .np-bg:not(.artist) { display: none; }
+html[data-np-colors="theme"] .np-shade { background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 55%, transparent), color-mix(in srgb, var(--bg) 85%, transparent)); }
+html[data-np-colors="theme"] .np-main, html[data-np-colors="theme"] .np-empty { color: var(--text); }
+html[data-np-colors="theme"] .np-info { text-shadow: none; }
+html[data-np-colors="theme"] .np-zone .zone-icon { color: var(--text); }
+html[data-np-colors="theme"] .np-album { color: var(--text-2); }
+html[data-np-colors="theme"] a.np-album:hover { color: var(--text); }
+html[data-np-colors="theme"] .np-chip { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
+html[data-np-colors="theme"] .np-progress { background: color-mix(in srgb, var(--text) 18%, transparent); }
+html[data-np-colors="theme"] .np-progress-fill { background: var(--accent); }
+html[data-np-colors="theme"] .np-controls .icon-btn { color: var(--text); }
+html[data-np-colors="theme"] .np-controls .play.big { background: var(--accent); color: var(--accent-ink); }
+html[data-np-colors="theme"] .np-view-btns .icon-btn { color: var(--text); background: color-mix(in srgb, var(--bg) 60%, transparent); }
+html[data-np-colors="theme"] .np-cover { box-shadow: var(--shadow); }
+.np-view-btns .np-colors-btn[aria-pressed="true"] { color: var(--accent); }

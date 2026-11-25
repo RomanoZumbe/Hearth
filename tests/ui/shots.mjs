@@ -31,7 +31,7 @@ for (let i = 0; i < 60 && !ver; i++) { try { ver = await (await fetch(`http://12
 if (!ver) { console.log("FAIL the browser starts"); console.log(JSON.stringify({ failures: 1 })); process.exit(0); }
 
 /** A page at a size: open, wait, measure with `probe` (runs in the page), screenshot. */
-async function page(label, url, width, height, probe, settle = 2500) {
+async function page(label, url, width, height, probe, settle = 2500, opts = {}) {
   const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
@@ -40,7 +40,11 @@ async function page(label, url, width, height, probe, settle = 2500) {
   ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
   const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width <= 760 });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: opts.scheme || "dark" }] });
   await send("Page.enable");
+  // stored choices of this browser, before the app starts (e.g. Now Playing colours)
+  const ls = Object.entries(opts.storage || {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `try { localStorage.clear(); ${ls} } catch {}` });
   await send("Page.navigate", { url });
   await sleep(settle);
   const r = await send("Runtime.evaluate", { expression: `(${probe})()`, returnByValue: true, awaitPromise: true });
@@ -132,6 +136,31 @@ check("…the phone bar: five links and More, all fitting", m && m.navLinks.leng
 m = await page("1280x800-album", `${BASE}/#/album/${album.id}`, 1280, 800, albumProbe);
 check("desktop album page: cover beside the information", m?.art && m.meta && m.art.r <= m.meta.l + 1, m);
 check("…buttons with their labels, no Details toggle", m && m.labels >= 3 && !m.more, m);
+
+// Now Playing colours: from the theme, dark and light
+const colorProbe = `() => { ${H}
+  const view = q(".np-view"), title = q(".np-title"), bg = q(".np-bg");
+  const css = (el, p) => getComputedStyle(el).getPropertyValue(p).trim();
+  const lum = (c) => { const m = c.match(/[\\d.]+/g); if (!m) return 0; const [r, g, b] = m.map(Number).map((x) => x / 255).map((x) => x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const viewBg = getComputedStyle(view).backgroundColor;
+  return { mode: document.documentElement.dataset.npColors, accent: css(view, "--np-accent"), themeAccent: css(document.documentElement, "--accent"),
+    coverBg: shown(bg) && getComputedStyle(bg).backgroundImage !== "none", titleColor: getComputedStyle(title).color, viewBg,
+    pageBg: css(document.documentElement, "--bg"), contrast: contrast(getComputedStyle(title).color, viewBg) };
+}`;
+// (the choice lives in the appearance profile, which wins over this browser's stored one)
+const setProfile = (data) => fetch(BASE + "/api/appearance/profiles/default", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ data }) });
+await setProfile({ np_colors: "theme" });
+for (const scheme of ["dark", "light"]) {
+  m = await page(`np-theme-${scheme}`, kiosk, 1280, 800, colorProbe, 3000, { scheme });
+  check(`theme colours (${scheme}): chosen`, m?.mode === "theme", m);
+  check(`…the theme's accent, not the cover's`, m && m.accent === m.themeAccent, m);
+  check(`…no blurred cover behind`, m && !m.coverBg, m);
+  check(`…readable title (contrast ≥ 4.5)`, m && m.contrast >= 4.5, m);
+}
+await setProfile({ np_colors: "cover" });
+m = await page("np-cover", kiosk, 1280, 800, colorProbe, 3000);
+check("cover colours: the blurred cover behind", m?.mode === "cover" && m.coverBg, m);
 
 await api(`/zones/${zone.id}/control`, { action: "stop" });
 function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }

@@ -199,6 +199,26 @@ document.addEventListener("pointermove", (e) => {
   sl.style.setProperty("--my", `${(y * 100).toFixed(1)}%`);
 }, { passive: true });
 
+// Now Playing's colours: from the album cover (its blurred cover behind, the cover's colour as
+// accent, white text) or from the theme (its background, accent and text colours; the artist
+// picture behind stays a layout choice). Per browser, kept in the appearance profile.
+const NP_COLORS = [["cover", "From the cover"], ["theme", "From the theme"]];
+function npColors() { const v = store.get("hearth.npColors", "cover"); return NP_COLORS.some(([k]) => k === v) ? v : "cover"; }
+function applyNpColors(v = npColors()) { document.documentElement.dataset.npColors = v; }
+function setNpColors(v, fromProfile = false) {
+  if (!NP_COLORS.some(([k]) => k === v)) return;
+  store.set("hearth.npColors", v);
+  applyNpColors(v);
+  for (const b of document.querySelectorAll(".seg.np-colors button")) b.classList.toggle("on", b.dataset.value === v);
+  if (route().name === "now") NP.key = null; // redraw with the other colours
+  if (route().name === "now") render();
+  if (!fromProfile) savePref({ np_colors: v });
+}
+function npColorsControl() {
+  return h("div", { class: "seg np-colors", role: "group", "aria-label": "Now Playing colours" }, NP_COLORS.map(([v, l]) =>
+    h("button", { type: "button", class: npColors() === v ? "on" : "", "data-value": v, onclick: () => setNpColors(v) }, l)));
+}
+
 // Per-browser card size (Albums view: S / M / L), independent of the theme.
 const GRID_SIZES = [["", "Auto"], ["small", "S"], ["medium", "M"], ["large", "L"]];
 function gridSize() { return store.get("hearth.gridSize", ""); }
@@ -1171,9 +1191,10 @@ function waveTokens(el, nowPlaying = false) {
   const c = WAVE_TOKENS.get(el);
   if (c && performance.now() - c.at < 1000) return c.t;
   const rgb = (name, fb, root) => [...cssRgb(name, fb, root), 1];
-  const t = nowPlaying
+  const t = nowPlaying && npColors() === "cover"
     ? { cover: rgb("--np-accent", "#e8743b", el), accent: rgb("--accent", "#e8743b"), "accent-2": [255, 255, 255, 1], text: [255, 255, 255, 1], "text-2": [255, 255, 255, 0.8], "text-3": [255, 255, 255, 0.6], line: [255, 255, 255, 0.3], bg: [0, 0, 0, 1] }
-    : { accent: rgb("--accent", "#e8743b"), "accent-2": rgb("--accent-2", "#f39a5e"), text: rgb("--text", "#eee"), "text-2": rgb("--text-2", "#bbb"), "text-3": rgb("--text-3", "#888"), line: rgb("--line", "#333"), bg: rgb("--bg", "#111") };
+    : { accent: rgb("--accent", "#e8743b"), "accent-2": rgb("--accent-2", "#f39a5e"), text: rgb("--text", "#eee"), "text-2": rgb("--text-2", "#bbb"), "text-3": rgb("--text-3", "#888"), line: rgb("--line", "#333"), bg: rgb("--bg", "#111"),
+      ...(nowPlaying ? { cover: rgb("--accent", "#e8743b") } : {}) };
   WAVE_TOKENS.set(el, { at: performance.now(), t });
   return t;
 }
@@ -3001,8 +3022,9 @@ function renderNow() {
   if (local) { cover.title = "Album details"; cover.addEventListener("click", () => openAlbumDetail(np.album_id)); }
   const img = cover.querySelector("img");
   const coverUrl = local ? `/api/albums/${np.album_id}/art` : np.art_url;
-  if (coverUrl) bg.style.backgroundImage = `url("${coverUrl}")`;
-  if (img) img.addEventListener("load", () => npCoverColor(img, root));
+  const fromCover = npColors() === "cover";
+  if (coverUrl && fromCover) bg.style.backgroundImage = `url("${coverUrl}")`;
+  if (img && fromCover) img.addEventListener("load", () => npCoverColor(img, root));
   if (local) npArtistId(np.album_id).then((aid) => {
     if (!aid || !bg.isConnected) return;
     const pic = document.createElement("img");
@@ -3061,7 +3083,10 @@ function npViewButtons() {
   const expanded = document.documentElement.classList.contains("np-expanded");
   const fs = !!document.fullscreenElement;
   const style = waveSource("now"), next = WAVE_SOURCES[(WAVE_SOURCES.findIndex(([k]) => k === style) + 1) % WAVE_SOURCES.length];
+  const colors = npColors();
   return h("div", { class: "np-view-btns" },
+    h("button", { class: "icon-btn np-colors-btn", title: colors === "cover" ? "Colours from the cover (click: from the theme, C)" : "Colours from the theme (click: from the cover, C)",
+      "aria-pressed": String(colors === "theme"), onclick: () => setNpColors(colors === "cover" ? "theme" : "cover") }, icon("palette")),
     h("button", { class: "icon-btn np-seekstyle", title: `Wave bar here: ${WAVE_SOURCES.find(([k]) => k === style)[1]} (click for ${next[1].toLowerCase()}, W)`, onclick: () => cycleWaveSource("now") }, icon("wave")),
     document.fullscreenEnabled ? h("button", { class: "icon-btn np-fs", title: fs ? "Exit full screen" : "Full screen", onclick: npToggleFullscreen }, icon("fullscreen")) : null,
     h("button", { class: "icon-btn np-expand", title: expanded ? "Restore (Esc)" : "Expand", onclick: () => npSetExpanded(!expanded) }, icon(expanded ? "collapse" : "expand")));
@@ -3099,6 +3124,7 @@ function cycleWaveSource(place) {
 }
 document.addEventListener("keydown", (e) => {
   if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleWaveSource(route().name === "now" ? "now" : "bar");
+  if ((e.key === "c" || e.key === "C") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) setNpColors(npColors() === "cover" ? "theme" : "cover");
 });
 
 /// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
@@ -4660,6 +4686,10 @@ async function loadThemes(box) {
       themeCard(null, !active || !live, () => pick(null)),
       themes.map((t) => themeItem(t, live ? active : null, pick))),
     ...iconSection(themes),
+    h("div", { class: "section-title" }, "Now Playing colours"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
+      "From the cover: the album's blurred cover behind, its colour for the glow and the controls. From the theme: the theme's background, accent and text colours (the artist picture behind stays, if switched on under Layout). C switches it in Now Playing."),
+    npColorsControl(),
     ...waveSection(box)].flat(Infinity).filter((n) => n != null && n !== false));
 }
 
@@ -5484,6 +5514,7 @@ async function applyProfileData(data = {}) {
     const lb = $("#layout");
     if (lb?.isConnected) lb.replaceWith(settingsLayout());
   }
+  if (typeof data.np_colors === "string" && data.np_colors !== npColors()) { setNpColors(data.np_colors, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
     store.set("hearth.gridSize", data.grid_size);
     applyGridSize(data.grid_size);
@@ -5500,6 +5531,7 @@ function localPrefs() {
     if (localStorage.getItem(THEME_KEY) !== null) out.theme = currentThemeId();
     if (waveChosen()) out.wave = waveForProfile();
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
+    if (localStorage.getItem("hearth.npColors") !== null) out.np_colors = npColors();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
     if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();
   } catch { /* storage unavailable */ }
@@ -5556,7 +5588,7 @@ function profileSection() {
     if (!np) return;
     upsertProfile(np);
     store.set(PROFILE_KEY, np.id);
-    if (!p) await savePref({ theme: currentThemeId(), wave: waveForProfile(), grid_size: gridSize(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
+    if (!p) await savePref({ theme: currentThemeId(), wave: waveForProfile(), grid_size: gridSize(), np_colors: npColors(), icon_set: iconChoice(), layout: layoutData() }); // from "only this browser"
     if (AP.box?.isConnected) loadThemes(AP.box);
     toast(`Appearance profile: ${np.name}`);
   };
@@ -5854,6 +5886,7 @@ async function kioskLogin() {
 }
 
 const boot = () => {
+  applyNpColors();
   if (KIOSK) kioskStart();
   render();
   connect();
