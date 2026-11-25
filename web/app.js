@@ -61,8 +61,30 @@ function artBox(kind, id, title, extraClass = "") {
   if (id != null && !artMissing.has(`${kind}:${id}`)) attachImage(box, kind, id);
   return box;
 }
+/// Album cover versions (album id → version) for covers that were changed: their addresses
+/// carry it, so every client shows a new cover at once despite the long cache time.
+const coverV = new Map();
+const albumArtUrl = (id) => `/api/albums/${id}/art${coverV.has(+id) ? `?v=${coverV.get(+id)}` : ""}`;
+async function loadCoverVersions() {
+  try { const m = await api("/covers/versions"); for (const [id, v] of Object.entries(m || {})) coverV.set(+id, v); } catch { /* older server */ }
+}
+/// A cover changed (here or elsewhere): reload it wherever it shows.
+function onCoverChanged(albumId, v) {
+  const before = coverV.get(albumId);
+  coverV.set(albumId, v);
+  if (before === v) return;
+  artMissing.delete(`album:${albumId}`);
+  for (const box of document.querySelectorAll(`.art[data-art="album:${albumId}"]`)) {
+    box.querySelector("img")?.remove();
+    attachImage(box, "album", albumId);
+  }
+  if (currentZone()?.now_playing?.album_id === albumId) updateBackdrop(true);
+  const r = route();
+  if ((r.name === "album" && +r.arg === albumId) || (r.name === "now" && currentZone()?.now_playing?.album_id === albumId)) render();
+}
+
 function attachImage(box, kind, id, bust = "") {
-  const src = kind === "album" ? `/api/albums/${id}/art` : `/api/artists/${id}/image`;
+  const src = kind === "album" ? albumArtUrl(id) : `/api/artists/${id}/image`;
   const img = h("img", { alt: "", loading: "lazy", decoding: "async", src: src + bust });
   img.addEventListener("error", () => { artMissing.add(`${kind}:${id}`); img.remove(); });
   img.addEventListener("load", () => { box.querySelector(".initials")?.remove(); learnTint(box, img); });
@@ -156,7 +178,7 @@ function updateBackdrop(force = false) {
     return;
   }
   const np = currentZone()?.now_playing;
-  const url = np ? (np.art_url || (np.album_id && !artMissing.has(`album:${np.album_id}`) ? `/api/albums/${np.album_id}/art` : null)) : null;
+  const url = np ? (np.art_url || (np.album_id && !artMissing.has(`album:${np.album_id}`) ? albumArtUrl(np.album_id) : null)) : null;
   const key = url || "";
   if (key === BD.key && !force) return;
   BD.key = key;
@@ -662,6 +684,9 @@ function onEvent(m) {
         if (route().name === "inputs" || route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); const link = document.querySelector(".inputs-link"); if (link) link.hidden = !liveInputs.length; }
         refreshDevices?.();
       }, 150);
+      break;
+    case "cover_changed":
+      onCoverChanged(m.album_id, m.v);
       break;
     case "art_updated":
       onArtUpdated(m.kind, m.id);
@@ -1988,7 +2013,8 @@ async function renderAlbum(id, token) {
     const [svc, ...rest] = id.split(":");
     return renderStreamingAlbum(svc, rest.join(":"), token);
   }
-  const [{ album, tracks, online_art }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
+  const [{ album, tracks, online_art, cover }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
+  if (cover?.v) coverV.set(album.id, cover.v);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
   const rates = [...new Set(tracks.map((t) => t.sample_rate && `${t.bit_depth ? t.bit_depth + "-bit / " : ""}${fmtRate(t.sample_rate)}`).filter(Boolean))];
@@ -2028,8 +2054,12 @@ async function renderAlbum(id, token) {
 
   show(
     pageHead(h("div", { class: "album-head" },
-      headBg(artMissing.has(`album:${album.id}`) ? null : `/api/albums/${album.id}/art`, album.title),
-      (() => { const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id)); return a; })(),
+      headBg(artMissing.has(`album:${album.id}`) ? null : albumArtUrl(album.id), album.title),
+      (() => {
+        const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id));
+        a.append(h("button", { class: "cover-change", title: "Change cover…", "aria-label": "Change cover", onclick: (e) => { e.stopPropagation(); coverModal(album, cover, render); } }, icon("pencil")));
+        return a;
+      })(),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, "Album"),
         h("h1", {}, album.title),
@@ -2043,7 +2073,11 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn ghost", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details")),
-        online_art
+        cover?.custom
+          ? h("div", { class: "small muted cover-note", style: { marginTop: "10px" } }, `Your own cover${COVER_FROM[cover.source] ? ` (from ${COVER_FROM[cover.source]})` : ""}. `,
+            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); coverModal(album, cover, render); } }, "Change"), " · ",
+            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); restoreCover(album.id); } }, "Restore original"))
+          : online_art
           ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => {
               e.preventDefault();
@@ -3241,7 +3275,7 @@ function renderNow() {
   cover.classList.add("np-cover");
   if (local) { cover.title = "Album details"; cover.addEventListener("click", () => openAlbumDetail(np.album_id)); }
   const img = cover.querySelector("img");
-  const coverUrl = local ? `/api/albums/${np.album_id}/art` : np.art_url;
+  const coverUrl = local ? albumArtUrl(np.album_id) : np.art_url;
   if (coverUrl) bg.style.backgroundImage = `url("${coverUrl}")`;
   // the cover's colour for the glow and the accents, unless the theme's is wanted
   if (img && npColors() === "cover") img.addEventListener("load", () => npCoverColor(img, root));
@@ -3931,6 +3965,131 @@ function tagEditModal(t, done) {
   }, "tag-edit");
 }
 
+// ---------- album covers: upload or search online ----------
+const COVER_FROM = { upload: "an upload", caa: "the Cover Art Archive", itunes: "iTunes", deezer: "Deezer", discogs: "Discogs" };
+const COVER_MAX = 10 << 20;
+
+async function restoreCover(albumId) {
+  if (!window.confirm("Go back to the original cover (from the files, the folder or online)?")) return;
+  const r = await attempt(() => api(`/albums/${albumId}/cover`, { method: "DELETE" }), "Original cover restored");
+  if (r) { closeModal(); onCoverChanged(albumId, r.v); }
+}
+
+/// A picture file ready to upload: kept as it is when it's a JPEG, PNG or WebP of at most
+/// 3000 px and 10 MB, otherwise scaled down in the browser.
+async function coverUploadBlob(file) {
+  const ok = ["image/jpeg", "image/png", "image/webp"].includes(file.type) && file.size <= COVER_MAX;
+  if (ok) {
+    const dims = await new Promise((res) => { const url = URL.createObjectURL(file); const i = document.createElement("img"); i.onload = () => { URL.revokeObjectURL(url); res([i.naturalWidth, i.naturalHeight]); }; i.onerror = () => { URL.revokeObjectURL(url); res(null); }; i.src = url; });
+    if (!dims) throw new Error("not a picture");
+    if (Math.max(...dims) <= 3000 || !dims[0]) return file;
+  }
+  return scaledPicture(file, 3000);
+}
+
+/// The "Change cover" window: search online (filled in with the album's artist and title) or upload.
+function coverModal(album, cover, done) {
+  modal(async (panel) => {
+    const sources = await api("/covers/sources").catch(() => []);
+    const on = new Set(sources.filter((x) => x.available).map((x) => x.id));
+    const artistIn = h("input", { class: "rename-input", value: album.artist || "", placeholder: "Artist", "aria-label": "Artist" });
+    const albumIn = h("input", { class: "rename-input", value: album.title || "", placeholder: "Album", "aria-label": "Album" });
+    const grid = h("div", { class: "cv-grid", role: "listbox", "aria-label": "Covers found" });
+    const status = h("div", { class: "small muted cv-status" });
+    const useBtn = h("button", { class: "btn primary", disabled: true }, "Use this cover");
+    let token = null, picked = null, seq = 0;
+    const chips = h("div", { class: "cv-sources" }, sources.map((x) => {
+      const b = h("button", { type: "button", class: `chip${on.has(x.id) ? " on" : ""}`, "data-source": x.id, disabled: !x.available, "aria-pressed": String(on.has(x.id)),
+        title: x.available ? `Search ${x.name}` : "Needs your Discogs token (Settings → Streaming)",
+        onclick: () => { on.has(x.id) ? on.delete(x.id) : on.add(x.id); b.classList.toggle("on", on.has(x.id)); b.setAttribute("aria-pressed", String(on.has(x.id))); search(); } }, x.name);
+      return b;
+    }), sources.some((x) => x.id === "discogs" && !x.available) ? h("a", { class: "small", href: "#/settings/streaming", onclick: () => closeModal() }, "Add a Discogs token") : null);
+    const search = async () => {
+      const my = ++seq;
+      picked = null; useBtn.disabled = true;
+      if (!on.size) { grid.replaceChildren(); status.textContent = "Choose at least one source."; return; }
+      status.textContent = "Searching…"; grid.classList.add("busy");
+      const q = new URLSearchParams({ artist: artistIn.value.trim(), album: albumIn.value.trim(), sources: [...on].join(",") });
+      let r;
+      try { r = await api(`/albums/${album.id}/cover/search?${q}`); } catch (e) { if (my === seq) { status.textContent = `Search failed: ${e.message}`; grid.classList.remove("busy"); } return; }
+      if (my !== seq) return;
+      grid.classList.remove("busy");
+      token = r.token;
+      const name = (id) => sources.find((x) => x.id === id)?.name || id;
+      status.textContent = [r.results.length ? `${r.results.length} found` : "Nothing found. Try fewer words, or other sources.",
+        ...r.errors.map((e) => `${name(e.source)}: ${e.error}`)].join(" · ");
+      grid.replaceChildren(...r.results.map((c) => {
+        const tile = h("button", { type: "button", class: "cv-tile", role: "option", "aria-selected": "false", "data-n": c.n, "data-source": c.source, title: `${c.artist} – ${c.title}${c.year ? ` (${c.year})` : ""}` },
+          h("img", { src: c.thumb, alt: "", loading: "lazy" }),
+          h("span", { class: "cv-cap" }, h("span", { class: "ellipsis cv-title" }, c.title), h("span", { class: "ellipsis small muted" }, [c.artist, c.year].filter(Boolean).join(" · ")),
+            h("span", { class: "ellipsis small muted cv-size" }, c.size)),
+          h("span", { class: "cv-badge" }, name(c.source)));
+        tile.querySelector("img").addEventListener("error", () => tile.remove());
+        tile.addEventListener("click", () => {
+          picked = c.n; useBtn.disabled = false;
+          for (const t of grid.children) { t.classList.toggle("on", t === tile); t.setAttribute("aria-selected", String(t === tile)); }
+        });
+        tile.addEventListener("dblclick", () => use());
+        return tile;
+      }));
+    };
+    const use = async () => {
+      if (picked == null || !token) return;
+      useBtn.disabled = true; useBtn.textContent = "Downloading…";
+      const r = await attempt(() => post(`/albums/${album.id}/cover/pick`, { token, n: picked }), "Cover changed");
+      useBtn.textContent = "Use this cover"; useBtn.disabled = false;
+      if (r) { closeModal(); onCoverChanged(album.id, r.v); done?.(); }
+    };
+    useBtn.addEventListener("click", use);
+    for (const i of [artistIn, albumIn]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+    // upload
+    const fileIn = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true });
+    const drop = h("div", { class: "cv-drop" }, h("div", { class: "muted" }, "Drop a picture here"), h("button", { type: "button", class: "btn small", onclick: () => fileIn.click() }, icon("plus"), "Choose a file…"), fileIn);
+    const upload = async (file) => {
+      if (!file) return;
+      try {
+        const blob = await coverUploadBlob(file);
+        const res = await fetch(`/api/albums/${album.id}/cover`, { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
+        if (!res.ok) throw new Error((await res.text()) || res.statusText);
+        const r = await res.json();
+        toast("Cover changed"); closeModal(); onCoverChanged(album.id, r.v); done?.();
+      } catch (e) { toast(`Couldn't set the cover: ${e.message}`, true); }
+    };
+    fileIn.addEventListener("change", () => upload(fileIn.files?.[0]));
+    for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("drag"); upload(e.dataTransfer?.files?.[0]); });
+    const current = art(album.id, album.title, "cv-current");
+    panel.append(h("h2", {}, "Change cover"),
+      h("div", { class: "cv-top" }, current,
+        h("div", { class: "grow", style: { minWidth: 0 } },
+          h("div", { class: "ph" }, "Upload"), drop,
+          cover?.custom ? h("button", { type: "button", class: "btn ghost small", style: { marginTop: "8px" }, onclick: () => restoreCover(album.id) }, icon("x"), "Restore original") : null)),
+      h("div", { class: "ph" }, "Search online"),
+      h("div", { class: "cv-search" }, artistIn, albumIn, h("button", { class: "btn small", onclick: search }, icon("search"), "Search")),
+      chips, status, grid,
+      h("div", { class: "cv-actions" }, h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), useBtn));
+    search();
+  }, "cover-edit");
+}
+
+/// Settings → Streaming: the Discogs token for the cover search (never shown again once saved).
+function discogsSettings() {
+  const box = h("div", { class: "settings-group", id: "discogs" });
+  const draw = async () => {
+    const src = await api("/covers/sources").catch(() => []);
+    const set = !!src.find((x) => x.id === "discogs")?.available;
+    const input = h("input", { class: "rename-input", type: "password", autocomplete: "off", placeholder: set ? "A token is saved" : "Personal access token", "aria-label": "Discogs token" });
+    const save = async (token) => { if (await attempt(() => api("/settings/discogs", { method: "PUT", body: { token } }), token ? "Discogs token saved" : "Discogs token removed")) draw(); };
+    box.replaceChildren(h("h3", {}, "Discogs (cover search)"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } }, "The cover search can also look on Discogs. It needs your own free token: on discogs.com, Settings → Developers → Generate new token. It is stored on this server and only sent to Discogs."),
+      h("div", { class: "te-row" }, input, h("button", { class: "btn small primary", onclick: () => { if (input.value.trim()) save(input.value.trim()); } }, "Save"),
+        set ? h("button", { class: "btn ghost small", onclick: () => save(null) }, "Remove") : null));
+  };
+  draw();
+  return box;
+}
+
 /// A tag pill: links to the tag's page, or (with onRemove) shows a remove button.
 function tagChip(t, opts = {}) {
   const removable = !!opts.onRemove;
@@ -4585,7 +4744,7 @@ function settingsAppearance() {
 function settingsStreaming() {
   const box = h("div", { class: "settings-group", id: "services" });
   renderServicesSettings(box);
-  return box;
+  return [box, discogsSettings()];
 }
 
 function settingsSonos() {
@@ -6529,6 +6688,7 @@ async function kioskLogin() {
 
 const boot = () => {
   applyNpColors();
+  loadCoverVersions();
   if (KIOSK) kioskStart();
   render();
   connect();

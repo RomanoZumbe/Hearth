@@ -113,6 +113,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums", get(albums))
         .route("/api/albums/{id}", get(album))
         .route("/api/albums/{id}/art", get(album_art).delete(album_art_reject))
+        .route("/api/albums/{id}/cover", axum::routing::put(album_cover_put).delete(album_cover_restore).layer(axum::extract::DefaultBodyLimit::max(11 << 20)))
+        .route("/api/albums/{id}/cover/search", get(album_cover_search))
+        .route("/api/albums/{id}/cover/pick", post(album_cover_pick))
+        .route("/api/covers/versions", get(cover_versions))
+        .route("/api/covers/sources", get(cover_sources))
+        .route("/api/covers/search/{token}/{n}/thumb", get(cover_thumb))
+        .route("/api/settings/discogs", axum::routing::put(discogs_token_put))
         .route("/api/tracks/{id}", get(track))
         .route("/api/tracks/{id}/details", get(track_details))
         .route("/api/tracks/{id}/waveform", get(track_waveform))
@@ -256,7 +263,8 @@ async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Valu
     let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
     let tracks = s.lib.album_tracks(id)?;
     let online_art = s.lib.album_art_is_remote(id)?;
-    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art })))
+    let cover = s.lib.cover_info(id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover })))
 }
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -266,6 +274,103 @@ async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Res
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let (data, mime) = art.ok_or_else(|| not_found("artwork"))?;
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+}
+
+fn cover_changed(s: &AppState, album_id: i64, v: i64) -> Value {
+    let _ = s.events.send(Event::CoverChanged { album_id, v });
+    json!({ "album_id": album_id, "v": v })
+}
+
+/// Upload an album's own cover (JPEG, PNG or WebP, at most 10 MB).
+async fn album_cover_put(State(s): State<AppState>, Path(id): Path<i64>, body: axum::body::Bytes) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let v = blocking(move || lib.set_album_cover(id, &body, "upload")).await?;
+    Ok(Json(cover_changed(&s, id, v)))
+}
+
+/// Back to the original cover.
+async fn album_cover_restore(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let v = blocking(move || lib.restore_album_cover(id)).await?.ok_or_else(|| not_found("an own cover for this album"))?;
+    Ok(Json(cover_changed(&s, id, v)))
+}
+
+#[derive(Deserialize)]
+struct CoverSearchQuery {
+    artist: Option<String>,
+    album: Option<String>,
+    /// Comma-separated source ids; all when absent.
+    sources: Option<String>,
+}
+
+/// Search covers online (the dialog fills in the album's artist and title).
+async fn album_cover_search(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<CoverSearchQuery>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let res = blocking(move || {
+        let (artist0, album0) = lib.album_artist_title(id)?.ok_or_else(|| anyhow::anyhow!("no such album"))?;
+        let artist = q.artist.unwrap_or(artist0);
+        let album = q.album.unwrap_or(album0);
+        if album.trim().is_empty() && artist.trim().is_empty() {
+            anyhow::bail!("search for an artist or an album");
+        }
+        let sources: Vec<String> = q.sources.as_deref().unwrap_or("").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let token = lib.discogs_token();
+        Ok(crate::covers::search(artist.trim(), album.trim(), &sources, token.as_deref()))
+    })
+    .await?;
+    let results: Vec<Value> = res.results.iter().enumerate().map(|(n, c)| {
+        let mut v = json!(c);
+        v["n"] = json!(n);
+        v["thumb"] = json!(format!("/api/covers/search/{}/{n}/thumb", res.token));
+        v
+    }).collect();
+    Ok(Json(json!({ "token": res.token, "results": results, "errors": res.errors })))
+}
+
+#[derive(Deserialize)]
+struct CoverPick {
+    token: String,
+    n: usize,
+}
+
+/// Take a search result as the album's cover: the server downloads and checks it.
+async fn album_cover_pick(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<CoverPick>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let v = blocking(move || {
+        let c = crate::covers::candidate(&b.token, b.n).ok_or_else(|| anyhow::anyhow!("that search result has expired; search again"))?;
+        let (data, _) = crate::covers::fetch_image(&c.full, crate::library::covers::MAX_COVER)
+            .map_err(|e| anyhow::anyhow!("couldn't download the cover from {}: {e:#}", c.source))?;
+        lib.set_album_cover(id, &data, c.source)
+    })
+    .await?;
+    Ok(Json(cover_changed(&s, id, v)))
+}
+
+async fn cover_thumb(Path((token, n)): Path<(String, usize)>) -> Result<Response, ApiError> {
+    let c = crate::covers::candidate(&token, n).ok_or_else(|| not_found("search result"))?;
+    let (data, mime) = blocking(move || crate::covers::fetch_image(&c.thumb, 2 << 20)).await.map_err(|_| not_found("thumbnail"))?;
+    Ok(([(header::CONTENT_TYPE, mime.to_string()), (header::CACHE_CONTROL, "private, max-age=1800".into())], data).into_response())
+}
+
+async fn cover_versions(State(s): State<AppState>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || lib.cover_versions()).await?)))
+}
+
+async fn cover_sources(State(s): State<AppState>) -> ApiResult<Value> {
+    let discogs = s.lib.discogs_token().is_some();
+    Ok(Json(json!(crate::covers::SOURCES.iter().map(|(id, name)| json!({ "id": id, "name": name, "available": *id != "discogs" || discogs })).collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+struct DiscogsToken {
+    token: Option<String>,
+}
+
+/// Set or clear the Discogs token. It is never sent back; only whether one is set.
+async fn discogs_token_put(State(s): State<AppState>, Json(b): Json<DiscogsToken>) -> ApiResult<Value> {
+    s.lib.set_discogs_token(b.token.as_deref())?;
+    Ok(Json(json!({ "configured": s.lib.discogs_token().is_some() })))
 }
 
 async fn artist_image(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {

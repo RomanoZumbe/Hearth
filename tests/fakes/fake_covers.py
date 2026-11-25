@@ -1,0 +1,77 @@
+"""Fake cover sources for the cover search: MusicBrainz (release-group search), the Cover Art
+Archive, iTunes, Deezer and Discogs, all on one port, plus the pictures they point to.
+argv: port, log file (one JSON line per request: path, query, user agent, authorization).
+
+- Every source returns two results for any search; the pictures are small PNGs of a colour
+  per name, served at /img/<name>.png.
+- An artist named "fail" makes Deezer answer HTTP 500.
+- An album named "Gif" makes iTunes' full-size picture a GIF; "Huge" makes it 11 MB.
+- Discogs wants the header "Authorization: Discogs token=good-token", else 401."""
+import json, struct, sys, urllib.parse, zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT, LOG = int(sys.argv[1]), sys.argv[2]
+B = f"http://127.0.0.1:{PORT}"
+
+
+def png(name, size=8):
+    h = zlib.crc32(name.encode())
+    rgb = bytes([h & 255, (h >> 8) & 255, (h >> 16) & 255])
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + rgb * size for _ in range(size))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+class H(BaseHTTPRequestHandler):
+    def send(self, code, body, ctype="application/json"):
+        b = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code); self.send_header("content-type", ctype); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"path": u.path, "query": q, "ua": self.headers.get("User-Agent"), "auth": self.headers.get("Authorization")}) + "\n")
+        p = u.path
+        if p.startswith("/img/"):
+            name = p[5:]
+            if name.endswith(".gif"):
+                return self.send(200, b"GIF89a" + b"\x00" * 64, "image/gif")
+            if name.startswith("huge"):
+                return self.send(200, b"\xff\xd8\xff\xe0" + b"\x00" * (11 << 20), "image/jpeg")
+            return self.send(200, png(name), "image/png")
+        if p == "/mb/release-group/":
+            return self.send(200, {"release-groups": [{"id": f"rg{i}", "score": 100 - i, "title": f"CAA Album {i}", "first-release-date": "1999-01-01",
+                                                       "artist-credit": [{"name": "CAA Artist", "joinphrase": ""}]} for i in (1, 2)]})
+        if p.startswith("/caa/release-group/"):
+            _, _, _, rg, size = p.split("/")
+            return self.send(200, png(f"caa-{rg}-{size}"), "image/png")
+        if p == "/itunes/search":
+            term = q.get("term", "")
+            def art(i):
+                if "Gif" in term:
+                    return f"{B}/img/itunes{i}-100x100bb.gif"
+                if "Huge" in term:
+                    return f"{B}/img/huge{i}-100x100bb.jpg"
+                return f"{B}/img/itunes{i}-100x100bb.png"
+            return self.send(200, {"results": [{"collectionName": f"iTunes Album {i}", "artistName": "iTunes Artist", "releaseDate": "2001-05-05T00:00:00Z",
+                                                "artworkUrl100": art(i)} for i in (1, 2)]})
+        if p == "/deezer/search/album":
+            if 'artist:"fail"' in q.get("q", ""):
+                return self.send(500, {"error": "broken"})
+            return self.send(200, {"data": [{"title": f"Deezer Album {i}", "artist": {"name": "Deezer Artist"}, "cover_medium": f"{B}/img/deezer{i}-m.png",
+                                             "cover_xl": f"{B}/img/deezer{i}-xl.png"} for i in (1, 2)]})
+        if p == "/discogs/database/search":
+            if self.headers.get("Authorization") != "Discogs token=good-token":
+                return self.send(401, {"message": "You must authenticate"})
+            return self.send(200, {"results": [{"title": f"Discogs Artist - Discogs Album {i}", "year": "1987", "thumb": f"{B}/img/discogs{i}-t.png",
+                                                "cover_image": f"{B}/img/discogs{i}-full.png"} for i in (1, 2, 2)]})  # the duplicate is dropped
+        self.send(404, {})
+
+    def log_message(self, *a):
+        pass
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

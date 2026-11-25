@@ -32,6 +32,14 @@ pub fn set_contact(contact: Option<String>) {
     let _ = CONTACT.set(contact);
 }
 
+/// The User-Agent: Hearth's version and only the contact the user set.
+pub(crate) fn user_agent() -> String {
+    match CONTACT.get().and_then(|c| c.as_deref()) {
+        Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
+        _ => format!("Hearth/{} (local music server)", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 /// A client with the configured User-Agent.
 pub(crate) fn client() -> Client {
     Client::new(CONTACT.get().and_then(|c| c.as_deref()))

@@ -14,6 +14,7 @@ pub mod capture;
 pub mod cast;
 pub mod audio;
 pub mod config;
+pub mod covers;
 pub mod devsync;
 pub mod genres;
 pub mod endpoint;

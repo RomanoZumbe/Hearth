@@ -19,6 +19,8 @@ pub enum Event {
     ScanFinished { added: u64, updated: u64, removed: u64, total: u64 },
     /// New artwork available: `kind` is "album" or "artist".
     ArtUpdated { kind: String, id: i64 },
+    /// An album's cover was changed or restored: clients reload it with the new version.
+    CoverChanged { album_id: i64, v: i64 },
     /// Tags changed in the background (genres looked up online).
     TagsChanged,
     /// A track's audio analysis (waveform, loudness) is available.

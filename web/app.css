@@ -1176,3 +1176,38 @@ html.np-expanded .np-view[data-spectrum="behind"] .np-spectrum { width: 100%; ma
 .te-links { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .te-link { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
 .te-actions { display: flex; justify-content: flex-end; margin: 4px 0 14px; }
+
+/* album covers: the change button on the album page's cover, the Change cover window */
+.album-head .art { position: relative; }
+.cover-change { position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  background: rgba(0,0,0,.55); color: #fff; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.cover-change svg { width: 16px; height: 16px; }
+.album-head .art:hover .cover-change, .cover-change:focus-visible { opacity: 1; }
+@media (hover: none) { .cover-change { opacity: .85; } }
+.modal.cover-edit { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
+.modal.cover-edit h2 { margin: 0 0 12px; }
+.modal.cover-edit .ph { padding-left: 0; }
+.cv-top { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 8px; }
+.cv-current { width: 120px; height: 120px; flex: none; border-radius: var(--radius-sm); }
+.cv-drop { border: 1px dashed var(--line); border-radius: var(--radius); padding: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.cv-drop.drag { border-color: var(--accent); background: var(--accent-soft); }
+.cv-search { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.cv-sources { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 4px; }
+.cv-sources .chip[disabled] { opacity: .45; cursor: not-allowed; }
+.cv-status { min-height: 1.4em; margin: 4px 0 8px; }
+.cv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; min-height: 60px; }
+.cv-grid.busy { opacity: .5; }
+.cv-tile { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: var(--radius-sm); border: 2px solid transparent; background: var(--bg-sunk); color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.cv-tile.on { border-color: var(--accent); }
+.cv-tile img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block; background: var(--bg); }
+.cv-cap { display: flex; flex-direction: column; min-width: 0; }
+.cv-title { font-weight: 600; font-size: 13px; }
+.cv-badge { position: absolute; top: 10px; left: 10px; right: 10px; font-size: 10px; font-weight: 700; color: #fff; background: rgba(0,0,0,.6); border-radius: var(--radius-pill); padding: 1px 7px; width: fit-content; max-width: calc(100% - 20px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cv-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; position: sticky; bottom: -1px; padding: 10px 0 2px; background: var(--bg-raised); }
+@media (max-width: 600px) {
+  .cv-search { grid-template-columns: 1fr; }
+  .cv-current { width: 84px; height: 84px; }
+  .cv-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}
+.cv-sources .chip { cursor: pointer; }
+.cv-sources .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }

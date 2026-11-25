@@ -1,6 +1,7 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
 mod collections;
+pub mod covers;
 pub mod tags;
 pub mod analysis;
 pub mod query;
@@ -291,6 +292,7 @@ impl Library {
         }
         // Schema v3: genres as tags; v4: tag categories. Also (re)creates the tag views.
         tags::migrate(&conn, version)?;
+        covers::migrate(&conn)?;
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '4')", [])?;
         Ok(Self { conn: Mutex::new(conn), music_dirs })
     }
@@ -379,6 +381,10 @@ impl Library {
 
     /// Cover art for an album: folder image first, then the first embedded picture.
     pub fn album_art(&self, album_id: i64) -> Result<Option<(Vec<u8>, String)>> {
+        // an own cover (uploaded or picked online) wins
+        if let Some(c) = self.custom_cover(album_id)? {
+            return Ok(Some(c));
+        }
         let (art_path, embedded): (Option<String>, Option<String>) = {
             let c = self.conn.lock();
             let art: Option<Option<String>> = c

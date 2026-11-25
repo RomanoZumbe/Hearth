@@ -231,6 +231,30 @@ m = await page("side-1280x800", kiosk, 1280, 800, sideProbe, 3000);
 check("a usual screen (1280×800): no right side", m && !m.shown, m);
 await setProfile({ np_side: "none", np_spectrum: "bottom" });
 
+// the Change cover window: search results in a grid that fits, on a desktop and a phone
+const coverAlbum = (await (await fetch(BASE + "/api/albums")).json()).find((x) => x.title === "First Light");
+const coverProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const btn = q(".album-head .cover-change"); const btnBox = box(btn); btn?.click();
+  for (let i = 0; i < 60 && document.querySelectorAll(".cv-tile img").length < 6; i++) await wait(100);
+  await wait(600);
+  const m = q(".modal.cover-edit"), tiles = [...document.querySelectorAll(".cv-tile")];
+  const loaded = tiles.filter((t) => t.querySelector("img").naturalWidth > 0).length;
+  const tb = tiles.map((t) => t.getBoundingClientRect());
+  return { btn: btnBox, modal: box(m), tiles: tiles.length, loaded, tileW: tb[0] ? Math.round(tb[0].width) : 0,
+    tilesInside: m ? tb.every((r) => r.left >= m.getBoundingClientRect().left - 1 && r.right <= m.getBoundingClientRect().right + 1) : false,
+    use: box([...document.querySelectorAll(".cv-actions button")].find((b) => b.textContent.includes("Use this cover"))),
+    hscroll: document.documentElement.scrollWidth > innerWidth + 1, mscroll: m ? m.scrollWidth > m.clientWidth + 1 : null, vw: innerWidth, vh: innerHeight };
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`cover-dialog-${w2}x${h2}`, `${BASE}/#/album/${coverAlbum.id}`, w2, h2, coverProbe, 2500);
+  check(`cover window (${w2}×${h2}): the Change cover button on the album cover`, m?.btn && m.btn.w >= 28, m);
+  check(`…six results, thumbnails loaded through the server`, m?.tiles === 6 && m.loaded === 6, m);
+  check(`…the window fits the screen, nothing wider than it`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.hscroll && !m.mscroll && m.tilesInside, m);
+  check(`…tiles big enough to judge a cover (≥ 100 px)`, m?.tileW >= 100, m);
+  check(`…'Use this cover' visible in the window`, m?.use && m.use.b <= m.modal.b + 1 && m.use.t >= m.modal.t, m);
+}
+
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
