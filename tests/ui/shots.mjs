@@ -231,6 +231,39 @@ m = await page("side-1280x800", kiosk, 1280, 800, sideProbe, 3000);
 check("a usual screen (1280×800): no right side", m && !m.shown, m);
 await setProfile({ np_side: "none", np_spectrum: "bottom" });
 
+// tag extras: the tag page with its picture, description and links; the overview's tiles;
+// the Edit window, on a desktop and a phone
+const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+const tg = await tagJson("POST", "/tags", { name: "Dream pop" });
+await tagJson("PATCH", `/tags/${tg.id}`, { icon: "z-music", description: "Ethereal, **reverb-soaked** pop.\n\nSee [Wikipedia](https://en.wikipedia.org/wiki/Dream_pop) for more.", links: [{ name: "Wikipedia", url: "https://en.wikipedia.org/wiki/Dream_pop" }, { name: "Discogs", url: "https://www.discogs.com/style/dream+pop" }] });
+// a 64×64 gradient PNG as its picture
+const { deflateSync } = await import("node:zlib");
+const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+const raw = Buffer.concat(Array.from({ length: 64 }, (_, y) => Buffer.concat([Buffer.from([0]), ...Array.from({ length: 64 }, (_, x) => Buffer.from([x * 4, 80, y * 4]))])));
+const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(64, 0); ihdr.writeUInt32BE(64, 4); ihdr.set([8, 2, 0, 0, 0], 8);
+const pngBytes = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+await fetch(`${BASE}/api/tags/${tg.id}/image`, { method: "PUT", headers: { "content-type": "image/png" }, body: pngBytes });
+const tagProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const hero = q(".tag-hero img"), out = { hero: box(q(".tag-hero")), heroLoaded: !!hero && hero.naturalWidth > 0, desc: box(q(".tag-desc")), links: document.querySelectorAll(".tag-links .tag-link").length,
+    hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, vh: innerHeight };
+  [...document.querySelectorAll(".actions .btn")].find((b) => b.textContent.includes("Edit"))?.click(); await wait(900);
+  out.modal = box(q(".modal.tag-edit")); out.modalScroll = q(".modal.tag-edit") ? q(".modal.tag-edit").scrollHeight > q(".modal.tag-edit").clientHeight : null;
+  out.modalPicture = !!q(".modal.tag-edit .te-picture img") && q(".modal.tag-edit .te-picture img").naturalWidth > 0;
+  return out;
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`tag-page-${w2}x${h2}`, `${BASE}/#/tag/${tg.id}`, w2, h2, tagProbe, 2500);
+  check(`tag page (${w2}×${h2}): the picture loaded in the header`, m?.heroLoaded, m);
+  check(`…nothing wider than the screen`, m && !m.hscroll, m);
+  check(`…the Edit window fits the screen (scrolls inside if needed), with the picture`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.b <= m.vh + 1 && m.modal.l >= -1 && m.modalPicture, m);
+  if (w2 > 760) check(`…description and links shown`, m?.desc && m.links === 2, m);
+}
+const tilesProbe = `() => { ${H} const t = q('.tag-tile[data-tag="${tg.id}"]'); const img = t?.querySelector("img"); return { tile: box(t), loaded: !!img && img.naturalWidth > 0, hscroll: document.documentElement.scrollWidth > innerWidth + 1 }; }`;
+m = await page("tags-overview", `${BASE}/#/tags`, 1280, 800, tilesProbe, 2500);
+check("tag overview: tags with a picture as tiles", m?.tile && m.loaded && m.tile.w > 100 && Math.abs(m.tile.w - m.tile.h) < 2, m);
+
 // the Display panel stays at its button when a choice redraws Now Playing
 const panelProbe = `async () => { ${H}
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));

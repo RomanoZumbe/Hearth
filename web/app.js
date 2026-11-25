@@ -3799,6 +3799,138 @@ function byCategory(tags) {
   return groups;
 }
 
+// ---------- tag extras: icon, picture, description, links ----------
+/// Icons a tag can have: the zone icons and a few of the app's own.
+const TAG_ICONS = () => [...ZONE_ICONS.map(([id, l]) => [`z-${id}`, l]), ["i-album", "Album"], ["i-artist", "Artist"], ["i-radio", "Radio"], ["i-mic", "Microphone"], ["i-heart", "Heart"],
+  ["i-tag", "Tag"], ["i-moon", "Night"], ["i-flame", "Flame"], ["i-wave", "Wave"], ["i-eq", "Equalizer"], ["i-clock", "Clock"]];
+/// A tag's icon (its own, or from the tag list for chips of an item's tags).
+const tagIconId = (t) => { const id = t?.icon ?? tagsCache?.find((x) => x.id === t?.id)?.icon; return id && document.getElementById(id) ? id : null; };
+const symbolIcon = (id, cls = "") => h("svg", { class: `ticon ${cls}`, "aria-hidden": "true" }, h("use", { href: `#${id}` }));
+const tagImageUrl = (t) => (t?.image_at ? `/api/tags/${t.id}/image?v=${t.image_at}` : null);
+
+/// A tag description's simple formatting, built as elements (never as HTML): paragraphs
+/// (blank lines), **bold**, *italic* and [links](https://…) to http/https addresses only.
+function richText(text) {
+  const inline = (line) => {
+    const out = [];
+    const re = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)|\*\*([^*\n]{1,500})\*\*|\*([^*\n]{1,500})\*/g;
+    let last = 0, m;
+    while ((m = re.exec(line))) {
+      if (m.index > last) out.push(document.createTextNode(line.slice(last, m.index)));
+      if (m[1]) out.push(h("a", { href: m[2], target: "_blank", rel: "noopener noreferrer" }, m[1]));
+      else if (m[3]) out.push(h("strong", {}, m[3]));
+      else out.push(h("em", {}, m[4]));
+      last = re.lastIndex;
+    }
+    if (last < line.length) out.push(document.createTextNode(line.slice(last)));
+    return out;
+  };
+  return String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) =>
+    h("p", {}, p.split("\n").flatMap((l, i) => (i ? [h("br"), ...inline(l)] : inline(l)))));
+}
+
+/// A picture scaled down in the browser before it is uploaded (at most 1600 px, WebP or JPEG).
+async function scaledPicture(file, max = 1600) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = document.createElement("img"); i.onload = () => res(i); i.onerror = () => rej(new Error("not a picture")); i.src = url; });
+    const f = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(img.naturalWidth * f)), height: Math.max(1, Math.round(img.naturalHeight * f)) });
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const blob = (type, q) => new Promise((res) => c.toBlob(res, type, q));
+    let b = await blob("image/webp", 0.88);
+    if (!b || b.type !== "image/webp") b = await blob("image/jpeg", 0.88);
+    return b;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/// Edit a tag: name, category, colour, icon, picture, description, links; merge, delete.
+function tagEditModal(t, done) {
+  modal(async (panel) => {
+    await getTags();
+    const save = async (body, msg) => { const r = await attempt(() => api(`/tags/${t.id}`, { method: "PATCH", body }), msg); if (r) { Object.assign(t, r); tagsCache = null; done?.(r); } return r; };
+    const section = (title, ...kids) => h("section", { class: "te-section" }, h("div", { class: "ph" }, title), ...kids);
+    // name, category, colour
+    const name = h("input", { class: "rename-input", value: t.name, maxlength: 60, "aria-label": "Tag name" });
+    const rename = () => { const v = name.value.trim(); if (v && v !== t.name) save({ name: v }, "Renamed"); };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(); });
+    const cat = categorySelect(t.category_id);
+    cat.addEventListener("change", () => save({ category_id: +cat.value }, `Moved to ${catName(+cat.value)}`));
+    // icon
+    const iconGrid = h("div", { class: "te-icons", role: "radiogroup", "aria-label": "Icon" });
+    const drawIcons = () => iconGrid.replaceChildren(h("button", { type: "button", class: `te-icon${t.icon ? "" : " on"}`, role: "radio", "aria-checked": String(!t.icon), title: "No icon (the colour dot)",
+      onclick: async () => { if (await save({ icon: null })) drawIcons(); } }, h("span", { class: "dot", style: { background: tagColor(t) || "var(--text-3)" } })),
+    ...TAG_ICONS().map(([id, label]) => h("button", { type: "button", class: `te-icon${t.icon === id ? " on" : ""}`, role: "radio", "aria-checked": String(t.icon === id), title: label, "data-icon": id,
+      onclick: async () => { if (await save({ icon: id })) drawIcons(); } }, symbolIcon(id))));
+    drawIcons();
+    // picture
+    const preview = h("div", { class: "te-picture" });
+    const fileIn = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true });
+    const upload = async (file) => {
+      if (!file) return;
+      try {
+        const blob = await scaledPicture(file);
+        const res = await fetch(`/api/tags/${t.id}/image`, { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type }, body: blob });
+        if (!res.ok) throw new Error((await res.text()) || res.statusText);
+        Object.assign(t, await res.json()); tagsCache = null; drawPicture(); done?.(t); toast("Picture set");
+      } catch (e) { toast(`Couldn't set the picture: ${e.message}`, true); }
+    };
+    fileIn.addEventListener("change", () => upload(fileIn.files?.[0]));
+    const drawPicture = () => preview.replaceChildren(
+      tagImageUrl(t) ? h("img", { src: tagImageUrl(t), alt: "" }) : h("div", { class: "te-drop-hint muted small" }, "Drop a picture here, or choose one"),
+      h("div", { class: "te-picture-btns" },
+        h("button", { type: "button", class: "btn small", onclick: () => fileIn.click() }, icon("plus"), t.image_at ? "Replace" : "Choose…"),
+        t.image_at ? h("button", { type: "button", class: "btn ghost small", onclick: async () => {
+          if (await attempt(() => api(`/tags/${t.id}/image`, { method: "DELETE" }).then(() => true), "Picture removed")) { t.image_at = null; tagsCache = null; drawPicture(); done?.(t); }
+        } }, icon("x"), "Remove") : null), fileIn);
+    for (const ev of ["dragover", "dragenter"]) preview.addEventListener(ev, (e) => { e.preventDefault(); preview.classList.add("drag"); });
+    preview.addEventListener("dragleave", () => preview.classList.remove("drag"));
+    preview.addEventListener("drop", (e) => { e.preventDefault(); preview.classList.remove("drag"); upload(e.dataTransfer?.files?.[0]); });
+    drawPicture();
+    // description
+    const desc = h("textarea", { class: "te-desc", rows: 5, maxlength: 10000, placeholder: "What this tag is about. **bold**, *italic*, [a link](https://…); a blank line starts a new paragraph.", "aria-label": "Description" }, t.description || "");
+    const descPreview = h("div", { class: "te-desc-preview tag-desc" }, richText(t.description));
+    desc.addEventListener("input", () => descPreview.replaceChildren(...richText(desc.value)));
+    // links
+    const linkRows = h("div", { class: "te-links" });
+    const linkRow = (l = { name: "", url: "" }) => h("div", { class: "te-link" },
+      h("input", { class: "rename-input", placeholder: "Name", value: l.name, maxlength: 80, "aria-label": "Link name" }),
+      h("input", { class: "rename-input", placeholder: "https://…", value: l.url, maxlength: 500, "aria-label": "Link address" }),
+      h("button", { type: "button", class: "icon-btn sm", title: "Remove this link", onclick: (e) => e.currentTarget.parentNode.remove() }, icon("x")));
+    linkRows.append(...(t.links || []).map(linkRow));
+    const saveText = async () => {
+      const links = [...linkRows.querySelectorAll(".te-link")].map((r) => { const [n, u] = r.querySelectorAll("input"); return { name: n.value.trim(), url: u.value.trim() }; }).filter((l) => l.name || l.url);
+      await save({ description: desc.value.trim() || null, links }, "Saved");
+    };
+    // merge, delete (as in the small settings popover)
+    const others = tagsCache.filter((x) => x.id !== t.id);
+    const into = h("select", { class: "select", "aria-label": "Merge into" }, h("option", { value: "" }, "Merge into…"), others.map((x) => h("option", { value: x.id }, `${x.name} (${catName(x.category_id)})`)));
+    into.addEventListener("change", async () => {
+      const target = others.find((x) => x.id === +into.value);
+      if (!target || !window.confirm(`Merge “${t.name}” into “${target.name}”? Everything tagged “${t.name}” gets “${target.name}”, and “${t.name}” is removed. Its icon, picture, description and links fill in where “${target.name}” has none.`)) { into.value = ""; return; }
+      closeModal();
+      if (await attempt(() => post(`/tags/${t.id}/merge`, { into: target.id }), `Merged into ${target.name}`)) { tagsCache = null; location.hash = `#/tag/${target.id}`; }
+    });
+    panel.append(h("h2", {}, "Edit tag"),
+      h("div", { class: "te-grid" },
+        h("div", {},
+          section("Name", h("div", { class: "te-row" }, name, h("button", { class: "btn small", onclick: rename }, "Rename"))),
+          section("Category", cat),
+          section("Colour", swatchRow(t.color, (c) => save({ color: c }))),
+          section("Icon", iconGrid)),
+        h("div", {}, section("Picture", preview))),
+      section("Description", desc, descPreview),
+      section("Links", linkRows, h("button", { type: "button", class: "btn ghost small", onclick: () => { if (linkRows.childElementCount < 10) linkRows.append(linkRow()); } }, icon("plus"), "Add a link")),
+      h("div", { class: "te-actions" }, h("button", { class: "btn primary", onclick: saveText }, "Save description and links")),
+      section("More", h("div", { class: "te-row" }, into,
+        h("button", { class: "btn ghost small danger", onclick: async () => {
+          if (!window.confirm(`Delete the tag “${t.name}” everywhere?`)) return;
+          closeModal();
+          if (await attempt(() => api(`/tags/${t.id}`, { method: "DELETE" }).then(() => true), "Tag deleted")) { tagsCache = null; location.hash = "#/tags"; }
+        } }, icon("x"), "Delete"))));
+  }, "tag-edit");
+}
+
 /// A tag pill: links to the tag's page, or (with onRemove) shows a remove button.
 function tagChip(t, opts = {}) {
   const removable = !!opts.onRemove;
@@ -3809,7 +3941,7 @@ function tagChip(t, opts = {}) {
     title: `${catName(t.category_id) ? catName(t.category_id) + ": " : ""}${t.name}${t.auto ? " (from the genre)" : ""}`,
     onclick: (e) => e.stopPropagation(),
   },
-  h("span", { class: "dot", style: { background: color || "var(--text-3)" } }),
+  tagIconId(t) ? symbolIcon(tagIconId(t), "tchip-icon") : h("span", { class: "dot", style: { background: color || "var(--text-3)" } }),
   h("span", { class: "ellipsis" }, t.name),
   opts.count != null ? h("span", { class: "n" }, opts.count) : null,
   removable ? h("button", { class: "x", title: t.auto ? `Remove ${t.name} here (the genre itself stays)` : `Remove ${t.name}`,
@@ -3940,7 +4072,9 @@ async function renderTags(_arg, token) {
     if (!list.length) return body.replaceChildren(h("p", { class: "muted" }, f === "all" ? "No tags yet. Genres appear here after a scan or once they're looked up; add your own on any album, track or playlist." : "No tags in this category yet."));
     body.replaceChildren(...byCategory(list).map(([c, l]) => h("section", { class: "tag-section" },
       f === "all" ? h("div", { class: "section-title" }, c.name, h("span", { class: "muted small", style: { marginLeft: "8px", fontWeight: 400 } }, `${l.length}`)) : null,
-      h("div", { class: "tag-cloud" }, sorted(l).map((t) => tagChip(t, { count: tagCount(t) }))))));
+      l.some((t) => t.image_at) ? h("div", { class: "tag-tiles" }, sorted(l.filter((t) => t.image_at)).map((t) => h("a", { class: "tag-tile", href: `#/tag/${t.id}`, "data-tag": t.id },
+        h("img", { src: tagImageUrl(t), alt: "", loading: "lazy" }), h("span", { class: "tag-tile-name ellipsis" }, tagIconId(t) ? symbolIcon(tagIconId(t)) : null, t.name), h("span", { class: "n" }, tagCount(t))))) : null,
+      h("div", { class: "tag-cloud" }, sorted(l.filter((t) => !t.image_at)).map((t) => tagChip(t, { count: tagCount(t) }))))));
   };
   const newBtn = h("button", { class: "btn small", onclick: async () => {
     const name = window.prompt("New tag");
@@ -3964,7 +4098,8 @@ async function renderTag(id, token) {
   await loadFavs();
   const { tag: t, albums, tracks, playlists } = r;
   const ids = tracks.map((x) => x.id);
-  const hero = h("div", { class: "art pl-hero tag-hero" }, icon("tag"));
+  const hero = tagImageUrl(t) ? h("div", { class: "art tag-hero has-picture" }, h("img", { src: tagImageUrl(t), alt: "" }))
+    : h("div", { class: "art pl-hero tag-hero" }, tagIconId(t) ? symbolIcon(tagIconId(t)) : icon("tag"));
   if (tagColor(t)) hero.style.setProperty("--tc", tagColor(t));
   const reload = () => renderTag(id, ++renderToken);
   show(
@@ -3973,10 +4108,12 @@ async function renderTag(id, token) {
         h("div", { class: "kicker" }, catName(t.category_id) || "Tag"),
         h("h1", {}, t.name),
         h("div", { class: "facts" }, [plural(t.albums, "album"), plural(t.tracks, "track"), t.playlists ? plural(t.playlists, "playlist") : null, t.genre ? "from genres" : null].filter(Boolean).join(" · ")),
+        t.description ? h("div", { class: "tag-desc" }, richText(t.description)) : null,
+        t.links?.length ? h("div", { class: "tag-links" }, t.links.map((l) => h("a", { class: "tchip tag-link", href: l.url, target: "_blank", rel: "noopener noreferrer", title: l.url }, icon("link"), h("span", { class: "ellipsis" }, l.name)))) : null,
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "append" }) }, icon("plus"), "Add to queue"),
-          h("button", { class: "btn ghost", onclick: (e) => tagSettingsPopover(e.currentTarget, t, reload) }, icon("pencil"), "Edit"))))),
+          h("button", { class: "btn ghost", onclick: () => tagEditModal(t, reload) }, icon("pencil"), "Edit"))))),
     albums.length ? [h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, albums.map(albumCard))] : null,
     playlists.length ? [h("div", { class: "section-title" }, "Playlists"), h("div", { class: "pl-grid" }, playlists.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
       h("div", { class: "pl-icon" }, icon("list")), h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),

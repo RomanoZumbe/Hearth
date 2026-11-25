@@ -1137,3 +1137,42 @@ html.np-expanded .np-view[data-spectrum="behind"] .np-spectrum { width: 100%; ma
 .zone-panel.zp-labels-icons .zp-actions .zpa-label { display: none; }
 .zone-panel.zp-labels-icons .zp-actions .btn { padding-left: calc(9px * var(--space)); padding-right: calc(9px * var(--space)); }
 .zone-panel.zp-labels-text .zp-actions .btn svg { display: none; }
+
+/* tag extras: icons on chips, the tag page's picture, description and links, the edit window */
+.tchip .tchip-icon { width: 13px; height: 13px; flex: none; color: var(--tc, var(--text-2)); }
+.tag-hero.has-picture { padding: 0; overflow: hidden; }
+.tag-hero.has-picture img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tag-hero .ticon { width: 46%; height: 46%; }
+.tag-desc { max-width: 720px; margin: 8px 0 4px; color: var(--text-2); line-height: 1.5; }
+.tag-desc p { margin: 0 0 8px; }
+.tag-desc a { color: var(--accent); }
+.tag-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.tag-link svg { width: 13px; height: 13px; flex: none; }
+.tag-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: calc(12px * var(--space)); margin-bottom: 14px; }
+.tag-tile { position: relative; display: block; border-radius: var(--radius); overflow: hidden; aspect-ratio: 1; color: #fff; text-decoration: none; background: var(--bg-sunk); }
+.tag-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tag-tile-name { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; padding: 18px 10px 8px; font-weight: 700; background: linear-gradient(transparent, rgba(0,0,0,.7)); }
+.tag-tile-name .ticon { width: 14px; height: 14px; flex: none; }
+.tag-tile .n { position: absolute; top: 6px; right: 6px; font-size: 11px; font-weight: 700; background: rgba(0,0,0,.5); border-radius: var(--radius-pill); padding: 1px 7px; }
+.modal.tag-edit { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
+.modal.tag-edit h2 { margin: 0 0 10px; }
+.te-grid { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 20px; }
+@media (max-width: 760px) { .te-grid { grid-template-columns: 1fr; } }
+.te-section { margin-bottom: 12px; }
+.te-section .ph { padding-left: 0; }
+.te-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.te-icons { display: grid; grid-template-columns: repeat(auto-fill, 36px); gap: 4px; }
+.te-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--radius-sm); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer; }
+.te-icon.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.te-icon .ticon { width: 18px; height: 18px; }
+.te-icon .dot { width: 10px; height: 10px; border-radius: 50%; }
+.te-picture { border: 1px dashed var(--line); border-radius: var(--radius); padding: 8px; display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.te-picture.drag { border-color: var(--accent); background: var(--accent-soft); }
+.te-picture img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); }
+.te-drop-hint { aspect-ratio: 1; display: grid; place-items: center; text-align: center; padding: 10px; }
+.te-picture-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.te-desc { width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-sunk); color: var(--text); border: 1px solid var(--line); resize: vertical; }
+.te-desc-preview:empty { display: none; }
+.te-links { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.te-link { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
+.te-actions { display: flex; justify-content: flex-end; margin: 4px 0 14px; }

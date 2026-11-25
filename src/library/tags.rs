@@ -144,6 +144,59 @@ pub struct Tag {
     pub albums: i64,
     pub tracks: i64,
     pub playlists: i64,
+    /// An icon from the web app's icon set (its id).
+    pub icon: Option<String>,
+    /// Text with simple formatting (paragraphs, **bold**, *italic*, links), shown on the tag page.
+    pub description: Option<String>,
+    /// Named web links.
+    pub links: Vec<TagLink>,
+    /// When its picture was last set (ms), `None`: no picture. Also its cache version.
+    pub image_at: Option<i64>,
+}
+
+/// A named web link of a tag (http/https only).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TagLink {
+    pub name: String,
+    pub url: String,
+}
+
+/// The longest description, the most links, the largest picture (bytes).
+pub const MAX_DESCRIPTION: usize = 10_000;
+pub const MAX_LINKS: usize = 10;
+pub const MAX_IMAGE: usize = 4 << 20;
+
+/// A picture's type from its first bytes: JPEG, PNG or WebP (nothing else is accepted).
+pub fn image_type(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("image/png"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+fn check_icon(icon: &str) -> Result<()> {
+    if icon.is_empty() || icon.len() > 40 || !icon.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        bail!("icon: an icon id like \"z-music\"");
+    }
+    Ok(())
+}
+
+fn check_links(links: &[TagLink]) -> Result<()> {
+    if links.len() > MAX_LINKS {
+        bail!("at most {MAX_LINKS} links");
+    }
+    for l in links {
+        if l.name.trim().is_empty() || l.name.chars().count() > 80 {
+            bail!("a link needs a name of 1 to 80 characters");
+        }
+        let u = l.url.trim();
+        if u.len() > 500 || !(u.starts_with("https://") || u.starts_with("http://")) || u.contains(char::is_whitespace) {
+            bail!("links: http or https addresses only ({})", l.name.trim());
+        }
+    }
+    Ok(())
 }
 
 /// A tag on one item.
@@ -155,6 +208,9 @@ pub struct ItemTag {
     pub color: Option<String>,
     /// Only there because of a genre (removing it records an exclusion).
     pub auto: bool,
+    /// The tag's icon (chips show it instead of the colour dot).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -273,6 +329,19 @@ pub fn sync_genre_tags(c: &Connection) -> rusqlite::Result<()> {
 /// Views (every start) and migrations: v3 fills `track_genres` from the genre column, v4 adds
 /// categories to tags (table rebuilt, since the uniqueness rule changes).
 pub fn migrate(c: &Connection, version: i64) -> rusqlite::Result<()> {
+    // tag extras: icon, description, links, picture (columns added where missing)
+    for col in ["icon TEXT", "description TEXT", "links TEXT", "image_at INTEGER"] {
+        let _ = c.execute(&format!("ALTER TABLE tags ADD COLUMN {col}"), []);
+    }
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS tag_images (
+             tag_id INTEGER PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE,
+             mime TEXT NOT NULL, data BLOB NOT NULL);",
+    )?;
+    migrate_v4(c, version)
+}
+
+fn migrate_v4(c: &Connection, version: i64) -> rusqlite::Result<()> {
     if version < 4 {
         let has_category = c.prepare("SELECT category_id FROM tags LIMIT 0").is_ok();
         if !has_category {
@@ -334,7 +403,7 @@ fn clean_name(name: &str) -> Result<String> {
 }
 
 fn item_tag(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemTag> {
-    Ok(ItemTag { id: r.get(0)?, name: r.get(1)?, category_id: r.get(2)?, color: r.get(3)?, auto: r.get::<_, i64>(4)? != 0 })
+    Ok(ItemTag { id: r.get(0)?, name: r.get(1)?, category_id: r.get(2)?, color: r.get(3)?, auto: r.get::<_, i64>(4)? != 0, icon: r.get(5)? })
 }
 
 struct TagRow {
@@ -460,21 +529,30 @@ impl Library {
         let albums = count("SELECT tag_id, COUNT(*) FROM album_tags_eff GROUP BY tag_id")?;
         let tracks = count("SELECT tag_id, COUNT(*) FROM track_tags_eff GROUP BY tag_id")?;
         let playlists = count("SELECT tag_id, COUNT(*) FROM tag_links WHERE kind = 'playlist' GROUP BY tag_id")?;
-        let mut st = c.prepare("SELECT id, name, category_id, color, genre FROM tags ORDER BY name COLLATE NOCASE")?;
+        let mut st = c.prepare("SELECT id, name, category_id, color, genre, icon, description, links, image_at FROM tags ORDER BY name COLLATE NOCASE")?;
         let rows = st.query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)? != 0))
+            Ok(Tag {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                category_id: r.get(2)?,
+                color: r.get(3)?,
+                genre: r.get::<_, i64>(4)? != 0,
+                albums: 0,
+                tracks: 0,
+                playlists: 0,
+                icon: r.get(5)?,
+                description: r.get(6)?,
+                links: r.get::<_, Option<String>>(7)?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+                image_at: r.get(8)?,
+            })
         })?;
         Ok(rows
             .filter_map(|r| r.ok())
-            .map(|(id, name, category_id, color, genre)| Tag {
-                id,
-                name,
-                category_id,
-                color,
-                genre,
-                albums: albums.get(&id).copied().unwrap_or(0),
-                tracks: tracks.get(&id).copied().unwrap_or(0),
-                playlists: playlists.get(&id).copied().unwrap_or(0),
+            .map(|mut t| {
+                t.albums = albums.get(&t.id).copied().unwrap_or(0);
+                t.tracks = tracks.get(&t.id).copied().unwrap_or(0);
+                t.playlists = playlists.get(&t.id).copied().unwrap_or(0);
+                t
             })
             .collect())
     }
@@ -539,6 +617,69 @@ impl Library {
         Ok(())
     }
 
+    /// A tag's icon, description and links (`Some(None)` / an empty list clears).
+    pub fn update_tag_extras(&self, id: i64, icon: Option<Option<&str>>, description: Option<Option<&str>>, links: Option<&[TagLink]>) -> Result<()> {
+        if let Some(Some(i)) = icon {
+            check_icon(i)?;
+        }
+        if let Some(Some(d)) = description {
+            if d.chars().count() > MAX_DESCRIPTION {
+                bail!("the description is at most {MAX_DESCRIPTION} characters");
+            }
+        }
+        if let Some(l) = links {
+            check_links(l)?;
+        }
+        let c = self.conn.lock();
+        Self::tag_row(&c, id)?.ok_or_else(|| anyhow!("no such tag"))?;
+        if let Some(i) = icon {
+            c.execute("UPDATE tags SET icon = ?1 WHERE id = ?2", params![i, id])?;
+        }
+        if let Some(d) = description {
+            let d = d.map(str::trim).filter(|d| !d.is_empty());
+            c.execute("UPDATE tags SET description = ?1 WHERE id = ?2", params![d, id])?;
+        }
+        if let Some(l) = links {
+            let l: Vec<TagLink> = l.iter().map(|x| TagLink { name: x.name.trim().to_string(), url: x.url.trim().to_string() }).collect();
+            let j = (!l.is_empty()).then(|| serde_json::to_string(&l).unwrap_or_default());
+            c.execute("UPDATE tags SET links = ?1 WHERE id = ?2", params![j, id])?;
+        }
+        Ok(())
+    }
+
+    /// Set a tag's picture (JPEG, PNG or WebP, at most 4 MB). Returns its type.
+    pub fn set_tag_image(&self, id: i64, data: &[u8]) -> Result<&'static str> {
+        if data.len() > MAX_IMAGE {
+            bail!("the picture is larger than {} MB", MAX_IMAGE >> 20);
+        }
+        let mime = image_type(data).ok_or_else(|| anyhow!("a JPEG, PNG or WebP picture, please"))?;
+        let c = self.conn.lock();
+        Self::tag_row(&c, id)?.ok_or_else(|| anyhow!("no such tag"))?;
+        let tx = c.unchecked_transaction()?;
+        tx.execute("INSERT OR REPLACE INTO tag_images(tag_id, mime, data) VALUES (?1, ?2, ?3)", params![id, mime, data])?;
+        tx.execute("UPDATE tags SET image_at = ?1 WHERE id = ?2", params![chrono::Utc::now().timestamp_millis(), id])?;
+        tx.commit()?;
+        Ok(mime)
+    }
+
+    pub fn delete_tag_image(&self, id: i64) -> Result<bool> {
+        let c = self.conn.lock();
+        let n = c.execute("DELETE FROM tag_images WHERE tag_id = ?1", [id])?;
+        c.execute("UPDATE tags SET image_at = NULL WHERE id = ?1", [id])?;
+        Ok(n > 0)
+    }
+
+    /// A tag's picture: (bytes, type, version).
+    pub fn tag_image(&self, id: i64) -> Result<Option<(Vec<u8>, String, i64)>> {
+        let c = self.conn.lock();
+        Ok(c.query_row(
+            "SELECT i.data, i.mime, COALESCE(t.image_at, 0) FROM tag_images i JOIN tags t ON t.id = i.tag_id WHERE i.tag_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+    }
+
     /// Delete a tag everywhere. Genres it came from stay switched off.
     pub fn delete_tag(&self, id: i64) -> Result<()> {
         let c = self.conn.lock();
@@ -549,6 +690,7 @@ impl Library {
             tx.execute("INSERT OR REPLACE INTO tag_aliases(name, tag_id) VALUES (?1, NULL)", [&t.name])?;
         }
         tx.execute("UPDATE tag_aliases SET tag_id = NULL WHERE tag_id = ?1", [id])?;
+        tx.execute("DELETE FROM tag_images WHERE tag_id = ?1", [id])?;
         tx.execute("DELETE FROM tags WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(())
@@ -571,6 +713,17 @@ impl Library {
         )?;
         tx.execute("UPDATE tag_aliases SET tag_id = ?2 WHERE tag_id = ?1", params![from, into])?;
         tx.execute("INSERT OR REPLACE INTO tag_aliases(name, tag_id) VALUES (?1, ?2)", params![t.name, into])?;
+        // the extras: the target keeps its own, and takes the other's where it has none
+        tx.execute(
+            "UPDATE tags SET icon = COALESCE(icon, (SELECT icon FROM tags WHERE id = ?1)),
+                             description = COALESCE(description, (SELECT description FROM tags WHERE id = ?1)),
+                             links = COALESCE(links, (SELECT links FROM tags WHERE id = ?1)) WHERE id = ?2",
+            params![from, into],
+        )?;
+        if tx.execute("INSERT OR IGNORE INTO tag_images(tag_id, mime, data) SELECT ?2, mime, data FROM tag_images WHERE tag_id = ?1", params![from, into])? > 0 {
+            tx.execute("UPDATE tags SET image_at = (SELECT image_at FROM tags WHERE id = ?1) WHERE id = ?2", params![from, into])?;
+        }
+        tx.execute("DELETE FROM tag_images WHERE tag_id = ?1", [from])?;
         tx.execute("DELETE FROM tags WHERE id = ?1", [from])?;
         tx.commit()?;
         Ok(())
@@ -623,12 +776,12 @@ impl Library {
 
     fn tags_of_tracks(c: &Connection, where_sql: &str, arg: i64) -> Result<HashMap<i64, Vec<ItemTag>>> {
         let sql = format!(
-            "SELECT e.track_id, g.id, g.name, g.category_id, g.color, e.auto FROM track_tags_eff e JOIN tags g ON g.id = e.tag_id
+            "SELECT e.track_id, g.id, g.name, g.category_id, g.color, e.auto, g.icon FROM track_tags_eff e JOIN tags g ON g.id = e.tag_id
               WHERE e.track_id IN ({where_sql}) ORDER BY g.name COLLATE NOCASE"
         );
         let mut st = c.prepare(&sql)?;
         let rows = st.query_map([arg], |r| {
-            Ok((r.get::<_, i64>(0)?, ItemTag { id: r.get(1)?, name: r.get(2)?, category_id: r.get(3)?, color: r.get(4)?, auto: r.get::<_, i64>(5)? != 0 }))
+            Ok((r.get::<_, i64>(0)?, ItemTag { id: r.get(1)?, name: r.get(2)?, category_id: r.get(3)?, color: r.get(4)?, auto: r.get::<_, i64>(5)? != 0, icon: r.get(6)? }))
         })?;
         let mut map: HashMap<i64, Vec<ItemTag>> = HashMap::new();
         for r in rows {
@@ -643,9 +796,9 @@ impl Library {
         let c = self.conn.lock();
         self.item_key(&c, kind, id)?;
         let sql = match kind {
-            "track" => "SELECT g.id, g.name, g.category_id, g.color, e.auto FROM track_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.track_id = ?1 ORDER BY g.name COLLATE NOCASE",
-            "album" => "SELECT g.id, g.name, g.category_id, g.color, e.auto FROM album_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.album_id = ?1 ORDER BY g.name COLLATE NOCASE",
-            _ => "SELECT g.id, g.name, g.category_id, g.color, 0 FROM tag_links l JOIN tags g ON g.id = l.tag_id WHERE l.kind = 'playlist' AND l.key = CAST(?1 AS TEXT) ORDER BY g.name COLLATE NOCASE",
+            "track" => "SELECT g.id, g.name, g.category_id, g.color, e.auto, g.icon FROM track_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.track_id = ?1 ORDER BY g.name COLLATE NOCASE",
+            "album" => "SELECT g.id, g.name, g.category_id, g.color, e.auto, g.icon FROM album_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.album_id = ?1 ORDER BY g.name COLLATE NOCASE",
+            _ => "SELECT g.id, g.name, g.category_id, g.color, 0, g.icon FROM tag_links l JOIN tags g ON g.id = l.tag_id WHERE l.kind = 'playlist' AND l.key = CAST(?1 AS TEXT) ORDER BY g.name COLLATE NOCASE",
         };
         let tags = {
             let mut st = c.prepare(sql)?;

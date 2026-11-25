@@ -192,6 +192,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/categories/{id}", axum::routing::patch(category_update).delete(category_delete))
         .route("/api/tags/{id}", get(tag_get).patch(tag_update).delete(tag_delete))
         .route("/api/tags/{id}/merge", post(tag_merge))
+        .route("/api/tags/{id}/image", get(tag_image).put(tag_image_put).delete(tag_image_delete).layer(axum::extract::DefaultBodyLimit::max(5 << 20)))
         .route("/api/tags/of/{kind}/{id}", get(item_tags).post(item_tag_add))
         .route("/api/tags/of/{kind}/{id}/{tag}", axum::routing::delete(item_tag_remove))
         .route("/api/favorites", get(favorites).post(favorite_add))
@@ -770,6 +771,14 @@ struct TagBody {
     /// "#rrggbb", or null to clear (PATCH).
     #[serde(default, deserialize_with = "double_option")]
     color: Option<Option<String>>,
+    /// Tags: an icon id, or null to clear.
+    #[serde(default, deserialize_with = "double_option")]
+    icon: Option<Option<String>>,
+    /// Tags: the description, or null to clear.
+    #[serde(default, deserialize_with = "double_option")]
+    description: Option<Option<String>>,
+    /// Tags: named links (an empty list clears).
+    links: Option<Vec<crate::library::tags::TagLink>>,
 }
 
 fn double_option<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
@@ -807,8 +816,35 @@ async fn tag_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Va
 
 async fn tag_update(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<TagBody>) -> ApiResult<Value> {
     let color = b.color.as_ref().map(|c| c.as_deref());
-    s.lib.update_tag(id, b.name.as_deref(), color, b.category_id)?;
+    if b.name.is_some() || b.color.is_some() || b.category_id.is_some() {
+        s.lib.update_tag(id, b.name.as_deref(), color, b.category_id)?;
+    }
+    if b.icon.is_some() || b.description.is_some() || b.links.is_some() {
+        s.lib.update_tag_extras(id, b.icon.as_ref().map(|i| i.as_deref()), b.description.as_ref().map(|d| d.as_deref()), b.links.as_deref())?;
+    }
     Ok(Json(json!(s.lib.tag(id)?)))
+}
+
+/// A tag's picture (JPEG, PNG or WebP; the web app scales it down before uploading).
+async fn tag_image(State(s): State<AppState>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let (data, mime, at) = blocking(move || lib.tag_image(id)).await?.ok_or_else(|| not_found("picture"))?;
+    let etag = format!("\"tag-{id}-{at}\"");
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    Ok(([(header::CONTENT_TYPE, mime), (header::ETAG, etag), (header::CACHE_CONTROL, "no-cache".into())], data).into_response())
+}
+
+async fn tag_image_put(State(s): State<AppState>, Path(id): Path<i64>, body: axum::body::Bytes) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    blocking(move || lib.set_tag_image(id, &body).map(|_| ())).await?;
+    Ok(Json(json!(s.lib.tag(id)?)))
+}
+
+async fn tag_image_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    let lib = s.lib.clone();
+    if blocking(move || lib.delete_tag_image(id)).await? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("picture")) }
 }
 
 async fn tag_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
