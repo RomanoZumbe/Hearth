@@ -157,6 +157,7 @@ impl Coef {
 }
 
 /// Running equalizer for one output stream.
+#[derive(Clone)]
 pub struct EqProcessor {
     version: u64,
     rate: u32,

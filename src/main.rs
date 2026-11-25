@@ -121,6 +121,7 @@ async fn main() -> Result<()> {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
     }
     hearth::metadata::set_contact(cfg.metadata_contact.clone());
+    hearth::eqassign::init(zones.settings().clone(), lib.clone());
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }

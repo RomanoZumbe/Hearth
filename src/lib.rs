@@ -19,6 +19,7 @@ pub mod devsync;
 pub mod genres;
 pub mod endpoint;
 pub mod eq;
+pub mod eqassign;
 pub mod events;
 pub mod info;
 pub mod inputs;

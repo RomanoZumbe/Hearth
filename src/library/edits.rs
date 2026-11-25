@@ -164,6 +164,14 @@ fn meta_map(m: &Meta) -> Map<String, Value> {
     o
 }
 
+type RekeyHook = Box<dyn Fn(&str, &str) + Send + Sync>;
+static REKEY_HOOK: std::sync::OnceLock<RekeyHook> = std::sync::OnceLock::new();
+
+/// Called when an album's key changes (things kept outside the library, like EQ assignments).
+pub fn set_rekey_hook(f: RekeyHook) {
+    let _ = REKEY_HOOK.set(f);
+}
+
 /// Move what hangs on an album's key to its new key (where the new one has none).
 fn rekey_album(tx: &Transaction<'_>, old: &str, new: &str) -> Result<()> {
     if old == new {
@@ -283,6 +291,7 @@ impl Library {
             after.insert(*id, a);
         }
         // an album that lost all its tracks to one other album: its key moves along
+        let mut rekeyed: Vec<(String, String)> = Vec::new();
         for (old, ids) in &before {
             let gone = tx.query_row("SELECT COUNT(*) FROM tracks WHERE album_id = ?1", [old], |r| r.get::<_, i64>(0))? == 0;
             let targets: std::collections::HashSet<i64> = ids.iter().filter_map(|i| after.get(i).copied()).collect();
@@ -290,10 +299,19 @@ impl Library {
                 let target = *targets.iter().next().unwrap();
                 if let (Some(ok), Some(nk)) = (old_keys.get(old), album_key(&tx, target)?) {
                     rekey_album(&tx, ok, &nk)?;
+                    rekeyed.push((ok.clone(), nk));
                 }
             }
         }
         tx.commit()?;
+        drop(c);
+        // things kept outside the library follow once it is committed (one database file:
+        // writing them inside the transaction would wait for it)
+        if let Some(h) = REKEY_HOOK.get() {
+            for (o, n) in &rekeyed {
+                h(o, n);
+            }
+        }
         Ok(after)
     }
 

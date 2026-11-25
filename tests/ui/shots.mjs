@@ -337,12 +337,34 @@ for (const n of ["Living room evening", "Late night jazz", "Kitchen radio"]) awa
 const eqpProbe = `async () => { ${H}
   for (let i = 0; i < 30 && document.querySelectorAll(".eq-own-preset").length < 3; i++) await new Promise((r) => setTimeout(r, 100));
   const own = [...document.querySelectorAll(".eq-own > *")].map((el) => box(el));
-  return { own: own.length, inside: own.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+  const tg = [...document.querySelectorAll(".eq-target")].map((el) => box(el));
+  return { own: own.length, inside: own.every((b) => b.l >= -1 && b.r <= innerWidth + 1), targets: tg.length, targetsInside: tg.every((b) => b.l >= -1 && b.r <= innerWidth + 1 && b.w >= 80), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
 }`;
 for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   m = await page(`eq-presets-${w2}x${h2}`, `${BASE}/#/eq`, w2, h2, eqpProbe, 2500);
   check(`Equalizer (${w2}×${h2}): your presets shown and wrapped inside the screen`, m?.own >= 5 && m.inside && !m.hscroll, m);
+  check(`…the Speaker / This album / This track choice fits`, m?.targets === 3 && m.targetsInside, m);
 }
+
+// EQ for this album: the window fits, with an assignment listed
+const eaOut = (await (await fetch(`${BASE}/api/outputs`)).json())[0];
+await fetch(`${BASE}/api/eq/assignments`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ album_id: coverAlbum.id, output_id: eaOut.id, eq: { enabled: true, preamp_db: -3, auto_preamp: false, bands: [] }, label: "A long name for a curve, to see it shortened" }) });
+const eaProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let i = 0; i < 30 && !q(".album-eq-btn"); i++) await wait(100);
+  const chips = [...document.querySelectorAll(".eq-assign-chips .eq-item-chip")].map((c) => box(c));
+  q(".album-eq-btn")?.click();
+  for (let i = 0; i < 40 && !document.querySelector(".modal.eq-assign .ea-form"); i++) await wait(100);
+  await wait(400);
+  const m = q(".modal.eq-assign"), mb = m?.getBoundingClientRect();
+  return { modal: box(m), chips: chips.length, chipsInside: chips.every((c) => c.l >= -1 && c.r <= innerWidth + 1), mscroll: m ? m.scrollWidth > m.clientWidth + 1 : null, hscroll: document.documentElement.scrollWidth > innerWidth + 1,
+    inside: m ? [...m.querySelectorAll(".ea-row, select, .cv-actions button")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= mb.left - 1 && r.right <= mb.right + 1; }) : false, vw: innerWidth, vh: innerHeight };
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`eq-assign-${w2}x${h2}`, `${BASE}/#/album/${coverAlbum.id}`, w2, h2, eaProbe, 2500);
+  check(`album EQ (${w2}×${h2}): its chip inside the screen; the window fits, everything inside`, m?.chips === 1 && m.chipsInside && m.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.mscroll && !m.hscroll && m.inside, m);
+}
+await fetch(`${BASE}/api/eq/assignments?album_id=${coverAlbum.id}&output_id=${encodeURIComponent(eaOut.id)}`, { method: "DELETE" });
 
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone

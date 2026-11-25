@@ -61,15 +61,30 @@ struct OpenSink {
     sink: Box<dyn Sink>,
     failed: bool,
     eq: crate::eq::EqProcessor,
+    /// The album/track EQ of what is being written (see `crate::eqassign`).
+    item_eq: crate::eq::EqProcessor,
+    /// What the filters were set up for last: (speaker EQ version, replaced?, item EQ version).
+    eq_key: (u64, bool, u64),
+    /// After the album/track EQ changed: the old filters, still mixed in for a few ms.
+    xfade: Option<Box<EqFade>>,
     health: HealthState,
-    /// Decoded audio waiting for this output (play-at time without its delay, samples). In a
-    /// zone that runs far ahead for network speakers, Hearth's own outputs get each chunk only
-    /// shortly before it plays, with volume and EQ applied then, so they still react at once.
-    held: VecDeque<(i64, Vec<f32>)>,
+    /// Decoded audio waiting for this output (play-at time without its delay, samples, the
+    /// track it belongs to). In a zone that runs far ahead for network speakers, Hearth's own
+    /// outputs get each chunk only shortly before it plays, with volume and EQ applied then, so
+    /// they still react at once.
+    held: VecDeque<(i64, Vec<f32>, Arc<TrackInfo>)>,
     /// Following a measured group: the delay this output started the stream with, and the
     /// frames added (negative: dropped) since to keep up with the reference device.
     base_delay: Option<i64>,
     slip: i64,
+}
+
+/// The filters before an album/track EQ change, faded out over `left` frames so it doesn't click.
+struct EqFade {
+    speaker: Option<crate::eq::EqProcessor>,
+    item: Option<crate::eq::EqProcessor>,
+    left: usize,
+    total: usize,
 }
 
 /// Repeat (`n` > 0) or drop (`n` < 0) |n| frames spread evenly over a chunk: one frame in a
@@ -196,22 +211,67 @@ fn follow_device<'a>(s: &mut OpenSink, target: i64, sync: &crate::devsync::DevSy
 
 /// Write one chunk to an output: its delay, volume and EQ applied. Returns (clipped, EQ
 /// switched on or off).
-fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format, scaled: &mut Vec<f32>) -> (bool, bool) {
+fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format, scaled: &mut Vec<f32>, info: &TrackInfo) -> (bool, bool) {
     if s.health.delay_ns.is_some_and(|d| (d - delay).abs() > 15_000_000) {
         s.health.quiet_until = Some(Instant::now() + Duration::from_secs(3));
     }
     s.health.delay_ns = Some(delay);
     let play_at = play_at + delay;
     let gain = s.output.gain();
-    let was = s.eq.active();
-    s.eq.update(s.output.eq_version(), s.output.eq().as_deref(), fmt.rate, fmt.channels as usize);
-    let eq_changed = was != s.eq.active();
-    let (clipped, res) = if gain == 1.0 && !s.eq.active() {
+    let was = (s.eq.active(), s.item_eq.active());
+    let ie = info.item_eq.get(&s.output.id);
+    let replace = ie.is_some_and(|e| e.replace);
+    let key = (s.output.eq_version(), replace, ie.map_or(0, |e| e.version));
+    let ch = fmt.channels as usize;
+    if key != s.eq_key {
+        // the album/track EQ changed (a new track, or an assignment): fade the old filters out
+        if s.eq_key.0 != u64::MAX && (key.1 != s.eq_key.1 || key.2 != s.eq_key.2) && (s.eq.active() || s.item_eq.active()) {
+            let total = (fmt.rate as usize / 100).max(1);
+            s.xfade = Some(Box::new(EqFade {
+                speaker: s.eq.active().then(|| s.eq.clone()),
+                item: s.item_eq.active().then(|| s.item_eq.clone()),
+                left: total,
+                total,
+            }));
+        }
+        s.eq_key = key;
+    }
+    let speaker_eq = if replace { None } else { s.output.eq() };
+    // a change between "replaced" and not is a change of the speaker filter's settings too
+    s.eq.update(key.0.wrapping_mul(2).wrapping_add(replace as u64), speaker_eq.as_deref(), fmt.rate, ch);
+    s.item_eq.update(key.2, ie.map(|e| &e.eq), fmt.rate, ch);
+    let eq_changed = was != (s.eq.active(), s.item_eq.active());
+    let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() {
         (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
     } else {
         scaled.clear();
         scaled.extend(pcm.iter().map(|x| x * gain));
+        let old: Option<Vec<f32>> = s.xfade.as_mut().map(|f| {
+            let n = (f.left * ch).min(scaled.len());
+            let mut o = scaled[..n].to_vec();
+            if let Some(e) = f.speaker.as_mut() {
+                e.process(&mut o);
+            }
+            if let Some(e) = f.item.as_mut() {
+                e.process(&mut o);
+            }
+            o
+        });
         s.eq.process(scaled);
+        s.item_eq.process(scaled);
+        if let (Some(o), Some(f)) = (old, s.xfade.as_mut()) {
+            let done = f.total - f.left;
+            for i in 0..o.len() / ch {
+                let w = (done + i + 1) as f32 / f.total as f32; // the new filters' share
+                for k in i * ch..(i + 1) * ch {
+                    scaled[k] = o[k] * (1.0 - w) + scaled[k] * w;
+                }
+            }
+            f.left -= o.len() / ch;
+            if f.left == 0 {
+                s.xfade = None;
+            }
+        }
         (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     };
     if let Err(e) = res {
@@ -256,6 +316,12 @@ struct TrackInfo {
     source: Option<crate::audio::SourceInfo>,
     /// ReplayGain applied: (dB, "track" | "album", measured by the analysis).
     replaygain: Option<(f64, &'static str, bool)>,
+    /// The file and its album (for its album/track EQ).
+    path: String,
+    album_id: i64,
+    /// Album/track EQ per output id, as of `eq_gen`.
+    item_eq: std::collections::HashMap<String, Arc<crate::eqassign::ItemEq>>,
+    eq_gen: u64,
 }
 
 pub(super) struct Player {
@@ -438,7 +504,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -1021,7 +1087,8 @@ impl Player {
                     steps.push(Step::new("volume", Some(Quality::High), format!("Volume {:.1} dB", 20.0 * (g as f64).log10())).detail("software volume in Hearth"));
                 }
             }
-            if s.eq.active() {
+            let heard_eq = seg.info.item_eq.get(&o.id);
+            if s.eq.active() && !heard_eq.is_some_and(|e| e.replace) {
                 if let Some(eq) = o.eq() {
                     let n = eq.bands.iter().filter(|b| b.enabled).count();
                     let mut st = Step::new("eq", Some(Quality::Enhanced), format!("EQ · {n} band{}", if n == 1 { "" } else { "s" }));
@@ -1030,6 +1097,10 @@ impl Player {
                     }
                     steps.push(st);
                 }
+            }
+            if let Some(e) = heard_eq.filter(|e| e.eq.is_active()) {
+                let how = if e.replace { "instead of the speaker's EQ" } else if o.eq().is_some_and(|x| x.is_active()) { "added to the speaker's EQ" } else { "the speaker has no EQ of its own" };
+                steps.push(Step::new("eq", Some(Quality::Enhanced), format!("EQ · {} · {}", e.scope, e.label)).detail(how.to_string()));
             }
             let mut sink_steps = s.sink.signal_steps();
             if let (Some(sb), Some(ob)) = (src.and_then(|s| s.bits).filter(|_| lossless_src), s.sink.output_bits()) {
@@ -1110,7 +1181,7 @@ impl Player {
             };
             return match opened {
                 Ok(d) => {
-                    self.decode_info = Arc::new(TrackInfo { source: Some(d.source.clone()), replaygain: None });
+                    self.decode_info = Arc::new(TrackInfo { source: Some(d.source.clone()), ..Default::default() });
                     self.decoder = Some(d);
                     self.rg_gain = 1.0;
                     self.pending_segment = Some(0.0);
@@ -1152,13 +1223,38 @@ impl Player {
                     };
                     (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" }, item.rg_measured)
                 });
-                self.decode_info = Arc::new(TrackInfo { source: Some(source), replaygain });
+                let path = item.path.to_string_lossy().into_owned();
+                let item_eq = self.item_eqs(&path, item.album_id);
+                self.decode_info = Arc::new(TrackInfo { source: Some(source), replaygain, path, album_id: item.album_id, item_eq, eq_gen: crate::eqassign::generation() });
                 true
             }
             Err(e) => {
                 tracing::error!("cannot play {}: {e:#}", item.path.display());
                 false
             }
+        }
+    }
+
+    /// The album/track EQ of a file for each of this zone's outputs.
+    fn item_eqs(&self, path: &str, album_id: i64) -> std::collections::HashMap<String, Arc<crate::eqassign::ItemEq>> {
+        if path.is_empty() {
+            return Default::default();
+        }
+        self.sinks.iter().filter_map(|s| crate::eqassign::resolve(path, album_id, &s.output.id).map(|e| (s.output.id.clone(), e))).collect()
+    }
+
+    /// Assignments or presets changed (or outputs joined): work out the decoded track's EQ again.
+    fn refresh_item_eq(&mut self) {
+        let generation = crate::eqassign::generation();
+        let stale = self.decode_info.eq_gen != generation || self.sinks.iter().any(|s| !self.decode_info.path.is_empty() && !self.decode_info.item_eq.contains_key(&s.output.id) && crate::eqassign::resolve(&self.decode_info.path, self.decode_info.album_id, &s.output.id).is_some());
+        if !stale || self.decode_info.path.is_empty() {
+            return;
+        }
+        let item_eq = self.item_eqs(&self.decode_info.path, self.decode_info.album_id);
+        let old = &self.decode_info;
+        self.decode_info = Arc::new(TrackInfo { source: old.source.clone(), replaygain: old.replaygain, path: old.path.clone(), album_id: old.album_id, item_eq, eq_gen: generation });
+        if let Some(seg) = self.segments.back_mut() {
+            seg.info = self.decode_info.clone();
         }
     }
 
@@ -1317,6 +1413,10 @@ impl Player {
     /// Write one chunk: straight to outputs whose turn it is, into the hold queue of those
     /// with a shorter write-ahead than the zone's.
     fn write_chunk(&mut self, play_at: i64, pcm: &[f32], fmt: Format) {
+        if self.decode_info.eq_gen != crate::eqassign::generation() {
+            self.refresh_item_eq();
+        }
+        let info = self.decode_info.clone();
         let mut eq_changed = false;
         let mut clipped = false;
         let delays = self.delays();
@@ -1329,24 +1429,24 @@ impl Player {
             // Hearth's own outputs wait while the devices are measured; afterwards each
             // output gets audio when its turn comes.
             if (priming && s.output.synced) || (own < horizon && (play_at + delay - now > own || !s.held.is_empty())) {
-                s.held.push_back((play_at, pcm.to_vec()));
+                s.held.push_back((play_at, pcm.to_vec(), info.clone()));
                 continue;
             }
             let (c, e) = match target {
                 Some(_) if s.output.synced => {
                     let (chunk, eff) = follow_delay(s, delay, pcm, fmt);
-                    write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled)
+                    write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled, &info)
                 }
                 Some(t) if Some(&s.output.id) != self.sync_ref.as_ref() => {
                     match crate::devsync::get(&s.output.id).filter(|d| d.active()) {
                         Some(sync) => {
                             let chunk = follow_device(s, t, &sync, pcm, fmt);
-                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled)
+                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled, &info)
                         }
-                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled),
+                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info),
                     }
                 }
-                _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled),
+                _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info),
             };
             clipped |= c;
             eq_changed |= e;
@@ -1387,16 +1487,16 @@ impl Player {
             let horizon = self.lead_ns + output_ahead_ns(&s.output);
             // Audio whose time has passed (silence held while the devices were measured)
             // is dropped, so the first write starts the output at the right moment.
-            while s.held.front().is_some_and(|(t, _)| *t + delay < now + 20_000_000) {
+            while s.held.front().is_some_and(|(t, _, _)| *t + delay < now + 20_000_000) {
                 s.held.pop_front();
             }
-            while s.held.front().is_some_and(|(t, _)| *t + delay - now <= horizon) {
-                let (t, pcm) = s.held.pop_front().unwrap();
+            while s.held.front().is_some_and(|(t, _, _)| *t + delay - now <= horizon) {
+                let (t, pcm, info) = s.held.pop_front().unwrap();
                 let (c, e) = if locked && s.output.synced {
                     let (chunk, eff) = follow_delay(s, delay, &pcm, fmt);
-                    write_to(s, t, eff, &chunk, fmt, &mut self.scaled)
+                    write_to(s, t, eff, &chunk, fmt, &mut self.scaled, &info)
                 } else {
-                    write_to(s, t, delay, &pcm, fmt, &mut self.scaled)
+                    write_to(s, t, delay, &pcm, fmt, &mut self.scaled, &info)
                 };
                 eq_changed |= e;
                 if c {

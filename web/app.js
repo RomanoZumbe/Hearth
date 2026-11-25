@@ -691,8 +691,15 @@ function onEvent(m) {
     case "meta_changed":
       onMetaChanged(m.albums, m.moved);
       break;
+    case "eq_assignments_changed":
+      EQFOR.clear();
+      renderPlayer(); renderZonePanel();
+      if (route().name === "now") npRefreshEq();
+      if (route().name === "album") render();
+      break;
     case "eq_presets_changed":
       eqPresetsCache = null;
+      EQFOR.clear(); renderPlayer();
       if (route().name === "eq") EQ.drawOwnPresets?.();
       if (route().name === "settings" && route().arg === "eqpresets") renderSettings();
       break;
@@ -1283,8 +1290,10 @@ function outputRow(o, zone) {
   const slider = h("input", { type: "range", min: 0, max: 100, value: o.volume, "aria-label": `${o.name} volume` });
   setRangeFill(slider);
   slider.addEventListener("input", () => { setRangeFill(slider); setOutputVolume(o.id, +slider.value); });
+  const itemEq = zone ? zoneItemEq(zone).find((e) => e.output_id === o.id) : null;
   return h("div", { class: "out-row" },
-    h("div", { class: "ellipsis" }, h("div", { class: "ellipsis" }, o.name),
+    h("div", { class: "ellipsis" }, h("div", { class: "ellipsis" }, o.name,
+      itemEq ? h("span", { class: "eq-out-mark", title: `EQ for this ${itemEq.scope}: ${itemEq.label} (${itemEq.replace ? "instead of" : "added to"} its own EQ)` }, icon("eq")) : null),
       h("div", { class: "kind ellipsis", title: o.model || "" }, kindLabel(o))),
     slider,
     zone && zone.outputs.length > 1
@@ -1735,7 +1744,7 @@ function renderPlayer() {
   P.sub.replaceChildren();
   const live = np && isLive(np);
   if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
-  else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album));
+  else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
   const playing = z?.state === "playing";
   P.play.replaceChildren(icon(playing ? "pause" : "play"));
@@ -2024,7 +2033,7 @@ async function renderAlbum(id, token) {
     const [svc, ...rest] = id.split(":");
     return renderStreamingAlbum(svc, rest.join(":"), token);
   }
-  const [{ album, tracks, online_art, cover, edits = {} }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
+  const [{ album, tracks, online_art, cover, edits = {}, eq: albumEq = [], track_eq: trackEq = [] }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
   if (cover?.v) coverV.set(album.id, cover.v);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
@@ -2051,6 +2060,7 @@ async function renderAlbum(id, token) {
     h("td", { class: "num", hidden: !cols.has("num") }, selBox(t.id), h("span", { class: "n" }, t.track_no ?? i + 1)),
     h("td", {}, h("div", { class: "title" }, t.title,
       edits[t.id] ? h("span", { class: "me-mark", title: `Edited in Hearth: ${edits[t.id].map((f) => META_LABEL[f] || f).join(", ")}` }, icon("pencil")) : null,
+      trackEq.includes(t.id) ? h("span", { class: "me-mark eq-mark", title: "Has its own EQ" }, icon("eq")) : null,
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
       h("span", { class: "ttags", hidden: !cols.has("tags") })),
     variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
@@ -2060,6 +2070,7 @@ async function renderAlbum(id, token) {
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
+      eqTrackButton(t),
       selectButton(t),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
@@ -2087,7 +2098,11 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn ghost", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
-          h("button", { class: "btn ghost album-edit-btn", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit")),
+          h("button", { class: "btn ghost album-edit-btn", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
+          h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ")),
+        albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
+          title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
+          icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.label}`))) : null,
         Object.keys(edits).length ? h("div", { class: "small muted edits-note", style: { marginTop: "10px" } },
           `${plural(Object.keys(edits).length, "track")} edited in Hearth (your files are unchanged). `,
           h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
@@ -2653,6 +2668,94 @@ async function savePresetFromEq(eq, suggested = "") {
   return p;
 }
 
+// ---------- EQ for an album or a track on one speaker ----------
+/// What applies to a track per speaker (track id → [{output_id, scope, label, replace, …}]).
+const EQFOR = new Map();
+function eqForTrack(trackId, then) {
+  if (!trackId) return [];
+  const c = EQFOR.get(trackId);
+  if (Array.isArray(c)) return c;
+  if (!c) {
+    EQFOR.set(trackId, api(`/eq/assignments/track/${trackId}`).then((list) => { EQFOR.set(trackId, list || []); then?.(); }, () => EQFOR.set(trackId, [])));
+  }
+  return [];
+}
+/// The album/track EQ that applies in a zone right now (only its speakers).
+function zoneItemEq(z) {
+  const np = z?.now_playing;
+  if (!np?.track_id || np.art_url) return [];
+  const ids = new Set(z.outputs.map((o) => o.id));
+  return eqForTrack(np.track_id, () => { renderPlayer(); if (route().name === "now") npRefreshEq(); renderZonePanel(); if (route().name === "zones") renderZones(); }).filter((e) => ids.has(e.output_id));
+}
+/// A chip: "EQ: Warm" (one curve), "EQ: 2 speakers" (several); opens the EQ window.
+function itemEqChip(z, cls = "") {
+  const list = zoneItemEq(z);
+  if (!list.length) return null;
+  const labels = [...new Set(list.map((e) => e.label))];
+  const np = z.now_playing;
+  const scope = list.some((e) => e.scope === "track") ? "track" : "album";
+  return h("button", { class: `eq-item-chip ${cls}`, title: list.map((e) => `${outputName(e.output_id)}: ${e.label} (this ${e.scope}, ${e.replace ? "instead of" : "added to"} the speaker's EQ)`).join("\n"),
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); eqAssignModal(scope === "track" ? { kind: "track", id: np.track_id, title: np.title } : { kind: "album", id: np.album_id, title: np.album }); } },
+  icon("eq"), labels.length === 1 ? labels[0] : `${list.length} speakers`);
+}
+
+/// "EQ for this album / track": per speaker a preset (yours or built-in) or the speaker's
+/// current curve, added to the speaker's own EQ or instead of it.
+function eqAssignModal(item) {
+  modal(async (panel) => {
+    const q = item.kind === "album" ? `album_id=${item.id}` : `track_id=${item.id}`;
+    const [list, presets] = await Promise.all([api(`/eq/assignments?${q}`).catch(() => []), getEqPresets(true)]);
+    const outs = S.outputs.filter((o) => o.enabled !== false);
+    const existing = h("div", { class: "ea-list" }, list.length ? list.map((a) => h("div", { class: "ea-row", "data-output": a.output_id },
+      eqMiniCurve(a.eq, 60, 22),
+      h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, outputName(a.output_id)),
+        h("div", { class: "small muted ellipsis" }, `${a.label} · ${a.mode === "replace" ? "instead of the speaker's EQ" : "added to the speaker's EQ"}`)),
+      h("button", { class: "btn ghost small", onclick: () => { spk.value = a.output_id; pick.value = a.preset_id ? `p:${a.preset_id}` : (EQ_PRESETS.some(([n]) => n === a.label) ? `b:${a.label}` : "keep"); keepEq = a.eq; keepLabel = a.label; modeOf(a.mode); preview(); } }, "Change"),
+      h("button", { class: "btn ghost small danger", title: `Remove the EQ on ${outputName(a.output_id)}`, onclick: async () => {
+        if (await attempt(() => api(`/eq/assignments?${q}&output_id=${encodeURIComponent(a.output_id)}`, { method: "DELETE" }).then(() => true), "EQ removed")) { EQFOR.clear(); closeModal(); eqAssignModal(item); }
+      } }, icon("x"), "Remove"))) : h("p", { class: "muted small" }, `No EQ for this ${item.kind} yet.`));
+    // the form
+    const spk = h("select", { class: "select", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id }, o.name)));
+    const zoneOut = currentZone()?.outputs?.[0]?.id;
+    if (zoneOut && outs.some((o) => o.id === zoneOut)) spk.value = zoneOut;
+    let keepEq = null, keepLabel = "";
+    const pick = h("select", { class: "select", "aria-label": "Curve" },
+      presets.length ? h("optgroup", { label: "Your presets" }, presets.map((p) => h("option", { value: `p:${p.id}` }, p.name))) : null,
+      h("optgroup", { label: "Built-in" }, EQ_PRESETS.map(([n]) => h("option", { value: `b:${n}` }, n))),
+      h("optgroup", { label: "Other" }, h("option", { value: "speaker" }, "The speaker's current EQ (a copy)"), h("option", { value: "keep", hidden: true }, "Unchanged")));
+    const modeAdd = h("input", { type: "radio", name: "ea-mode", value: "add", checked: true }), modeRep = h("input", { type: "radio", name: "ea-mode", value: "replace" });
+    const modeOf = (m) => { modeAdd.checked = m !== "replace"; modeRep.checked = m === "replace"; };
+    const pv = h("div", { class: "ea-preview" });
+    const curveFor = async () => {
+      const v = pick.value;
+      if (v.startsWith("p:")) { const p = presets.find((x) => x.id === +v.slice(2)); return { preset_id: p.id, eq: p.eq, label: p.name }; }
+      if (v.startsWith("b:")) { const b = EQ_PRESETS.find(([n]) => n === v.slice(2)); return { eq: builtinEq(b[1]), label: b[0] }; }
+      if (v === "keep" && keepEq) return { eq: keepEq, label: keepLabel };
+      const r = await api(`/outputs/${encodeURIComponent(spk.value)}/eq`).catch(() => null);
+      return r?.eq ? { eq: { ...r.eq, enabled: true }, label: `${outputName(spk.value)}'s EQ` } : null;
+    };
+    const preview = async () => { const c = await curveFor(); pv.replaceChildren(...(c ? [eqMiniCurve(c.eq, 160, 44), h("span", { class: "small muted" }, c.label)] : [h("span", { class: "small muted" }, "That speaker has no EQ of its own to copy.")])); };
+    pick.addEventListener("change", preview); spk.addEventListener("change", () => { if (pick.value === "speaker") preview(); });
+    const save = async () => {
+      const c = await curveFor();
+      if (!c) return toast("That speaker has no EQ of its own to copy", true);
+      const body = { [item.kind === "album" ? "album_id" : "track_id"]: item.id, output_id: spk.value, mode: modeRep.checked ? "replace" : "add", ...(c.preset_id ? { preset_id: c.preset_id } : { eq: c.eq, label: c.label }) };
+      if (await attempt(() => api("/eq/assignments", { method: "PUT", body }), `EQ set for ${outputName(spk.value)}`)) { EQFOR.clear(); closeModal(); }
+    };
+    panel.append(h("h2", {}, item.kind === "album" ? "EQ for this album" : "EQ for this track"),
+      h("p", { class: "small muted", style: { marginTop: 0 } }, `${item.title} — on the speakers you choose. A track's own EQ wins over its album's.`),
+      existing,
+      h("div", { class: "ph" }, "Set an EQ"),
+      h("div", { class: "ea-form" }, h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Speaker"), spk), h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Curve"), pick)),
+      pv,
+      h("div", { class: "ea-modes" }, h("label", { class: "wf-opt" }, modeAdd, h("span", {}, "Add to the speaker's own EQ", h("span", { class: "small muted" }, " (e.g. on top of room correction)"))),
+        h("label", { class: "wf-opt" }, modeRep, h("span", {}, "Instead of the speaker's own EQ"))),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Set EQ")));
+    preview();
+  }, "meta-edit eq-assign");
+}
+const eqTrackButton = (t) => h("button", { class: "icon-btn sm", title: "EQ for this track…", onclick: (e) => { e.stopPropagation(); eqAssignModal({ kind: "track", id: t.id, title: t.title }); } }, icon("eq"));
+
 function eqDefault() { return { enabled: true, preamp_db: 0, auto_preamp: true, bands: EQ_PRESETS[0][1]() }; }
 
 async function renderEq(arg, token) {
@@ -2665,6 +2768,22 @@ async function renderEq(arg, token) {
   const res = await api(`/outputs/${encodeURIComponent(output.id)}/eq`);
   if (stale(token)) return;
   EQ.eq = res.eq || eqDefault();
+  // editing the playing album's or track's EQ on this speaker instead of the speaker's own
+  const npItem = zone.now_playing && zone.now_playing.track_id && !zone.now_playing.art_url ? zone.now_playing : null;
+  if (!npItem) EQ.target = "speaker";
+  EQ.target ||= "speaker";
+  EQ.item = npItem && EQ.target !== "speaker"
+    ? (EQ.target === "album" ? { kind: "album", id: npItem.album_id, title: npItem.album } : { kind: "track", id: npItem.track_id, title: npItem.title })
+    : null;
+  EQ.assign = null;
+  if (EQ.item) {
+    const list = await api(`/eq/assignments?${EQ.item.kind}_id=${EQ.item.id}`).catch(() => []);
+    if (stale(token)) return;
+    EQ.assign = list.find((a) => a.output_id === output.id) || null;
+    EQ.mode = EQ.assign?.mode || "add";
+    // a new album/track curve starts flat (added to the speaker's own, it changes nothing yet)
+    EQ.eq = EQ.assign ? { ...eqClone(EQ.assign.eq), enabled: true } : { ...eqDefault(), enabled: true };
+  }
   EQ.sel = Math.min(EQ.sel, EQ.eq.bands.length - 1);
   EQ.saved = true;
   EQ.rate = zone.stream?.sample_rate || EQ.rate;
@@ -2728,9 +2847,11 @@ async function renderEq(arg, token) {
   drawOwnPresets();
 
   const np = zone.now_playing;
+  EQ.ui.power.hidden = !!EQ.item;
+  devTabs?.querySelector('button[title="Use this EQ on every speaker in the zone"]')?.toggleAttribute("hidden", !!EQ.item);
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Equalizer"), h("span", { class: "spacer" }), EQ.ui.status),
-    zoneChips, devTabs,
+    zoneChips, devTabs, eqTargetBar(zone, output),
     notes.map((n) => h("div", { class: "eq-note small" }, n)),
     h("div", { class: "eq-stage" },
       h("div", { class: "eq-top" },
@@ -2772,11 +2893,52 @@ function eqSet(fn, rebuild = true) {
 const eqSave = throttle(async () => {
   const id = EQ.outputId, body = JSON.parse(JSON.stringify(EQ.eq));
   try {
-    const r = await api(`/outputs/${encodeURIComponent(id)}/eq`, { method: "PUT", body });
-    if (id === EQ.outputId && r.eq) EQ.saved = true;
+    if (EQ.item) {
+      // straight into the album's / track's EQ on this speaker (no preset needed)
+      const item = EQ.item;
+      const r = await api("/eq/assignments", { method: "PUT", body: { [`${item.kind}_id`]: item.id, output_id: id, eq: { ...body, enabled: true }, label: "Own curve", mode: EQ.mode || "add" } });
+      if (id === EQ.outputId && item === EQ.item && r) { EQ.saved = true; EQ.assign = r; EQFOR.clear(); eqRefreshTarget(); }
+    } else {
+      const r = await api(`/outputs/${encodeURIComponent(id)}/eq`, { method: "PUT", body });
+      if (id === EQ.outputId && r.eq) EQ.saved = true;
+    }
   } catch (e) { toast(e.message, true); }
   eqRefreshTop();
 }, 150);
+
+/// The bar choosing what the Equalizer edits: the speaker, or the playing album / track on it.
+function eqTargetBar(zone, output) {
+  const np = zone.now_playing;
+  const local = np && np.track_id && !np.art_url;
+  const tab = (t, label, sub) => h("button", { class: `eq-target${EQ.target === t ? " active" : ""}`, "data-target": t, disabled: t !== "speaker" && !local, "aria-pressed": String(EQ.target === t),
+    title: t === "speaker" ? `${output.name}'s own EQ, for everything it plays` : local ? `The EQ for this ${t} on ${output.name} only` : "Play an album from your library in this zone",
+    onclick: () => { if (EQ.target !== t) { EQ.target = t; render(); } } }, h("span", {}, label), sub ? h("span", { class: "small muted ellipsis" }, sub) : null);
+  EQ.ui.targetInfo = h("div", { class: "eq-target-info small" });
+  const bar = h("div", { class: "eq-targets" },
+    h("div", { class: "eq-target-tabs", role: "group", "aria-label": "What the Equalizer changes" },
+      tab("speaker", "Speaker", output.name), tab("album", "This album", local ? np.album : null), tab("track", "This track", local ? np.title : null)),
+    EQ.ui.targetInfo);
+  eqRefreshTarget();
+  return bar;
+}
+
+/// Mode (added / instead), saved state and "Remove" for the album's / track's EQ.
+function eqRefreshTarget() {
+  const box = EQ.ui?.targetInfo;
+  if (!box) return;
+  if (!EQ.item) { box.replaceChildren(); box.hidden = true; return; }
+  box.hidden = false;
+  const name = S.outputs.find((o) => o.id === EQ.outputId)?.name || "this speaker";
+  const mode = (m, label) => h("label", { class: "wf-opt" }, h("input", { type: "radio", name: "eq-mode", value: m, checked: (EQ.mode || "add") === m,
+    onchange: () => { EQ.mode = m; EQ.saved = false; eqRefreshTop(); eqSave(); } }), h("span", {}, label));
+  box.replaceChildren(...[
+    h("span", { class: "eq-target-what" }, EQ.assign ? `This ${EQ.item.kind}'s EQ on ${name} — changes are saved for it as you go.` : `No EQ for this ${EQ.item.kind} on ${name} yet — change the curve and it's saved for it.`),
+    mode("add", "Added to the speaker's own EQ"), mode("replace", "Instead of the speaker's own EQ"),
+    EQ.assign ? h("button", { class: "btn ghost small danger", onclick: async () => {
+      const it = EQ.item;
+      if (await attempt(() => api(`/eq/assignments?${it.kind}_id=${it.id}&output_id=${encodeURIComponent(EQ.outputId)}`, { method: "DELETE" }).then(() => true), `EQ removed from this ${it.kind}`)) { EQFOR.clear(); render(); }
+    } }, icon("x"), `Remove this ${EQ.item.kind}'s EQ`) : null].filter(Boolean));
+}
 
 async function eqCopyToZone() {
   const z = S.zones.get(EQ.zoneId);
@@ -2795,7 +2957,7 @@ function eqRefreshTop() {
   const eff = eqPreamp(e, EQ.rate);
   u.preampVal.textContent = e.auto_preamp ? `${fmtDb(e.preamp_db)} (${fmtDb(eff)})` : fmtDb(e.preamp_db);
   u.auto.checked = e.auto_preamp;
-  u.status.textContent = EQ.saved ? "Saved" : "Saving…";
+  u.status.textContent = EQ.saved ? (EQ.item ? (EQ.assign ? `Saved for this ${EQ.item.kind}` : "") : "Saved") : "Saving…";
 }
 
 function eqRefreshControls() {
@@ -3426,6 +3588,7 @@ function renderNow() {
       h("div", { class: "np-artist" }, live ? (z.live_title || np.artist) : np.artist),
       np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
       h("div", { class: "np-quality" }, quality),
+      h("div", { class: "np-eq" }, itemEqChip(z)),
       progress,
       h("div", { class: "np-times" }, NP.ui.pos, NP.ui.dur),
       h("div", { class: "np-controls" },
@@ -3545,6 +3708,12 @@ document.addEventListener("keydown", (e) => {
 });
 
 /// Zone changes: rebuild only when the track (or zone) changed, otherwise patch in place.
+/// The Now Playing EQ chip after what applies became known or changed.
+function npRefreshEq() {
+  const slot = NP.ui?.root?.querySelector(".np-eq");
+  if (slot) slot.replaceChildren(...[itemEqChip(currentZone())].filter(Boolean));
+}
+
 function npOnZoneChange() {
   const z = currentZone(), np = z?.now_playing;
   const key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
@@ -3854,6 +4023,7 @@ function trackRow(t, i, onPlay, opts = {}) {
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
+      t.album_id ? eqTrackButton(t) : null,
       t.album_id ? selectButton(t) : null,
       ...(opts.extra ? opts.extra(t, i) : [])),
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
@@ -6837,13 +7007,20 @@ function findTheme(themes, id) {
 }
 
 /** Save choices to this browser's profile (nothing when it follows none). */
-async function savePref(patch) {
+/// Saves go to the server one after the other, in the order they were made: sent at once,
+/// quick changes could arrive out of order, and an earlier save would overwrite a later one.
+let prefChain = Promise.resolve();
+function savePref(patch) {
   const id = profileId();
-  if (id === "local" || !AP.ready) return;
-  try {
-    const p = await api(`/appearance/profiles/${encodeURIComponent(id)}`, { method: "PUT", body: { data: patch } });
-    upsertProfile(p);
-  } catch (e) { toast(`Couldn't save to the profile: ${e.message}`, true); }
+  if (id === "local" || !AP.ready) return Promise.resolve();
+  const run = async () => {
+    try {
+      const p = await api(`/appearance/profiles/${encodeURIComponent(id)}`, { method: "PUT", body: { data: patch } });
+      upsertProfile(p);
+    } catch (e) { toast(`Couldn't save to the profile: ${e.message}`, true); }
+  };
+  prefChain = prefChain.then(run, run);
+  return prefChain;
 }
 /// The newest state of each profile seen (its updated_at): several quick changes here are saved
 /// one after the other, and the server announces each; a late announcement of an earlier save

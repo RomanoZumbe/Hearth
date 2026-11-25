@@ -59,6 +59,17 @@ impl Settings {
                  id   TEXT PRIMARY KEY,
                  data TEXT NOT NULL      -- JSON, see crate::bridge
              );
+             CREATE TABLE IF NOT EXISTS eq_assignments (
+                 kind       TEXT NOT NULL,      -- 'album' | 'track'
+                 key        TEXT NOT NULL,      -- album key / file path
+                 output_id  TEXT NOT NULL,
+                 preset_id  INTEGER,
+                 label      TEXT NOT NULL,
+                 data       TEXT NOT NULL,      -- JSON EqSettings (a copy for presets)
+                 mode       TEXT NOT NULL,      -- 'add' | 'replace'
+                 updated_at INTEGER NOT NULL,
+                 PRIMARY KEY (kind, key, output_id)
+             );
              CREATE TABLE IF NOT EXISTS eq_presets (
                  id         INTEGER PRIMARY KEY,
                  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -286,6 +297,42 @@ impl Settings {
             }
         }
         Ok(self.eq_preset(id))
+    }
+
+    pub fn eq_assignments(&self) -> Vec<crate::eqassign::Assignment> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT kind, key, output_id, preset_id, label, data, mode, updated_at FROM eq_assignments") else { return Vec::new() };
+        st.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, i64>(7)?))
+        })
+        .map(|rows| {
+            rows.filter_map(|r| r.ok())
+                .filter_map(|(kind, key, output_id, preset_id, label, data, mode, updated_at)| {
+                    serde_json::from_str(&data).ok().map(|eq| crate::eqassign::Assignment { kind, key, output_id, preset_id, label, eq, mode, updated_at })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn set_eq_assignment(&self, a: &crate::eqassign::Assignment) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT OR REPLACE INTO eq_assignments(kind, key, output_id, preset_id, label, data, mode, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![a.kind, a.key, a.output_id, a.preset_id, a.label, serde_json::to_string(&a.eq)?, a.mode, a.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_eq_assignment(&self, kind: &str, key: &str, output_id: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM eq_assignments WHERE kind = ?1 AND key = ?2 AND output_id = ?3", params![kind, key, output_id])? > 0)
+    }
+
+    /// An album was renamed: its assignments follow (where the new key has none for that speaker).
+    pub fn rekey_eq_assignments(&self, kind: &str, old: &str, new: &str) -> Result<usize> {
+        let c = self.conn.lock();
+        let n = c.execute("UPDATE OR IGNORE eq_assignments SET key = ?3 WHERE kind = ?1 AND key = ?2", params![kind, old, new])?;
+        c.execute("DELETE FROM eq_assignments WHERE kind = ?1 AND key = ?2", params![kind, old])?;
+        Ok(n)
     }
 
     pub fn delete_eq_preset(&self, id: i64) -> Result<bool> {

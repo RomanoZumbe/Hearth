@@ -23,6 +23,8 @@ pub enum Event {
     CoverChanged { album_id: i64, v: i64 },
     /// The user's EQ presets changed.
     EqPresetsChanged,
+    /// An album's or track's EQ on a speaker was set or removed.
+    EqAssignmentsChanged,
     /// Track metadata was edited: these albums changed (before and after; an album may have
     /// been regrouped under a new id).
     MetaChanged { albums: Vec<i64>, moved: Vec<(i64, i64)> },

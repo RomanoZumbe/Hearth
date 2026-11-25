@@ -1329,3 +1329,37 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
 .eq-mini-zero { stroke: var(--line); stroke-width: 1; }
 .eq-mini-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
 .eq-preset-row .rename-input { width: 100%; max-width: 320px; box-sizing: border-box; }
+
+/* EQ per album / track and speaker */
+.eq-item-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--line)); background: var(--accent-soft); color: var(--accent); cursor: pointer; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eq-item-chip svg { width: 13px; height: 13px; flex: none; }
+.eq-item-chip.in-bar { margin-left: 8px; padding: 0 7px; font-size: 11px; vertical-align: middle; }
+.eq-assign-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.np-eq:empty { display: none; }
+.np-eq { margin: 4px 0; }
+.eq-mark svg { width: 12px; height: 12px; }
+.eq-out-mark { display: inline-grid; margin-left: 6px; color: var(--accent); vertical-align: middle; }
+.eq-out-mark svg { width: 12px; height: 12px; }
+.modal.eq-assign { width: min(640px, calc(100vw - 32px)); }
+.ea-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.ea-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); min-width: 0; }
+.ea-row .eq-mini { width: 60px; height: 22px; }
+.ea-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ea-form .select { width: 100%; }
+.ea-preview { display: flex; align-items: center; gap: 10px; margin: 10px 0; min-height: 44px; }
+.ea-preview .eq-mini { width: 160px; height: 44px; }
+.ea-modes { display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 600px) { .ea-form { grid-template-columns: 1fr; } .ea-row { flex-wrap: wrap; } }
+
+/* the Equalizer edits the speaker, or the playing album / track on it */
+.eq-targets { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 10px; }
+.eq-target-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.eq-target { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg-sunk); color: inherit; cursor: pointer; text-align: left; font-weight: 600; }
+.eq-target .muted { font-weight: 400; max-width: 100%; }
+.eq-target.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.eq-target[disabled] { opacity: .5; cursor: not-allowed; }
+.eq-target-info { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 6px 10px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.eq-target-info[hidden] { display: none; }
+.eq-target-what { flex-basis: 100%; }
+.eq-power[hidden] { display: none; }

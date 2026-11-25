@@ -144,6 +144,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
         .route("/api/eq/presets", get(eq_presets).post(eq_preset_create))
+        .route("/api/eq/assignments", get(eq_assignments).put(eq_assignment_set).delete(eq_assignment_delete))
+        .route("/api/eq/assignments/track/{id}", get(eq_for_track))
         .route("/api/eq/presets/{id}", get(eq_preset_get).patch(eq_preset_update).delete(eq_preset_delete))
         .route("/api/zones/{id}/spectrum", get(zone_spectrum))
         .route("/api/sonos/household", get(sonos_household))
@@ -275,7 +277,9 @@ async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Valu
     let online_art = s.lib.album_art_is_remote(id)?;
     let cover = s.lib.cover_info(id)?;
     let edits = s.lib.album_edits(id)?;
-    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits })))
+    let eq = crate::eqassign::list("album", id).unwrap_or_default();
+    let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>());
+    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits, "eq": eq, "track_eq": track_eq })))
 }
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -1291,7 +1295,63 @@ struct PresetBody {
 }
 
 fn presets_changed(s: &AppState) {
+    crate::eqassign::bump();
     let _ = s.events.send(Event::EqPresetsChanged);
+}
+
+// ---------- EQ per album/track and speaker ----------
+#[derive(Deserialize)]
+struct AssignQuery {
+    album_id: Option<i64>,
+    track_id: Option<i64>,
+    output_id: Option<String>,
+}
+
+fn assign_err(e: anyhow::Error) -> ApiError {
+    let m = e.to_string();
+    if m.starts_with("no such") { ApiError(StatusCode::NOT_FOUND, m) } else { ApiError(StatusCode::BAD_REQUEST, m) }
+}
+
+/// An album's or track's EQ on every speaker that has one.
+async fn eq_assignments(Query(q): Query<AssignQuery>) -> ApiResult<Value> {
+    let (kind, id) = match (q.album_id, q.track_id) {
+        (Some(a), None) => ("album", a),
+        (None, Some(t)) => ("track", t),
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "name either an album or a track".into())),
+    };
+    let list = blocking(move || crate::eqassign::list(kind, id)).await.map_err(|e| ApiError(e.0, e.1))?;
+    Ok(Json(json!(list)))
+}
+
+async fn eq_assignment_set(State(s): State<AppState>, Json(b): Json<crate::eqassign::SetBody>) -> ApiResult<Value> {
+    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(assign_err)?;
+    let _ = s.events.send(Event::EqAssignmentsChanged);
+    Ok(Json(json!(a)))
+}
+
+async fn eq_assignment_delete(State(s): State<AppState>, Query(q): Query<AssignQuery>) -> Result<StatusCode, ApiError> {
+    let out = q.output_id.clone().unwrap_or_default();
+    let removed = tokio::task::spawn_blocking(move || crate::eqassign::remove(q.album_id, q.track_id, &out))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(assign_err)?;
+    if !removed {
+        return Err(not_found("EQ for that speaker"));
+    }
+    let _ = s.events.send(Event::EqAssignmentsChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What applies to a track on each speaker (the track's own EQ, else its album's).
+async fn eq_for_track(Path(id): Path<i64>) -> ApiResult<Value> {
+    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(assign_err)?;
+    Ok(Json(json!(list.into_iter().map(|(o, e)| { let mut v = json!(e); v["output_id"] = json!(o); v }).collect::<Vec<_>>())))
 }
 
 async fn eq_preset_create(State(s): State<AppState>, Json(b): Json<PresetBody>) -> ApiResult<Value> {
@@ -1303,6 +1363,7 @@ async fn eq_preset_create(State(s): State<AppState>, Json(b): Json<PresetBody>) 
 
 async fn eq_preset_update(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PresetBody>) -> ApiResult<Value> {
     let p = s.zones.settings().update_eq_preset(id, b.name.as_deref(), b.eq).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?.ok_or_else(|| not_found("preset"))?;
+    crate::eqassign::sync_preset(p.id, &p.eq, &p.name);
     presets_changed(&s);
     Ok(Json(json!(p)))
 }

@@ -50,6 +50,12 @@ impl Library {
         .optional()?)
     }
 
+    /// An album's key (album artist + title, normalised), which outlives its id.
+    pub fn album_key(&self, album_id: i64) -> Result<Option<String>> {
+        let c = self.conn.lock();
+        Self::album_key_of(&c, album_id)
+    }
+
     /// Set an album's own cover. Returns its version.
     pub fn set_album_cover(&self, album_id: i64, data: &[u8], source: &str) -> Result<i64> {
         if data.len() > MAX_COVER {
