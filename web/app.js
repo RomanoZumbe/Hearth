@@ -692,6 +692,9 @@ function onEvent(m) {
     case "meta_changed":
       onMetaChanged(m.albums, m.moved);
       break;
+    case "history_changed":
+      if (route().name === "inputs" && HIST.box?.isConnected) { clearTimeout(HIST.t); HIST.t = setTimeout(drawHistory, 300); }
+      break;
     case "eq_assignments_changed":
       EQFOR.clear();
       renderPlayer(); renderZonePanel();
@@ -867,7 +870,86 @@ async function renderInputs(_arg, token) {
     h("p", { class: "muted small", style: { margin: "-6px 0 16px", maxWidth: "640px" } },
       "What a device is playing on its standard output, or an audio input such as line in or a turntable, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
     h("div", { class: "live-inputs" }, liveInputsSection()),
+    historySection(),
   );
+}
+
+// ---------- listening history ("Recently heard") ----------
+const HIST = { box: null, more: new Map() };
+const KEEP = [[0, "Forever"], [365, "1 year"], [90, "90 days"], [30, "30 days"], [7, "7 days"]];
+function fmtHeardTime(ms) {
+  const d = new Date(ms), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return diff === 0 ? t : diff === 1 ? `Yesterday ${t}` : `${d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" })} ${t}`;
+}
+function heardLength(e) {
+  if (!e.ended) return "playing";
+  const s = Math.round((e.ended - e.started) / 1000);
+  return s < 5 ? "" : s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+function heardArt(e, cls = "") {
+  return e.art_url ? urlArt(e.art_url, e.album || e.title, cls) : art(null, e.album || e.title, cls);
+}
+function heardRow(e) {
+  return h("button", { type: "button", class: `heard-row${e.ended ? "" : " now"}`, "data-heard": e.id, onclick: () => heardDetail(e) },
+    heardArt(e),
+    h("span", { class: "heard-text" }, h("span", { class: "ellipsis heard-title" }, e.title), h("span", { class: "ellipsis small muted" }, [e.artist, e.album].filter(Boolean).join(" · "))),
+    h("span", { class: "heard-when small muted" }, h("span", {}, fmtHeardTime(e.started)), h("span", {}, [heardLength(e), e.player].filter(Boolean).join(" · "))));
+}
+function heardDetail(e) {
+  modal((panel) => {
+    const q = encodeURIComponent([e.title, e.artist].filter(Boolean).join(" "));
+    const mb = e.mbid ? `https://musicbrainz.org/recording/${encodeURIComponent(e.mbid)}` : `https://musicbrainz.org/search?type=recording&query=${q}`;
+    panel.append(h("div", { class: "heard-detail" }, heardArt(e, "heard-big"),
+      h("div", { class: "grow", style: { minWidth: 0 } },
+        h("h2", { style: { margin: "0 0 4px" } }, e.title),
+        h("div", {}, [e.artist, e.album].filter(Boolean).join(" · ")),
+        h("dl", { class: "heard-facts small" },
+          h("dt", {}, "When"), h("dd", {}, `${fmtHeardTime(e.started)}${e.ended && e.ended - e.started > 5000 ? ` – ${new Date(e.ended).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : e.ended ? "" : " (playing)"}`),
+          h("dt", {}, "Input"), h("dd", {}, e.input_name),
+          e.zones ? [h("dt", {}, "In"), h("dd", {}, e.zones)] : null,
+          h("dt", {}, "From"), h("dd", {}, e.player ? `${e.player} (${recLabel({ source: e.source })})` : recLabel({ source: e.source }))),
+        h("div", { class: "te-row", style: { marginTop: "10px" } },
+          h("a", { class: "btn ghost small", href: mb, target: "_blank", rel: "noopener noreferrer" }, icon("search"), e.mbid ? "On MusicBrainz" : "Look it up on MusicBrainz"),
+          h("button", { class: "btn ghost small danger", onclick: async () => {
+            if (await attempt(() => api(`/history/${e.id}`, { method: "DELETE" }).then(() => true), "Removed from the history")) { closeModal(); drawHistory(); }
+          } }, icon("x"), "Delete")))));
+  }, "heard-modal");
+}
+function historySection() {
+  HIST.box = h("section", { class: "history" });
+  HIST.more.clear();
+  drawHistory();
+  return HIST.box;
+}
+async function drawHistory() {
+  const box = HIST.box;
+  if (!box?.isConnected && box?.parentNode) return;
+  const [list, settings] = await Promise.all([api("/history?limit=100").catch(() => []), api("/history/settings").catch(() => ({ days: 0 }))]);
+  const groups = new Map();
+  for (const e of list) { if (!groups.has(e.input_id)) groups.set(e.input_id, []); groups.get(e.input_id).push(e); }
+  for (const [id, extra] of HIST.more) groups.set(id, [...(groups.get(id) || []), ...extra.filter((x) => !(groups.get(id) || []).some((y) => y.id === x.id))]);
+  const keep = h("select", { class: "select small", "aria-label": "Keep the history for" }, KEEP.map(([d, l]) => h("option", { value: d, selected: d === settings.days }, l)));
+  keep.addEventListener("change", () => attempt(() => api("/history/settings", { method: "PUT", body: { days: +keep.value } }), "Saved").then(drawHistory));
+  box.replaceChildren(...[
+    h("div", { class: "section-title history-head" }, "Recently heard", h("span", { class: "spacer" }), h("label", { class: "small muted history-keep" }, "Keep ", keep)),
+    groups.size ? null : h("p", { class: "muted small" }, "Tracks heard on your inputs show up here: what a computer's media player or a phone plays while its sound is shared."),
+    ...[...groups].map(([id, entries]) => h("div", { class: "history-group", "data-input": id },
+      h("div", { class: "history-group-head" }, h("span", { class: "ellipsis", style: { fontWeight: 600 } }, entries[0].input_name), h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost small", title: `Clear the history of ${entries[0].input_name}`, onclick: async () => {
+          if (!window.confirm(`Clear everything heard on ${entries[0].input_name}?`)) return;
+          if (await attempt(() => api(`/history?input=${encodeURIComponent(id)}`, { method: "DELETE" }), "History cleared")) { HIST.more.delete(id); drawHistory(); }
+        } }, "Clear")),
+      h("div", { class: "heard-list" }, entries.map(heardRow)),
+      entries.length >= 10 ? h("button", { class: "btn ghost small history-more", onclick: async () => {
+        const older = await api(`/history?input=${encodeURIComponent(id)}&limit=50&before=${entries[entries.length - 1].started}`).catch(() => []);
+        if (!older.length) return toast("That's everything");
+        HIST.more.set(id, [...(HIST.more.get(id) || []), ...older]);
+        drawHistory();
+      } }, "Show more") : null)),
+  ].filter(Boolean));
 }
 
 function playStation(st) {

@@ -43,6 +43,30 @@ struct Entry {
 }
 
 type Notify = Box<dyn Fn(&str) + Send + Sync>;
+
+/// What the listening history learns (see `crate::library::history`).
+pub enum HistoryEvent {
+    Started { input_id: String, title: String, artist: String, album: String, source: String, player: Option<String>, at: i64 },
+    Art { input_id: String, hash: u64, mime: &'static str, data: Vec<u8> },
+    Ended { input_id: String, at: i64 },
+}
+type History = Box<dyn Fn(HistoryEvent) + Send + Sync>;
+static HISTORY: OnceLock<History> = OnceLock::new();
+
+/// Where the listening history goes (call once at startup).
+pub fn on_history(h: History) {
+    let _ = HISTORY.set(h);
+}
+
+fn history(e: HistoryEvent) {
+    if let Some(h) = HISTORY.get() {
+        h(e);
+    }
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
 static STORE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
 static ART_CACHE: Mutex<VecDeque<(String, Vec<u8>, &'static str)>> = Mutex::new(VecDeque::new());
 static NOTIFY: OnceLock<Notify> = OnceLock::new();
@@ -65,6 +89,7 @@ pub fn init(on_change: Notify) {
             gone
         };
         for k in gone {
+            history(HistoryEvent::Ended { input_id: k.clone(), at: now_ms() });
             notify(&k);
         }
     });
@@ -108,6 +133,7 @@ pub fn set(input_id: &str, m: InputMeta) {
     if m.title.trim().is_empty() {
         let removed = STORE.lock().as_mut().and_then(|map| map.remove(input_id)).is_some();
         if removed {
+            history(HistoryEvent::Ended { input_id: input_id.to_string(), at: now_ms() });
             notify(input_id);
         }
         return;
@@ -133,6 +159,7 @@ pub fn set(input_id: &str, m: InputMeta) {
         .filter(|d| d.len() <= MAX_ART)
         .and_then(|d| crate::library::covers::cover_type(&d).map(|t| (d, t)));
     let mut fetch = None;
+    let mut events = Vec::new();
     {
         let mut st = STORE.lock();
         let map = st.get_or_insert_with(HashMap::new);
@@ -157,12 +184,31 @@ pub fn set(input_id: &str, m: InputMeta) {
             _ => None,
         };
         let art_v = art.as_ref().map_or(0, |(d, _)| hash(d));
+        if !same_track {
+            events.push(HistoryEvent::Started {
+                input_id: input_id.to_string(),
+                title: meta.title.clone(),
+                artist: meta.artist.clone(),
+                album: meta.album.clone(),
+                source: meta.source.clone().unwrap_or_else(|| "source".into()),
+                player: meta.player.clone(),
+                at: since_ms,
+            });
+        }
+        if let Some((d, t)) = &art {
+            if !same_track || prev.as_ref().is_none_or(|p| p.art_v != art_v) {
+                events.push(HistoryEvent::Art { input_id: input_id.to_string(), hash: art_v, mime: t, data: d.clone() });
+            }
+        }
         let changed = prev.as_ref().is_none_or(|p| {
             p.meta.title != meta.title || p.meta.artist != meta.artist || p.meta.album != meta.album || p.meta.playing != meta.playing || p.art_v != art_v
                 || p.meta.duration_ms != meta.duration_ms || p.meta.position_ms.unwrap_or(0).abs_diff(meta.position_ms.unwrap_or(0)) > 0
         });
         map.insert(input_id.to_string(), Entry { meta, art, art_v, updated: Instant::now(), since_ms });
         drop(st);
+        for e in events {
+            history(e);
+        }
         if changed {
             notify(input_id);
         }
@@ -181,8 +227,10 @@ pub fn set(input_id: &str, m: InputMeta) {
             let mut st = STORE.lock();
             if let Some(e) = st.as_mut().and_then(|m| m.get_mut(&id)).filter(|e| e.meta.art_url.as_deref() == Some(url.as_str())) {
                 e.art_v = hash(&data);
-                e.art = Some((data, mime));
+                let v = e.art_v;
+                e.art = Some((data.clone(), mime));
                 drop(st);
+                history(HistoryEvent::Art { input_id: id.clone(), hash: v, mime, data });
                 notify(&id);
             }
         });
@@ -229,6 +277,7 @@ pub fn clear_prefix(prefix: &str) {
         gone
     };
     for k in gone {
+        history(HistoryEvent::Ended { input_id: k.clone(), at: now_ms() });
         notify(&k);
     }
 }

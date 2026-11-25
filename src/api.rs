@@ -118,6 +118,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums/{id}/cover/pick", post(album_cover_pick))
         .route("/api/covers/versions", get(cover_versions))
         .route("/api/inputs/{id}/art", get(input_art))
+        .route("/api/history", get(history_list).delete(history_clear))
+        .route("/api/history/settings", get(history_settings).put(history_settings_put))
+        .route("/api/history/{id}", get(history_get).delete(history_delete))
+        .route("/api/history/{id}/art", get(history_art))
         .route("/api/covers/sources", get(cover_sources))
         .route("/api/covers/search/{token}/{n}/thumb", get(cover_thumb))
         .route("/api/settings/discogs", axum::routing::put(discogs_token_put))
@@ -437,6 +441,60 @@ async fn album_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b
     let mut r = apply_edits(&s, changes).await?;
     r["album_id"] = r["tracks"][ids[0].to_string()].clone();
     Ok(Json(r))
+}
+
+// ---------- listening history ----------
+#[derive(Deserialize)]
+struct HistoryQuery {
+    input: Option<String>,
+    before: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// Entries newest first; `before` (a start time) pages back.
+async fn history_list(State(s): State<AppState>, Query(q): Query<HistoryQuery>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || lib.history(q.input.as_deref(), q.before, q.limit.unwrap_or(50))).await?)))
+}
+
+async fn history_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.heard_one(id)?.ok_or_else(|| not_found("entry"))?)))
+}
+
+async fn history_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let (data, mime) = blocking(move || lib.heard_cover(id)).await?.ok_or_else(|| not_found("cover"))?;
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400".into())], data).into_response())
+}
+
+async fn history_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    let input = s.lib.heard_one(id)?.ok_or_else(|| not_found("entry"))?.input_id;
+    s.lib.heard_delete(Some(id), None)?;
+    let _ = s.events.send(Event::HistoryChanged { input_id: input });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete all of an input's history (`?input=`).
+async fn history_clear(State(s): State<AppState>, Query(q): Query<HistoryQuery>) -> ApiResult<Value> {
+    let input = q.input.ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "which input? (?input=)".into()))?;
+    let n = s.lib.heard_delete(None, Some(&input))?;
+    let _ = s.events.send(Event::HistoryChanged { input_id: input });
+    Ok(Json(json!({ "deleted": n })))
+}
+
+async fn history_settings(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!({ "days": s.lib.history_days() })))
+}
+
+#[derive(Deserialize)]
+struct HistorySettings {
+    days: i64,
+}
+
+/// How long the history is kept (days; 0: everything). Older entries go at once.
+async fn history_settings_put(State(s): State<AppState>, Json(b): Json<HistorySettings>) -> ApiResult<Value> {
+    s.lib.set_history_days(b.days)?;
+    Ok(Json(json!({ "days": s.lib.history_days() })))
 }
 
 /// The cover of what plays on a live input (from its source).

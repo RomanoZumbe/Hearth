@@ -366,6 +366,36 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
 }
 await fetch(`${BASE}/api/eq/assignments?album_id=${coverAlbum.id}&output_id=${encodeURIComponent(eaOut.id)}`, { method: "DELETE" });
 
+// Recently heard (Inputs view): rows with long titles stay inside the screen
+{
+  const net = await import("node:net");
+  const EP = +(process.env.HEARTH_EP_PORT || 19377);
+  const fr = (ty, payload) => { const b = Buffer.from(payload); const hd = Buffer.alloc(5); hd.writeUInt32LE(b.length + 1, 0); hd.writeUInt8(ty, 4); return Buffer.concat([hd, b]); };
+  const sk = net.connect(EP, "127.0.0.1");
+  await new Promise((r) => sk.once("connect", r));
+  sk.on("data", () => {});
+  sk.write(fr(1, JSON.stringify({ protocol: 1, id: "shots-phone", name: "Shots Phone", version: "t", playback: false, capture: true })));
+  await new Promise((r) => setTimeout(r, 600));
+  const inp = (await (await fetch(`${BASE}/api/inputs`)).json()).find((x) => x.name.startsWith("Shots Phone"));
+  const z0 = (await (await fetch(`${BASE}/api/zones`)).json())[0];
+  await fetch(`${BASE}/api/zones/${z0.id}/input`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: inp.id }) });
+  for (const t of ["A song with a really quite long title that goes on and on", "Second", "Third"]) {
+    sk.write(fr(28, JSON.stringify({ dev: "capture", source: "android", playing: true, title: t, artist: "An artist with a long name too", album: "And an album", player: "Some Podcast App" })));
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const histProbe = `() => { ${H}
+    const rows = [...document.querySelectorAll(".heard-row")].map((r) => box(r));
+    const whens = [...document.querySelectorAll(".heard-when")].map((r) => box(r));
+    return { rows: rows.length, inside: rows.every((b) => b.l >= -1 && b.r <= innerWidth + 1) && whens.every((b) => b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+  }`;
+  for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+    m = await page(`history-${w2}x${h2}`, `${BASE}/#/inputs`, w2, h2, histProbe, 2500);
+    check(`Recently heard (${w2}×${h2}): rows and their times inside the screen`, m?.rows === 3 && m.inside && !m.hscroll, m);
+  }
+  await fetch(`${BASE}/api/zones/${z0.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+  sk.destroy();
+}
+
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

@@ -668,6 +668,18 @@ impl ZoneManager {
         self.outputs.lock().iter().map(|o| o.info()).collect()
     }
 
+    /// Names of the zones playing an input.
+    pub fn zones_playing_input(&self, input_id: &str) -> Vec<String> {
+        self.zones
+            .lock()
+            .values()
+            .filter_map(|z| {
+                let st = z.state.lock();
+                (st.input_id() == Some(input_id)).then(|| st.names.name(&st.outputs))
+            })
+            .collect()
+    }
+
     /// What an input plays changed: zones playing it are announced again.
     pub fn input_meta_changed(&self, input_id: &str) {
         let snaps: Vec<ZoneSnapshot> = self

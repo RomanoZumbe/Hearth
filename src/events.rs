@@ -25,6 +25,8 @@ pub enum Event {
     EqPresetsChanged,
     /// An album's or track's EQ on a speaker was set or removed.
     EqAssignmentsChanged,
+    /// The listening history of an input got an entry, an end or a cover.
+    HistoryChanged { input_id: String },
     /// Track metadata was edited: these albums changed (before and after; an album may have
     /// been regrouped under a new id).
     MetaChanged { albums: Vec<i64>, moved: Vec<(i64, i64)> },
