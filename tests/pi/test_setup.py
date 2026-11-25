@@ -42,13 +42,49 @@ class Bridge(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             conf = os.path.join(d, "bridge.conf")
             open(conf, "w").write(hs.bridge_conf(cfg, "/data/hearth"))
-            script = open(os.path.join(FILES, "hearth-bridge-start")).read()
-            script = script.replace("/run/hearth/bridge.conf", conf).replace("exec /opt/hearth/bin/hearth-bridge", 'printf "%s\\n" "$HEARTH_KEY"; printf "[%s]\\n"')
-            out = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()
+            fake = os.path.join(d, "hearth-bridge")
+            open(fake, "w").write('#!/bin/sh\nprintf "%s\\n" "$HEARTH_KEY"; printf "[%s]\\n" "$@"\n')
+            os.chmod(fake, 0o755)
+            env = dict(os.environ, HEARTH_BRIDGE_CONF=conf, HEARTH_BUILTIN=fake, HEARTH_UPDATE_DIR=os.path.join(d, "update"))
+            out = subprocess.run(["sh", os.path.join(FILES, "hearth-bridge-start")], env=env, capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(out[0], "k3y with space")
         self.assertEqual(out[1:], [f"[{a}]" for a in ["--state", "/data/hearth/bridge-state.json", "--name", "Max's \"Den\" $HOME",
                                                       "--server", "hearth.local", "--kiosk-url-file", "/run/hearth/kiosk.url",
-                                                      "--power-cmd", "/opt/hearth/bin/hearth-power"]])
+                                                      "--power-cmd", "/opt/hearth/bin/hearth-power", "--update-dir", "/data/hearth/update"]])
+
+    def test_start_script_updates_and_goes_back(self):
+        """An update runs instead of the built-in program; a new build that fails three starts
+        is replaced by the previous one, with a note for the bridge."""
+        with tempfile.TemporaryDirectory() as d:
+            conf, u = os.path.join(d, "bridge.conf"), os.path.join(d, "update")
+            os.makedirs(u)
+            open(conf, "w").write("HEARTH_ARGS=''\n")
+
+            def prog(path, name, code=0):
+                open(path, "w").write(f"#!/bin/sh\necho {name}\nexit {code}\n")
+                os.chmod(path, 0o755)
+            prog(os.path.join(d, "builtin"), "builtin")
+            env = dict(os.environ, HEARTH_BRIDGE_CONF=conf, HEARTH_BUILTIN=os.path.join(d, "builtin"), HEARTH_UPDATE_DIR=u)
+            start = lambda: subprocess.run(["sh", os.path.join(FILES, "hearth-bridge-start")], env=env, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(start(), "builtin")
+            prog(os.path.join(u, "hearth-bridge"), "A")
+            self.assertEqual(start(), "A")  # a confirmed update
+            # B on trial, A kept
+            os.rename(os.path.join(u, "hearth-bridge"), os.path.join(u, "hearth-bridge.prev"))
+            prog(os.path.join(u, "hearth-bridge"), "B", 1)
+            open(os.path.join(u, "trying"), "w").write("0\n")
+            open(os.path.join(u, "trying.version"), "w").write("0.2.0+b\n")
+            self.assertEqual([start() for _ in range(3)], ["B", "B", "B"])
+            self.assertEqual(open(os.path.join(u, "trying")).read().strip(), "3")
+            self.assertEqual(start(), "A")  # the fourth start goes back
+            self.assertFalse(os.path.exists(os.path.join(u, "trying")))
+            self.assertFalse(os.path.exists(os.path.join(u, "hearth-bridge.prev")))
+            self.assertEqual(open(os.path.join(u, "rolled-back")).read().strip(), "0.2.0+b")
+            # a failing first update (nothing before it but the built-in program)
+            prog(os.path.join(u, "hearth-bridge"), "C", 1)
+            open(os.path.join(u, "trying"), "w").write("3\n")
+            self.assertEqual(start(), "builtin")
+            self.assertTrue(os.path.exists(os.path.join(u, "hearth-bridge.failed")))
 
     def test_no_screen_no_kiosk_file(self):
         self.assertNotIn("--kiosk-url-file", hs.bridge_args(dict(hs.DEFAULTS, display="off"), "/x"))

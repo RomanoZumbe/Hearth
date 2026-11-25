@@ -37,9 +37,12 @@
 //! | 22 Kiosk        | srv→br | JSON [`Kiosk`]: what a screen on the bridge shows (only to bridges whose Hello has `kiosk: true`) |
 //! | 23 Power        | srv→br | JSON [`Power`]: restart or shut down the machine (only with Hello feature `power`) |
 //! | 24 Activity     | srv→br | JSON [`Activity`]: whether the zone its screen shows is playing (feature `display`; wakes the screen) |
+//! | 25 Update       | srv→br | JSON [`Update`]: download this bridge build, check it and restart into it (feature `update`) |
+//! | 26 UpdateStatus | br→srv | JSON [`UpdateStatus`]: how an update went (downloading, failed, restarting) |
 //!
 //! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
-//! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23).
+//! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23),
+//! `update` (message 25; Hello `arch` says which build it needs).
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -107,6 +110,31 @@ pub struct Hello {
     /// Bridges: what else the machine can do ("display", "brightness", "power").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
+    /// Bridges: the CPU architecture (`std::env::consts::ARCH`: "aarch64", "x86_64"), for updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arch: Option<String>,
+}
+
+/// Message 25: a bridge build to switch to, downloaded from the server's web port.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Update {
+    pub version: String,
+    pub http_port: u16,
+    /// e.g. `/bridge/aarch64/hearth-bridge`.
+    pub path: String,
+    /// Hex SHA-256 of the file.
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// Message 26: what became of an update.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateStatus {
+    pub version: String,
+    /// "downloading", "restarting" or "failed".
+    pub state: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
 }
 
 /// Message 23: restart or shut down a bridge's machine.
@@ -268,6 +296,8 @@ pub enum Msg {
     Kiosk(Kiosk),
     Power(Power),
     Activity(Activity),
+    Update(Update),
+    UpdateStatus(UpdateStatus),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -489,6 +519,14 @@ impl Msg {
                 p.extend(serde_json::to_vec(x).unwrap());
                 24
             }
+            Msg::Update(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                25
+            }
+            Msg::UpdateStatus(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                26
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -601,6 +639,8 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         22 => Msg::Kiosk(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         23 => Msg::Power(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         24 => Msg::Activity(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        25 => Msg::Update(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        26 => Msg::UpdateStatus(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -698,7 +738,7 @@ mod tests {
             Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
             other => panic!("{other:?}"),
         }
-        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false, features: vec![] };
+        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false, features: vec![], arch: None };
         assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
     }
 
@@ -724,6 +764,8 @@ mod tests {
             Msg::Kiosk(Kiosk { http_port: 9330, path: "/?kiosk=1&output=br%3Ax%3Ay#/now".into() }),
             Msg::Power(Power { action: "reboot".into() }),
             Msg::Activity(Activity { playing: true }),
+            Msg::Update(Update { version: "0.2.0+abc".into(), http_port: 9330, path: "/bridge/aarch64/hearth-bridge".into(), sha256: "00".repeat(32), size: 7 }),
+            Msg::UpdateStatus(UpdateStatus { version: "0.2.0+abc".into(), state: "failed".into(), message: "checksum".into() }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

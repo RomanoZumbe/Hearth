@@ -1,6 +1,32 @@
 #!/bin/sh
 # Starts the bridge with the settings hearth-setup wrote from hearth.txt at boot.
+#
+# Updates from Hearth are kept on /data (hearth-bridge --update-dir): when there is one, it
+# runs instead of the built-in program. A new build is on trial until it has connected to the
+# server ("trying" holds its starts): after three failed starts this goes back to the previous
+# build (or the built-in one) and leaves a note for the bridge to tell the server.
+# (HEARTH_BRIDGE_CONF, HEARTH_UPDATE_DIR and HEARTH_BUILTIN are for tests/pi/test_setup.py.)
 set -e
-. /run/hearth/bridge.conf
+. "${HEARTH_BRIDGE_CONF:-/run/hearth/bridge.conf}"
+U=${HEARTH_UPDATE_DIR:-/data/hearth/update}
+BIN=${HEARTH_BUILTIN:-/opt/hearth/bin/hearth-bridge}
+
+if [ -f "$U/trying" ]; then
+    n=$(( $(cat "$U/trying" 2>/dev/null || echo 0) + 1 ))
+    if [ "$n" -gt 3 ]; then
+        echo "hearth-bridge-start: the new build failed $((n - 1)) times; going back" >&2
+        if [ -x "$U/hearth-bridge.prev" ]; then
+            mv -f "$U/hearth-bridge.prev" "$U/hearth-bridge"
+        else
+            mv -f "$U/hearth-bridge" "$U/hearth-bridge.failed"
+        fi
+        mv -f "$U/trying.version" "$U/rolled-back" 2>/dev/null || echo "?" > "$U/rolled-back"
+        rm -f "$U/trying"
+    else
+        echo "$n" > "$U/trying"
+    fi
+fi
+[ -x "$U/hearth-bridge" ] && BIN=$U/hearth-bridge
+
 eval "set -- $HEARTH_ARGS"
-exec /opt/hearth/bin/hearth-bridge "$@"
+exec "$BIN" "$@"

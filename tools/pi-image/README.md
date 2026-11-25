@@ -52,6 +52,10 @@ Settings → Devices, under the Pi's name:
   - screen off after an idle time: nothing touched, its zone not playing. It wakes when its
     zone starts playing or when touched;
   - brightness, for screens with a backlight, like the official display.
+- **Update**, when the server offers another bridge version (`tools/publish_bridge.sh` on the
+  server's machine). The Pi downloads it, checks its checksum, keeps it on `/data` and restarts
+  with it. If the new version fails three starts, or doesn't reach the server within two
+  minutes of starting, it goes back to the previous one and Hearth says so.
 - **Restart / Shut down.** The `hearth` user may run exactly `systemctl reboot` and
   `systemctl poweroff` as root, nothing else.
 
@@ -62,7 +66,7 @@ to RAM and are gone after a restart.
 
 **What survives on `/data`:**
 - the bridge's id and settings;
-- later, updates;
+- bridge updates from Hearth (`hearth/update/`, with the previous version kept);
 - `hearth/setup.log`, the messages of the last starts (the journal is kept in RAM).
 
 **To update the system with apt:**
@@ -75,7 +79,7 @@ to RAM and are gone after a restart.
 | Path | What |
 |---|---|
 | `/opt/hearth/bin/hearth-setup` | runs at every start: reads `hearth.txt`, writes `/run/hearth/*`, makes `/data` the first time, sets the DAC overlay and the read-only switch |
-| `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`) |
+| `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`). It runs an update from `/data/hearth/update` when there is one, else the built-in `/opt/hearth/bin/hearth-bridge` |
 | `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url` (a waiting page until then) and applies `/run/hearth/screen` (on/off, rotation, brightness) |
 | `/opt/hearth/bin/hearth-power` | restart or shut down when Hearth asks (`/etc/sudoers.d/hearth-power`) |
 | `/boot/firmware/hearth.txt` | the settings |

@@ -53,6 +53,11 @@ struct Args {
     /// Hearth may restart or shut down this machine: runs CMD reboot or CMD poweroff.
     #[arg(long, value_name = "CMD")]
     power_cmd: Option<String>,
+    /// Hearth may update this bridge: new builds are downloaded, checked and kept in DIR, then
+    /// the bridge exits. Whatever starts it must run DIR/hearth-bridge when it exists (the Pi
+    /// image's start script does, and goes back to the previous build if a new one fails).
+    #[arg(long, value_name = "DIR")]
+    update_dir: Option<std::path::PathBuf>,
     /// List sound cards and inputs and exit.
     #[arg(long)]
     list_devices: bool,
@@ -82,5 +87,6 @@ fn main() {
         kiosk_url_file: a.kiosk_url_file,
         display_file: a.display_file,
         power_cmd: a.power_cmd,
+        update_dir: a.update_dir,
     });
 }

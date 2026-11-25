@@ -4130,6 +4130,7 @@ function bridgeSection(b) {
       h("span", { class: `status-dot${b.online ? " on" : ""}`, title: b.online ? "Connected" : "Offline", role: "img", "aria-label": b.online ? "Connected" : "Offline" }),
       h("div", { class: "dbody" }, h("div", { class: "section-title bridge-name", style: { margin: 0 } }, b.name), h("div", { class: "dmeta" }, meta)),
       rename, forget),
+    b.online ? bridgeUpdate(b) : null,
     b.same_machine ? h("p", { class: "small warn-note" }, "This bridge runs on the server's own machine, so its cards are also listed under This server. Use one of them, or start the bridge with --only-device.") : null,
     b.online && !cards.length && !inputs.length ? h("p", { class: "muted small" }, "It offers no devices.") : null,
     cards.length ? h("div", { class: "device-list" }, cards) : null,
@@ -4137,6 +4138,24 @@ function bridgeSection(b) {
     b.online ? bridgeDisplay(b) : null,
     b.online ? bridgePower(b) : null,
     !b.online ? h("p", { class: "muted small" }, "Its cards and inputs appear when it connects again; the choices made here are kept.") : null);
+}
+
+const UPDATE_STATES = { requested: "asked to update…", downloading: "downloading…", restarting: "restarting with the new version…" };
+
+/// "Update to …" for a bridge that runs another version than the server offers, and how an
+/// update is going (bridges started with --update-dir, like the Pi image).
+function bridgeUpdate(b) {
+  const st = b.update_status;
+  if (st && UPDATE_STATES[st.state]) return h("p", { class: "small muted bridge-update", "data-update-state": st.state }, `Version ${st.version}: ${UPDATE_STATES[st.state]}`);
+  const failed = st?.state === "failed" ? h("p", { class: "small warn-note", "data-update-state": "failed" }, `Update to ${st.version} failed: ${st.message || "unknown reason"}`) : null;
+  if (!b.update) return failed;
+  const btn = h("button", { class: "btn small", "data-update": b.update.version, onclick: async () => {
+    btn.disabled = true;
+    await attempt(() => post(`/bridges/${encodeURIComponent(b.id)}/update`), `${b.name}: updating to ${b.update.version}`);
+    refreshDevices?.();
+  } }, `Update to ${b.update.version}`);
+  return h("div", { class: "bridge-update" }, failed,
+    h("p", { class: "small muted" }, `It runs ${b.version || "an older version"}; this server offers ${b.update.version} (${fmtBytes(b.update.size)}). It restarts with it and goes back to the current one if the new one doesn't start.`), btn);
 }
 
 /// Change a bridge's screen (`null` puts a setting back to its default).

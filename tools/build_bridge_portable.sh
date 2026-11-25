@@ -9,7 +9,8 @@
 # The result still needs glibc 2.39 or newer on the other machine.
 set -e
 cd "$(dirname "$0")/.."
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-C target-cpu=x86-64" cargo build --release -p hearth-bridge \
+BUILD=$(tools/build_id.sh)
+HEARTH_BUILD="$BUILD" RUSTC_BOOTSTRAP=1 RUSTFLAGS="-C target-cpu=x86-64" cargo build --release -p hearth-bridge \
     -Z build-std=std,panic_abort --target x86_64-unknown-linux-gnu --target-dir target/portable
 out=target/portable/x86_64-unknown-linux-gnu/release/hearth-bridge
 if objdump -d --no-show-raw-insn "$out" | grep -q '%zmm'; then
@@ -18,4 +19,5 @@ if objdump -d --no-show-raw-insn "$out" | grep -q '%zmm'; then
 fi
 mkdir -p target/portable/dist
 objcopy --remove-section=.note.gnu.property "$out" target/portable/dist/hearth-bridge
+echo "$(sed -n 's/^version = "\(.*\)"/\1/p' crates/hearth-bridge/Cargo.toml | head -1)+$BUILD" > target/portable/dist/hearth-bridge.version
 echo "target/portable/dist/hearth-bridge"

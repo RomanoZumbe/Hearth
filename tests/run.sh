@@ -39,7 +39,7 @@ server() {
     # Defaults (safe, silent) for every key the suite doesn't set itself.
     for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
         "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
-        "capture = false" "inputs = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0" "snapcast_announce = false"; do
+        "capture = false" "inputs = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0" "snapcast_announce = false" "bridge_builds = \"$WORK/no-bridge-builds\""; do
         grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
@@ -257,6 +257,7 @@ suite_bridgearm64() {
     server basic "null_outputs = 1" "endpoint_port = 19363"
     HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" HEARTH_EP_PORT=19363 run python3 tests/api/bridgeprog.py "$WORK"
 }
+suite_bridgeupdatearm64() { b="$WORK/bridge-builds-arm-$$"; server basic "null_outputs = 1" "endpoint_port = 19368" "bridge_builds = \"$b\""; HEARTH_EP_PORT=19368 HEARTH_BUILDS="$b" HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/bridgeupdate.py "$WORK"; }
 suite_kioskarm64() { server basic "null_outputs = 1" "endpoint_port = 19365" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19365 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/kiosk.py "$WORK"; }
 suite_serverarm64() {
     BIN_NATIVE=$BIN; BIN="$ARM64/qemu/hearth"
@@ -277,7 +278,8 @@ suite_bridgesgui() {
     dev="$WORK/bgui-devices-$$.json" mix="$WORK/bgui-mixer-$$.json"
     printf '%s' '{"volume": 50}' > "$mix"
     printf '%s' "{\"outputs\":[{\"id\":\"virtual-1\",\"name\":\"Fake DAC\",\"mixer\":\"$mix\"},{\"id\":\"virtual-2\",\"name\":\"Plain DAC\"}]}" > "$dev"
-    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "null_outputs = 1" "endpoint_port = 19357"
+    b="$WORK/bgui-builds-$$"; mkdir -p "$b"; printf 'build\n' > "$b/hearth-bridge-testarch"; printf '9.9.9-ui\n' > "$b/hearth-bridge-testarch.version"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "null_outputs = 1" "endpoint_port = 19357" "bridge_builds = \"$b\""
     HEARTH_EP_PORT=19357 run node tests/ui/bridges.mjs web
 }
 # Every per-output/per-input feature on a real bridge card and input (virtual devices only).
@@ -292,6 +294,7 @@ suite_groupsync() {
 suite_groupsyncgui() { FAKE_MPD_DELAY_MS=700 FAKE_MPD_PPM=300 fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/groupsync.mjs web; }
 suite_kiosk()    { server basic "null_outputs = 1" "endpoint_port = 19364" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19364 run python3 tests/api/kiosk.py "$WORK"; }
 suite_screen()   { server basic "null_outputs = 1" "endpoint_port = 19366"; HEARTH_EP_PORT=19366 run python3 tests/api/screen.py "$WORK"; }
+suite_bridgeupdate() { b="$WORK/bridge-builds-$$"; server basic "null_outputs = 1" "endpoint_port = 19367" "bridge_builds = \"$b\""; HEARTH_EP_PORT=19367 HEARTH_BUILDS="$b" run python3 tests/api/bridgeupdate.py "$WORK"; }
 suite_kioskgui() { server basic "null_outputs = 3"; run node tests/ui/kiosk.mjs web; }
 # The Pi image's first-boot setup and scripts (no server, no Pi).
 suite_piimage()  { URL=""; run python3 tests/pi/test_setup.py; }
@@ -307,9 +310,9 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui screen piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui screen bridgeupdate piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
-[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 serverarm64"
+[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 serverarm64"
 SUITES=${*:-$ALL}
 
 say "unit tests"

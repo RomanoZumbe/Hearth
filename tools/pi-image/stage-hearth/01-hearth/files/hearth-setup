@@ -80,6 +80,8 @@ def bridge_args(cfg, data_dir, screen=False):
     if screen:
         args += ["--display-file", "/run/hearth/screen"]
     args += ["--power-cmd", "/opt/hearth/bin/hearth-power"]
+    # updates from Hearth, with the previous build kept to go back to (hearth-bridge-start)
+    args += ["--update-dir", f"{data_dir}/update"]
     return args
 
 

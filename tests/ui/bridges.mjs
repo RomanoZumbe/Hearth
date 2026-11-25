@@ -11,7 +11,7 @@ w.prompt = () => promptAnswer;
 const EP_PORT = process.env.HEARTH_EP_PORT || "19357";
 const FAKE = new URL("../fakes/run_fake_bridge.py", import.meta.url).pathname;
 const cfg = {
-  id: "kitchen", name: "Kitchen", features: ["display", "brightness", "power"],
+  id: "kitchen", name: "Kitchen", features: ["display", "brightness", "power", "update"], arch: "testarch",
   outputs: [{ dev: "virtual-1", name: "USB DAC", max_rate: 192000, volume_control: "card mixer “PCM”" }, { dev: "virtual-2", name: "HDMI", max_rate: 48000 }],
   inputs: [{ dev: "system", name: "System sound", kind: "system", rate: 48000, channels: 2, bits: 16 }, { dev: "line-in", name: "Line in", kind: "input", rate: 96000, channels: 2, bits: 24 }],
 };
@@ -93,6 +93,12 @@ const pbtn = (a) => sec("kitchen").querySelector(`button[data-power="${a}"]`);
 check("restart and shut down buttons", !!pbtn("reboot") && !!pbtn("poweroff"));
 pbtn("reboot").click();
 check("…restart asked (after confirming)", await until(() => text($(".toast") || w.document.body).includes("restart")));
+// ---- updates: the server has a build for its architecture (9.9.9-ui)
+const upd = () => sec("kitchen")?.querySelector('button[data-update]');
+check("update offered with the server's version", await until(() => !!upd()) && upd().dataset.update === "9.9.9-ui" && text(sec("kitchen")).includes("this server offers 9.9.9-ui"));
+upd().click();
+check("…asked: the bridge's status shows it", await until(() => !!sec("kitchen")?.querySelector('[data-update-state="requested"]')));
+check("…and the button is gone meanwhile", !upd());
 check("a bridge without those features has no screen section or power buttons", !sec("server").querySelector("[data-display]") && !sec("server").querySelector("[data-power]"));
 
 // ---- toggling a switch keeps the place on the page

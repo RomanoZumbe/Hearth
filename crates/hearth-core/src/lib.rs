@@ -15,6 +15,7 @@ pub mod input;
 pub mod mixer;
 pub mod playback;
 pub mod proto;
+pub mod sha256;
 pub mod signal;
 pub mod sink;
 pub mod system_sound;

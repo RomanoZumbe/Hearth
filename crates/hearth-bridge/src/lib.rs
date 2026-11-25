@@ -26,6 +26,7 @@ use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
 pub mod screen;
+pub mod update;
 
 /// What this bridge offers and how it connects.
 #[derive(Debug, Clone, Default)]
@@ -60,6 +61,9 @@ pub struct Options {
     /// The server may restart or shut down this machine: run this command with `reboot` or
     /// `poweroff` as its argument.
     pub power_cmd: Option<String>,
+    /// The server may update this bridge: new builds are staged here (see [`update`]); whatever
+    /// starts the bridge has to run `DIR/hearth-bridge` when it exists.
+    pub update_dir: Option<PathBuf>,
 }
 
 /// Saved between runs.
@@ -122,6 +126,9 @@ pub fn run(opts: Options) -> ! {
     tracing::info!("bridge \"{name}\" ({id})");
     if let Some(f) = &opts.display_file {
         screen::start(f.clone());
+    }
+    if let Some(d) = &opts.update_dir {
+        update::start(d);
     }
     loop {
         let server = opts.server.clone();
@@ -270,6 +277,9 @@ fn features(opts: &Options) -> Vec<String> {
     if opts.power_cmd.is_some() {
         f.push("power".to_string());
     }
+    if opts.update_dir.is_some() {
+        f.push("update".to_string());
+    }
     f
 }
 
@@ -298,7 +308,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         protocol: proto::VERSION,
         id: id.to_string(),
         name: name.to_string(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: update::version(),
         max_rate: 0,
         capture: false,
         playback: false,
@@ -310,6 +320,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         host: client::machine_id(),
         kiosk: opts.kiosk_url_file.is_some(),
         features: features(opts),
+        arch: Some(std::env::consts::ARCH.to_string()),
     };
     proto::write_msg(&mut &stream, &Msg::Hello(hello))?;
     let sh = Arc::new(Shared {
@@ -352,6 +363,13 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
             match proto::read_msg(&mut reader)? {
                 Msg::Welcome { server } => {
                     tracing::info!("connected to \"{server}\"");
+                    if let Some(failed) = sh.opts.update_dir.as_deref().and_then(update::confirm) {
+                        let _ = sh.send(&Msg::UpdateStatus(proto::UpdateStatus {
+                            version: failed,
+                            state: "failed".into(),
+                            message: format!("the new build didn't start; back to {}", update::version()),
+                        }));
+                    }
                     send_devices(&sh, &mut max_rates)?;
                     spawn_device_watch(sh.clone(), max_rates.clone());
                 }
@@ -374,6 +392,17 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                 Msg::Kiosk(k) => write_kiosk_url(&sh, &k),
                 Msg::Activity(a) => screen::set_playing(a.playing),
                 Msg::Power(p) => power(&sh.opts, &p),
+                Msg::Update(u) => match &sh.opts.update_dir {
+                    Some(dir) => {
+                        let (sh2, dir) = (sh.clone(), dir.clone());
+                        let _ = std::thread::Builder::new().name("update".into()).spawn(move || {
+                            update::apply(sh2.addr, &dir, &u, |state, message| {
+                                let _ = sh2.send(&Msg::UpdateStatus(proto::UpdateStatus { version: u.version.clone(), state: state.into(), message }));
+                            })
+                        });
+                    }
+                    None => tracing::warn!("server offered update {}, but no --update-dir is set", u.version),
+                },
                 Msg::Volume(v) => match sh.controls.lock().get(&v.dev) {
                     Some(c) => c.set(Level { volume: v.volume.min(100), muted: v.muted }),
                     None => tracing::debug!("volume for {} ignored: Hearth doesn't use its mixer", v.dev),
@@ -562,7 +591,7 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
         protocol: proto::VERSION,
         id: format!("{}/{dev}", sh.id),
         name: dev.to_string(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: update::version(),
         max_rate,
         capture: false,
         playback: true,
@@ -574,6 +603,7 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
         host: None,
         kiosk: false,
         features: Vec::new(),
+        arch: None,
     };
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     proto::write_msg(&mut *writer.lock(), &Msg::Hello(hello))?;

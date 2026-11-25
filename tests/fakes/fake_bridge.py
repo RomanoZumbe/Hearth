@@ -91,7 +91,7 @@ class Card:
 
 
 class FakeBridge:
-    def __init__(self, port, id="kitchen", name="Kitchen", outputs=(), inputs=(), key=None, host=None, features=()):
+    def __init__(self, port, id="kitchen", name="Kitchen", outputs=(), inputs=(), key=None, host=None, features=(), arch=None):
         self.addr = ("127.0.0.1", port)
         self.id, self.name, self.key = id, name, key
         self.outputs, self.inputs = list(outputs), list(inputs)
@@ -106,6 +106,8 @@ class FakeBridge:
             hello["host"] = host
         if features:
             hello["features"] = list(features)
+        if arch:
+            hello["arch"] = arch
         self.send(1, json.dumps(hello).encode())
         self.connected = threading.Event()
         self.ended = threading.Event()
@@ -163,6 +165,8 @@ class FakeBridge:
                     self.log.append(("power", json.loads(p)))
                 elif ty == 24:
                     self.log.append(("activity", json.loads(p)))
+                elif ty == 25:
+                    self.log.append(("update", json.loads(p)))
         except (EOFError, OSError):
             pass
         self.ended.set()

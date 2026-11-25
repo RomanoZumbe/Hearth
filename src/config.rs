@@ -115,6 +115,10 @@ pub struct Config {
     /// for updates (`/api/app`) and downloads from `/app/hearth.apk`.
     #[serde(default = "default_app_dir")]
     pub app_dir: PathBuf,
+    /// Folder with bridge builds offered as updates: `hearth-bridge-<arch>` (aarch64, x86_64)
+    /// and next to each `hearth-bridge-<arch>.version` (`tools/publish_bridge.sh` fills it).
+    #[serde(default = "default_bridge_builds")]
+    pub bridge_builds: PathBuf,
     /// Show album/artist information from MusicBrainz and Wikipedia in the detail views
     /// (sends album and artist names to those services when a detail view is opened).
     #[serde(default = "default_true")]
@@ -160,6 +164,9 @@ fn default_lead() -> u64 {
 }
 fn default_app_dir() -> PathBuf {
     "android/app/build/outputs/apk/debug".into()
+}
+fn default_bridge_builds() -> PathBuf {
+    "target/bridge-builds".into()
 }
 fn default_rescan() -> u64 {
     60

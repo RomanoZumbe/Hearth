@@ -73,6 +73,9 @@ sudoers = cat("/etc/sudoers.d/hearth-power")
 check("hearth may restart and shut down, nothing else", "NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff" in sudoers and "ALL=(root) NOPASSWD: ALL" not in sudoers, sudoers)
 check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hearth-power") or "0440" in debugfs("stat /etc/sudoers.d/hearth-power"), debugfs("stat /etc/sudoers.d/hearth-power")[:300])
 check("sudo installed", exists("/usr/bin/sudo"))
+unit = cat("/etc/systemd/system/hearth-bridge.service")
+check("the bridge is always restarted (a failed update goes back after a few starts)", "StartLimitIntervalSec=0" in unit and "Restart=always" in unit, unit)
+check("the start script picks updates from /data", "/data/hearth/update" in cat("/opt/hearth/bin/hearth-bridge-start"))
 check("backlight writable for the screen's brightness", "chgrp video" in cat("/etc/udev/rules.d/70-hearth-backlight.rules"))
 
 # the boot partition, through mtools in a container

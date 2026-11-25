@@ -153,6 +153,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bridges/{id}/devices/{dev}", axum::routing::put(bridge_device))
         .route("/api/bridges/{id}/display", axum::routing::put(bridge_display))
         .route("/api/bridges/{id}/power", post(bridge_power))
+        .route("/api/bridges/{id}/update", post(bridge_update))
+        .route("/api/bridge-builds", get(bridge_builds))
         .route("/api/inputs/{id}/enabled", post(input_enabled))
         .route("/api/inputs/{id}/name", post(input_name))
         .route("/api/zones/{id}/input", post(zone_input))
@@ -196,6 +198,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/artists/{id}/appearances", get(artist_appearances))
         .route("/api/app", get(app_info))
         .route("/app/hearth.apk", get(app_apk))
+        .route("/bridge/{arch}/hearth-bridge", get(bridge_build_file))
         .route("/api/login", post(crate::auth::login))
         .route("/api/logout", post(crate::auth::logout))
         .route("/stream/{file}", get(stream))
@@ -1454,6 +1457,25 @@ struct PowerBody {
 async fn bridge_power(Path(id): Path<String>, Json(b): Json<PowerBody>) -> Result<StatusCode, ApiError> {
     blocking(move || crate::bridge::power(&id, &b.action)).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Switch a connected bridge to the server's build for its architecture (202: it downloads,
+/// checks and restarts; its status follows in the bridge list).
+async fn bridge_update(Path(id): Path<String>) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let version = blocking(move || crate::bridge::update(&id)).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "version": version }))))
+}
+
+/// Bridge builds offered as updates (`bridge_builds` folder).
+async fn bridge_builds() -> ApiResult<Value> {
+    Ok(Json(json!(tokio::task::spawn_blocking(crate::bridge::builds).await.unwrap_or_default())))
+}
+
+/// A bridge build (open like the Android app: bridges fetch it when told to update).
+async fn bridge_build_file(Path(arch): Path<String>) -> Result<Response, ApiError> {
+    let b = tokio::task::spawn_blocking(move || crate::bridge::build_for(&arch)).await.ok().flatten().ok_or_else(|| not_found("bridge build"))?;
+    let data = tokio::fs::read(&b.path).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::HeaderName::from_static("x-hearth-sha256"), b.sha256)], data).into_response())
 }
 
 fn bridge_entry(s: &AppState, id: &str) -> ApiResult<Value> {

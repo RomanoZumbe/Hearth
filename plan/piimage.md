@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phases 1–4 done** (2026-11-25); phases 5–7 open. Self-contained.
+Status: **phases 1–5 done** (2026-11-25); phases 6–7 open. Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -210,6 +210,44 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
    - Settings → Bridges shows "Update" for bridges that are behind. The bridge downloads over
      HTTP, checks the sha256, and keeps the previous version on `/data` (A/B) to fall back to
      if the new one doesn't start. Then systemd restarts it.
+
+   *As built:*
+   - **Builds:** `tools/build_id.sh` gives the git commit, plus a timestamp when there are
+     uncommitted changes. `build_arm64.sh` and `build_bridge_portable.sh` stamp it into the
+     bridge (`HEARTH_BUILD`; version `0.1.0+<id>`) and write `dist/hearth-bridge.version`.
+     `tools/publish_bridge.sh` builds both and copies them into the server's `bridge_builds`
+     folder (default `target/bridge-builds`) as `hearth-bridge-<arch>` + `.version`.
+     "Behind" means a different version, not an older one: the bridge follows the server.
+   - **HEP:** Hello `arch` and feature `update`; 25 Update `{version, http_port, path, sha256,
+     size}`; 26 UpdateStatus `{version, state: downloading|restarting|failed, message}`.
+   - **Server:** `GET /api/bridge-builds` (the checksum is cached by size and modification
+     time), `GET /bridge/{arch}/hearth-bridge` (open, like the APK),
+     `POST /api/bridges/{id}/update` (202). The bridge list gains `arch`, `update` (offered
+     version and size) and `update_status`.
+   - **Bridge** (`--update-dir`, module `update`): plain HTTP GET from the server's web port,
+     size and SHA-256 check (own SHA-256 in hearth-core, no new dependency), then in the
+     folder: what ran becomes `.prev` (or a stale `.prev` goes when the built-in program
+     ran), plus `trying`, `trying.version` and the new `hearth-bridge`. Then it exits. A
+     build on trial removes `trying` once connected, or exits after 120 s without a
+     connection. It reports a `rolled-back` note to the server as a failed update.
+   - **Image:**
+     - `hearth-bridge-start` runs the staged build and counts its starts in `trying`; at
+       the fourth it puts `.prev` back (or moves the failed build aside for the built-in
+       one);
+     - `StartLimitIntervalSec=0` on the service, so systemd never stops restarting it;
+     - hearth-setup passes `--update-dir /data/hearth/update`.
+   - **Web:** Settings → Devices shows "Update to …" (what runs, what the server offers, the
+     size), then the progress, or why it failed.
+   - **Tests:**
+     - suite `bridgeupdate` (25 checks) plus `bridgeupdatearm64`: the real bridge started by
+       the image's start script under a small supervisor (instead of systemd). It covers
+       listing, download, update and keep, a build that exits at once and one that never
+       connects (both go back after three starts and are reported), and bridges without
+       `--update-dir`;
+     - `piimage` +1: the start script's A/B and rollback;
+     - `bridgesgui` +3; unit tests: SHA-256 vectors, response parsing, checks, staging.
+   - **Only the bridge updates;** the server, kiosk script and system files change with a new
+     image.
 
 6. **Buttons, knob, IR remote.**
    - Device-tree overlays (`rotary-encoder`, `gpio-key`, `gpio-ir` with `ir-keytable`) turn

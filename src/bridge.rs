@@ -45,6 +45,9 @@ struct Saved {
     address: String,
     #[serde(default)]
     version: String,
+    /// CPU architecture it reported (for updates).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    arch: String,
     /// Last connection (ms since the epoch).
     #[serde(default)]
     last_seen: i64,
@@ -112,6 +115,8 @@ struct Online {
     features: Vec<String>,
     /// Last [`Msg::Activity`] sent: whether the zone its screen shows is playing.
     activity_sent: Option<bool>,
+    /// How the last update went (reported by the bridge), while connected.
+    update_status: Option<proto::UpdateStatus>,
 }
 
 impl Online {
@@ -417,8 +422,9 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
         s.reported_name = hello.name.clone();
         s.address = peer.split(':').next().unwrap_or(peer).to_string();
         s.version = hello.version.clone();
+        s.arch = hello.arch.clone().filter(|a| valid_arch(a)).unwrap_or_default();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None });
+        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None, update_status: None });
         persist(r, &key);
         notify(r);
         Ok(())
@@ -494,6 +500,16 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                         crate::output::volume_changed(&oid);
                     }
                 }
+                Msg::UpdateStatus(mut st) => with(|r| {
+                    st.version = st.version.chars().take(64).collect();
+                    st.message = st.message.chars().take(300).collect();
+                    tracing::info!("bridge {key}: update to {}: {}{}", st.version, st.state, if st.message.is_empty() { String::new() } else { format!(" ({})", st.message) });
+                    if let Some(on) = r.online.get_mut(&key).filter(|o| Arc::ptr_eq(&o.conn, &conn)) {
+                        on.update_status = Some(st);
+                        notify(r);
+                    }
+                    Ok(())
+                })?,
                 other => tracing::debug!("bridge {key}: unexpected {other:?}"),
             }
         }
@@ -696,6 +712,10 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
             "same_machine": on.is_some_and(|o| o.same_machine),
             "outputs": outputs, "inputs": inputs,
             "features": on.map(|o| o.features.clone()).unwrap_or_default(),
+            "arch": s.arch,
+            "update": on.filter(|o| o.has("update")).and_then(|_| build_for(&s.arch)).filter(|b| b.version != s.version)
+                .map(|b| json!({ "version": b.version, "size": b.size })),
+            "update_status": on.and_then(|o| o.update_status.as_ref()).map(|u| json!({ "version": u.version, "state": u.state, "message": u.message })),
             "display": json!({
                 "on": s.display.on.unwrap_or(true), "output": s.display.output, "shown_output": shown_output(r, key),
                 "rotate": s.display.rotate, "brightness": s.display.brightness, "sleep_minutes": s.display.sleep_minutes.unwrap_or(0),
@@ -997,6 +1017,105 @@ fn update_activity(zones: &ZoneManager) {
         }
         Ok(())
     });
+}
+
+// ---------- updates ----------
+
+static BUILDS_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+pub fn set_builds_dir(dir: std::path::PathBuf) {
+    let _ = BUILDS_DIR.set(dir);
+}
+
+fn valid_arch(a: &str) -> bool {
+    !a.is_empty() && a.len() <= 32 && a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// A bridge build offered as an update.
+#[derive(Debug, Clone, Serialize)]
+pub struct Build {
+    pub arch: String,
+    pub version: String,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(skip)]
+    pub path: std::path::PathBuf,
+}
+
+/// The build for one architecture: `hearth-bridge-<arch>` and its `.version` in the builds
+/// folder. The checksum is computed once per file (size and modification time).
+pub fn build_for(arch: &str) -> Option<Build> {
+    if !valid_arch(arch) {
+        return None;
+    }
+    let dir = BUILDS_DIR.get()?;
+    let path = dir.join(format!("hearth-bridge-{arch}"));
+    let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+    let version = std::fs::read_to_string(dir.join(format!("hearth-bridge-{arch}.version"))).ok()?.trim().to_string();
+    if version.is_empty() {
+        return None;
+    }
+    static SUMS: OnceLock<Mutex<HashMap<std::path::PathBuf, (u64, std::time::SystemTime, String)>>> = OnceLock::new();
+    let stamp = (meta.len(), meta.modified().ok()?);
+    let mut sums = SUMS.get_or_init(Default::default).lock();
+    let sha256 = match sums.get(&path) {
+        Some((len, t, sum)) if (*len, *t) == stamp => sum.clone(),
+        _ => {
+            let sum = proto_sha256(&path)?;
+            sums.insert(path.clone(), (stamp.0, stamp.1, sum.clone()));
+            sum
+        }
+    };
+    Some(Build { arch: arch.to_string(), version, size: meta.len(), sha256, path })
+}
+
+fn proto_sha256(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = crate::sha256::Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(h.hex())
+}
+
+/// Every build in the builds folder.
+pub fn builds() -> Vec<Build> {
+    let Some(dir) = BUILDS_DIR.get() else { return Vec::new() };
+    let mut archs: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_prefix("hearth-bridge-")?.strip_suffix(".version").map(str::to_string))
+        .collect();
+    archs.sort();
+    archs.iter().filter_map(|a| build_for(a)).collect()
+}
+
+/// Tell a connected bridge to switch to the server's build for its architecture.
+pub fn update(key: &str) -> Result<String> {
+    let &(http_port, _) = WEB.get().ok_or_else(|| anyhow!("the web server isn't set up"))?;
+    with(|r| {
+        let on = r.online.get(key).ok_or_else(|| anyhow!("bridge {key} is not connected"))?;
+        if !on.has("update") {
+            bail!("bridge {key} can't be updated from here (started without --update-dir)");
+        }
+        let s = r.saved.get(key).cloned().unwrap_or_default();
+        let b = build_for(&s.arch).ok_or_else(|| anyhow!("no bridge build for {} here", if s.arch.is_empty() { "its architecture" } else { &s.arch }))?;
+        tracing::info!("bridge {key}: update {} → {}", s.version, b.version);
+        on.conn
+            .send(Msg::Update(proto::Update { version: b.version.clone(), http_port, path: format!("/bridge/{}/hearth-bridge", b.arch), sha256: b.sha256, size: b.size }))
+            .map_err(|e| anyhow!("bridge {key} unreachable: {e}"))?;
+        let on = r.online.get_mut(key).expect("online");
+        on.update_status = Some(proto::UpdateStatus { version: b.version.clone(), state: "requested".into(), message: String::new() });
+        notify(r);
+        Ok(b.version)
+    })
 }
 
 /// Forget a bridge that isn't connected (its settings are deleted).

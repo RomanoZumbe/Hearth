@@ -19,6 +19,10 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 # --display-file FILE: Hearth sets up that screen (on/off, rotation, brightness, off when
 # idle); the bridge writes the wanted state there. --power-cmd CMD: Hearth may restart or shut
 # down the machine (runs CMD reboot / CMD poweroff). Both in Settings -> Devices.
+# --update-dir DIR: Hearth may update the bridge (Settings -> Devices -> Update): it downloads,
+# checks and keeps new builds in DIR and exits; whatever starts it runs DIR/hearth-bridge.
+tools/publish_bridge.sh                # build the bridge for Pis and x86-64 and offer it as an
+                                       # update (folder: bridge_builds, default target/bridge-builds)
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
 tools/pi-image/build.sh                # a Raspberry Pi card image: bridge + screen (tools/pi-image/README.md)
 tools/build_arm64.sh                   # Raspberry Pi 3/4/5 (64-bit) builds of server and bridge,
