@@ -36,6 +36,9 @@ struct Args {
     /// Don't offer system sound (what this machine plays).
     #[arg(long)]
     no_system_sound: bool,
+    /// Don't tell Hearth what the media player plays (MPRIS) while system sound is shared.
+    #[arg(long)]
+    no_media_info: bool,
     /// Card audio format to ask for when Hearth has no preference: f32, s24, s16 or flac.
     #[arg(long, value_parser = ["f32", "s24", "s16", "flac"])]
     format: Option<String>,
@@ -86,6 +89,7 @@ fn main() {
         all_devices: a.all_devices,
         inputs: !a.no_inputs,
         system_sound: !a.no_system_sound,
+        no_media_info: a.no_media_info,
         format: a.format.filter(|f| f != "f32"),
         state: a.state,
         kiosk_url_file: a.kiosk_url_file,

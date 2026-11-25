@@ -122,6 +122,10 @@ async fn main() -> Result<()> {
     }
     hearth::metadata::set_contact(cfg.metadata_contact.clone());
     hearth::eqassign::init(zones.settings().clone(), lib.clone());
+    {
+        let zones = zones.clone();
+        hearth::recognize::init(Box::new(move |input| zones.input_meta_changed(input)));
+    }
     if cfg.online_artwork {
         hearth::metadata::start(lib.clone(), events.clone(), cfg.metadata_contact.clone());
     }

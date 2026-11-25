@@ -63,9 +63,10 @@ check("…and From the theme gives it back", await until(() => root.dataset.icon
 $$(".theme-card").find((c) => text(c).includes("Dracula")).click();
 check("a theme without icons → Hearth's", await until(() => root.dataset.iconSet === "hearth") && [...base].every(([id, html]) => sym(id)?.outerHTML === html));
 
-// another device on the same profile picks an icon set
+// another device on the same profile picks an icon set (once this browser's changes are saved)
+for (let i = 0; i < 60 && (await profile()).theme !== "dracula"; i++) await sleep(50);
 await nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { icon_set: "hearth-thin" } }) });
-check("profile change applies live", await until(() => root.dataset.iconSet === "hearth-thin" && w.localStorage.getItem("hearth.iconSet") === "hearth-thin"));
+check("profile change applies live", await until(() => root.dataset.iconSet === "hearth-thin" && w.localStorage.getItem("hearth.iconSet") === "hearth-thin"), JSON.stringify([root.dataset.iconSet, w.localStorage.getItem("hearth.iconSet"), (await profile()).icon_set, (await profile()).theme]));
 check("…and the picker shows it", await until(() => btn("hearth-thin")?.classList.contains("on")));
 
 check("no JS errors", errors.length === 0, errors.join("\n"));

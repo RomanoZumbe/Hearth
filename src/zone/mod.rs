@@ -294,6 +294,9 @@ pub struct ZoneSnapshot {
     pub external: Option<String>,
     /// Song title from a live radio stream.
     pub live_title: Option<String>,
+    /// What plays on the live input this zone plays, as its source says (see `crate::recognize`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recognized: Option<crate::recognize::Shown>,
     /// Every output is a Sonos speaker, so TIDAL/Spotify can play here.
     pub streaming: bool,
     /// The user gave this zone a name of its own.
@@ -331,6 +334,11 @@ impl ZoneState {
         }
     }
 
+    /// The live input this zone plays, if it plays one.
+    pub fn input_id(&self) -> Option<&str> {
+        self.index.and_then(|i| self.queue.get(i)).and_then(|q| q.stream_url.as_deref()).and_then(|u| u.strip_prefix("capture:"))
+    }
+
     pub fn snapshot(&self, id: &str) -> ZoneSnapshot {
         ZoneSnapshot {
             id: id.to_string(),
@@ -338,6 +346,7 @@ impl ZoneState {
             default_name: self.names.default_name(&self.outputs),
             external: self.external.as_ref().map(|e| e.label.clone()),
             live_title: self.live_title.clone(),
+            recognized: self.input_id().and_then(crate::recognize::get),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
             sleep: self.sleep,
@@ -657,6 +666,22 @@ impl ZoneManager {
 
     pub fn outputs(&self) -> Vec<OutputInfo> {
         self.outputs.lock().iter().map(|o| o.info()).collect()
+    }
+
+    /// What an input plays changed: zones playing it are announced again.
+    pub fn input_meta_changed(&self, input_id: &str) {
+        let snaps: Vec<ZoneSnapshot> = self
+            .zones
+            .lock()
+            .iter()
+            .filter_map(|(id, z)| {
+                let st = z.state.lock();
+                (st.input_id() == Some(input_id)).then(|| st.snapshot(id))
+            })
+            .collect();
+        for snap in snaps {
+            let _ = self.events.send(Event::ZoneChanged { zone: snap });
+        }
     }
 
     pub fn output(&self, id: &str) -> Option<Arc<Output>> {

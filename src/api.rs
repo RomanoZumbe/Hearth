@@ -117,6 +117,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums/{id}/cover/search", get(album_cover_search))
         .route("/api/albums/{id}/cover/pick", post(album_cover_pick))
         .route("/api/covers/versions", get(cover_versions))
+        .route("/api/inputs/{id}/art", get(input_art))
         .route("/api/covers/sources", get(cover_sources))
         .route("/api/covers/search/{token}/{n}/thumb", get(cover_thumb))
         .route("/api/settings/discogs", axum::routing::put(discogs_token_put))
@@ -436,6 +437,12 @@ async fn album_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b
     let mut r = apply_edits(&s, changes).await?;
     r["album_id"] = r["tracks"][ids[0].to_string()].clone();
     Ok(Json(r))
+}
+
+/// The cover of what plays on a live input (from its source).
+async fn input_art(Path(id): Path<String>) -> Result<Response, ApiError> {
+    let (data, mime) = crate::recognize::art(&id).ok_or_else(|| not_found("cover"))?;
+    Ok(([(header::CONTENT_TYPE, mime.to_string()), (header::CACHE_CONTROL, "private, max-age=3600".into())], data).into_response())
 }
 
 fn cover_changed(s: &AppState, album_id: i64, v: i64) -> Value {
@@ -1928,6 +1935,7 @@ async fn inputs(State(s): State<AppState>, Query(q): Query<InputsQuery>) -> ApiR
                 "rate": i.rate, "channels": i.channels, "bits": i.bits,
                 "active": i.active, "listeners": i.listeners, "blocked_zones": blocked,
                 "enabled": true, "own": crate::inputs::is_ours(&i.id), "device_name": device_name,
+                "recognized": crate::recognize::get(&i.id),
             })
         })
         .collect();

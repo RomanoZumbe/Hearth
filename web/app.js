@@ -648,6 +648,7 @@ function onEvent(m) {
       if (AP.box?.isConnected && !ED.open) loadThemes(AP.box);
       break;
     case "zone_changed":
+      if (m.zone.recognized) m.zone.recognized._at = performance.now();
       S.zones.set(m.zone.id, m.zone);
       if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
       S.pos.set(m.zone.id, { ms: m.zone.position_ms, at: performance.now() });
@@ -804,6 +805,22 @@ function playService(service, kind, id, start = 0) {
   attempt(() => post(`/zones/${z.id}/play_service`, { service, kind, id, start }), `Playing on ${z.name} via Sonos`);
 }
 const isLive = (item) => item.source === "radio" || item.source === "capture";
+/// What a zone shows as playing: a live input's item, with the track its source reported
+/// (a PC's media player, a phone) laid over it, so it looks like a library track.
+function shownItem(z) {
+  const np = z?.now_playing, rec = z?.recognized;
+  if (!np || !rec || !isLive(np)) return np;
+  return { ...np, title: rec.title, artist: rec.artist || np.title, album: rec.album || "", album_id: 0, track_id: 0, art_url: rec.art_url || null, duration_ms: rec.duration_ms || 0, recognized: rec };
+}
+/// Where a recognised track is now (from its source's last report).
+function recPosition(z) {
+  const rec = z?.recognized;
+  if (!rec || rec.position_ms == null) return 0;
+  const p = rec.position_ms + (rec.playing && rec._at ? performance.now() - rec._at : 0);
+  return rec.duration_ms ? Math.min(p, rec.duration_ms) : p;
+}
+const recLabel = (rec) => rec.player || ({ mpris: "the computer", android: "the phone", acoustid: "AcoustID" }[rec.source] || rec.source);
+const recChip = (rec, cls = "np-chip") => h("span", { class: `${cls} rec-chip`, title: `What ${recLabel(rec)} says is playing on this input` }, `via ${recLabel(rec)}`);
 let liveInputs = [];
 async function loadInputs() {
   try { liveInputs = await api("/inputs"); } catch { liveInputs = []; }
@@ -1734,7 +1751,7 @@ function renderPlayer() {
   const z = currentZone();
   // Inside the Android app: tell it which zone the system media controls should follow.
   if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
-  const np = z?.now_playing;
+  const np = shownItem(z);
   renderZoneCtl();
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   markPlayingCards(np && !np.art_url ? np.album_id || null : null);
@@ -1743,7 +1760,8 @@ function renderPlayer() {
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
   const live = np && isLive(np);
-  if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
+  if (live && np.recognized) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", [np.artist, np.album].filter(Boolean).join(" · "), " ", recChip(np.recognized, "rec-mini"));
+  else if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
   const playing = z?.state === "playing";
@@ -1754,7 +1772,7 @@ function renderPlayer() {
   P.repeat.classList.toggle("on", z?.repeat && z.repeat !== "off");
   P.repeatOne.textContent = z?.repeat === "one" ? "1" : "";
   P.seek.disabled = !np || live || !np.duration_ms;
-  P.dur.textContent = live ? "LIVE" : np ? fmtTime(np.duration_ms) : "0:00";
+  P.dur.textContent = live && !np.recognized?.duration_ms ? "LIVE" : np ? fmtTime(np.duration_ms) : "0:00";
   P.shuffle.disabled = P.repeat.disabled = !!z?.external || live;
   if (z?.external) {
     P.fmt.textContent = z.external;
@@ -1790,7 +1808,15 @@ function renderPlayer() {
 
 function tick() {
   const z = currentZone();
-  const np = z?.now_playing;
+  const np = shownItem(z);
+  if (np?.recognized && np.duration_ms) {
+    const pos = recPosition(z);
+    P.cur.textContent = fmtTime(pos);
+    P.seek.value = Math.round((pos / np.duration_ms) * 1000);
+    setRangeFill(P.seek);
+    drawPlayerWaveform(z);
+    return;
+  }
   if (!np || P.seeking) {
     if (!np) { P.cur.textContent = "0:00"; P.seek.value = 0; setRangeFill(P.seek); }
     drawPlayerWaveform(z);
@@ -3507,8 +3533,8 @@ function npCoverColor(img, el) {
 
 function renderNow() {
   const z = currentZone();
-  const np = z?.now_playing;
-  NP.key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
+  const np = shownItem(z);
+  NP.key = np ? `${z.id}|${z.index}|${np.title}|${np.art_url || ""}` : `${z?.id}|none`;
   const root = h("div", { class: "np-view", "data-hide": LAYOUT_SLOTS.now.items.map(([id]) => id).filter((id) => !layoutHas("now", id)).join(" ") });
   const bg = h("div", { class: "np-bg" });
   root.append(bg, h("div", { class: "np-shade" }));
@@ -3538,6 +3564,7 @@ function renderNow() {
   const eqOn = z.outputs.some((o) => S.outputs.find((x) => x.id === o.id)?.eq_active);
   const quality = [
     live ? h("span", { class: "live-pill" }, "LIVE") : null,
+    np.recognized ? recChip(np.recognized) : null,
     z.external ? h("span", { class: "np-chip" }, z.external) : null,
     s && z.signal_path?.quality
       ? h("button", { class: `np-chip sp sp-${z.signal_path.quality}`, type: "button", title: "Signal path", onclick: (e) => openSignalPath(e.currentTarget, z.id) },
@@ -3546,11 +3573,11 @@ function renderNow() {
     eqOn ? h("a", { class: "np-chip eq", href: `#/eq/${encodeURIComponent(z.outputs[0].id)}` }, "EQ on") : null,
   ];
   NP.ui = {
-    pos: h("span", {}, "0:00"), dur: h("span", {}, live ? "LIVE" : fmtTime(np.duration_ms)), bar: h("div", { class: "np-progress-fill" }),
+    pos: h("span", {}, "0:00"), dur: h("span", {}, live && !np.recognized?.duration_ms ? "LIVE" : fmtTime(np.duration_ms)), bar: h("div", { class: "np-progress-fill" }),
     wf: h("canvas", { class: "np-wf", "aria-hidden": "true" }),
     canvas: h("canvas", { class: "np-spectrum", "aria-hidden": "true" }), cover, root,
   };
-  const progress = h("div", { class: `np-progress${live || !np.duration_ms ? " live" : ""}`, onclick: (e) => {
+  const progress = h("div", { class: `np-progress${(live && !np.recognized) || !np.duration_ms ? " live" : ""}${np.recognized ? " recognized" : ""}`, onclick: (e) => {
     if (live || !np.duration_ms) return;
     const r = e.currentTarget.getBoundingClientRect();
     control("seek", { position_ms: Math.round(((e.clientX - r.left) / (r.width || 1)) * np.duration_ms) });
@@ -3715,13 +3742,13 @@ function npRefreshEq() {
 }
 
 function npOnZoneChange() {
-  const z = currentZone(), np = z?.now_playing;
-  const key = np ? `${z.id}|${z.index}|${np.title}` : `${z?.id}|none`;
+  const z = currentZone(), np = shownItem(z);
+  const key = np ? `${z.id}|${z.index}|${np.title}|${np.art_url || ""}` : `${z?.id}|none`;
   if (key !== NP.key || !NP.ui) return renderNow();
   const btn = NP.ui.root.querySelector(".np-controls .play");
   if (btn) btn.replaceChildren(icon(z.state === "playing" ? "pause" : "play"));
   const a = NP.ui.root.querySelector(".np-artist");
-  if (a && isLive(np)) a.textContent = z.live_title || np.artist;
+  if (a && isLive(np) && !np.recognized) a.textContent = z.live_title || np.artist;
 }
 
 async function npLoadEq(z) {
@@ -3763,27 +3790,29 @@ function npFrame(t) {
   NP.raf = requestAnimationFrame(npFrame);
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
-  const z = currentZone(), np = z?.now_playing;
+  const z = currentZone(), np = shownItem(z);
+  const posOf = () => (np?.recognized ? recPosition(z) : livePosition(z));
+  const hasBar = np && np.duration_ms && (!isLive(np) || np.recognized);
   if (NP.ui.vu) { npSpectrumStep(dt); npVu(performance.now() - (NP.spec?.last || 0) < 1200 ? NP.levels : null, dt, t); return; }
   const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
   prog?.classList.toggle("has-scope", !!scope);
-  stepWaveFx("now", dt, NP.ui.wf, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, scope ? SCOPE.shown : null);
-  if (np && np.duration_ms && !isLive(np)) {
-    const pos = Math.min(livePosition(z), np.duration_ms);
+  stepWaveFx("now", dt, NP.ui.wf, hasBar ? Math.min(1, posOf() / np.duration_ms) : 1, scope ? SCOPE.shown : null);
+  if (hasBar) {
+    const pos = Math.min(posOf(), np.duration_ms);
     NP.ui.pos.textContent = fmtTime(pos);
     NP.ui.bar.style.width = `${(pos / np.duration_ms) * 100}%`;
     const anim = Wave.animates(waveLook("now")) && !motionOpts().reduced;
     if (!scope && (anim || t - (NP.wfAt || 0) > 100)) { // ~10 redraws per second is plenty for a plain seek bar
       NP.wfAt = t;
-      const wf = waveSource("now") === "waveform" ? waveformFor(np.track_id) : null;
+      const wf = waveSource("now") === "waveform" && np.track_id ? waveformFor(np.track_id) : null;
       prog?.classList.toggle("has-wf", !!wf);
       if (wf) paintWaveOn("now", NP.ui.wf, { source: "waveform", bars: (n) => Wave.waveformBars(wf, n) }, pos / np.duration_ms, NP.ui.root);
     }
   }
   if (scope) {
     prog?.classList.add("has-wf");
-    paintWaveOn("now", NP.ui.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, np && np.duration_ms && !isLive(np) ? Math.min(1, livePosition(z) / np.duration_ms) : 1, NP.ui.root);
+    paintWaveOn("now", NP.ui.wf, { source: "live", trace: SCOPE.shown, gain: SCOPE.gain }, hasBar ? Math.min(1, posOf() / np.duration_ms) : 1, NP.ui.root);
   }
   const live = npSpectrumStep(dt);
   const sp = NP.spec;
@@ -7009,18 +7038,39 @@ function findTheme(themes, id) {
 /** Save choices to this browser's profile (nothing when it follows none). */
 /// Saves go to the server one after the other, in the order they were made: sent at once,
 /// quick changes could arrive out of order, and an earlier save would overwrite a later one.
-let prefChain = Promise.resolve();
+/// Changes made while a save is on its way are combined and sent together right after it.
+let prefInFlight = null, prefNext = null;
 function savePref(patch) {
   const id = profileId();
   if (id === "local" || !AP.ready) return Promise.resolve();
-  const run = async () => {
+  if (prefNext && prefNext.id === id) { Object.assign(prefNext.patch, patch); return prefNext.done; }
+  const send = async (pid, data) => {
+    let p = null;
     try {
-      const p = await api(`/appearance/profiles/${encodeURIComponent(id)}`, { method: "PUT", body: { data: patch } });
+      p = await api(`/appearance/profiles/${encodeURIComponent(pid)}`, { method: "PUT", body: { data } });
       upsertProfile(p);
     } catch (e) { toast(`Couldn't save to the profile: ${e.message}`, true); }
+    return p;
   };
-  prefChain = prefChain.then(run, run);
-  return prefChain;
+  const after = async (p) => {
+    if (prefNext) {
+      const next = prefNext;
+      prefNext = null;
+      return send(next.id, next.patch).then(after);
+    }
+    prefInFlight = null;
+    // the last save of a run comes back with the profile as the server has it, including what
+    // another device changed meanwhile (whose announcement may now look older): follow it
+    if (p && p.id === profileId()) applyProfileData(p.data);
+    return p;
+  };
+  if (!prefInFlight) {
+    prefInFlight = send(id, { ...patch }).then(after);
+    return prefInFlight;
+  }
+  prefNext = { id, patch: { ...patch } };
+  prefNext.done = prefInFlight;
+  return prefInFlight;
 }
 /// The newest state of each profile seen (its updated_at): several quick changes here are saved
 /// one after the other, and the server announces each; a late announcement of an earlier save

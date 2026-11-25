@@ -531,6 +531,13 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                         crate::output::volume_changed(&oid);
                     }
                 }
+                Msg::InputMeta(m) => {
+                    // what plays on one of its inputs (the desktop's media player)
+                    let known = with(|r| Ok(r.online.get(&key).filter(|_| ours(r)).is_some_and(|o| o.devices.inputs.iter().any(|i| i.dev == m.dev))))?;
+                    if known {
+                        crate::recognize::set(&source_id(&key, &m.dev), m);
+                    }
+                }
                 Msg::Control(c) => {
                     // Its buttons, knob and remote act on the bridge's zone (the one its screen shows).
                     let target = with(|r| {
@@ -567,6 +574,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
     conn.alive.store(false, Ordering::Relaxed);
     let _ = with(|r| {
         if ours(r) {
+            crate::recognize::clear_prefix(&format!("bi:{key}:"));
             let mut on = r.online.remove(&key).expect("ours");
             let devs: Vec<String> = on.cards.keys().cloned().collect();
             for d in devs {

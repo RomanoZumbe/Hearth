@@ -40,6 +40,7 @@
 //! | 25 Update       | srv→br | JSON [`Update`]: download this bridge build, check it and restart into it (feature `update`) |
 //! | 26 UpdateStatus | br→srv | JSON [`UpdateStatus`]: how an update went (downloading, failed, restarting) |
 //! | 27 Control      | br→srv | JSON [`Control`]: a button, knob or remote on the bridge machine (feature `controls`) |
+//! | 28 InputMeta    | br→srv | JSON [`InputMeta`]: what plays on one of its inputs, as the source says (older servers ignore it) |
 //!
 //! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
 //! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23),
@@ -137,6 +138,37 @@ pub struct Control {
     /// Volume steps, + louder, − quieter.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub steps: i32,
+}
+
+/// Message 28: what plays on an input, as the source itself says (the desktop's media player
+/// through MPRIS, a phone's media session). An empty `title` clears it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InputMeta {
+    pub dev: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_ms: Option<u64>,
+    #[serde(default)]
+    pub playing: bool,
+    /// A cover the server can fetch (http/https).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+    /// A cover the server can't fetch (a local file), as base64 (at most 512 KB of picture).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
+    /// Where it comes from: "mpris", "android".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The playing app ("Spotify", "Firefox").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<String>,
 }
 
 fn is_zero(v: &i32) -> bool {
@@ -315,6 +347,7 @@ pub enum Msg {
     Update(Update),
     UpdateStatus(UpdateStatus),
     Control(Control),
+    InputMeta(InputMeta),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -548,6 +581,10 @@ impl Msg {
                 p.extend(serde_json::to_vec(x).unwrap());
                 27
             }
+            Msg::InputMeta(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                28
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -663,6 +700,7 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         25 => Msg::Update(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         26 => Msg::UpdateStatus(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         27 => Msg::Control(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        28 => Msg::InputMeta(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -790,6 +828,7 @@ mod tests {
             Msg::UpdateStatus(UpdateStatus { version: "0.2.0+abc".into(), state: "failed".into(), message: "checksum".into() }),
             Msg::Control(Control { action: "volume".into(), steps: -3 }),
             Msg::Control(Control { action: "next".into(), steps: 0 }),
+            Msg::InputMeta(InputMeta { dev: "system".into(), title: "Song".into(), artist: "Band".into(), duration_ms: Some(180_000), playing: true, art: Some("AAEC".into()), ..Default::default() }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

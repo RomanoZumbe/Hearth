@@ -26,6 +26,7 @@ pub mod inputs;
 pub mod library;
 pub mod metadata;
 pub mod mbfill;
+pub mod recognize;
 pub mod mpd;
 pub mod output;
 pub mod replaygain;

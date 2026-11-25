@@ -26,6 +26,7 @@ use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
 pub mod keys;
+pub mod mpris;
 pub mod screen;
 pub mod update;
 
@@ -49,6 +50,8 @@ pub struct Options {
     pub inputs: bool,
     /// Offer system sound (what this machine plays), if a capture tool is installed.
     pub system_sound: bool,
+    /// Don't tell the server what the media player plays while the system sound is sent.
+    pub no_media_info: bool,
     /// Card audio format to ask for when the server has no preference.
     pub format: Option<String>,
     /// State file (stable id, last server).
@@ -190,6 +193,8 @@ struct Shared {
     controls: Mutex<HashMap<String, mixer::Control>>,
     /// Each card's mixer, looked up once (finding the system mixer runs a command).
     mixers: Mutex<HashMap<String, Option<Mixer>>>,
+    /// The media-player watcher runs (while the system sound is sent).
+    meta_watch: AtomicBool,
 }
 
 impl Shared {
@@ -362,6 +367,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         captures: Mutex::new(HashMap::new()),
         controls: Mutex::new(HashMap::new()),
         mixers: Mutex::new(HashMap::new()),
+        meta_watch: AtomicBool::new(false),
     });
 
     *CURRENT.lock() = Some(sh.clone());
@@ -697,6 +703,71 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
     result
 }
 
+// ---------- what the desktop's media player plays (InputMeta) ----------
+
+/// While the system sound is sent: tell the server what the media player plays (MPRIS),
+/// when it changes and every 30 s; clear it when sending stops.
+fn watch_media(sh: &Arc<Shared>) {
+    if sh.meta_watch.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let sh = sh.clone();
+    let _ = std::thread::Builder::new().name("media-info".into()).spawn(move || {
+        let mut last: Option<proto::InputMeta> = None;
+        let mut sent_at = std::time::Instant::now();
+        let mut art_cache: Option<(String, Option<String>)> = None;
+        while sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system") {
+            let m = match mpris::now_playing() {
+                Some(t) => {
+                    let (art_url, art) = match t.art_url.as_deref() {
+                        Some(u) if u.starts_with("http://") || u.starts_with("https://") => (Some(u.to_string()), None),
+                        Some(u) if u.starts_with("file://") => {
+                            if art_cache.as_ref().is_none_or(|(k, _)| k != u) {
+                                art_cache = Some((u.to_string(), mpris::local_art(u).map(|d| hearth_core::b64::encode(&d))));
+                            }
+                            (None, art_cache.as_ref().and_then(|(_, a)| a.clone()))
+                        }
+                        _ => (None, None),
+                    };
+                    proto::InputMeta {
+                        dev: "system".into(),
+                        title: t.title,
+                        artist: t.artist,
+                        album: t.album,
+                        duration_ms: t.duration_ms,
+                        position_ms: t.position_ms,
+                        playing: t.playing,
+                        art_url,
+                        art,
+                        source: Some("mpris".into()),
+                        player: Some(t.player),
+                    }
+                }
+                None => proto::InputMeta { dev: "system".into(), ..Default::default() },
+            };
+            let same = |a: &proto::InputMeta, b: &proto::InputMeta| a.title == b.title && a.artist == b.artist && a.album == b.album && a.playing == b.playing && a.art_url == b.art_url && a.art.is_some() == b.art.is_some() && a.player == b.player;
+            // a jump in position (seeking) is a change too
+            let jumped = last.as_ref().is_some_and(|l| {
+                let expected = l.position_ms.map(|p| p + if l.playing { sent_at.elapsed().as_millis() as u64 } else { 0 });
+                matches!((expected, m.position_ms), (Some(e), Some(p)) if e.abs_diff(p) > 3000)
+            });
+            let refresh = !m.title.is_empty() && sent_at.elapsed() >= Duration::from_secs(30);
+            if last.as_ref().is_none_or(|l| !same(l, &m)) || jumped || refresh {
+                if last.is_some() || !m.title.is_empty() {
+                    let _ = sh.send(&Msg::InputMeta(m.clone()));
+                }
+                sent_at = std::time::Instant::now();
+                last = Some(m);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if last.is_some_and(|l| !l.title.is_empty()) {
+            let _ = sh.send(&Msg::InputMeta(proto::InputMeta { dev: "system".into(), ..Default::default() }));
+        }
+        sh.meta_watch.store(false, Ordering::SeqCst);
+    });
+}
+
 // ---------- inputs ----------
 
 /// A running input capture; stops when dropped.
@@ -732,7 +803,11 @@ fn start_input(sh: &Arc<Shared>, st: proto::InputStart) {
     match open_capture(sh, &dev, index as u16, format, st.rate, st.channels) {
         Ok(h) => {
             tracing::info!("sending {} to the server ({})", if dev == "system" { "system audio".to_string() } else { dev.clone() }, format.name());
+            let system = dev == "system";
             sh.captures.lock().insert(dev, h);
+            if system && !sh.opts.no_media_info {
+                watch_media(sh);
+            }
         }
         Err(e) => tracing::warn!("cannot capture {dev}: {e:#}"),
     }
