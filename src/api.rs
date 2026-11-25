@@ -124,6 +124,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tracks/{id}/details", get(track_details))
         .route("/api/tracks/{id}/meta", get(track_meta_get).patch(track_meta_patch))
         .route("/api/tracks/meta", axum::routing::patch(tracks_meta_patch))
+        .route("/api/tracks/meta/list", post(tracks_meta_list))
+        .route("/api/musicbrainz/releases", get(mb_releases))
+        .route("/api/musicbrainz/releases/{id}", get(mb_release))
         .route("/api/albums/{id}/meta", axum::routing::patch(album_meta_patch))
         .route("/api/tracks/{id}/waveform", get(track_waveform))
         .route("/api/albums/{id}/details", get(album_details))
@@ -325,6 +328,38 @@ async fn track_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b
 #[derive(Deserialize)]
 struct TracksMeta {
     changes: Vec<crate::library::edits::TrackChange>,
+}
+
+#[derive(Deserialize)]
+struct IdList {
+    ids: Vec<i64>,
+}
+
+/// The values, file names and edited fields of several tracks (the multi-edit window).
+async fn tracks_meta_list(State(s): State<AppState>, Json(b): Json<IdList>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || lib.tracks_brief(&b.ids)).await?)))
+}
+
+#[derive(Deserialize)]
+struct MbSearch {
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+async fn mb_releases(Query(q): Query<MbSearch>) -> ApiResult<Value> {
+    let (artist, album) = (q.artist.unwrap_or_default(), q.album.unwrap_or_default());
+    if album.trim().is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "search for an album".into()));
+    }
+    let r = blocking(move || crate::mbfill::search(artist.trim(), album.trim())).await
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("MusicBrainz: {}", e.1)))?;
+    Ok(Json(json!(r)))
+}
+
+async fn mb_release(Path(id): Path<String>) -> ApiResult<Value> {
+    let r = blocking(move || crate::mbfill::release(&id)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("MusicBrainz: {}", e.1)))?;
+    Ok(Json(json!(r)))
 }
 
 /// Several tracks at once: each with its own values and resets.

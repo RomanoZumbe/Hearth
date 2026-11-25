@@ -141,6 +141,16 @@ for (const k of ["sleep", "eq"]) { chip(k).click(); await sleep(150); }
 pp = await openPanel();
 check("…none chosen: no actions row", !$(".popover.zone-panel .zp-actions"));
 w.document.querySelector(".backdrop")?.click(); await sleep(100);
+// the Zones page: its covers stay the same elements across redraws too
+await go("#/zones"); await sleep(700);
+const zcard = () => [...$$(".zone-card")].find((c) => c.querySelector(".zone-np .art img"));
+const zArt = zcard()?.querySelector(".zone-np .art");
+check("Zones page: a playing zone shows its cover", !!zArt);
+await post(`/outputs/${zones.find((z) => z.id === z2.id)?.outputs[0].id}/volume`, { volume: 43 });
+await sleep(700);
+check("…the page redrew (volume) but kept the same cover element (no flicker)", !!zArt && zArt.isConnected && zcard()?.querySelector(".zone-np .art") === zArt);
+await go("#/"); await sleep(300);
+
 await post(`/zones/${z2.id}/control`, { action: "stop" });
 
 await post(`/zones/${z1.id}/control`, { action: "stop" });

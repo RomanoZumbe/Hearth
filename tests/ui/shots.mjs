@@ -284,6 +284,33 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   check(`Edit info (${w2}×${h2}): fits, every field inside and usable`, m?.track && m.track.r <= m.vw + 1 && m.track.l >= -1 && m.trackInside && !m.tscroll, m);
 }
 
+// selecting tracks: the selection bar sits above the player and fits; the multi-edit window fits
+const multiProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const b of document.querySelectorAll("table.tracks tr[data-track] .sel-box")) b.click();
+  await wait(300);
+  const bar = q("#selbar"), pl = q(".player, .phone-bar");
+  const plTop = pl && pl.getBoundingClientRect().height ? pl.getBoundingClientRect().top : innerHeight;
+  const btns = bar ? [...bar.querySelectorAll("button")].map((b) => box(b)) : [];
+  const out = { bar: box(bar), plTop, btnsInside: bar ? btns.every((b) => b.l >= box(bar).l - 1 && b.r <= box(bar).r + 1) : false, count: bar?.querySelector(".sel-count")?.textContent,
+    boxShown: getComputedStyle(q("table.tracks tr[data-track] .sel-box")).opacity === "1", vw: innerWidth, vh: innerHeight };
+  [...bar.querySelectorAll("button")].find((b) => b.textContent.includes("Edit"))?.click();
+  for (let i = 0; i < 40 && document.querySelectorAll(".modal.multi-edit .me-prow").length < 3; i++) await wait(100);
+  for (const d of document.querySelectorAll(".modal.multi-edit details")) d.open = true;
+  await wait(300);
+  const m = q(".modal.multi-edit"), mb = m?.getBoundingClientRect();
+  out.modal = box(m); out.mscroll = m ? m.scrollWidth > m.clientWidth + 1 : null; out.hscroll = document.documentElement.scrollWidth > innerWidth + 1;
+  out.inputsInside = m ? [...m.querySelectorAll("input.rename-input, select")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= mb.left - 1 && r.right <= mb.right + 1; }) : false;
+  out.rows = document.querySelectorAll(".modal.multi-edit .me-prow").length;
+  return out;
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`multi-edit-${w2}x${h2}`, `${BASE}/#/album/${coverAlbum.id}`, w2, h2, multiProbe, 2500);
+  check(`selection (${w2}×${h2}): the bar shows above the player, all its buttons inside the screen`, m?.bar && m.bar.b <= m.plTop + 1 && m.bar.l >= 0 && m.bar.r <= m.vw && m.btnsInside && m.count === "3 selected", m);
+  check(`…check boxes shown while selecting`, m?.boxShown, m);
+  check(`multi-edit window (${w2}×${h2}): fits, tools open, every field inside`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.mscroll && !m.hscroll && m.inputsInside && m.rows === 3, m);
+}
+
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

@@ -1255,3 +1255,49 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
   .me-table .me-col-reset { grid-column: 3; grid-row: 1; }
   .me-table .me-col-artist .me-cell { color: var(--text-2); }
 }
+
+/* selecting tracks: a check box in the number cell (on hover, or always while selecting) */
+.tracks td.num { position: relative; }
+.sel-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; opacity: 0; z-index: 1; }
+.tracks tr:hover .sel-box, .tracks tr:focus-within .sel-box, body.selecting .sel-box { opacity: 1; }
+.tracks tr:hover td.num > .n, .tracks tr:hover td.num > .art, body.selecting td.num > .n, body.selecting td.num > .art { visibility: hidden; }
+.tracks tr.selected { background: var(--accent-soft); }
+.sel-menu-only { display: none !important; }
+@media (hover: none) { .tracks tr:hover .sel-box { opacity: 0; } .tracks tr:hover td.num > .n, .tracks tr:hover td.num > .art { visibility: visible; } body.selecting .sel-box { opacity: 1; } }
+.selbar { position: fixed; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+  max-width: calc(100vw - 24px); box-sizing: border-box; padding: 6px 8px 6px 14px; border-radius: var(--radius-pill); background: var(--bg-raised); border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.selbar .sel-count { font-weight: 700; white-space: nowrap; margin-right: 4px; }
+.selbar .btn { white-space: nowrap; }
+@media (max-width: 700px) {
+  .selbar .sel-label { display: none; }
+  .selbar { padding: 4px 4px 4px 12px; gap: 0; }
+  .selbar .btn.small { padding-inline: 9px; }
+  .selbar .sel-count { font-size: 13px; }
+}
+/* the multi-edit window */
+.modal.multi-edit { width: min(920px, calc(100vw - 32px)); }
+.me-multi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 700px) { .me-multi { grid-template-columns: 1fr 1fr; } }
+.me-tools { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 6px; }
+.me-tool { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.me-tool > summary { cursor: pointer; padding: 7px 10px; font-weight: 600; font-size: 13px; }
+.me-tool-body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
+.me-tool .te-row > .rename-input { flex: 1; min-width: 120px; }
+.me-tool .te-row .spacer { flex: 1; }
+.me-mb-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.me-mb-rel { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 6px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--bg-sunk); color: inherit; cursor: pointer; min-width: 0; }
+.me-mb-rel:hover { border-color: var(--accent); }
+.me-note { min-height: 1.3em; margin: 4px 0; }
+.me-preview { border: 1px solid var(--line); border-radius: var(--radius-sm); max-height: 38vh; overflow: auto; }
+.me-preview-head { position: sticky; top: 0; background: var(--bg-raised); padding: 6px 10px; font-size: 12px; font-weight: 700; color: var(--text-2); border-bottom: 1px solid var(--line); z-index: 1; }
+.me-prow { padding: 5px 10px; border-top: 1px solid var(--line); }
+.me-prow:first-of-type { border-top: 0; }
+.me-prow.changed { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.me-ptitle { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 40%); gap: 8px; align-items: baseline; }
+.me-pnum { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; }
+.me-pfile { text-align: right; }
+.me-pchanges { list-style: none; margin: 2px 0 0 40px; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 1px; }
+.me-pchanges .me-pf { color: var(--text-2); display: inline-block; min-width: 90px; }
+.me-pchanges s { color: var(--text-3); }
+@media (max-width: 600px) { .me-ptitle { grid-template-columns: 26px minmax(0, 1fr); } .me-pfile { display: none; } .me-pchanges { margin-left: 34px; } .me-pchanges .me-pf { min-width: 0; margin-right: 4px; } }

@@ -1109,7 +1109,7 @@ function zpList() {
       // the cover: the same element while the album stays (the panel redraws on every zone event;
       // a new image each time would load and flicker)
       const picture = P_.has("cover") && np ? (() => {
-        const key = np.art_url || `album:${np.album_id}`;
+        const key = np.art_url || `album:${np.album_id}:${coverV.get(np.album_id) ?? ""}`;
         let a = ZP.arts?.get(z.id);
         if (!a || a.dataset.coverKey !== key) {
           a = itemArt(np);
@@ -1837,6 +1837,7 @@ async function render() {
 const stale = (token) => token !== renderToken;
 function show(...nodes) {
   view().replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false));
+  if (SEL.ids.size) { if (SEL.page !== pageKey()) clearSel(); else syncSel(); }
 }
 
 // ---------- albums ----------
@@ -2040,7 +2041,7 @@ async function renderAlbum(id, token) {
     }
     tbody.append(h("tr", { "data-track": t.id, tabindex: 0, onclick: () => playAlbum(album.id, i),
       onkeydown: (e) => { if (e.key === "Enter") playAlbum(album.id, i); } },
-    h("td", { class: "num", hidden: !cols.has("num") }, t.track_no ?? i + 1),
+    h("td", { class: "num", hidden: !cols.has("num") }, selBox(t.id), h("span", { class: "n" }, t.track_no ?? i + 1)),
     h("td", {}, h("div", { class: "title" }, t.title,
       edits[t.id] ? h("span", { class: "me-mark", title: `Edited in Hearth: ${edits[t.id].map((f) => META_LABEL[f] || f).join(", ")}` }, icon("pencil")) : null,
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
@@ -2052,6 +2053,7 @@ async function renderAlbum(id, token) {
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
+      selectButton(t),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
     h("td", { class: "dur", hidden: !cols.has("dur") }, fmtTime(t.duration_ms))));
@@ -2415,12 +2417,13 @@ async function renderSearch(q, token) {
     nodes.push(h("div", { class: "section-title" }, "Tracks", res.total_tracks > res.tracks.length ? h("span", { class: "muted small", style: { marginLeft: "8px", fontWeight: 400 } }, `first ${res.tracks.length} of ${res.total_tracks}`) : null),
       h("table", { class: "tracks" }, h("tbody", {}, res.tracks.map((t, i) =>
         h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
-          h("td", { class: "num" }, art(t.album_id, t.album)),
+          h("td", { class: "num" }, selBox(t.id), art(t.album_id, t.album)),
           h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
           rowActions(
             trackTagButton(t),
             h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
             editInfoButton(t),
+            selectButton(t),
             h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
             h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
           h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
@@ -3767,7 +3770,7 @@ async function renderPlaylists(_arg, token) {
 /// A track row with heart, playlist and details buttons (album pages, playlists, favourites).
 function trackRow(t, i, onPlay, opts = {}) {
   return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
-    h("td", { class: "num" }, opts.number ?? (t.track_no ?? i + 1)),
+    h("td", { class: "num" }, t.album_id ? selBox(t.id) : null, h("span", { class: "n" }, opts.number ?? (t.track_no ?? i + 1))),
     h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
     rowActions(
       favButton("track", t.id),
@@ -3775,6 +3778,7 @@ function trackRow(t, i, onPlay, opts = {}) {
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
+      t.album_id ? selectButton(t) : null,
       ...(opts.extra ? opts.extra(t, i) : [])),
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
 }
@@ -4122,6 +4126,258 @@ function albumEditModal(album, tracks, edits = {}) {
     topIn.album.focus();
   }, "meta-edit album-edit");
 }
+
+// ---------- selecting tracks, editing several at once ----------
+/// Selected tracks of the page (cleared when the page changes). Rows show a check box in their
+/// number cell; shift-click selects a range; the selection bar acts on them.
+const SEL = { ids: new Set(), last: null, page: "" };
+const pageKey = () => { const r = route(); return `${r.name}/${r.arg ?? ""}`; };
+const rowIds = () => [...view().querySelectorAll("tr[data-track]")].map((tr) => +tr.dataset.track);
+function selBox(id) {
+  return h("input", { type: "checkbox", class: "sel-box", checked: SEL.ids.has(id), "aria-label": "Select this track", tabindex: -1,
+    onclick: (e) => { e.stopPropagation(); toggleSel(id, e.currentTarget.checked, e.shiftKey); } });
+}
+/// For phones: "Select" in a row's ⋯ menu (on desktops the check box does it).
+const selectButton = (t) => h("button", { class: "icon-btn sm sel-menu-only", title: "Select", onclick: (e) => { e.stopPropagation(); toggleSel(t.id, !SEL.ids.has(t.id), false); } }, icon("check"));
+function toggleSel(id, on, range) {
+  if (SEL.page !== pageKey()) { SEL.ids.clear(); SEL.page = pageKey(); }
+  if (range && SEL.last != null) {
+    const ids = rowIds(), a = ids.indexOf(SEL.last), b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? SEL.ids.add(x) : SEL.ids.delete(x);
+  } else if (on) SEL.ids.add(id); else SEL.ids.delete(id);
+  SEL.last = id;
+  syncSel();
+}
+function clearSel() { SEL.ids.clear(); SEL.last = null; syncSel(); }
+/// Check boxes, row highlight and the selection bar follow the selection.
+function syncSel() {
+  for (const tr of view().querySelectorAll("tr[data-track]")) {
+    const on = SEL.ids.has(+tr.dataset.track);
+    tr.classList.toggle("selected", on);
+    const b = tr.querySelector(".sel-box"); if (b) b.checked = on;
+  }
+  document.body.classList.toggle("selecting", SEL.ids.size > 0);
+  let bar = document.getElementById("selbar");
+  if (!SEL.ids.size) { bar?.remove(); return; }
+  if (!bar) {
+    bar = h("div", { id: "selbar", class: "selbar", role: "toolbar", "aria-label": "Selected tracks" });
+    document.body.append(bar);
+  }
+  const ids = () => rowIds().filter((x) => SEL.ids.has(x));
+  bar.replaceChildren(
+    h("span", { class: "sel-count" }, `${SEL.ids.size} selected`),
+    h("button", { class: "btn ghost small", title: "Select all", onclick: () => { for (const x of rowIds()) SEL.ids.add(x); syncSel(); } }, icon("check"), h("span", { class: "sel-label" }, "Select all")),
+    h("button", { class: "btn small primary", onclick: () => multiEditModal(ids()) }, icon("pencil"), "Edit…"),
+    h("button", { class: "btn ghost small", title: "Play next", onclick: () => playNext({ track_ids: ids() }) }, icon("next-up"), h("span", { class: "sel-label" }, "Play next")),
+    h("button", { class: "btn ghost small", title: "Add to queue", onclick: () => addToQueue({ track_ids: ids() }) }, icon("plus"), h("span", { class: "sel-label" }, "Add to queue")),
+    h("button", { class: "btn ghost small", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
+    h("button", { class: "icon-btn sm", title: "Clear the selection", "aria-label": "Clear the selection", onclick: clearSel }, icon("x")));
+  placeSelbar();
+}
+function placeSelbar() {
+  const bar = document.getElementById("selbar");
+  if (!bar) return;
+  const pl = document.querySelector(".player, .phone-bar");
+  const top = pl && pl.getBoundingClientRect().height ? pl.getBoundingClientRect().top : innerHeight;
+  bar.style.bottom = `${Math.max(12, innerHeight - top + 12)}px`;
+}
+addEventListener("resize", placeSelbar);
+addEventListener("hashchange", () => { if (SEL.ids.size && SEL.page !== pageKey()) clearSel(); });
+
+// text tools for the multi-edit window
+const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "nor", "of", "on", "or", "the", "to", "vs", "via", "with"]);
+const keepWord = (w) => /\d/.test(w) || (w.length > 1 && w.length <= 4 && w === w.toUpperCase() && /[A-Z]/.test(w)) || /[a-z][A-Z]/.test(w);
+function titleCase(str) {
+  const words = str.split(/(\s+|-|\/|\()/);
+  const real = words.filter((w) => /\w/.test(w));
+  let n = 0;
+  return words.map((w) => {
+    if (!/\w/.test(w)) return w;
+    const first = n === 0, last = n === real.length - 1; n++;
+    if (keepWord(w)) return w;
+    const lw = w.toLowerCase();
+    if (!first && !last && SMALL_WORDS.has(lw)) return lw;
+    return lw.replace(/^(\W*)(\w)/, (_, p, c) => p + c.toUpperCase());
+  }).join("");
+}
+function sentenceCase(str) {
+  let done = false;
+  return str.split(/(\s+)/).map((w) => {
+    if (!/\w/.test(w)) return w;
+    if (keepWord(w) || w === "I") { done = true; return w; }
+    const lw = w.toLowerCase();
+    if (!done) { done = true; return lw.replace(/^(\W*)(\w)/, (_, p, c) => p + c.toUpperCase()); }
+    return lw;
+  }).join("");
+}
+/// "%n - %t" → a matcher of file names (without extension): fields it fills.
+const FN_TOKENS = { n: ["track_no", "(\\d{1,4})"], d: ["disc_no", "(\\d{1,3})"], y: ["year", "(\\d{4})"], t: ["title", "(.+?)"], a: ["artist", "(.+?)"], A: ["album", "(.+?)"] };
+function fileNameParser(pattern) {
+  const fields = [];
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "%" && FN_TOKENS[pattern[i + 1]]) { const [f, r] = FN_TOKENS[pattern[++i]]; fields.push(f); re += r; continue; }
+    re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  if (!fields.length) return null;
+  const rx = new RegExp(`^\\s*${re}\\s*$`);
+  return (file) => {
+    const m = rx.exec(file.replace(/\.[^.]+$/, ""));
+    if (!m) return null;
+    const out = {};
+    fields.forEach((f, i) => { out[f] = META_NUM.has(f) ? String(+m[i + 1]) : m[i + 1].replace(/_/g, " ").trim(); });
+    return out;
+  };
+}
+
+/// Edit several tracks at once: common fields, tools (find and replace, numbering, case, file
+/// names, MusicBrainz) and a preview of every change before anything is saved.
+function multiEditModal(ids) {
+  if (!ids.length) return;
+  modal(async (panel) => {
+    let rows;
+    try { rows = await api("/tracks/meta/list", { method: "POST", body: { ids } }); } catch (e) { panel.append(h("p", {}, `Couldn't read the tracks: ${e.message}`)); return; }
+    const draft = new Map(rows.map((r) => [r.id, { ...r.values }]));
+    const note = h("div", { class: "small muted me-note", role: "status" });
+    const say = (t) => { note.textContent = t; };
+    const COMMON = ["artist", "album", "album_artist", "year", "genre", "disc_no"];
+    const commonIn = {};
+    const commonOf = (f) => { const vals = new Set(rows.map((r) => metaStr(draft.get(r.id)[f]))); return vals.size === 1 ? [...vals][0] : null; };
+    const fieldBox = (f) => {
+      const c = commonOf(f);
+      const input = h("input", { class: "rename-input", name: f, value: c ?? "", placeholder: c === null ? "(several)" : (META_NUM.has(f) ? "—" : ""), "aria-label": META_LABEL[f], inputmode: META_NUM.has(f) ? "numeric" : null });
+      input.addEventListener("input", () => { for (const r of rows) draft.get(r.id)[f] = input.value.trim() === "" ? (META_NUM.has(f) || f === "genre" ? null : r.values[f]) : input.value.trim(); input.dataset.touched = "1"; drawPreview(); });
+      commonIn[f] = input;
+      return h("label", { class: "me-field", "data-field": f }, h("span", { class: "me-label" }, META_LABEL[f]), h("span", { class: "me-input" }, input));
+    };
+    const refreshCommon = () => { for (const [f, input] of Object.entries(commonIn)) { const c = commonOf(f); input.value = c ?? ""; input.placeholder = c === null ? "(several)" : (META_NUM.has(f) ? "—" : ""); } };
+    // the preview: every track with what changes
+    const preview = h("div", { class: "me-preview" });
+    const changesOf = (r) => FIELDS_ALL.filter((f) => metaStr(draft.get(r.id)[f]) !== metaStr(r.values[f]));
+    const drawPreview = () => {
+      const n = rows.filter((r) => changesOf(r).length).length;
+      preview.replaceChildren(h("div", { class: "me-preview-head" }, n ? `${n} of ${rows.length} tracks change` : `${rows.length} tracks · nothing changed yet`),
+        ...rows.map((r) => {
+          const ch = changesOf(r), d = draft.get(r.id);
+          return h("div", { class: `me-prow${ch.length ? " changed" : ""}`, "data-track": r.id },
+            h("div", { class: "me-ptitle" }, h("span", { class: "me-pnum" }, metaStr(d.track_no) || "·"), h("span", { class: "ellipsis" }, d.title), h("span", { class: "me-pfile ellipsis small muted" }, r.file)),
+            ch.length ? h("ul", { class: "me-pchanges" }, ch.map((f) => h("li", { "data-field": f }, h("span", { class: "me-pf" }, META_LABEL[f]), h("s", {}, metaStr(r.values[f]) || "—"), " → ", h("b", {}, metaStr(d[f]) || "—")))) : null);
+        }));
+      save.disabled = !n;
+    };
+    // tools
+    const tool = (name, label, ...kids) => h("details", { class: "me-tool", "data-tool": name }, h("summary", {}, label), h("div", { class: "me-tool-body" }, ...kids));
+    const fieldSelect = (fields, sel = fields[0]) => h("select", { class: "select small" }, fields.map((f) => h("option", { value: f, selected: f === sel }, META_LABEL[f])));
+    const TEXT_FIELDS = ["title", "artist", "album", "album_artist", "genre"];
+    // find and replace
+    const frField = fieldSelect(TEXT_FIELDS), frFind = h("input", { class: "rename-input", placeholder: "Find", "aria-label": "Find" }), frRepl = h("input", { class: "rename-input", placeholder: "Replace with", "aria-label": "Replace with" });
+    const frRegex = h("input", { type: "checkbox" }), frCase = h("input", { type: "checkbox" });
+    const findReplace = () => {
+      const f = frField.value, find = frFind.value;
+      if (!find) return say("Type what to find.");
+      let rx;
+      try { rx = new RegExp(frRegex.checked ? find : find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), frCase.checked ? "g" : "gi"); } catch (e) { return say(`Not a valid regular expression: ${e.message}`); }
+      let n = 0;
+      for (const r of rows) {
+        const d = draft.get(r.id), v = metaStr(d[f]);
+        const nv = v.replace(rx, frRegex.checked ? frRepl.value : () => frRepl.value).trim();
+        if (nv !== v) { d[f] = nv || (f === "genre" ? null : v); n++; }
+      }
+      say(n ? `Replaced in ${n} track${n === 1 ? "" : "s"}.` : "Not found."); refreshCommon(); drawPreview();
+    };
+    // numbering
+    const numStart = h("input", { class: "rename-input", type: "number", min: 1, value: 1, style: { width: "80px" }, "aria-label": "Start at" }), numDisc = h("input", { type: "checkbox", checked: true });
+    const number = () => {
+      const start = Math.max(1, +numStart.value || 1);
+      const per = new Map();
+      for (const r of rows) {
+        const d = draft.get(r.id), disc = numDisc.checked ? (d.disc_no || 1) : 1;
+        const n = per.has(disc) ? per.get(disc) + 1 : start;
+        per.set(disc, n);
+        d.track_no = n;
+      }
+      say(`Numbered ${rows.length} tracks in the order shown${numDisc.checked ? ", per disc" : ""}.`); drawPreview();
+    };
+    // capitalisation
+    const capField = fieldSelect(TEXT_FIELDS), capMode = h("select", { class: "select small" }, h("option", { value: "title" }, "Title Case"), h("option", { value: "sentence" }, "Sentence case"));
+    const capitalise = () => {
+      let n = 0;
+      for (const r of rows) { const d = draft.get(r.id), v = metaStr(d[capField.value]); if (!v) continue; const nv = capMode.value === "title" ? titleCase(v) : sentenceCase(v); if (nv !== v) { d[capField.value] = nv; n++; } }
+      say(n ? `Changed ${n} track${n === 1 ? "" : "s"}.` : "Already like that."); refreshCommon(); drawPreview();
+    };
+    // from the file name
+    const fnPat = h("input", { class: "rename-input", value: "%n - %t", "aria-label": "File name pattern" });
+    const fromFile = () => {
+      const parse = fileNameParser(fnPat.value);
+      if (!parse) return say("Use at least one of %n %d %t %a %A %y in the pattern.");
+      let n = 0;
+      for (const r of rows) { const m = parse(r.file); if (!m) continue; Object.assign(draft.get(r.id), Object.fromEntries(Object.entries(m).map(([k, v]) => [k, META_NUM.has(k) ? +v : v]))); n++; }
+      say(`${n} of ${rows.length} file names matched.`); refreshCommon(); drawPreview();
+    };
+    // MusicBrainz
+    const first = rows[0].values;
+    const mbArtist = h("input", { class: "rename-input", value: commonOf("album_artist") ?? first.album_artist, "aria-label": "Artist" }), mbAlbum = h("input", { class: "rename-input", value: commonOf("album") ?? first.album, "aria-label": "Album" });
+    const mbList = h("div", { class: "me-mb-list" });
+    const mbSearch = async () => {
+      mbList.replaceChildren(h("div", { class: "small muted" }, "Searching MusicBrainz…"));
+      let list;
+      try { list = await api(`/musicbrainz/releases?${new URLSearchParams({ artist: mbArtist.value.trim(), album: mbAlbum.value.trim() })}`); } catch (e) { mbList.replaceChildren(h("div", { class: "small muted" }, `Couldn't search: ${e.message}`)); return; }
+      if (!list.length) return mbList.replaceChildren(h("div", { class: "small muted" }, "No releases found."));
+      mbList.replaceChildren(...list.map((rel) => h("button", { type: "button", class: "me-mb-rel", "data-release": rel.id, onclick: () => mbUse(rel.id) },
+        h("span", { class: "ellipsis", style: { fontWeight: 600 } }, rel.title), h("span", { class: "ellipsis small muted" }, [rel.artist, rel.date, rel.country, rel.format, plural(rel.tracks, "track")].filter(Boolean).join(" · ")))));
+    };
+    const mbUse = async (id) => {
+      let rel;
+      try { rel = await api(`/musicbrainz/releases/${encodeURIComponent(id)}`); } catch (e) { return say(`Couldn't read the release: ${e.message}`); }
+      const byPos = new Map(rel.tracks.map((t) => [`${t.disc}/${t.number}`, t]));
+      const numbered = rows.every((r) => draft.get(r.id).track_no);
+      let n = 0;
+      rows.forEach((r, i) => {
+        const d = draft.get(r.id);
+        const t = numbered ? byPos.get(`${d.disc_no || 1}/${d.track_no}`) : rel.tracks[i];
+        if (!t) return;
+        Object.assign(d, { title: t.title, artist: t.artist, track_no: t.number, album: rel.title, album_artist: rel.artist });
+        if (rel.discs > 1 || d.disc_no) d.disc_no = t.disc;
+        if (rel.year) d.year = rel.year;
+        n++;
+      });
+      say(`Matched ${n} of ${rows.length} tracks with “${rel.title}”${numbered ? " by track number" : " in the order shown"}. Check the changes below.`); refreshCommon(); drawPreview();
+    };
+    const save = h("button", { class: "btn primary", disabled: true }, "Save changes");
+    save.addEventListener("click", async () => {
+      const changes = rows.map((r) => {
+        const set = {};
+        for (const f of changesOf(r)) set[f] = draft.get(r.id)[f];
+        return { id: r.id, set };
+      }).filter((c) => Object.keys(c.set).length);
+      const res = await saveMeta(changes, `${changes.length} track${changes.length === 1 ? "" : "s"} saved`);
+      if (res) { closeModal(); clearSel(); }
+    });
+    const anyEdited = rows.some((r) => r.edited.length);
+    panel.append(h("h2", {}, `Edit ${rows.length} tracks`),
+      h("p", { class: "small muted", style: { marginTop: 0 } }, "Nothing is saved until you press Save; check the changes below first. Your music files stay as they are."),
+      h("div", { class: "me-grid me-multi" }, COMMON.map(fieldBox)),
+      h("div", { class: "me-tools" },
+        tool("replace", "Find and replace", h("div", { class: "te-row" }, frField, frFind, frRepl), h("div", { class: "te-row small" }, h("label", {}, frRegex, " Regular expression"), h("label", {}, frCase, " Match case"), h("span", { class: "spacer" }), h("button", { class: "btn small", onclick: findReplace }, "Replace"))),
+        tool("number", "Number the tracks", h("div", { class: "te-row" }, h("span", { class: "small" }, "Start at"), numStart, h("label", { class: "small" }, numDisc, " Start again on each disc"), h("span", { class: "spacer" }), h("button", { class: "btn small", onclick: number }, "Number"))),
+        tool("case", "Capitalisation", h("div", { class: "te-row" }, capField, capMode, h("span", { class: "spacer" }), h("button", { class: "btn small", onclick: capitalise }, "Apply"))),
+        tool("filename", "From the file names", h("div", { class: "te-row" }, fnPat, h("button", { class: "btn small", onclick: fromFile }, "Fill in")), h("div", { class: "small muted" }, "%n track · %d disc · %t title · %a artist · %A album · %y year; for example “%n - %a - %t”.")),
+        tool("musicbrainz", "Fill from MusicBrainz", h("div", { class: "te-row" }, mbArtist, mbAlbum, h("button", { class: "btn small", onclick: mbSearch }, icon("search"), "Search")), mbList)),
+      note,
+      preview,
+      h("div", { class: "cv-actions" },
+        anyEdited ? h("button", { type: "button", class: "btn ghost small", onclick: async () => {
+          if (!window.confirm("Undo all edits of these tracks? They show what the files say again.")) return;
+          const r = await saveMeta(rows.filter((x) => x.edited.length).map((x) => ({ id: x.id, reset: x.edited })), "Back to the files' values");
+          if (r) { closeModal(); clearSel(); }
+        } }, icon("undo"), "Undo their edits") : null,
+        h("button", { type: "button", class: "btn ghost small", onclick: () => { for (const r of rows) draft.set(r.id, { ...r.values }); refreshCommon(); say("Started over."); drawPreview(); } }, "Start over"),
+        h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), save));
+    drawPreview();
+  }, "meta-edit multi-edit");
+}
+const FIELDS_ALL = ["title", "artist", "album", "album_artist", "track_no", "disc_no", "year", "genre"];
 
 // ---------- album covers: upload or search online ----------
 const COVER_FROM = { upload: "an upload", caa: "the Cover Art Archive", itunes: "iTunes", deezer: "Deezer", discogs: "Discogs" };
@@ -4724,6 +4980,21 @@ function renderQueue() {
 }
 
 // ---------- zones ----------
+/// A zone card's cover: the same element while the album (and its cover version) stays. The
+/// page redraws on every zone event; a new image each time would reload and flicker.
+const ZV_ARTS = new Map();
+function zoneCardArt(z, np) {
+  if (!np) { ZV_ARTS.delete(z.id); return h("div", { class: "art" }); }
+  const key = np.art_url || `album:${np.album_id}:${coverV.get(np.album_id) ?? ""}`;
+  let a = ZV_ARTS.get(z.id);
+  if (!a || a.dataset.coverKey !== key) {
+    a = itemArt(np);
+    a.dataset.coverKey = key;
+    ZV_ARTS.set(z.id, a);
+  }
+  return a;
+}
+
 function renderZones() {
   const zones = sortedZones();
   if (!zones.length) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "No outputs were found. Check your sound cards, or run hearth-bridge on a machine with speakers."));
@@ -4736,7 +5007,7 @@ function renderZones() {
         h("span", { class: `badge${z.state === "playing" ? " playing" : ""}` }, z.state),
         h("button", { class: "icon-btn sm", title: "Edit name and icon", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"))),
       h("div", { class: "zone-np" },
-        np ? art(np.album_id, np.album) : h("div", { class: "art" }),
+        zoneCardArt(z, np),
         h("div", { style: { minWidth: 0 } },
           h("div", { class: "ellipsis", style: { fontWeight: 500 } }, np ? np.title : "Nothing queued"),
           h("div", { class: "small muted ellipsis" }, np ? `${np.artist} · ${np.album}` : `${z.queue.length} in queue`))),

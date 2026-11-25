@@ -45,6 +45,18 @@ class H(BaseHTTPRequestHandler):
         if p == "/mb/release-group/":
             return self.send(200, {"release-groups": [{"id": f"rg{i}", "score": 100 - i, "title": f"CAA Album {i}", "first-release-date": "1999-01-01",
                                                        "artist-credit": [{"name": "CAA Artist", "joinphrase": ""}]} for i in (1, 2)]})
+        if p == "/mb/release/":
+            return self.send(200, {"releases": [
+                {"id": "rel-1", "title": "First Light (Deluxe)", "date": "2021-03-01", "country": "DE", "track-count": 3,
+                 "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "CD", "track-count": 3}]},
+                {"id": "rel-2", "title": "First Light", "date": "2020", "country": "XW", "track-count": 4,
+                 "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "Digital Media", "track-count": 4}]}]})
+        if p == "/mb/release/rel-1":
+            tr = lambda n, t, a=None: {"position": n, "number": str(n), "title": t, "length": 4000,
+                                       **({"artist-credit": [{"name": a, "joinphrase": ""}]} if a else {})}
+            return self.send(200, {"id": "rel-1", "title": "First Light (Deluxe)", "date": "2021-03-01",
+                                   "artist-credit": [{"name": "Test Band", "joinphrase": ""}],
+                                   "media": [{"position": 1, "format": "CD", "tracks": [tr(1, "Sunrise"), tr(2, "Midday", "Test Band feat. Guest"), tr(3, "Sunset")]}]})
         if p.startswith("/caa/release-group/"):
             _, _, _, rg, size = p.split("/")
             return self.send(200, png(f"caa-{rg}-{size}"), "image/png")

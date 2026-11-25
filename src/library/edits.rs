@@ -338,3 +338,55 @@ mod tests {
         assert!(check("path", &json!("x")).is_err());
     }
 }
+
+/// What the multi-edit window needs per track: the values shown, the file name, edited fields.
+#[derive(Debug, Serialize)]
+pub struct TrackBrief {
+    pub id: i64,
+    pub file: String,
+    pub values: Map<String, Value>,
+    pub edited: Vec<String>,
+    pub duration_ms: i64,
+}
+
+impl Library {
+    pub fn tracks_brief(&self, ids: &[i64]) -> Result<Vec<TrackBrief>> {
+        if ids.len() > 5000 {
+            bail!("at most 5000 tracks at once");
+        }
+        let c = self.conn.lock();
+        let mut st = c.prepare(
+            "SELECT t.id, t.path, t.title, t.artist, al.title, ar.name, t.track_no, t.disc_no, al.year, t.genre, t.duration_ms, e.fields
+               FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id
+               LEFT JOIN track_edits e ON e.path = t.path WHERE t.id = ?1",
+        )?;
+        let mut out = Vec::new();
+        for id in ids {
+            let row = st
+                .query_row([id], |r| {
+                    let path: String = r.get(1)?;
+                    let mut v = Map::new();
+                    v.insert("title".into(), r.get::<_, String>(2)?.into());
+                    v.insert("artist".into(), r.get::<_, String>(3)?.into());
+                    v.insert("album".into(), r.get::<_, String>(4)?.into());
+                    v.insert("album_artist".into(), r.get::<_, String>(5)?.into());
+                    v.insert("track_no".into(), r.get::<_, Option<i64>>(6)?.map(Value::from).unwrap_or(Value::Null));
+                    v.insert("disc_no".into(), r.get::<_, Option<i64>>(7)?.map(Value::from).unwrap_or(Value::Null));
+                    v.insert("year".into(), r.get::<_, Option<i64>>(8)?.map(Value::from).unwrap_or(Value::Null));
+                    v.insert("genre".into(), r.get::<_, Option<String>>(9)?.map(Value::from).unwrap_or(Value::Null));
+                    let edited: Vec<String> = r
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|f| serde_json::from_str::<Map<String, Value>>(&f).ok())
+                        .map(|m| m.keys().cloned().collect())
+                        .unwrap_or_default();
+                    let file = Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    Ok(TrackBrief { id: *id, file, values: v, edited, duration_ms: r.get(10)? })
+                })
+                .optional()?;
+            if let Some(b) = row {
+                out.push(b);
+            }
+        }
+        Ok(out)
+    }
+}
