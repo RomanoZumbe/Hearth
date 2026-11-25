@@ -1618,6 +1618,50 @@ function headBg(url, title) {
   return h("div", { class: "head-bg", "aria-hidden": "true",
     style: { backgroundImage: `${url ? `url("${url.replace(/["\\]/g, "")}"), ` : ""}linear-gradient(135deg, hsl(${hue} 45% 38%), hsl(${(hue + 40) % 360} 50% 22%))` } });
 }
+/// The header of album, playlist and tag pages. On phones it is one column (cover, then the
+/// information, then the tracks; app.css), and the details collapse: title, artist and the
+/// actions stay, the facts, tags and notes go under a "Details" toggle (closed by default,
+/// remembered per device). Buttons get their label in a span, so phones can show them as
+/// icons only. Larger screens show everything as before.
+function pageHead(head) {
+  const meta = head.querySelector(".album-meta");
+  if (!meta) return head;
+  for (const b of meta.querySelectorAll(".actions .btn")) {
+    for (const n of [...b.childNodes]) {
+      if (n.nodeType === 3 && n.textContent.trim()) {
+        const label = n.textContent.trim();
+        n.replaceWith(h("span", { class: "btn-label" }, label));
+        if (!b.title) b.title = label;
+      }
+    }
+  }
+  const stays = (el) => el.tagName === "H1" || ["kicker", "by", "actions"].some((c) => el.classList.contains(c));
+  const actions = meta.querySelector(".actions");
+  // what comes before the actions and what after keep their places on larger screens
+  const id = ++pageHeadId;
+  const before = h("div", { class: "album-more", id: `head-more-${id}a` });
+  const after = h("div", { class: "album-more", id: `head-more-${id}b` });
+  let past = false;
+  for (const el of [...meta.children]) {
+    if (el === actions) past = true;
+    else if (!stays(el)) (past ? after : before).append(el);
+  }
+  if (!before.childElementCount && !after.childElementCount) return head;
+  const open = store.get("hearth.headDetails") === "open";
+  head.classList.toggle("info-open", open);
+  const btn = h("button", { class: "head-more-btn", type: "button", "aria-controls": `${before.id} ${after.id}`, "aria-expanded": String(open), onclick: () => {
+    const now = !head.classList.contains("info-open");
+    head.classList.toggle("info-open", now);
+    btn.setAttribute("aria-expanded", String(now));
+    store.set("hearth.headDetails", now ? "open" : "closed");
+  } }, h("span", {}, "Details"), icon("chevron"));
+  meta.insertBefore(btn, actions);
+  if (before.childElementCount) meta.insertBefore(before, actions);
+  if (after.childElementCount) meta.append(after);
+  return head;
+}
+let pageHeadId = 0;
+
 async function renderStreamingAlbum(svc, id, token) {
   const { album, tracks, linked } = await api(`/services/${svc}/albums/${encodeURIComponent(id)}`);
   if (stale(token)) return;
@@ -1643,7 +1687,7 @@ async function renderStreamingAlbum(svc, id, token) {
   });
   const z = currentZone();
   show(
-    h("div", { class: "album-head" },
+    pageHead(h("div", { class: "album-head" },
       headBg(album.cover, album.title),
       (() => { const c = urlArt(album.cover, album.title); c.append(srcBadge(svc)); return c; })(),
       h("div", { class: "album-meta" },
@@ -1655,7 +1699,7 @@ async function renderStreamingAlbum(svc, id, token) {
           h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
           linkBtn),
         z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
-          `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null)),
+          `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null))),
     h("table", { class: "tracks" }, tbody));
 }
 
@@ -1703,7 +1747,7 @@ async function renderAlbum(id, token) {
   });
 
   show(
-    h("div", { class: "album-head" },
+    pageHead(h("div", { class: "album-head" },
       headBg(artMissing.has(`album:${album.id}`) ? null : `/api/albums/${album.id}/art`, album.title),
       (() => { const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id)); return a; })(),
       h("div", { class: "album-meta" },
@@ -1730,7 +1774,7 @@ async function renderAlbum(id, token) {
                 render();
               });
             } }, "Wrong cover? Remove"))
-          : null)),
+          : null))),
     h("table", { class: "tracks" }, tbody),
   );
   markPlayingTracks();
@@ -3250,7 +3294,7 @@ async function renderPlaylist(id, token) {
     ],
   }));
   show(
-    h("div", { class: "album-head" },
+    pageHead(h("div", { class: "album-head" },
       h("div", { class: "art pl-hero" }, icon("list")),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, "Playlist"),
@@ -3268,7 +3312,7 @@ async function renderPlaylist(id, token) {
             if (!window.confirm(`Delete the playlist “${p.name}”? The music itself stays.`)) return;
             await attempt(() => api(`/playlists/${p.id}`, { method: "DELETE" }), "Playlist deleted");
             location.hash = "#/playlists";
-          } }, icon("x"), "Delete")))),
+          } }, icon("x"), "Delete"))))),
     tracks.length ? h("table", { class: "tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
   markPlayingTracks();
 }
@@ -3463,7 +3507,7 @@ async function renderTag(id, token) {
   if (tagColor(t)) hero.style.setProperty("--tc", tagColor(t));
   const reload = () => renderTag(id, ++renderToken);
   show(
-    h("div", { class: "album-head" }, hero,
+    pageHead(h("div", { class: "album-head" }, hero,
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, catName(t.category_id) || "Tag"),
         h("h1", {}, t.name),
@@ -3471,7 +3515,7 @@ async function renderTag(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "append" }) }, icon("plus"), "Add to queue"),
-          h("button", { class: "btn ghost", onclick: (e) => tagSettingsPopover(e.currentTarget, t, reload) }, icon("pencil"), "Edit")))),
+          h("button", { class: "btn ghost", onclick: (e) => tagSettingsPopover(e.currentTarget, t, reload) }, icon("pencil"), "Edit"))))),
     albums.length ? [h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, albums.map(albumCard))] : null,
     playlists.length ? [h("div", { class: "section-title" }, "Playlists"), h("div", { class: "pl-grid" }, playlists.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
       h("div", { class: "pl-icon" }, icon("list")), h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),

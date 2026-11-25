@@ -188,6 +188,9 @@ select.select {
 .album-head { display: flex; gap: calc(28px * var(--space)); align-items: flex-end; margin-bottom: 26px; flex-wrap: wrap; }
 .album-head .art { width: 220px; flex: none; box-shadow: var(--shadow); }
 .album-head .art .initials { font-size: calc(54px * var(--font-scale)); }
+.head-more-btn { display: none; align-self: flex-start; align-items: center; gap: 4px; margin-top: calc(10px * var(--space)); padding: 4px 0; background: none; border: 0; color: var(--text-2); font: inherit; font-size: calc(13px * var(--font-scale)); cursor: pointer; }
+.head-more-btn svg { width: 14px; height: 14px; transition: transform .2s; }
+.album-head.info-open .head-more-btn svg { transform: rotate(180deg); }
 .album-meta { min-width: 0; flex: 1; }
 .album-meta .kicker { text-transform: uppercase; font-size: calc(12px * var(--font-scale)); letter-spacing: 1px; color: var(--text-3); font-weight: 700; }
 .album-meta h1 { font-size: calc(34px * var(--font-scale)); margin: 4px 0 6px; letter-spacing: -.5px; line-height: 1.1; }
@@ -483,8 +486,16 @@ input[type="range"]:disabled { cursor: default; opacity: .5; }
   .search-box { max-width: none; }
   .view { padding: calc(16px * var(--space)) calc(16px * var(--space)) calc(28px * var(--space)); }
   .grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--grid-min, 160px) * .8), 1fr)); gap: calc(16px * var(--space)) calc(12px * var(--space)); }
-  .album-head { gap: calc(16px * var(--space)); }
-  .album-head .art { width: 150px; }
+  /* one column: cover, the information (details collapsible), then the tracks */
+  .album-head { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: calc(14px * var(--space)); }
+  .album-head > .art { width: min(100%, 320px); align-self: center; }
+  .album-meta { display: flex; flex-direction: column; min-width: 0; }
+  .album-meta .actions { order: 1; }
+  .album-meta .actions .btn:not(.primary) { padding-left: calc(10px * var(--space)); padding-right: calc(10px * var(--space)); }
+  .album-meta .actions .btn:not(.primary) .btn-label { display: none; }
+  .album-meta .head-more-btn { order: 2; display: inline-flex; }
+  .album-meta .album-more { order: 3; }
+  .album-head:not(.info-open) .album-more { display: none; }
   .album-meta h1 { font-size: calc(24px * var(--font-scale)); }
   .tracks .row-actions .icon-btn { opacity: 1; }
   .card .play-fab { opacity: 1; transform: none; width: 36px; height: 36px; }
