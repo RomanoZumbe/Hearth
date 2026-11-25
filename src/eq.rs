@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BANDS: usize = 10;
 
+/// Names of the web app's built-in presets (own presets can't take them).
+pub const BUILTIN_PRESETS: [&str; 7] = ["Flat", "Bass boost", "Warm", "Vocal", "Bright", "Loudness", "Late night"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BandKind {

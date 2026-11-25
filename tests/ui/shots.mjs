@@ -332,6 +332,18 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
 }
 // back to the files' values for the checks after this
 for (const t of wfTracks) await fetch(`${BASE}/api/tracks/${t.id}/meta`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ reset: ["genre"] }) });
+// own EQ presets: the Equalizer page's preset rows wrap, nothing wider than the screen
+for (const n of ["Living room evening", "Late night jazz", "Kitchen radio"]) await fetch(`${BASE}/api/eq/presets`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n, eq: { enabled: true, preamp_db: 0, auto_preamp: true, bands: [{ kind: "low_shelf", freq: 100, gain_db: 4, q: 0.7, enabled: true }] } }) });
+const eqpProbe = `async () => { ${H}
+  for (let i = 0; i < 30 && document.querySelectorAll(".eq-own-preset").length < 3; i++) await new Promise((r) => setTimeout(r, 100));
+  const own = [...document.querySelectorAll(".eq-own > *")].map((el) => box(el));
+  return { own: own.length, inside: own.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`eq-presets-${w2}x${h2}`, `${BASE}/#/eq`, w2, h2, eqpProbe, 2500);
+  check(`Equalizer (${w2}×${h2}): your presets shown and wrapped inside the screen`, m?.own >= 5 && m.inside && !m.hscroll, m);
+}
+
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

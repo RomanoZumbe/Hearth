@@ -7,6 +7,15 @@ use anyhow::Result;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 
+/// One of the user's own EQ presets.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EqPreset {
+    pub id: i64,
+    pub name: String,
+    pub eq: crate::eq::EqSettings,
+    pub updated_at: i64,
+}
+
 pub struct Settings {
     conn: Mutex<Connection>,
 }
@@ -49,6 +58,12 @@ impl Settings {
              CREATE TABLE IF NOT EXISTS bridges (
                  id   TEXT PRIMARY KEY,
                  data TEXT NOT NULL      -- JSON, see crate::bridge
+             );
+             CREATE TABLE IF NOT EXISTS eq_presets (
+                 id         INTEGER PRIMARY KEY,
+                 name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                 data       TEXT NOT NULL,      -- JSON EqSettings
+                 updated_at INTEGER NOT NULL
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
@@ -206,6 +221,75 @@ impl Settings {
             None => c.execute("DELETE FROM output_eq WHERE id = ?1", [id])?,
         };
         Ok(())
+    }
+
+    /// The user's own EQ presets, by name.
+    pub fn eq_presets(&self) -> Vec<EqPreset> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare("SELECT id, name, data, updated_at FROM eq_presets ORDER BY name COLLATE NOCASE") else { return Vec::new() };
+        st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))
+            .map(|rows| {
+                rows.filter_map(|r| r.ok())
+                    .filter_map(|(id, name, data, updated_at)| serde_json::from_str(&data).ok().map(|eq| EqPreset { id, name, eq, updated_at }))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn eq_preset(&self, id: i64) -> Option<EqPreset> {
+        self.eq_presets().into_iter().find(|p| p.id == id)
+    }
+
+    fn check_preset_name(c: &Connection, name: &str, except: i64) -> Result<String> {
+        let n = name.trim();
+        if n.is_empty() || n.chars().count() > 60 {
+            anyhow::bail!("a preset needs a name of 1 to 60 characters");
+        }
+        if crate::eq::BUILTIN_PRESETS.iter().any(|b| b.eq_ignore_ascii_case(n)) {
+            anyhow::bail!("“{n}” is a built-in preset; choose another name");
+        }
+        let taken: bool = c
+            .query_row("SELECT 1 FROM eq_presets WHERE name = ?1 AND id != ?2", params![n, except], |_| Ok(true))
+            .unwrap_or(false);
+        if taken {
+            anyhow::bail!("there's already a preset called “{n}”");
+        }
+        Ok(n.to_string())
+    }
+
+    pub fn create_eq_preset(&self, name: &str, mut eq: crate::eq::EqSettings) -> Result<EqPreset> {
+        eq.validate()?;
+        let c = self.conn.lock();
+        if c.query_row("SELECT COUNT(*) FROM eq_presets", [], |r| r.get::<_, i64>(0))? >= 200 {
+            anyhow::bail!("at most 200 presets");
+        }
+        let name = Self::check_preset_name(&c, name, -1)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        c.execute("INSERT INTO eq_presets(name, data, updated_at) VALUES (?1, ?2, ?3)", params![name, serde_json::to_string(&eq)?, now])?;
+        Ok(EqPreset { id: c.last_insert_rowid(), name, eq, updated_at: now })
+    }
+
+    pub fn update_eq_preset(&self, id: i64, name: Option<&str>, eq: Option<crate::eq::EqSettings>) -> Result<Option<EqPreset>> {
+        {
+            let c = self.conn.lock();
+            if c.query_row("SELECT 1 FROM eq_presets WHERE id = ?1", [id], |_| Ok(())).is_err() {
+                return Ok(None);
+            }
+            let now = chrono::Utc::now().timestamp_millis();
+            if let Some(n) = name {
+                let n = Self::check_preset_name(&c, n, id)?;
+                c.execute("UPDATE eq_presets SET name = ?2, updated_at = ?3 WHERE id = ?1", params![id, n, now])?;
+            }
+            if let Some(mut e) = eq {
+                e.validate()?;
+                c.execute("UPDATE eq_presets SET data = ?2, updated_at = ?3 WHERE id = ?1", params![id, serde_json::to_string(&e)?, now])?;
+            }
+        }
+        Ok(self.eq_preset(id))
+    }
+
+    pub fn delete_eq_preset(&self, id: i64) -> Result<bool> {
+        Ok(self.conn.lock().execute("DELETE FROM eq_presets WHERE id = ?1", [id])? > 0)
     }
 
     pub fn output_latency(&self, id: &str) -> Option<i64> {

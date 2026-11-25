@@ -143,6 +143,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/range", post(output_range))
         .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
+        .route("/api/eq/presets", get(eq_presets).post(eq_preset_create))
+        .route("/api/eq/presets/{id}", get(eq_preset_get).patch(eq_preset_update).delete(eq_preset_delete))
         .route("/api/zones/{id}/spectrum", get(zone_spectrum))
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
@@ -1271,6 +1273,46 @@ async fn output_enabled(
 async fn output_eq_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
     Ok(Json(json!({ "eq": out.eq().map(|e| (*e).clone()), "max_bands": crate::eq::MAX_BANDS })))
+}
+
+// ---------- own EQ presets ----------
+async fn eq_presets(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(s.zones.settings().eq_presets())))
+}
+
+async fn eq_preset_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.zones.settings().eq_preset(id).ok_or_else(|| not_found("preset"))?)))
+}
+
+#[derive(Deserialize)]
+struct PresetBody {
+    name: Option<String>,
+    eq: Option<crate::eq::EqSettings>,
+}
+
+fn presets_changed(s: &AppState) {
+    let _ = s.events.send(Event::EqPresetsChanged);
+}
+
+async fn eq_preset_create(State(s): State<AppState>, Json(b): Json<PresetBody>) -> ApiResult<Value> {
+    let eq = b.eq.ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "a preset needs its EQ".into()))?;
+    let p = s.zones.settings().create_eq_preset(b.name.as_deref().unwrap_or(""), eq).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    presets_changed(&s);
+    Ok(Json(json!(p)))
+}
+
+async fn eq_preset_update(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PresetBody>) -> ApiResult<Value> {
+    let p = s.zones.settings().update_eq_preset(id, b.name.as_deref(), b.eq).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?.ok_or_else(|| not_found("preset"))?;
+    presets_changed(&s);
+    Ok(Json(json!(p)))
+}
+
+async fn eq_preset_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    if !s.zones.settings().delete_eq_preset(id).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))? {
+        return Err(not_found("preset"));
+    }
+    presets_changed(&s);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn output_eq_put(State(s): State<AppState>, Path(id): Path<String>, Json(eq): Json<crate::eq::EqSettings>) -> ApiResult<Value> {

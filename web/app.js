@@ -691,6 +691,11 @@ function onEvent(m) {
     case "meta_changed":
       onMetaChanged(m.albums, m.moved);
       break;
+    case "eq_presets_changed":
+      eqPresetsCache = null;
+      if (route().name === "eq") EQ.drawOwnPresets?.();
+      if (route().name === "settings" && route().arg === "eqpresets") renderSettings();
+      break;
     case "art_updated":
       onArtUpdated(m.kind, m.id);
       break;
@@ -742,6 +747,8 @@ function rerenderIfZoneDependent() {
   else if (r === "settings" && route().arg === "zones") renderSettings();
   else if (r === "now") npOnZoneChange();
   else if (r === "album") markPlayingTracks();
+  // the Equalizer opened before the zones were known (a reload, a bookmark): draw it now
+  else if (r === "eq" && S.zones.size && !EQ.canvas?.isConnected) render();
 }
 
 async function loadStats() {
@@ -1695,8 +1702,8 @@ function renderZoneCtl() {
       return chip;
     });
     const row = h("div", { class: "zc-chips" }, chips.length ? chips : h("span", { class: "zc-empty muted small" }, "No zones"));
-    box.replaceChildren(row,
-      L.parts.has("chevron") ? h("button", { class: "icon-btn sm zc-more", title: "Zones: select, volume, group, transfer", onclick: panel }, icon("chevron")) : null);
+    box.replaceChildren(...[row,
+      L.parts.has("chevron") ? h("button", { class: "icon-btn sm zc-more", title: "Zones: select, volume, group, transfer", onclick: panel }, icon("chevron")) : null].filter(Boolean));
     // more chips than room: fade the edge (it scrolls), and show the selected one
     requestAnimationFrame(() => {
       row.classList.toggle("overflow", row.scrollWidth > row.clientWidth + 1);
@@ -2475,8 +2482,8 @@ function radioSection(q, token) {
   const box = h("div", {});
   api(`/radio/search?q=${encodeURIComponent(q)}`).then((stations) => {
     if (stale(token) || !stations.length) return;
-    box.replaceChildren(h("div", { class: "section-title" }, "Radio stations"), stationList(stations.slice(0, 6)),
-      stations.length > 6 ? h("a", { href: `#/radio/${encodeURIComponent(q)}`, class: "small", style: { color: "var(--accent)" } }, `All ${stations.length} stations`) : null);
+    box.replaceChildren(...[h("div", { class: "section-title" }, "Radio stations"), stationList(stations.slice(0, 6)),
+      stations.length > 6 ? h("a", { href: `#/radio/${encodeURIComponent(q)}`, class: "small", style: { color: "var(--accent)" } }, `All ${stations.length} stations`) : null].filter(Boolean));
   }).catch(() => {});
   return box;
 }
@@ -2609,6 +2616,43 @@ const EQ = {
   ws: null, wsZone: null, raf: 0, canvas: null, drag: null, hover: -1,
 };
 
+// ---------- own EQ presets ----------
+let eqPresetsCache = null;
+async function getEqPresets(force) {
+  if (!eqPresetsCache || force) eqPresetsCache = await api("/eq/presets").catch(() => []);
+  return eqPresetsCache;
+}
+const eqClone = (e) => JSON.parse(JSON.stringify(e));
+/// Does this EQ sound like that preset (same bands, preamp, headroom)?
+const eqKey = (e) => JSON.stringify([e.preamp_db, !!e.auto_preamp, e.bands.map((b) => [b.kind, +b.freq, +b.gain_db, +b.q, b.enabled !== false])]);
+const eqSame = (a, b) => !!a && !!b && eqKey(a) === eqKey(b);
+/// A small picture of an EQ curve (±12 dB, 20 Hz–20 kHz).
+function eqMiniCurve(eq, w = 120, h0 = 36) {
+  const pts = [];
+  for (let i = 0; i <= 48; i++) {
+    const f = 20 * Math.pow(1000, i / 48);
+    const db = Math.max(-12, Math.min(12, eqResponse(eq, f, 48000)));
+    pts.push(`${((i / 48) * w).toFixed(1)},${(h0 / 2 - (db / 12) * (h0 / 2 - 2)).toFixed(1)}`);
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h0}`); svg.setAttribute("class", "eq-mini"); svg.setAttribute("aria-hidden", "true");
+  const mid = document.createElementNS(svg.namespaceURI, "line");
+  Object.entries({ x1: 0, x2: w, y1: h0 / 2, y2: h0 / 2, class: "eq-mini-zero" }).forEach(([k, v]) => mid.setAttribute(k, v));
+  const line = document.createElementNS(svg.namespaceURI, "polyline");
+  line.setAttribute("points", pts.join(" ")); line.setAttribute("class", "eq-mini-line");
+  svg.append(mid, line);
+  return svg;
+}
+/// A built-in preset as a whole EQ (its bands; preamp and headroom as the speaker has them, or the defaults).
+const builtinEq = (make, like) => ({ enabled: true, preamp_db: like?.preamp_db ?? 0, auto_preamp: like?.auto_preamp ?? true, bands: make() });
+async function savePresetFromEq(eq, suggested = "") {
+  const name = window.prompt("Name of the new preset", suggested);
+  if (!name?.trim()) return null;
+  const p = await attempt(() => post("/eq/presets", { name: name.trim(), eq: { ...eqClone(eq), enabled: true } }), `Preset “${name.trim()}” saved`);
+  if (p) eqPresetsCache = null;
+  return p;
+}
+
 function eqDefault() { return { enabled: true, preamp_db: 0, auto_preamp: true, bands: EQ_PRESETS[0][1]() }; }
 
 async function renderEq(arg, token) {
@@ -2659,6 +2703,30 @@ async function renderEq(arg, token) {
   EQ.ui.preamp.addEventListener("input", () => eqSet((e) => { e.preamp_db = +EQ.ui.preamp.value; }, false));
   EQ.ui.auto.addEventListener("change", () => eqSet((e) => { e.auto_preamp = EQ.ui.auto.checked; }));
 
+  // own presets: apply, save the current curve as one, update the one it came from
+  const ownPresets = h("div", { class: "eq-presets eq-own", "aria-label": "Your presets" });
+  const drawOwnPresets = async () => {
+    const list = await getEqPresets();
+    if (EQ.canvas !== canvas) return; // the page was drawn again meanwhile
+    // built-in curves: highlighted when the speaker's curve is one of them
+    for (const b of view().querySelectorAll(".eq-builtin")) {
+      const make = EQ_PRESETS.find(([n]) => n === b.dataset.builtin)?.[1];
+      b.classList.toggle("on", !!make && eqSame(EQ.eq, builtinEq(make, EQ.eq)));
+    }
+    const from = list.find((p) => p.id === EQ.preset);
+    ownPresets.replaceChildren(...[
+      list.length ? h("span", { class: "small muted eq-own-label" }, "Yours:") : null,
+      ...list.map((p) => h("button", { class: `btn ghost small eq-own-preset${eqSame(EQ.eq, p.eq) ? " on" : ""}`, "data-preset": p.id, title: `Use “${p.name}”`,
+        onclick: () => { EQ.preset = p.id; eqSet((e) => { Object.assign(e, eqClone(p.eq)); e.enabled = true; EQ.sel = 0; }); drawOwnPresets(); } }, eqMiniCurve(p.eq, 40, 16), p.name)),
+      from && !eqSame(EQ.eq, from.eq) ? h("button", { class: "btn small eq-update-preset", title: `Save the current curve into “${from.name}”`, onclick: async () => {
+        if (await attempt(() => api(`/eq/presets/${from.id}`, { method: "PATCH", body: { eq: { ...eqClone(EQ.eq), enabled: true } } }), `“${from.name}” updated`)) { eqPresetsCache = null; drawOwnPresets(); }
+      } }, icon("check"), `Update “${from.name}”`) : null,
+      h("button", { class: "btn ghost small eq-save-preset", onclick: async () => { const p = await savePresetFromEq(EQ.eq); if (p) { EQ.preset = p.id; drawOwnPresets(); } } }, icon("plus"), "Save as preset…"),
+      h("a", { class: "small", href: "#/settings/eqpresets" }, "Manage")].filter(Boolean));
+  };
+  EQ.drawOwnPresets = drawOwnPresets;
+  drawOwnPresets();
+
   const np = zone.now_playing;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Equalizer"), h("span", { class: "spacer" }), EQ.ui.status),
@@ -2679,7 +2747,9 @@ async function renderEq(arg, token) {
         h("span", { class: "grow" }), "Drag points · scroll: narrower/wider · double-click: add band")),
     h("div", { class: "eq-controls" },
       h("div", { class: "eq-presets" }, EQ_PRESETS.map(([name, make]) =>
-        h("button", { class: "btn ghost small", onclick: () => eqSet((e) => { e.bands = make(); e.enabled = true; EQ.sel = 0; }) }, name))),
+        h("button", { class: "btn ghost small eq-preset-btn eq-builtin", "data-builtin": name, title: `Use “${name}”`, onclick: () => { EQ.preset = null; eqSet((e) => { e.bands = make(); e.enabled = true; EQ.sel = 0; }); drawOwnPresets(); } },
+          eqMiniCurve(builtinEq(make), 40, 16), name))),
+      ownPresets,
       h("label", { class: "eq-pre" }, h("span", {}, "Preamp"), EQ.ui.preamp, EQ.ui.preampVal),
       h("label", { class: "eq-auto small" }, EQ.ui.auto, "Auto headroom (prevents clipping)")),
     EQ.ui.bands,
@@ -2692,6 +2762,8 @@ async function renderEq(arg, token) {
 
 /// Apply a change to the EQ, redraw, and save (debounced, so dragging is smooth and audible).
 function eqSet(fn, rebuild = true) {
+  clearTimeout(eqSet.ownT);
+  eqSet.ownT = setTimeout(() => EQ.drawOwnPresets?.(), 250);
   fn(EQ.eq);
   EQ.saved = false;
   if (rebuild) eqRefreshControls(); else eqRefreshTop();
@@ -2747,8 +2819,8 @@ function eqRefreshControls() {
     isCut(b.kind) ? null : num("Gain", "gain_db", -24, 24, 0.5, "dB"),
     num("Width (Q)", "q", 0.1, 18, 0.05));
   });
-  EQ.ui.bands.replaceChildren(...cards,
-    e.bands.length < EQ_MAX_BANDS ? h("button", { class: "eq-add", onclick: () => eqSet((x) => { x.bands.push(band("peak", 1000)); EQ.sel = x.bands.length - 1; }) }, icon("plus"), "Add band") : null);
+  EQ.ui.bands.replaceChildren(...[...cards,
+    e.bands.length < EQ_MAX_BANDS ? h("button", { class: "eq-add", onclick: () => eqSet((x) => { x.bands.push(band("peak", 1000)); EQ.sel = x.bands.length - 1; }) }, icon("plus"), "Add band") : null].filter(Boolean));
 }
 
 // ----- spectrum stream -----
@@ -5127,6 +5199,7 @@ const SETTINGS_TABS = [
   ["playback", "Playback"],
   ["alarms", "Alarms"],
   ["tags", "Tags"],
+  ["eqpresets", "EQ presets"],
   ["devices", "Devices"],
   ["browser", "This Browser"],
   ["sonos", "Sonos"],
@@ -5142,7 +5215,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
   const logout = S.auth && !KIOSK ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -5242,6 +5315,38 @@ function settingsApp() {
 function settingsAppearance() {
   const box = h("div", { class: "settings-group", id: "themes" });
   loadThemes(box);
+  return box;
+}
+
+/// Settings → EQ presets: your own presets (rename, delete, start one from a built-in).
+function settingsEqPresets() {
+  const box = h("div", { class: "settings-group", id: "eq-presets" });
+  const draw = async () => {
+    const list = await getEqPresets(true);
+    const fromBuiltin = h("select", { class: "select small", "aria-label": "Start from a built-in preset" }, h("option", { value: "" }, "New from a built-in preset…"),
+      EQ_PRESETS.map(([n]) => h("option", { value: n }, n)));
+    fromBuiltin.addEventListener("change", async () => {
+      const b = EQ_PRESETS.find(([n]) => n === fromBuiltin.value);
+      fromBuiltin.value = "";
+      if (b && await savePresetFromEq({ enabled: true, preamp_db: 0, auto_preamp: true, bands: b[1]() }, `My ${b[0].toLowerCase()}`)) draw();
+    });
+    box.replaceChildren(
+      h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } }, "Your own EQ curves, next to the built-in ones on the Equalizer page. Make one there with “Save as preset…”, or start from a built-in one here. To change a curve, use it on the Equalizer page, adjust it, and press “Update”."),
+      list.length ? h("div", { class: "device-list" }, list.map((p) => {
+        const name = h("input", { class: "rename-input", value: p.name, maxlength: 60, "aria-label": "Preset name" });
+        const rename = async () => { const v = name.value.trim(); if (v && v !== p.name && await attempt(() => api(`/eq/presets/${p.id}`, { method: "PATCH", body: { name: v } }), "Renamed")) { eqPresetsCache = null; draw(); } else name.value = p.name; };
+        name.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(); });
+        name.addEventListener("blur", rename);
+        return h("div", { class: "device-row eq-preset-row", "data-preset": p.id }, eqMiniCurve(p.eq),
+          h("div", { class: "grow", style: { minWidth: 0 } }, name, h("div", { class: "small muted" }, `${p.eq.bands.filter((b) => b.enabled).length} bands${p.eq.auto_preamp ? " · auto headroom" : ` · preamp ${fmtDb(p.eq.preamp_db)}`}`)),
+          h("button", { class: "btn ghost small danger", title: `Delete “${p.name}”`, onclick: async () => {
+            if (!window.confirm(`Delete the preset “${p.name}”? Speakers using its curve keep it.`)) return;
+            if (await attempt(() => api(`/eq/presets/${p.id}`, { method: "DELETE" }).then(() => true), "Preset deleted")) { eqPresetsCache = null; draw(); }
+          } }, icon("x"), "Delete"));
+      })) : h("div", { class: "empty" }, "No presets of your own yet."),
+      h("div", { class: "te-row", style: { marginTop: "12px" } }, fromBuiltin, h("a", { class: "btn ghost small", href: "#/eq" }, icon("eq"), "Open the Equalizer")));
+  };
+  draw();
   return box;
 }
 
@@ -6919,7 +7024,7 @@ async function loadHousehold(box) {
         : null);
   });
 
-  box.replaceChildren(
+  box.replaceChildren(...[
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Sonos stereo pairs"),
     h("p", { class: "muted small", style: { margin: "-6px 0 10px" } },
       "Two identical Sonos speakers can be bonded into one stereo room: one plays the left channel, the other the right. Sonos does the channel split and keeps both in sync."),
@@ -6930,7 +7035,7 @@ async function loadHousehold(box) {
       onclick: (e) => pairPicker(e.currentTarget, eligible, () => setTimeout(() => loadHousehold(box), 2500)),
     }, icon("link"), "Create stereo pair"),
     !canPair ? h("span", { class: "muted small", style: { marginLeft: "10px" } }, "Needs two unpaired speakers of the same model.") : null,
-  );
+  ].filter(Boolean));
 }
 
 function pairPicker(anchor, eligible, done) {

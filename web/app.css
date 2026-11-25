@@ -1318,3 +1318,14 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
 .wf-report { margin-top: 10px; }
 .wf-report ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
 @media (max-width: 600px) { .wf-name { flex-direction: column; gap: 0; } .wf-name .muted { text-align: left; } }
+
+/* own EQ presets */
+.eq-own { margin-top: 6px; align-items: center; }
+.eq-own-label { margin-right: 2px; }
+.eq-own-preset, .eq-preset-btn { display: inline-flex; align-items: center; gap: 6px; }
+.eq-own-preset.on, .eq-preset-btn.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.eq-mini { width: 120px; height: 36px; flex: none; }
+.eq-own-preset .eq-mini, .eq-preset-btn .eq-mini { width: 40px; height: 16px; }
+.eq-mini-zero { stroke: var(--line); stroke-width: 1; }
+.eq-mini-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+.eq-preset-row .rename-input { width: 100%; max-width: 320px; box-sizing: border-box; }
