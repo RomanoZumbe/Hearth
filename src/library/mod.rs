@@ -3,6 +3,7 @@
 mod collections;
 pub mod covers;
 pub mod edits;
+pub mod writeback;
 pub mod tags;
 pub mod analysis;
 pub mod query;

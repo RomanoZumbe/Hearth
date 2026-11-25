@@ -125,6 +125,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tracks/{id}/meta", get(track_meta_get).patch(track_meta_patch))
         .route("/api/tracks/meta", axum::routing::patch(tracks_meta_patch))
         .route("/api/tracks/meta/list", post(tracks_meta_list))
+        .route("/api/tracks/write/plan", post(tracks_write_plan))
+        .route("/api/tracks/write", post(tracks_write))
         .route("/api/musicbrainz/releases", get(mb_releases))
         .route("/api/musicbrainz/releases/{id}", get(mb_release))
         .route("/api/albums/{id}/meta", axum::routing::patch(album_meta_patch))
@@ -339,6 +341,52 @@ struct IdList {
 async fn tracks_meta_list(State(s): State<AppState>, Json(b): Json<IdList>) -> ApiResult<Value> {
     let lib = s.lib.clone();
     Ok(Json(json!(blocking(move || lib.tracks_brief(&b.ids)).await?)))
+}
+
+#[derive(Deserialize)]
+struct WriteBody {
+    ids: Vec<i64>,
+    album_id: Option<i64>,
+    #[serde(default)]
+    cover: crate::library::writeback::CoverTarget,
+    #[serde(default)]
+    replace_cover: bool,
+}
+
+/// What "Write to files" would write where (nothing is written).
+async fn tracks_write_plan(State(s): State<AppState>, Json(b): Json<WriteBody>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || lib.write_plan(&b.ids, b.album_id)).await?)))
+}
+
+/// Write the edits (and the album's own cover, if asked) into the files.
+async fn tracks_write(State(s): State<AppState>, Json(b): Json<WriteBody>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let ids = b.ids.clone();
+    let album_of = |lib: Arc<Library>, ids: Vec<i64>| async move {
+        blocking(move || Ok(ids.iter().filter_map(|&i| lib.track(i).ok().flatten().map(|t| (i, t.album_id))).collect::<Vec<_>>())).await
+    };
+    let before = album_of(s.lib.clone(), ids.clone()).await?;
+    let album = b.album_id;
+    let report = blocking(move || lib.write_to_files(&b.ids, b.album_id, b.cover, b.replace_cover)).await?;
+    let after: std::collections::HashMap<i64, i64> = album_of(s.lib.clone(), ids).await?.into_iter().collect();
+    let mut albums: Vec<i64> = before.iter().map(|x| x.1).chain(after.values().copied()).chain(album).collect();
+    albums.sort();
+    albums.dedup();
+    let mut moved: Vec<(i64, i64)> = before.iter().filter_map(|(t, a)| after.get(t).filter(|n| *n != a).map(|n| (*a, *n))).collect();
+    moved.sort();
+    moved.dedup();
+    let _ = s.events.send(Event::MetaChanged { albums, moved: moved.clone() });
+    if let Some(aid) = album {
+        if let Ok(info) = s.lib.cover_info(aid) {
+            if let Some(v) = info.v {
+                let _ = s.events.send(Event::CoverChanged { album_id: aid, v });
+            }
+        }
+    }
+    let mut r = json!(report);
+    r["moved"] = json!(moved);
+    Ok(Json(r))
 }
 
 #[derive(Deserialize)]

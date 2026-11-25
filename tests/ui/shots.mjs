@@ -311,6 +311,27 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   check(`multi-edit window (${w2}×${h2}): fits, tools open, every field inside`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.mscroll && !m.hscroll && m.inputsInside && m.rows === 3, m);
 }
 
+// Write to files: the window fits (a plan for the album's tracks; nothing is written here)
+const wfProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (let i = 0; i < 30 && !q(".edits-note a"); i++) await wait(100);
+  q(".edits-note a")?.click();
+  for (let i = 0; i < 40 && !document.querySelector(".modal.write-files .cv-actions"); i++) await wait(100);
+  await wait(300);
+  const m = q(".modal.write-files"), mb = m?.getBoundingClientRect();
+  return { modal: box(m), mscroll: m ? m.scrollWidth > m.clientWidth + 1 : null, hscroll: document.documentElement.scrollWidth > innerWidth + 1,
+    inside: m ? [...m.querySelectorAll(".wf-file, .wf-opt, .cv-actions button")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= mb.left - 1 && r.right <= mb.right + 1; }) : false,
+    files: document.querySelectorAll(".modal.write-files .wf-file").length, vw: innerWidth, vh: innerHeight };
+}`;
+// an edit in Hearth's database only (the window shows it; nothing is written)
+const wfTracks = (await (await fetch(`${BASE}/api/albums/${coverAlbum.id}`)).json()).tracks;
+for (const t of wfTracks) await fetch(`${BASE}/api/tracks/${t.id}/meta`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ set: { genre: "Layout Check Genre With A Long Name" } }) });
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`write-files-${w2}x${h2}`, `${BASE}/#/album/${coverAlbum.id}`, w2, h2, wfProbe, 2500);
+  check(`Write to files (${w2}×${h2}): the window fits, its files listed, everything inside`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.mscroll && !m.hscroll && m.inside && m.files === 3, m);
+}
+// back to the files' values for the checks after this
+for (const t of wfTracks) await fetch(`${BASE}/api/tracks/${t.id}/meta`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ reset: ["genre"] }) });
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

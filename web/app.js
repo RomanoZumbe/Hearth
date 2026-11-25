@@ -2081,10 +2081,14 @@ async function renderAlbum(id, token) {
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit")),
+        Object.keys(edits).length ? h("div", { class: "small muted edits-note", style: { marginTop: "10px" } },
+          `${plural(Object.keys(edits).length, "track")} edited in Hearth (your files are unchanged). `,
+          h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
         cover?.custom
           ? h("div", { class: "small muted cover-note", style: { marginTop: "10px" } }, `Your own cover${COVER_FROM[cover.source] ? ` (from ${COVER_FROM[cover.source]})` : ""}. `,
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); coverModal(album, cover, render); } }, "Change"), " · ",
-            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); restoreCover(album.id); } }, "Restore original"))
+            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); restoreCover(album.id); } }, "Restore original"), " · ",
+            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…"))
           : online_art
           ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => {
@@ -4122,7 +4126,9 @@ function albumEditModal(album, tracks, edits = {}) {
       h("div", { class: "me-grid me-album" }, field("album"), field("album_artist"), h("div", { class: "me-nums" }, field("year"), field("genre", top.genre === null))),
       h("div", { class: "me-table-wrap" }, h("table", { class: "me-table" },
         h("thead", {}, h("tr", {}, cols.map((f) => h("th", { class: `me-col-${f}` }, META_LABEL[f])), h("th", { class: "me-col-reset" }))), body)),
-      h("div", { class: "cv-actions" }, resetAll, h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Save")));
+      h("div", { class: "cv-actions" }, resetAll,
+        Object.keys(edits).length ? h("button", { type: "button", class: "btn ghost small", onclick: () => writeFilesModal(tracks.map((t) => t.id), album.id) }, "Write to files…") : null,
+        h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Save")));
     topIn.album.focus();
   }, "meta-edit album-edit");
 }
@@ -4373,11 +4379,80 @@ function multiEditModal(ids) {
           if (r) { closeModal(); clearSel(); }
         } }, icon("undo"), "Undo their edits") : null,
         h("button", { type: "button", class: "btn ghost small", onclick: () => { for (const r of rows) draft.set(r.id, { ...r.values }); refreshCommon(); say("Started over."); drawPreview(); } }, "Start over"),
+        anyEdited ? h("button", { type: "button", class: "btn ghost small", title: "Write these tracks' saved edits into their files", onclick: () => writeFilesModal(rows.map((r) => r.id)) }, "Write to files…") : null,
         h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), save));
     drawPreview();
   }, "meta-edit multi-edit");
 }
 const FIELDS_ALL = ["title", "artist", "album", "album_artist", "track_no", "disc_no", "year", "genre"];
+
+// ---------- writing edits into the files (only when asked) ----------
+/// "Write to files": shows what goes into which file (and the album's own cover, if any), asks,
+/// writes, and reports per file.
+function writeFilesModal(ids, albumId = null) {
+  modal(async (panel) => {
+    let plan;
+    try { plan = await api("/tracks/write/plan", { method: "POST", body: { ids, album_id: albumId } }); } catch (e) { panel.append(h("p", {}, `Couldn't prepare it: ${e.message}`)); return; }
+    panel.append(h("h2", {}, "Write to files"));
+    if (!plan.files.length && !plan.cover) {
+      panel.append(h("p", { class: "muted" }, "Nothing to write: these tracks have no edits in Hearth, and there's no own cover."),
+        h("div", { class: "cv-actions" }, h("button", { class: "btn", onclick: closeModal }, "Close")));
+      return;
+    }
+    const ready = plan.files.filter((f) => !f.problem);
+    const fmt = (f, v) => (v == null || v === "" ? "(empty)" : String(v));
+    const list = h("div", { class: "wf-list" }, plan.files.map((f) => h("div", { class: `wf-file${f.problem ? " problem" : ""}`, "data-file": f.file },
+      h("div", { class: "wf-name" }, h("span", { class: "ellipsis", style: { fontWeight: 600 } }, f.file), h("span", { class: "ellipsis small muted" }, f.folder)),
+      h("div", { class: "small wf-fields" }, Object.entries(f.fields).map(([k, v]) => h("span", { class: "wf-field" }, h("span", { class: "muted" }, `${META_LABEL[k] || k}: `), fmt(k, v)))),
+      f.problem ? h("div", { class: "small wf-problem" }, f.problem) : null)));
+    // the cover
+    let coverChoice = "none";
+    const replace = h("input", { type: "checkbox" });
+    const coverPart = plan.cover ? (() => {
+      const c = plan.cover, exists = c.folders.filter((x) => x.exists);
+      const opt = (value, label, hint) => h("label", { class: "wf-opt" }, h("input", { type: "radio", name: "wf-cover", value, checked: value === "none", onchange: () => { coverChoice = value; update(); } }),
+        h("span", {}, label, hint ? h("span", { class: "small muted" }, ` ${hint}`) : null));
+      const folderOk = c.mime === "image/jpeg" || c.mime === "image/png";
+      return h("section", { class: "wf-cover" }, h("div", { class: "ph" }, "The album's own cover"),
+        opt("none", "Keep it in Hearth only"),
+        folderOk ? opt("folder", `Save it as ${c.folders[0]?.file} in the album's folder${c.folders.length > 1 ? `s (${c.folders.length})` : ""}`) : null,
+        folderOk && exists.length ? h("label", { class: "wf-opt wf-sub small" }, replace, ` Replace the ${exists[0].file} that's already there`) : null,
+        opt("embed", `Embed it into the album's ${plural(c.tracks, "file")}`, `(${Math.round(c.bytes / 1024)} KB each)`));
+    })() : null;
+    const go = h("button", { class: "btn primary" });
+    const update = () => {
+      const n = ready.length + (coverChoice === "embed" ? 1 : 0);
+      go.textContent = ready.length ? `Write ${plural(ready.length, "file")}${coverChoice !== "none" ? " and the cover" : ""}` : (coverChoice !== "none" ? "Write the cover" : "Nothing to write");
+      go.disabled = !n && coverChoice === "none";
+    };
+    const report = h("div", { class: "wf-report", role: "status" });
+    go.addEventListener("click", async () => {
+      if (!window.confirm("This changes your music files. Only the fields listed are written; every other tag stays. Go ahead?")) return;
+      go.disabled = true; go.textContent = "Writing…";
+      const r = await attempt(() => post("/tracks/write", { ids, album_id: albumId, cover: coverChoice, replace_cover: replace.checked }));
+      if (!r) { update(); return; }
+      const failed = r.results.filter((x) => !x.ok);
+      const coverMsg = r.cover ? (r.cover === "folder" ? "The cover is in the folder." : r.cover === "embedded" ? "The cover is in the files." : `Cover ${r.cover}`) : "";
+      if (!failed.length && !(r.cover || "").startsWith("skipped")) {
+        toast(`Written: ${plural(r.written, "file")}${coverMsg ? ". " + coverMsg : ""}`);
+        closeModal();
+        const to = r.moved?.find(([from]) => from === +route().arg);
+        if (route().name === "album" && to) location.hash = `#/album/${to[1]}`;
+        return;
+      }
+      report.replaceChildren(h("div", {}, `Written: ${plural(r.written, "file")}. ${failed.length ? `Not written: ${failed.length} (their edits stay in Hearth).` : ""} ${coverMsg}`),
+        h("ul", {}, failed.map((x) => h("li", {}, h("b", {}, x.file), `: ${x.error}`))));
+      go.textContent = "Done"; go.disabled = true;
+    });
+    panel.append(...[
+      h("p", { class: "small", style: { marginTop: 0 } }, "This writes Hearth's edits into your music files' tags, so other players see them too. Only the fields listed below are written; every other tag stays as it is. Afterwards these tracks show what their files say."),
+      plan.files.length ? h("div", { class: "ph" }, `${plural(plan.files.length, "file")} with edits`) : null,
+      plan.files.length ? list : null,
+      coverPart, report,
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), go)].filter(Boolean));
+    update();
+  }, "meta-edit write-files");
+}
 
 // ---------- album covers: upload or search online ----------
 const COVER_FROM = { upload: "an upload", caa: "the Cover Art Archive", itunes: "iTunes", deezer: "Deezer", discogs: "Discogs" };

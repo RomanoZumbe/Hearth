@@ -1301,3 +1301,20 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
 .me-pchanges .me-pf { color: var(--text-2); display: inline-block; min-width: 90px; }
 .me-pchanges s { color: var(--text-3); }
 @media (max-width: 600px) { .me-ptitle { grid-template-columns: 26px minmax(0, 1fr); } .me-pfile { display: none; } .me-pchanges { margin-left: 34px; } .me-pchanges .me-pf { min-width: 0; margin-right: 4px; } }
+
+/* Write to files */
+.modal.write-files { width: min(720px, calc(100vw - 32px)); }
+.wf-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-sm); max-height: 40vh; overflow: auto; }
+.wf-file { padding: 6px 10px; border-top: 1px solid var(--line); min-width: 0; }
+.wf-file:first-child { border-top: 0; }
+.wf-file.problem { background: color-mix(in srgb, var(--accent-2, #c44) 10%, transparent); }
+.wf-name { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.wf-name .muted { flex: 1; text-align: right; }
+.wf-fields { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 2px; }
+.wf-problem { color: var(--accent-2, #c44); margin-top: 2px; }
+.wf-cover { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.wf-opt { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.wf-sub { margin-left: 26px; }
+.wf-report { margin-top: 10px; }
+.wf-report ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+@media (max-width: 600px) { .wf-name { flex-direction: column; gap: 0; } .wf-name .muted { text-align: left; } }
