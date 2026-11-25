@@ -35,6 +35,8 @@ class EndpointService : Service() {
 
     private var projection: MediaProjection? = null
     private var capture: PhoneCapture? = null
+    /** What the phone plays, reported while its audio is shared (needs notification access). */
+    private var media: MediaWatch? = null
     /** The server asked for audio (rate, channels) and is waiting for it. */
     private var wanted: Pair<Int, Int>? = null
     private var status = "connecting"
@@ -158,9 +160,12 @@ class EndpointService : Service() {
         val c = client ?: return
         capture = runCatching { PhoneCapture(p, rate, ch) { buf, n -> c.sendCapture(buf, n) } }
             .onFailure { Log.w(TAG, "capture failed: $it") }.getOrNull()
+        if (capture != null && Prefs.mediaInfoEnabled(this)) media = MediaWatch(this, { json -> c.sendMeta(json) }).also { it.start() }
     }
 
     private fun endCapture() {
+        media?.stop()
+        media = null
         capture?.stop()
         capture = null
         stopProjectionLater()
@@ -182,6 +187,8 @@ class EndpointService : Service() {
     override fun onDestroy() {
         stopping = true
         main.removeCallbacksAndMessages(null)
+        media?.stop()
+        media = null
         capture?.stop()
         capture = null
         projection?.stop()

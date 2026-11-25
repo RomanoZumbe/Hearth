@@ -5505,10 +5505,36 @@ function settingsApp() {
           h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
             `What this phone plays (music and video apps) appears under Inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
         h("label", { class: "switch" }, share, h("span", { class: "track" }))) : null,
+      typeof app.mediaInfoAllowed === "function" ? mediaInfoRow(app, call) : null,
       typeof app.calibrate === "function" ? calibrationRows() : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?"))))));
+}
+
+/// App tab: show what the phone plays while its audio is shared. Android only lets an app see
+/// other apps' media sessions with "notification access", granted once in its settings.
+function mediaInfoRow(app, call) {
+  const sw = h("input", { type: "checkbox", checked: call("mediaInfoEnabled", true), "aria-label": "Show what this phone plays" });
+  const state = h("div", { class: "small media-info-state" });
+  const allow = h("button", { class: "btn small", onclick: () => app.allowMediaInfo() }, "Allow…");
+  const paint = () => {
+    const ok = call("mediaInfoAllowed", false);
+    state.textContent = ok ? "Notification access: allowed" : "Needs notification access (Android asks for it so an app can see what other apps play)";
+    state.classList.toggle("muted", ok);
+    allow.hidden = ok;
+  };
+  sw.addEventListener("change", () => app.setMediaInfo(sw.checked));
+  paint();
+  // coming back from Android's settings: the page becomes visible again
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && sw.isConnected) paint(); });
+  return h("div", { class: "device-row media-info-row" },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, "Show what this phone plays"),
+      h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+        "While the phone's audio is shared, Hearth shows the title, artist, album and cover from the app that plays (Spotify, YouTube, podcasts …), like an album from your library. Only that is read; nothing from your notifications."),
+      state, allow),
+    h("label", { class: "switch" }, sw, h("span", { class: "track" })));
 }
 
 function settingsAppearance() {

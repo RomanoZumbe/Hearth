@@ -363,6 +363,8 @@ suite_recognize() {
     HEARTH_EP_PORT=19372 run python3 tests/api/recognize.py "$WORK"
 }
 suite_recognizegui() { server basic "null_outputs = 1" "endpoint_port = 19373"; export WORK; HEARTH_EP_PORT=19373 run node tests/ui/recognize.mjs web; }
+suite_appmediagui() { server basic "null_outputs = 1"; run node tests/ui/appmedia.mjs web; }
+suite_recognizephone() { server basic "null_outputs = 1" "endpoint_port = 19374"; HEARTH_EP_PORT=19374 run python3 tests/api/recognizephone.py; }
 cover_env() { echo "HEARTH_MB_API=http://127.0.0.1:18610/mb HEARTH_COVER_CAA=http://127.0.0.1:18610/caa HEARTH_COVER_ITUNES=http://127.0.0.1:18610/itunes HEARTH_COVER_DEEZER=http://127.0.0.1:18610/deezer HEARTH_COVER_DISCOGS=http://127.0.0.1:18610/discogs"; }
 suite_covers() {
     : > "$WORK/covers-fake.log"
@@ -395,7 +397,7 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizegui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

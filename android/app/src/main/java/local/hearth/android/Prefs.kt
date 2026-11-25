@@ -30,6 +30,9 @@ object Prefs {
     /** Offer the phone's audio as a live input in Hearth. */
     fun captureEnabled(ctx: Context) = of(ctx).getBoolean("capture_enabled", false)
     fun setCaptureEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("capture_enabled", on).apply()
+    /** Tell Hearth what the phone plays while its audio is shared (on by default; needs notification access). */
+    fun mediaInfoEnabled(ctx: Context) = of(ctx).getBoolean("media_info", true)
+    fun setMediaInfoEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("media_info", on).apply()
     /** Test hook (emulator): also capture Hearth's own playback. Never set by the app itself. */
     @Volatile var captureIncludeSelf = false
 

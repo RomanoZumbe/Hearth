@@ -268,6 +268,8 @@ fn serve_with(
                         src.publish(&f);
                     }
                 }
+                // what the phone plays (its media session), for its shared audio
+                Msg::InputMeta(m) if capture.is_some() => crate::recognize::set(&capture_id, m),
                 other => tracing::debug!("endpoint {}: unexpected {other:?}", hello.id),
             }
         }
@@ -284,6 +286,7 @@ fn serve_with(
     };
     if capture.is_some() && !replaced {
         capture::unregister(&capture_id);
+        crate::recognize::set(&capture_id, hearth_core::proto::InputMeta::default()); // an empty report clears exactly this one
     }
     // A newer connection with the same id already registered its own output; leave it.
     zones.remove_output_if(&output);

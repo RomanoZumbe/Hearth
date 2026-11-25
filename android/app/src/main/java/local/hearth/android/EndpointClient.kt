@@ -47,6 +47,12 @@ class EndpointClient(
         runCatching { synchronized(sendLock) { writeFrame(o, 11, b.array()) } }
     }
 
+    /** Tell the server what the phone plays (InputMeta, HEP 28, JSON); dropped while disconnected. */
+    fun sendMeta(json: String) {
+        val o = out ?: return
+        runCatching { synchronized(sendLock) { writeFrame(o, 28, json.toByteArray(Charsets.UTF_8)) } }
+    }
+
     @Volatile private var running = false
     @Volatile private var socket: Socket? = null
     private var worker: Thread? = null

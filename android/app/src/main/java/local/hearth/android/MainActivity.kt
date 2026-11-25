@@ -292,6 +292,22 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun captureEnabled(): Boolean = Prefs.captureEnabled(this@MainActivity)
 
+        /** Show what the phone plays while sharing: on/off, and whether notification access is granted. */
+        @JavascriptInterface
+        fun mediaInfoEnabled(): Boolean = Prefs.mediaInfoEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun setMediaInfo(on: Boolean) = Prefs.setMediaInfoEnabled(this@MainActivity, on)
+
+        @JavascriptInterface
+        fun mediaInfoAllowed(): Boolean = MediaWatch.allowed(this@MainActivity)
+
+        /** Open Android's notification-access settings (the user switches Hearth on there). */
+        @JavascriptInterface
+        fun allowMediaInfo() = runOnUiThread {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+
         @JavascriptInterface
         fun setCapture(on: Boolean) = runOnUiThread {
             if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
