@@ -118,7 +118,8 @@ const albumProbe = `() => { ${H}
   const visibleBtns = row ? [...row.querySelectorAll(".row-actions .icon-btn")].filter(shown).map((b) => b.title || b.className) : [];
   const labels = [...(meta?.querySelectorAll(".actions .btn-label") || [])].filter(shown).length;
   return { art: box(art), meta: box(meta), title: box(tt), titleLines: tt ? Math.round(tt.getBoundingClientRect().height / (parseFloat(getComputedStyle(tt).lineHeight) || 20)) : 0,
-    visibleBtns, labels, more: shown(q(".head-more-btn")), vw: innerWidth, hscroll: document.documentElement.scrollWidth > innerWidth + 1 };
+    visibleBtns, labels, more: shown(q(".head-more-btn")), vw: innerWidth, hscroll: document.documentElement.scrollWidth > innerWidth + 1,
+    navLinks: [...document.querySelectorAll("#nav > a")].filter(shown).map((a) => { const r = a.getBoundingClientRect(); const sp = a.querySelector("span"); return { id: a.dataset.route || a.id, l: r.left, r: r.right, cut: sp ? sp.scrollWidth > sp.clientWidth + 1 : false }; }) };
 }`;
 m = await page("390x844-album", `${BASE}/#/album/${album.id}`, 390, 844, albumProbe);
 check("phone album page: cover above the information", m?.art && m.meta && m.art.b <= m.meta.t + 1, m);
@@ -127,6 +128,7 @@ check("…secondary buttons as icons only (one label: Play)", m?.labels === 1, m
 check("…track rows: the favourite and ⋯ only", m && m.visibleBtns.length === 2 && m.visibleBtns.includes("More"), m?.visibleBtns);
 check("…the track title on one line", m?.titleLines === 1, { lines: m?.titleLines, title: m?.title });
 check("…nothing wider than the screen", m && !m.hscroll);
+check("…the phone bar: five links and More, all fitting", m && m.navLinks.length === 6 && m.navLinks.at(-1).id === "nav-more" && m.navLinks.every((n) => n.r <= m.vw + 1 && !n.cut), m?.navLinks);
 m = await page("1280x800-album", `${BASE}/#/album/${album.id}`, 1280, 800, albumProbe);
 check("desktop album page: cover beside the information", m?.art && m.meta && m.art.r <= m.meta.l + 1, m);
 check("…buttons with their labels, no Details toggle", m && m.labels >= 3 && !m.more, m);

@@ -1014,3 +1014,8 @@ button.fmt.sp:hover { background: var(--bg-hover); }
 .device-row .snap-announce { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px * var(--font-scale)); color: var(--text-2); }
 .device-row .dcontrols select.snap-codec { width: auto; }
 .bridge-update { margin: 0 0 12px; } .bridge-update p { margin: 0 0 6px; max-width: 640px; }
+
+/* Radio: a way to the live inputs, which have their own view */
+.inputs-link { display: inline-block; margin: 0 0 14px; color: var(--accent); text-decoration: none; }
+.inputs-link:hover { text-decoration: underline; }
+.inputs-empty a { color: var(--accent); }

@@ -125,7 +125,10 @@ check("layout from another device applies live", await until(() => !navIds().inc
 // reset
 await go("#/settings/layout"); await sleep(400);
 [...$$("button")].find((b) => text(b) === "Reset to Hearth's layout").click(); await sleep(400);
-check("reset: everything back", navIds().length === 10 && $("#player").dataset.hide === "" && !$("#nav-more") && JSON.stringify((await profile()).layout) === "{}", navIds().join());
+check("reset: everything back", navIds().length === 11 && $("#player").dataset.hide === "" && JSON.stringify((await profile()).layout) === "{}", navIds().join());
+// nothing chosen for phones, eleven links: the first five in the bar, the rest under More
+const extra = $$("#nav a.nav-extra").map((a) => a.dataset.route);
+check("…phones: the first five, the rest under More", !!$("#nav-more") && extra.join() === "playlists,tags,queue,zones,eq,settings", extra.join());
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));

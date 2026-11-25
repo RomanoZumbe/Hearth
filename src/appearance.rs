@@ -61,12 +61,12 @@ fn valid_theme_ref(s: &str) -> bool {
 }
 
 /// Layout slots and their item ids (the web app's registry, `LAYOUT_SLOTS` in app.js).
-const NAV: &[&str] = &["albums", "artists", "search", "radio", "playlists", "tags", "queue", "zones", "eq", "settings"];
+const NAV: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "queue", "zones", "eq", "settings"];
 const PLAYER: &[&str] = &["cover", "shuffle", "repeat", "signal", "zone", "volume"];
 const CARD: &[&str] = &["title", "artist", "year", "tracks", "length"];
 const TRACKS: &[&str] = &["num", "artist", "quality", "tags", "dur"];
 const NOW: &[&str] = &["background", "glow", "quality", "waveform", "spectrum"];
-const START: &[&str] = &["albums", "artists", "search", "radio", "playlists", "tags", "queue", "zones", "now"];
+const START: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "queue", "zones", "now"];
 pub const PRESETS: &[&str] = &["classic", "minimal", "power", "cover-wall"];
 
 /// Ids from `allowed` in `v` (an array), in order, without duplicates; unknown ids are dropped.
@@ -404,6 +404,9 @@ mod tests {
         ] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
         }
+        // the Inputs view: in the sidebar order, hideable, a start page
+        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "nav": { "order": ["radio", "inputs"], "hidden": ["inputs"] }, "start": "inputs" } })))).unwrap();
+        assert_eq!(p.data["layout"], json!({ "nav": { "order": ["radio", "inputs"], "hidden": ["inputs"] }, "start": "inputs" }));
         assert!(!update(&s, "default", None, Some(&obj(json!({ "layout": null })))).unwrap().data.contains_key("layout"));
     }
 

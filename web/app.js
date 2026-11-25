@@ -536,7 +536,7 @@ function onEvent(m) {
       // An input was added, removed, switched on or off, or started/stopped recording.
       clearTimeout(onEvent.inTimer);
       onEvent.inTimer = setTimeout(async () => {
-        if (route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); }
+        if (route().name === "inputs" || route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); const link = document.querySelector(".inputs-link"); if (link) link.hidden = !liveInputs.length; }
         refreshDevices?.();
       }, 150);
       break;
@@ -666,11 +666,26 @@ function inputList() {
 }
 
 function liveInputsSection() {
-  if (!liveInputs.length) return [];
-  return [
-    h("div", { class: "section-title", style: { marginTop: 0 } }, "Live inputs"),
-    h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "What a device is playing on its standard output, or an audio input such as line in or a turntable, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
-    inputList()];
+  if (!liveInputs.length) {
+    return [h("div", { class: "empty inputs-empty" },
+      h("h2", {}, "No live inputs yet"),
+      h("p", { class: "muted" }, "Switch on an audio input of this server or of a bridge in ", h("a", { href: "#/settings/devices" }, "Settings → Devices"),
+        ", or share a computer's or phone's system audio (hearth-bridge, the Android app)."))];
+  }
+  return [inputList()];
+}
+
+/// Live inputs: what devices play (system audio) and audio inputs (line in, turntable,
+/// microphones), each playable in the current zone.
+async function renderInputs(_arg, token) {
+  await loadInputs();
+  if (stale(token)) return;
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Inputs")),
+    h("p", { class: "muted small", style: { margin: "-6px 0 16px", maxWidth: "640px" } },
+      "What a device is playing on its standard output, or an audio input such as line in or a turntable, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
+    h("div", { class: "live-inputs" }, liveInputsSection()),
+  );
 }
 
 function playStation(st) {
@@ -1543,7 +1558,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -2230,7 +2245,7 @@ async function renderRadio(q, token) {
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Radio")),
-    h("div", { class: "live-inputs" }, liveInputsSection()),
+    h("a", { class: "inputs-link small", href: "#/inputs", hidden: !liveInputs.length }, "Live inputs (line in, system audio) →"),
     h("div", { class: "section-title" }, "Internet radio"),
     h("p", { class: "muted", style: { marginTop: "-8px" } }, "Internet radio plays through Hearth itself, so it works on every zone, including grouped and synced ones. Directory: radio-browser.info."),
     input,
@@ -3995,7 +4010,7 @@ function settingsApp() {
         h("div", { class: "grow" },
           h("div", { style: { fontWeight: 600 } }, "Share this phone's audio"),
           h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
-            `What this phone plays (music and video apps) appears under Radio → Live inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
+            `What this phone plays (music and video apps) appears under Inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
         h("label", { class: "switch" }, share, h("span", { class: "track" }))) : null,
       typeof app.calibrate === "function" ? calibrationRows() : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
@@ -4170,7 +4185,7 @@ function serverSection(b) {
     inputs.length ? [
       h("div", { class: "sub-title" }, "Audio inputs"),
       h("p", { class: "muted small", style: { margin: "0 0 10px", maxWidth: "640px" } },
-        "Line in, microphones and USB converters. Switch one on to play it in any zone (Radio → Live inputs); it is recorded only while a zone plays it, at the device's own rate and bit depth. A microphone near a speaker that plays it will feed back."),
+        "Line in, microphones and USB converters. Switch one on to play it in any zone (Inputs); it is recorded only while a zone plays it, at the device's own rate and bit depth. A microphone near a speaker that plays it will feed back."),
       h("div", { class: "device-list input-settings" }, inputs.map((i) => inputRow(i)))] : null);
 }
 
@@ -4960,18 +4975,18 @@ function iconSection(themes) {
 // Slots and their items; the server checks the same ids (crate::appearance). A layout stores
 // only what differs from the defaults: nav {order, hidden}, "nav.mobile" (up to 5 ids; none =
 // all items), player / card / tracks / now (lists of visible items), start (first page).
-const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
+const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
 const LAYOUT_SLOTS = {
   player: { label: "Player bar", help: "Controls next to play/pause and the seek bar.", items: [["cover", "Cover"], ["shuffle", "Shuffle"], ["repeat", "Repeat"], ["signal", "Signal path (format and quality)"], ["zone", "Zone button"], ["volume", "Volume"]] },
   card: { label: "Album cards", help: "The lines under each cover.", items: [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["tracks", "Number of tracks"], ["length", "Length"]], off: ["tracks", "length"] },
   tracks: { label: "Track lists", help: "Columns of an album's track list.", items: [["num", "Track number"], ["artist", "Artist on every track"], ["quality", "Quality (bit depth / sample rate)"], ["tags", "Tags"], ["dur", "Duration"]], off: ["artist", "quality"] },
   now: { label: "Now Playing", help: "Parts of the Now Playing view.", items: [["background", "Artist picture behind it"], ["glow", "Glow around the cover"], ["quality", "Format and quality chips"], ["waveform", "Waveform seek bar"], ["spectrum", "Spectrum"]] },
 };
-const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
+const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
 const LAYOUT_PRESETS = [
   ["classic", "Classic", "Hearth as it comes.", {}],
   ["minimal", "Minimal", "Fewer controls and links, covers with titles only.",
-    { nav: { hidden: ["radio", "tags", "eq"] }, "nav.mobile": ["albums", "search", "queue", "zones", "settings"], player: ["cover", "zone", "volume"], card: ["title"], tracks: ["num", "dur"], now: ["background", "glow"] }],
+    { nav: { hidden: ["radio", "inputs", "tags", "eq"] }, "nav.mobile": ["albums", "search", "queue", "zones", "settings"], player: ["cover", "zone", "volume"], card: ["title"], tracks: ["num", "dur"], now: ["background", "glow"] }],
   ["power", "Power user", "Everything shown, with quality details.",
     { "nav.mobile": ["albums", "search", "queue", "zones", "settings"], card: ["title", "artist", "year", "tracks", "length"], tracks: ["num", "artist", "quality", "tags", "dur"] }],
   ["cover-wall", "Cover wall", "Covers without text; the albums are the page.",
@@ -4989,6 +5004,8 @@ function layoutVisible(slot) {
 const layoutHas = (slot, id) => layoutVisible(slot).has(id);
 function navOrder() {
   const order = (layoutData().nav?.order || []).filter((id) => NAV_ITEMS.some(([k]) => k === id));
+  // an order saved before Inputs existed: Inputs goes right after Radio, where it came from
+  if (order.includes("radio") && !order.includes("inputs")) order.splice(order.indexOf("radio") + 1, 0, "inputs");
   return [...order, ...NAV_ITEMS.map(([id]) => id).filter((id) => !order.includes(id))];
 }
 const navHidden = () => new Set((layoutData().nav?.hidden || []).filter((id) => id !== "settings"));
@@ -5002,8 +5019,7 @@ function applyLayout(rerender = false) {
     const hidden = navHidden();
     const links = new Map([...nav.querySelectorAll("a[data-route]")].map((a) => [a.dataset.route, a]));
     for (const id of navOrder()) { const a = links.get(id); if (a) { nav.append(a); a.hidden = hidden.has(id); } }
-    const mobile = layoutData()["nav.mobile"];
-    const inBar = Array.isArray(mobile) && mobile.length ? new Set(mobile) : null;
+    const inBar = phoneBar();
     for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id));
     let more = $("#nav-more");
     const extras = inBar ? navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)) : [];
@@ -5017,13 +5033,22 @@ function applyLayout(rerender = false) {
   if (rerender) render();
 }
 const PLAYER_ITEMS = () => LAYOUT_SLOTS.player.items.map(([id]) => id);
+/// The links in a phone's bottom bar: the chosen ones, else the first five once there are more
+/// than six (eleven links don't fit a phone); `null`: all of them. The rest go under More.
+function phoneBar() {
+  const mobile = layoutData()["nav.mobile"];
+  if (Array.isArray(mobile) && mobile.length) return new Set(mobile);
+  const hidden = navHidden();
+  const shown = navOrder().filter((id) => !hidden.has(id));
+  return shown.length > 6 ? new Set(shown.slice(0, 5)) : null;
+}
 function openNavMore(anchor) {
-  const inBar = new Set(layoutData()["nav.mobile"] || []);
+  const inBar = phoneBar() || new Set();
   const hidden = navHidden();
   popover(anchor, (pop) => {
     pop.append(h("div", { class: "ph" }, "More"),
       ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)).map((id) =>
-        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", playlists: "list", tags: "tag", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", playlists: "list", tags: "tag", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
   });
 }
 
@@ -5075,7 +5100,7 @@ function settingsLayout() {
         sw(!hidden.has(id), `Show ${id}`, (on) => { editLayout((l) => { const hs = new Set(navHidden()); on ? hs.delete(id) : hs.add(id); l.nav = { ...(l.nav || {}), hidden: [...hs] }; }); draw(); }, id === "settings")))),
 
       h("div", { class: "section-title" }, "Phone bottom bar"),
-      h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "Up to five links in the bar at the bottom of a phone screen; the rest go under More. None chosen: all links, as small as needed."),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px" } }, "Up to five links in the bar at the bottom of a phone screen; the rest go under More. None chosen: the first five in the sidebar order (all of them when there are six or fewer)."),
       h("div", { class: "layout-chips", "data-slot": "nav.mobile" }, order.filter((id) => !hidden.has(id)).map((id) =>
         h("button", { class: `chip-toggle${mobile.includes(id) ? " on" : ""}`, "data-item": id, disabled: !mobile.includes(id) && mobile.length >= 5,
           onclick: () => { editLayout((l) => { const m = new Set(mobile); m.has(id) ? m.delete(id) : m.add(id); l["nav.mobile"] = navOrder().filter((x) => m.has(x)); }); draw(); } },

@@ -35,10 +35,10 @@ row("in:virtual-in-1").querySelector('button[title="Rename"]').click();
 check("rename", await until(() => text(row("in:virtual-in-1")?.querySelector(".dname")) === "Turntable"));
 check("…the device's own name stays visible", text(row("in:virtual-in-1")).includes("Fake line in"));
 
-// Radio → Live inputs
-await go("#/radio"); await sleep(600);
+// the Inputs view
+await go("#/inputs"); await sleep(600);
 const li = () => liveRow("in:virtual-in-1");
-check("live input under Radio", !!li() && text(li().querySelector(".sn")) === "Turntable", text($(".live-inputs")));
+check("live input in the Inputs view", !!li() && text(li().querySelector(".sn")) === "Turntable", text($(".live-inputs")));
 check("…with quality and microphone icon", text(li()).includes("96 kHz · 24-bit") && li().querySelector("use")?.getAttribute("href") === "#i-mic", text(li()));
 check("an input that's off isn't offered", !liveRow("in:virtual-in-2"));
 check("…no recording dot yet", !li().querySelector(".rec-dot"));
@@ -50,6 +50,12 @@ check("recording dot while a zone plays it (live update)", await until(() => !!l
 check("…and how many zones", text(li()).includes("playing in 1 zone"), text(li()));
 await post(`/zones/${nullZone.id}/control`, { action: "stop" });
 check("dot gone after stop", await until(() => li() && !li().querySelector(".rec-dot"), 6000));
+
+// Radio: only internet radio now, with a way to the inputs
+await go("#/radio"); await sleep(800);
+check("Radio: no input list, a link to Inputs", !$(".live-inputs") && $(".inputs-link")?.getAttribute("href") === "#/inputs" && !$(".inputs-link").hidden);
+check("…the nav has Inputs right after Radio", $('#nav a[data-route="radio"]')?.nextElementSibling?.dataset.route === "inputs");
+await go("#/inputs"); await sleep(600);
 
 // another device switches an input on: the list here follows
 await post("/inputs/in:virtual-in-2/enabled", { enabled: true });
