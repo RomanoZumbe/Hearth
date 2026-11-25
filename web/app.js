@@ -244,12 +244,43 @@ function setNpDisplay(v, fromProfile = false) {
   if (route().name === "now") { NP.key = null; render(); }
   if (!fromProfile) savePref({ np_display: v });
 }
+// On wide, short screens (a Pi's bar display) the usual Now Playing view has room on the right:
+// up next, the album's tracks, a clock or a pair of small VU meters. And the spectrum: a strip at
+// the bottom, or a soft layer behind everything. Per browser, kept in the appearance profile.
+const NP_SIDES = [["none", "Nothing"], ["next", "Up next"], ["album", "Album tracks"], ["clock", "Clock"], ["vu", "VU meters"]];
+const NP_SPECTRA = [["bottom", "At the bottom"], ["behind", "Behind"]];
+const npPick = (key, list, def) => { const v = store.get(key, def); return list.some(([k]) => k === v) ? v : def; };
+const npSide = () => npPick("hearth.npSide", NP_SIDES, "none");
+const npSpectrum = () => npPick("hearth.npSpectrum", NP_SPECTRA, "bottom");
+/// How many tracks Up next shows (1–6); fewer means bigger.
+const npNextCount = () => { const n = parseInt(store.get("hearth.npNext", "3"), 10); return n >= 1 && n <= 6 ? n : 3; };
+function setNpNext(n, fromProfile = false) {
+  n = parseInt(n, 10);
+  if (!(n >= 1 && n <= 6)) return;
+  store.set("hearth.npNext", String(n));
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_next: n });
+}
+function setNpSide(v, fromProfile = false) {
+  if (!NP_SIDES.some(([k]) => k === v)) return;
+  store.set("hearth.npSide", v);
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_side: v });
+}
+function setNpSpectrum(v, fromProfile = false) {
+  if (!NP_SPECTRA.some(([k]) => k === v)) return;
+  store.set("hearth.npSpectrum", v);
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_spectrum: v });
+}
+
 function vuSettings() { try { return Vu.settings(JSON.parse(store.get("hearth.vu", "{}"))); } catch { return Vu.settings(); } }
 function setVuSettings(patch, fromProfile = false) {
   // from the profile: its settings as a whole; here: a change on top of the current ones
   const v = Vu.settings(fromProfile ? patch : { ...vuSettings(), ...patch });
   store.set("hearth.vu", JSON.stringify(v));
   if (NP.vu) NP.vu.opts = v;
+  if (NP.vuSide) NP.vuSide.opts = v;
   if (route().name === "now" && npDisplay() !== "cover") { NP.key = null; render(); } // the box's shape follows the style
   if (!fromProfile) savePref({ vu: v });
   return v;
@@ -967,10 +998,22 @@ const zoneIcon = (z) => h("svg", { class: "zone-icon" }, h("use", { href: `#z-${
 // One popover with several modes, so everything about zones is reachable from the player.
 let ZP = null; // { pop, anchor, mode: "list"|"group"|"transfer"|"edit", zoneId, expanded: Set }
 
+/// The zone panel's settings (Settings → Layout → Zone panel).
+function zonePanelLayout() {
+  const d = layoutData();
+  return { parts: layoutVisible("zonepanel"), style: ["list", "tiles", "compact"].includes(d["zonepanel.style"]) ? d["zonepanel.style"] : "list",
+    sort: d["zonepanel.sort"] === "playing" ? "playing" : "name", wide: d["zonepanel.width"] === "wide", expand: d["zonepanel.expand"] === true,
+    labels: ["icons", "text"].includes(d["zonepanel.labels"]) ? d["zonepanel.labels"] : "both" };
+}
 function openZonePanel(anchor, mode = "list", zoneId = null) {
   popover(anchor, (pop) => {
-    pop.classList.add("zone-panel");
-    ZP = { pop, anchor, mode, zoneId: zoneId || S.zoneId, expanded: new Set() };
+    const L = zonePanelLayout();
+    pop.classList.add("zone-panel", `zp-style-${L.style}`);
+    pop.classList.toggle("zp-wide", L.wide);
+    pop.classList.add(`zp-labels-${L.labels}`);
+    // grouped zones' speakers shown at once, if chosen
+    const expanded = new Set(L.expand ? [...S.zones.values()].filter((z) => z.outputs.length > 1).map((z) => z.id) : []);
+    ZP = { pop, anchor, mode, zoneId: zoneId || S.zoneId, expanded };
     renderZonePanel(true);
   });
 }
@@ -1006,12 +1049,28 @@ function zpHead(title, back = true) {
     h("div", { class: "ph grow" }, title));
 }
 
+/// The action buttons' text in a span (hidden for "Icons"), their name as a tooltip.
+function zpActionLabels(row) {
+  for (const b of row.querySelectorAll(".btn")) {
+    for (const n of [...b.childNodes]) {
+      if (n.nodeType === 3 && n.textContent.trim()) {
+        const label = n.textContent.trim();
+        n.replaceWith(h("span", { class: "zpa-label" }, label));
+        if (!b.title) b.title = label;
+        b.setAttribute("aria-label", label);
+      }
+    }
+  }
+  return row;
+}
+
 function zpList() {
-  const zones = panelZones();
+  const L = zonePanelLayout(), P_ = L.parts, acts = zpActions();
+  let zones = panelZones();
+  if (L.sort === "playing") zones = [...zones].sort((a, b) => (b.state === "playing") - (a.state === "playing") || zoneLabel(a).localeCompare(zoneLabel(b)));
   if (!zones.length) return [zpHead("Zones", false), h("div", { class: "pi muted" }, "No zones available")];
-  return [
-    zpHead("Zones", false),
-    zones.map((z) => {
+  const compact = L.style === "compact", tiles = L.style === "tiles";
+  const rows = zones.map((z) => {
       const sel = z.id === S.zoneId;
       const np = z.now_playing;
       const multi = z.outputs.length > 1;
@@ -1019,37 +1078,55 @@ function zpList() {
       const slider = h("input", { type: "range", min: 0, max: 100, value: zoneVolume(z), "aria-label": `${z.name} volume` });
       setRangeFill(slider);
       slider.addEventListener("input", () => { setRangeFill(slider); setZoneVolume(z.id, +slider.value); if (sel) P.volDragging = Date.now(); });
-      return h("div", { class: `zp-zone${sel ? " sel" : ""}` },
+      // the cover: the same element while the album stays (the panel redraws on every zone event;
+      // a new image each time would load and flicker)
+      const picture = P_.has("cover") && np ? (() => {
+        const key = np.art_url || `album:${np.album_id}`;
+        let a = ZP.arts?.get(z.id);
+        if (!a || a.dataset.coverKey !== key) {
+          a = itemArt(np);
+          a.classList.add("zp-cover");
+          a.dataset.coverKey = key;
+          (ZP.arts ||= new Map()).set(z.id, a);
+        }
+        return a;
+      })() : zoneIcon(z);
+      const clickHint = zoneNeedsClick(z) ? h("span", { class: "zp-click" }, isMyZone(z) ? "Click anywhere to allow audio · " : `Waiting for a click in ${zoneNeedsClick(z).name} · `) : null;
+      const sub = P_.has("playing") || clickHint ? h("div", { class: "small muted ellipsis" },
+        isMyZone(z) && P_.has("playing") ? `${z.name} · ` : null, clickHint,
+        P_.has("playing") ? (np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle") : null,
+        z.sleep ? h("span", { class: "zp-sleep", title: sleepLabel(z) }, " ", icon("moon")) : null) : null;
+      return h("div", { class: `zp-zone${sel ? " sel" : ""}`, "data-zone": z.id },
         h("button", { class: "zp-main", onclick: () => { selectZone(z.id); renderZonePanel(true); } },
-          zoneIcon(z),
+          picture,
           h("div", { class: "grow" },
             h("div", { class: "ellipsis zp-name" }, zoneLabel(z), multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
-            h("div", { class: "small muted ellipsis" },
-              isMyZone(z) ? `${z.name} · ` : null,
-              zoneNeedsClick(z) ? h("span", { class: "zp-click" }, isMyZone(z) ? "Click anywhere to allow audio · " : `Waiting for a click in ${zoneNeedsClick(z).name} · `) : null,
-              np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle",
-              z.sleep ? h("span", { class: "zp-sleep", title: sleepLabel(z) }, " ", icon("moon")) : null)),
+            compact ? null : sub),
+          compact ? h("span", { class: "zp-num" }, `${zoneVolume(z)}`) : null,
           sel ? h("span", { class: "zp-sel" }, icon("check")) : null),
-        h("div", { class: "zp-vol" },
+        compact || !P_.has("volume") ? null : h("div", { class: "zp-vol" },
           h("button", { class: "icon-btn sm", title: zoneMuted(z) ? "Unmute" : "Mute", onclick: () => toggleZoneMute(z) }, icon(zoneMuted(z) || zoneVolume(z) === 0 ? "mute" : "volume")),
           slider,
           h("span", { class: "zp-num" }, `${zoneVolume(z)}`),
-          multi
+          multi && P_.has("speakers")
             ? h("button", { class: `icon-btn sm${open ? " on" : ""}`, title: open ? "Hide speakers" : "Volume per speaker",
               onclick: () => { open ? ZP.expanded.delete(z.id) : ZP.expanded.add(z.id); renderZonePanel(true); } },
             h("svg", { class: open ? "flip" : "" }, h("use", { href: "#i-chevron" })))
             : h("span", { class: "zp-spacer" })),
-        open ? h("div", { class: "zp-outputs" }, z.outputs.map((o) => outputRow(o, z))) : null,
-        sel ? h("div", { class: "zp-actions" },
-          h("button", { class: "btn ghost small", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group"),
-          h("button", { class: "btn ghost small", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer"),
-          multi ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
-          h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep"),
-          h("button", { class: "btn ghost small", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit"),
-          h("a", { class: "btn ghost small", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ")) : null,
+        open && P_.has("speakers") && !compact ? h("div", { class: "zp-outputs" }, z.outputs.map((o) => outputRow(o, z))) : null,
+        sel && P_.has("actions") && acts.size ? zpActionLabels(h("div", { class: "zp-actions" },
+          acts.has("group") ? h("button", { class: "btn ghost small", "data-action": "group", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group") : null,
+          acts.has("transfer") ? h("button", { class: "btn ghost small", "data-action": "transfer", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer") : null,
+          multi && acts.has("ungroup") ? h("button", { class: "btn ghost small", "data-action": "ungroup", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+          acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
+          acts.has("edit") ? h("button", { class: "btn ghost small", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
+          acts.has("eq") ? h("a", { class: "btn ghost small", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
-    }),
-    h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "All zones")),
+  });
+  return [
+    zpHead("Zones", false),
+    tiles ? h("div", { class: "zp-tiles" }, rows) : rows,
+    P_.has("all") ? h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "All zones")) : null,
   ];
 }
 
@@ -1520,8 +1597,7 @@ function buildPlayer() {
     if (z?.now_playing) control("seek", { position_ms: Math.round((+P.seek.value / 1000) * z.now_playing.duration_ms) });
   });
   P.fmt = h("button", { class: "fmt", type: "button", onclick: (e) => { const z = currentZone(); if (z?.signal_path) openSignalPath(e.currentTarget, z.id); } });
-  P.zoneBtn = h("button", { class: "zone-btn", title: "Zones: select, volume, group, transfer", onclick: (e) => openZonePanel(e.currentTarget) },
-    zoneIcon(null), h("span", { class: "zn" }), icon("chevron"));
+  P.zoneCtl = h("div", { class: "zone-ctl" });
   P.volIcon = h("button", { class: "icon-btn sm", title: "Volume per output" }, icon("volume"));
   P.volIcon.addEventListener("click", (e) => { const z = currentZone(); if (z) volumePopover(e.currentTarget, z); });
   P.vol = h("input", { type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
@@ -1536,8 +1612,77 @@ function buildPlayer() {
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
       h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
-    h("div", { class: "right" }, P.fmt, P.zoneBtn, h("div", { class: "vol" }, P.volIcon, P.vol)),
+    h("div", { class: "right" }, P.fmt, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
+}
+
+// ---------- the zone control in the player bar (Settings → Layout → Zone control) ----------
+const ZONE_STYLES = [["button", "Button"], ["chips", "Chips (all zones)"], ["compact", "Compact (icon)"]];
+const ZONE_WIDTHS = [["auto", "Auto"], ["narrow", "Narrow"], ["wide", "Wide"]];
+const phoneQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 760px)") : null;
+phoneQuery?.addEventListener?.("change", () => renderZoneCtl());
+/// The zone control's settings: style (on phones its own), width, parts, only playing zones.
+function zoneLayout() {
+  const d = layoutData();
+  const pick = (v, list, def) => (list.some(([k]) => k === v) ? v : def);
+  const phone = !!phoneQuery?.matches;
+  const style = phone && d["zone.mobile"] ? pick(d["zone.mobile"], ZONE_STYLES, "button") : pick(d["zone.style"], ZONE_STYLES, "button");
+  return { style, width: pick(d["zone.width"], ZONE_WIDTHS, "auto"), parts: layoutVisible("zone"), playingOnly: d["zone.playing_only"] === true };
+}
+/// One zone's look in the control: icon, name, what plays, pulse, group size, volume.
+function zoneBits(z, parts, opts = {}) {
+  const playing = z?.state === "playing";
+  const group = z ? Math.max(0, z.outputs.length - 1) : 0;
+  return [
+    parts.has("icon") || opts.forceIcon ? zoneIcon(z) : null,
+    parts.has("pulse") && playing ? h("span", { class: "zc-pulse", title: "Playing", "aria-label": "playing" }) : null,
+    parts.has("name") || parts.has("track") ? h("span", { class: "zc-text" },
+      parts.has("name") ? h("span", { class: "zn" }, z ? zoneLabel(z) : "No zones") : null,
+      parts.has("track") && z?.now_playing ? h("span", { class: "zc-track" }, [z.now_playing.title, z.now_playing.artist].filter(Boolean).join(" · ")) : null) : null,
+    parts.has("group") && group ? h("span", { class: "zc-group", title: `${group + 1} speakers` }, `+${group}`) : null,
+    parts.has("volume") && z ? h("span", { class: "zc-vol", title: "Volume" }, `${zoneVolume(z)}`) : null,
+  ];
+}
+function renderZoneCtl() {
+  const box = P.zoneCtl;
+  if (!box) return;
+  const L = zoneLayout(), z = currentZone();
+  // redraw only when something it shows changed (zone events come often)
+  const sig = JSON.stringify([L.style, L.width, [...L.parts], L.playingOnly, z?.id, L.style === "chips" ? [...S.zones.values()] : [z]].flat(2).map((x) =>
+    x && typeof x === "object" && "outputs" in x ? [x.id, zoneLabel(x), x.state, x.outputs.length, x.now_playing?.title, L.parts.has("volume") ? zoneVolume(x) : 0, zoneIconId(x)] : x));
+  if (sig === box.dataset.sig && box.childElementCount) return;
+  box.dataset.sig = sig;
+  box.className = `zone-ctl zc-${L.style} zc-w-${L.width}`;
+  const panel = (e) => openZonePanel(e.currentTarget);
+  if (L.style === "chips") {
+    const zones = [...S.zones.values()].filter((x) => !L.playingOnly || x.state === "playing" || x.id === z?.id).sort((a, b) => zoneLabel(a).localeCompare(zoneLabel(b)));
+    const chips = zones.map((x) => {
+      const chip = h("button", { class: `zc-chip${x.id === z?.id ? " on" : ""}`, type: "button", "data-zone": x.id, "aria-pressed": String(x.id === z?.id), title: `${zoneLabel(x)} (hold: zone panel)` },
+        zoneBits(x, L.parts, { forceIcon: !L.parts.has("name") && !L.parts.has("icon") }));
+      // tap: this zone; hold: the zone panel
+      let held = false, timer = 0;
+      chip.addEventListener("pointerdown", () => { held = false; timer = setTimeout(() => { held = true; openZonePanel(chip, "list", x.id); }, 550); });
+      for (const ev of ["pointerup", "pointerleave", "pointercancel"]) chip.addEventListener(ev, () => clearTimeout(timer));
+      chip.addEventListener("click", () => { if (!held) selectZone(x.id); });
+      return chip;
+    });
+    const row = h("div", { class: "zc-chips" }, chips.length ? chips : h("span", { class: "zc-empty muted small" }, "No zones"));
+    box.replaceChildren(row,
+      L.parts.has("chevron") ? h("button", { class: "icon-btn sm zc-more", title: "Zones: select, volume, group, transfer", onclick: panel }, icon("chevron")) : null);
+    // more chips than room: fade the edge (it scrolls), and show the selected one
+    requestAnimationFrame(() => {
+      row.classList.toggle("overflow", row.scrollWidth > row.clientWidth + 1);
+      row.querySelector(".zc-chip.on")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
+    P.zoneBtn = null;
+    return;
+  }
+  const compact = L.style === "compact";
+  P.zoneBtn = h("button", { class: `zone-btn${compact ? " compact" : ""}`, type: "button", title: z ? `${zoneLabel(z)}: select, volume, group, transfer` : "Zones", onclick: panel },
+    compact ? [zoneIcon(z), L.parts.has("pulse") && z?.state === "playing" ? h("span", { class: "zc-pulse" }) : null,
+      L.parts.has("group") && z && z.outputs.length > 1 ? h("span", { class: "zc-badge" }, `${z.outputs.length}`) : null, h("span", { class: "zn sr-only" }, z ? zoneLabel(z) : "No zones")]
+      : [zoneBits(z, L.parts, { forceIcon: !L.parts.has("name") }), L.parts.has("chevron") ? icon("chevron") : null]);
+  box.replaceChildren(P.zoneBtn);
 }
 
 let reportedZone = null;
@@ -1546,8 +1691,7 @@ function renderPlayer() {
   // Inside the Android app: tell it which zone the system media controls should follow.
   if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = z?.now_playing;
-  P.zoneBtn.querySelector(".zn").textContent = z ? zoneLabel(z) : "No zones";
-  P.zoneBtn.querySelector(".zone-icon use").setAttribute("href", `#z-${zoneIconId(z)}`);
+  renderZoneCtl();
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   markPlayingCards(np && !np.art_url ? np.album_id || null : null);
   updateBackdrop();
@@ -3133,6 +3277,8 @@ function renderNow() {
   const display = npDisplay();
   if (!(display === "vu" && KIOSK?.appliance)) root.append(npViewButtons());
   root.dataset.display = display;
+  root.dataset.side = npSide();
+  root.dataset.spectrum = npSpectrum();
   if (!NP.vu) NP.vu = Vu.meter(vuSettings());
   NP.vu.opts = vuSettings();
   if (display === "vu") {
@@ -3166,7 +3312,8 @@ function renderNow() {
         h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev")),
         h("button", { class: "play big", title: "Play/Pause", onclick: () => control("play_pause") }, icon(playing ? "pause" : "play")),
         h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next")),
-        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null))),
+        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null)),
+    npSidePanel(z, np)),
   NP.ui.canvas);
   show(root);
   npConnect(z.id);
@@ -3190,7 +3337,13 @@ function openDisplayPanel(anchor) {
         h("div", { class: "ph" }, KIOSK ? "This screen" : "This device"),
         seg("View", "dp-view", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
         seg("Colours", "dp-colors", [["cover", "From the cover"], ["theme", "From the theme"]], npColors(), (k) => setNpColors(k)),
-        npDisplay() === "vu" ? [
+        npDisplay() === "cover" ? [
+          seg("Right side", "dp-side", NP_SIDES, npSide(), (k) => setNpSide(k)),
+          npSide() === "next" ? seg("How many", "dp-next", [1, 2, 3, 4, 5, 6].map((n) => [String(n), String(n)]), String(npNextCount()), (k) => setNpNext(k)) : null,
+          seg("Spectrum", "dp-spectrum", NP_SPECTRA, npSpectrum(), (k) => setNpSpectrum(k)),
+          h("p", { class: "dp-note" }, "The right side shows on wide, short screens (like a Pi's bar display), in the expanded view."),
+        ] : null,
+        npDisplay() === "vu" || npSide() === "vu" ? [
           seg("Meter", "dp-style", Vu.STYLES, v.style, (k) => setVuSettings({ style: k })),
           seg("Lighting", "dp-light", Vu.LIGHTS, v.light, (k) => setVuSettings({ light: k })),
           seg("Channels", "dp-channels", [["stereo", "Left and right"], ["combined", "Combined"]], v.channels, (k) => setVuSettings({ channels: k })),
@@ -3353,7 +3506,11 @@ function npFrame(t) {
   }
   NP.ui.root.style.setProperty("--np-beat", bass.toFixed(3));
   if (NP.ui.vu) npVu(live ? NP.levels : null, dt, t);
-  else npDraw(live);
+  else {
+    npDraw(live);
+    if (NP.ui.sideVu) npVu(live ? NP.levels : null, dt, t, NP.ui.sideVu, NP.vuSide);
+    npClock();
+  }
 }
 
 /// The VU meter's photorealistic materials: an SVG (with lighting filters) rendered by the
@@ -3379,12 +3536,66 @@ function npSpectrumStep(dt) {
   return live;
 }
 
+/// Now Playing's right side on wide screens (CSS shows it only there): up next, the album's
+/// tracks, a clock, or small VU meters.
+function npSidePanel(z, np) {
+  const side = npSide();
+  NP.ui.clock = null; NP.ui.sideVu = null;
+  if (side === "none") return null;
+  const box = h("aside", { class: `np-side np-side-${side}`, "aria-label": NP_SIDES.find(([k]) => k === side)[1] });
+  if (side === "next") {
+    const count = npNextCount();
+    const next = z.queue.slice((z.index ?? -1) + 1, (z.index ?? -1) + 1 + count);
+    box.append(h("div", { class: "np-side-title" }, "Up next"),
+      next.length ? (() => {
+        const ol = h("ol", { class: "np-next" }, next.map((q) => h("li", {}, itemArt(q), h("div", { class: "np-next-text" }, h("div", { class: "ellipsis np-next-t" }, q.title), h("div", { class: "ellipsis np-next-a" }, q.artist)))));
+        ol.style.setProperty("--n", String(count)); // a custom property: not through h()'s style object
+        return ol;
+      })()
+        : h("div", { class: "np-side-empty" }, "Nothing queued after this track"));
+  } else if (side === "album") {
+    const list = h("ol", { class: "np-album-tracks" });
+    box.append(h("div", { class: "np-side-title" }, np.album || "Album"), list);
+    const fill = (tracks) => {
+      const i = tracks.findIndex((t) => t.id === np.track_id);
+      // the playing track and its neighbours: what fits
+      const from = Math.max(0, Math.min(i - 2, tracks.length - 7));
+      list.replaceChildren(...tracks.slice(from, from + 7).map((t, k) => h("li", { class: from + k === i ? "on" : "" },
+        h("span", { class: "np-at-n" }, t.track_no ?? from + k + 1), h("span", { class: "ellipsis" }, t.title), h("span", { class: "np-at-d" }, fmtTime(t.duration_ms)))));
+      if (i >= 0) box.querySelector(".np-side-title").append(h("span", { class: "np-side-pos" }, ` · ${i + 1} of ${tracks.length}`));
+    };
+    if (np.album_id && NP.albumTracks?.id === np.album_id) fill(NP.albumTracks.tracks);
+    else if (np.album_id) api(`/albums/${np.album_id}`).then((a) => { NP.albumTracks = { id: np.album_id, tracks: a.tracks || [] }; if (list.isConnected) fill(NP.albumTracks.tracks); }).catch(() => {});
+    else list.append(h("li", { class: "np-side-empty" }, "Not from the library"));
+  } else if (side === "clock") {
+    NP.ui.clock = { time: h("div", { class: "np-clock-time" }), date: h("div", { class: "np-clock-date" }), last: "" };
+    box.append(NP.ui.clock.time, NP.ui.clock.date);
+    npClock();
+  } else if (side === "vu") {
+    NP.ui.sideVu = h("canvas", { class: "np-side-vu", role: "img", "aria-label": "VU meters" });
+    if (!NP.vuSide) NP.vuSide = Vu.meter(vuSettings());
+    NP.vuSide.opts = vuSettings();
+    box.append(NP.ui.sideVu);
+  }
+  return box;
+}
+/// The clock on the right side: redrawn when the minute changes.
+function npClock() {
+  const c = NP.ui?.clock;
+  if (!c) return;
+  const now = new Date(), key = `${now.getHours()}:${now.getMinutes()}`;
+  if (key === c.last) return;
+  c.last = key;
+  c.time.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  c.date.textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+}
+
 /// The VU meter: ballistics every frame, drawn at display rate (every other frame on a Pi 3).
-function npVu(levels, dt, t) {
-  Vu.step(NP.vu, levels, dt);
-  if (KIOSK?.light && t - (NP.vuAt || 0) < 30) return;
-  NP.vuAt = t;
-  const c = NP.ui.vu, ctx = c.getContext?.("2d");
+function npVu(levels, dt, t, c = NP.ui.vu, meter = NP.vu) {
+  Vu.step(meter, levels, dt);
+  if (KIOSK?.light && t - (meter.drawnAt || 0) < 30) return;
+  meter.drawnAt = t;
+  const ctx = c.getContext?.("2d");
   if (!ctx) return;
   const dpr = window.devicePixelRatio || 1, w = c.clientWidth || 600, hh = c.clientHeight || 200;
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hh * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(hh * dpr); }
@@ -3392,7 +3603,7 @@ function npVu(levels, dt, t) {
   const cs = getComputedStyle(NP.ui.root), text = cs.color || "#fff";
   const colors = { accent: cs.getPropertyValue("--np-accent").trim() || "#e8743b", accent2: getComputedStyle(document.documentElement).getPropertyValue("--accent-2").trim() || "#f39a5e",
     text, text2: text.replace(/^rgb\((.*)\)$/, "rgba($1, .7)"), bg: cs.getPropertyValue("--bg").trim() };
-  Vu.draw(ctx, w, hh, NP.vu, colors, { dpr, bleed: !!KIOSK?.appliance, loadImage: vuPicture, makeCanvas: (cw, ch) => Object.assign(document.createElement("canvas"), { width: cw, height: ch }) });
+  Vu.draw(ctx, w, hh, meter, colors, { dpr, bleed: !!KIOSK?.appliance && meter === NP.vu, loadImage: vuPicture, makeCanvas: (cw, ch) => Object.assign(document.createElement("canvas"), { width: cw, height: ch }) });
 }
 
 function npDraw(live) {
@@ -5205,15 +5416,17 @@ const LAYOUT_SLOTS = {
   player: { label: "Player bar", help: "Controls next to play/pause and the seek bar.", items: [["cover", "Cover"], ["shuffle", "Shuffle"], ["repeat", "Repeat"], ["signal", "Signal path (format and quality)"], ["zone", "Zone button"], ["volume", "Volume"]] },
   card: { label: "Album cards", help: "The lines under each cover.", items: [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["tracks", "Number of tracks"], ["length", "Length"]], off: ["tracks", "length"] },
   tracks: { label: "Track lists", help: "Columns of an album's track list.", items: [["num", "Track number"], ["artist", "Artist on every track"], ["quality", "Quality (bit depth / sample rate)"], ["tags", "Tags"], ["dur", "Duration"]], off: ["artist", "quality"] },
+  zone: { label: "Zone control", help: "The zone button in the player bar: its parts, its style and width (below).", items: [["icon", "Zone icon"], ["name", "Zone name"], ["chevron", "Arrow to the zone panel"], ["track", "What plays there"], ["pulse", "A pulse while it plays"], ["group", "Group size (+2)"], ["volume", "Its volume"]], off: ["track", "pulse", "group", "volume"] },
+  zonepanel: { label: "Zone panel", help: "The panel the zone control opens: what it shows for each zone, and how (below).", items: [["playing", "What plays there"], ["cover", "Album cover instead of the zone icon"], ["volume", "Volume slider"], ["speakers", "Volume per speaker (groups)"], ["actions", "Actions of the selected zone (which ones: below)"], ["all", "\u201cAll zones\u201d link"]], off: ["cover"] },
   now: { label: "Now Playing", help: "Parts of the Now Playing view.", items: [["background", "Artist picture behind it"], ["glow", "Glow around the cover"], ["quality", "Format and quality chips"], ["waveform", "Waveform seek bar"], ["spectrum", "Spectrum"]] },
 };
 const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
 const LAYOUT_PRESETS = [
   ["classic", "Classic", "Hearth as it comes.", {}],
   ["minimal", "Minimal", "Fewer controls and links, covers with titles only.",
-    { nav: { hidden: ["radio", "inputs", "tags", "eq"] }, "nav.mobile": ["albums", "search", "queue", "zones", "settings"], player: ["cover", "zone", "volume"], card: ["title"], tracks: ["num", "dur"], now: ["background", "glow"] }],
+    { nav: { hidden: ["radio", "inputs", "tags", "eq"] }, "nav.mobile": ["albums", "search", "queue", "zones", "settings"], player: ["cover", "zone", "volume"], card: ["title"], tracks: ["num", "dur"], now: ["background", "glow"], "zone.style": "compact" }],
   ["power", "Power user", "Everything shown, with quality details.",
-    { "nav.mobile": ["albums", "search", "queue", "zones", "settings"], card: ["title", "artist", "year", "tracks", "length"], tracks: ["num", "artist", "quality", "tags", "dur"] }],
+    { "nav.mobile": ["albums", "search", "queue", "zones", "settings"], card: ["title", "artist", "year", "tracks", "length"], tracks: ["num", "artist", "quality", "tags", "dur"], zone: ["icon", "name", "chevron", "track", "pulse", "group", "volume"] }],
   ["cover-wall", "Cover wall", "Covers without text; the albums are the page.",
     { card: [], "nav.mobile": ["albums", "artists", "search", "queue", "settings"] }],
 ];
@@ -5255,6 +5468,7 @@ function applyLayout(rerender = false) {
   }
   const pl = $("#player");
   if (pl) pl.dataset.hide = PLAYER_ITEMS().filter((id) => !layoutHas("player", id)).join(" ");
+  renderZoneCtl(); // its parts, style and width are part of the layout
   if (rerender) render();
 }
 const PLAYER_ITEMS = () => LAYOUT_SLOTS.player.items.map(([id]) => id);
@@ -5288,6 +5502,48 @@ function editLayout(fn) {
   fn(next);
   delete next.preset; // edited by hand
   setLayout(next);
+}
+
+/// Settings → Layout → Zone control: style, style on phones, width, only playing zones.
+function zoneLayoutOptions(d, draw) {
+  const seg = (label, key, items, cur) => h("div", { class: "zl-row" }, h("span", { class: "zl-label" }, label),
+    h("div", { class: "seg", role: "group", "aria-label": label, "data-key": key }, items.map(([k, l]) => h("button", { type: "button", class: cur === k ? "on" : "", "data-value": k,
+      onclick: () => { editLayout((x) => { if (k === null) delete x[key]; else x[key] = k; }); renderZoneCtl(); draw(); } }, l))));
+  const only = h("input", { type: "checkbox", checked: d["zone.playing_only"] === true, "aria-label": "Chips: only zones that are playing" });
+  only.addEventListener("change", () => { editLayout((x) => { if (only.checked) x["zone.playing_only"] = true; else delete x["zone.playing_only"]; }); renderZoneCtl(); });
+  return h("div", { class: "zone-layout" },
+    seg("Style", "zone.style", ZONE_STYLES, d["zone.style"] || "button"),
+    seg("On phones", "zone.mobile", [[null, "Same"], ...ZONE_STYLES], d["zone.mobile"] || null),
+    seg("Width", "zone.width", ZONE_WIDTHS, d["zone.width"] || "auto"),
+    h("label", { class: "zl-row zl-check" }, only, h("span", {}, "Chips: only the zones that are playing (and the selected one)")));
+}
+
+/// Settings → Layout → Zone panel: style, order, width, speakers expanded, which actions.
+const ZP_STYLES = [["list", "List"], ["tiles", "Tiles"], ["compact", "Compact"]];
+const ZP_ACTIONS = [["group", "Group"], ["transfer", "Transfer"], ["ungroup", "Ungroup"], ["sleep", "Sleep timer"], ["edit", "Edit"], ["eq", "EQ"]];
+/// The actions the panel offers (all unless chosen).
+function zpActions() {
+  const a = layoutData()["zonepanel.actions"];
+  return new Set(Array.isArray(a) ? a.filter((x) => ZP_ACTIONS.some(([k]) => k === x)) : ZP_ACTIONS.map(([k]) => k));
+}
+function zonePanelOptions(d, draw) {
+  const seg = (label, key, items, cur) => h("div", { class: "zl-row" }, h("span", { class: "zl-label" }, label),
+    h("div", { class: "seg", role: "group", "aria-label": label, "data-key": key }, items.map(([k, l]) => h("button", { type: "button", class: cur === k ? "on" : "", "data-value": k,
+      onclick: () => { editLayout((x) => { x[key] = k; }); draw(); } }, l))));
+  const exp = h("input", { type: "checkbox", checked: d["zonepanel.expand"] === true, "aria-label": "Speakers of groups shown at once" });
+  exp.addEventListener("change", () => editLayout((x) => { if (exp.checked) x["zonepanel.expand"] = true; else delete x["zonepanel.expand"]; }));
+  return h("div", { class: "zone-layout zone-panel-layout" },
+    seg("Style", "zonepanel.style", ZP_STYLES, d["zonepanel.style"] || "list"),
+    seg("Order", "zonepanel.sort", [["name", "By name"], ["playing", "Playing first"]], d["zonepanel.sort"] || "name"),
+    seg("Width", "zonepanel.width", [["normal", "Normal"], ["wide", "Wide"]], d["zonepanel.width"] || "normal"),
+    seg("Action buttons", "zonepanel.labels", [["both", "Icon and text"], ["icons", "Icons"], ["text", "Text"]], d["zonepanel.labels"] || "both"),
+    h("label", { class: "zl-row zl-check" }, exp, h("span", {}, "Speakers of grouped zones shown at once")),
+    h("div", { class: "zl-row" }, h("span", { class: "zl-label" }, "Actions"),
+      h("div", { class: "layout-chips", "data-slot": "zonepanel.actions" }, ZP_ACTIONS.map(([k, l]) => {
+        const on = zpActions().has(k);
+        return h("button", { type: "button", class: `chip-toggle${on ? " on" : ""}`, "data-item": k, "aria-pressed": String(on),
+          onclick: () => { editLayout((x) => { const set = zpActions(); set.has(k) ? set.delete(k) : set.add(k); x["zonepanel.actions"] = ZP_ACTIONS.map(([id]) => id).filter((id) => set.has(id)); }); draw(); } }, l);
+      }))));
 }
 
 function settingsLayout() {
@@ -5338,6 +5594,8 @@ function settingsLayout() {
           h("div", { class: "device-list layout-list", "data-slot": slot },
             def.items.map(([id, label]) => h("div", { class: "device-row", "data-item": id }, h("div", { class: "grow" }, label),
               sw(vis.has(id), `${def.label}: ${label}`, (on) => { editLayout((l) => { const v = layoutVisible(slot); on ? v.add(id) : v.delete(id); l[slot] = def.items.map(([k]) => k).filter((k) => v.has(k)); }); draw(); })))),
+          slot === "zone" ? zoneLayoutOptions(d, draw) : null,
+          slot === "zonepanel" ? zonePanelOptions(d, draw) : null,
         ];
       }),
 
@@ -5716,6 +5974,9 @@ async function applyProfileData(data = {}) {
   }
   if (typeof data.np_colors === "string" && data.np_colors !== npColors()) { setNpColors(data.np_colors, true); changed = true; }
   if (typeof data.np_display === "string" && data.np_display !== npDisplay()) { setNpDisplay(data.np_display, true); changed = true; }
+  if (typeof data.np_side === "string" && data.np_side !== npSide()) { setNpSide(data.np_side, true); changed = true; }
+  if (typeof data.np_spectrum === "string" && data.np_spectrum !== npSpectrum()) { setNpSpectrum(data.np_spectrum, true); changed = true; }
+  if (typeof data.np_next === "number" && data.np_next !== npNextCount()) { setNpNext(data.np_next, true); changed = true; }
   if (data.vu && typeof data.vu === "object" && JSON.stringify(Vu.settings(data.vu)) !== JSON.stringify(vuSettings())) { setVuSettings(data.vu, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
     store.set("hearth.gridSize", data.grid_size);
@@ -5735,6 +5996,9 @@ function localPrefs() {
     if (localStorage.getItem("hearth.gridSize") !== null) out.grid_size = gridSize();
     if (localStorage.getItem("hearth.npColors") !== null) out.np_colors = npColors();
     if (localStorage.getItem("hearth.npDisplay") !== null) out.np_display = npDisplay();
+    if (localStorage.getItem("hearth.npSide") !== null) out.np_side = npSide();
+    if (localStorage.getItem("hearth.npSpectrum") !== null) out.np_spectrum = npSpectrum();
+    if (localStorage.getItem("hearth.npNext") !== null) out.np_next = npNextCount();
     if (localStorage.getItem("hearth.vu") !== null) out.vu = vuSettings();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
     if (localStorage.getItem(LAYOUT_KEY) !== null) out.layout = layoutData();

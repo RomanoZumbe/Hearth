@@ -66,6 +66,14 @@ const PLAYER: &[&str] = &["cover", "shuffle", "repeat", "signal", "zone", "volum
 const CARD: &[&str] = &["title", "artist", "year", "tracks", "length"];
 const TRACKS: &[&str] = &["num", "artist", "quality", "tags", "dur"];
 const NOW: &[&str] = &["background", "glow", "quality", "waveform", "spectrum"];
+/// The zone control in the player bar: its parts, styles and widths.
+const ZONE: &[&str] = &["icon", "name", "chevron", "track", "pulse", "group", "volume"];
+const ZONE_STYLES: &[&str] = &["button", "chips", "compact"];
+const ZONE_WIDTHS: &[&str] = &["auto", "narrow", "wide"];
+/// The zone panel (opened from the zone control): its parts and how it shows them.
+const ZONE_PANEL: &[&str] = &["playing", "cover", "volume", "speakers", "actions", "all"];
+/// The selected zone's actions in the panel.
+const ZONE_ACTIONS: &[&str] = &["group", "transfer", "ungroup", "sleep", "edit", "eq"];
 const START: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "queue", "zones", "now"];
 pub const PRESETS: &[&str] = &["classic", "minimal", "power", "cover-wall"];
 
@@ -112,6 +120,41 @@ fn check_layout(v: &Value) -> Result<Value, Error> {
             "card" => Value::Array(id_list(v, CARD, "card")?),
             "tracks" => Value::Array(id_list(v, TRACKS, "tracks")?),
             "now" => Value::Array(id_list(v, NOW, "now")?),
+            "zone" => Value::Array(id_list(v, ZONE, "zone")?),
+            "zone.style" | "zone.mobile" => match v.as_str() {
+                Some(s) if ZONE_STYLES.contains(&s) => v.clone(),
+                _ => return bad(format!("layout.{k}: one of {}", ZONE_STYLES.join(", "))),
+            },
+            "zone.width" => match v.as_str() {
+                Some(s) if ZONE_WIDTHS.contains(&s) => v.clone(),
+                _ => return bad(format!("layout.zone.width: one of {}", ZONE_WIDTHS.join(", "))),
+            },
+            "zonepanel" => Value::Array(id_list(v, ZONE_PANEL, "zonepanel")?),
+            "zonepanel.actions" => Value::Array(id_list(v, ZONE_ACTIONS, "zonepanel.actions")?),
+            "zonepanel.style" => match v.as_str() {
+                Some("list" | "tiles" | "compact") => v.clone(),
+                _ => return bad("layout.zonepanel.style: list, tiles or compact"),
+            },
+            "zonepanel.labels" => match v.as_str() {
+                Some("both" | "icons" | "text") => v.clone(),
+                _ => return bad("layout.zonepanel.labels: both, icons or text"),
+            },
+            "zonepanel.sort" => match v.as_str() {
+                Some("name" | "playing") => v.clone(),
+                _ => return bad("layout.zonepanel.sort: name or playing"),
+            },
+            "zonepanel.width" => match v.as_str() {
+                Some("normal" | "wide") => v.clone(),
+                _ => return bad("layout.zonepanel.width: normal or wide"),
+            },
+            "zonepanel.expand" => match v {
+                Value::Bool(_) => v.clone(),
+                _ => return bad("layout.zonepanel.expand: true or false"),
+            },
+            "zone.playing_only" => match v {
+                Value::Bool(_) => v.clone(),
+                _ => return bad("layout.zone.playing_only: true or false"),
+            },
             "start" => match v.as_str() {
                 Some(s) if START.contains(&s) => v.clone(),
                 _ => return bad(format!("layout.start: one of {}", START.join(", "))),
@@ -215,6 +258,15 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("np_display", Value::String(s)) if ["cover", "vu"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("np_display", Value::Null) => Some(None),
             ("np_display", _) => return bad("np_display: cover (the usual view) or vu (only the VU meter)"),
+            ("np_side", Value::String(s)) if ["none", "next", "album", "clock", "vu"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_side", Value::Null) => Some(None),
+            ("np_side", _) => return bad("np_side: none, next, album, clock or vu"),
+            ("np_spectrum", Value::String(s)) if ["bottom", "behind"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_spectrum", Value::Null) => Some(None),
+            ("np_spectrum", _) => return bad("np_spectrum: bottom or behind"),
+            ("np_next", Value::Number(n)) if n.as_u64().is_some_and(|n| (1..=6).contains(&n)) => Some(Some(v.clone())),
+            ("np_next", Value::Null) => Some(None),
+            ("np_next", _) => return bad("np_next: how many tracks Up next shows, 1 to 6"),
             ("vu", Value::Null) => Some(None),
             ("vu", vu) => Some(Some(check_vu(vu)?)),
             ("icon_set", Value::String(s)) if ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].contains(&s.as_str()) => Some(Some(v.clone())),
@@ -446,6 +498,26 @@ mod tests {
             assert!(update(&s, "default", None, Some(&obj(json!({ "vu": bad_vu.clone() })))).is_err(), "{bad_vu}");
         }
         assert!(update(&s, "default", None, Some(&obj(json!({ "np_display": "both" })))).is_err());
+        // Now Playing's right side on wide screens, and the spectrum
+        let p = update(&s, "default", None, Some(&obj(json!({ "np_side": "clock", "np_spectrum": "behind" })))).unwrap();
+        assert_eq!((p.data["np_side"].clone(), p.data["np_spectrum"].clone()), (json!("clock"), json!("behind")));
+        assert!(update(&s, "default", None, Some(&obj(json!({ "np_side": "lyrics" })))).is_err());
+        assert!(update(&s, "default", None, Some(&obj(json!({ "np_spectrum": "top" })))).is_err());
+        assert_eq!(update(&s, "default", None, Some(&obj(json!({ "np_next": 2 })))).unwrap().data["np_next"], 2);
+        for n in [json!(0), json!(7), json!("3")] {
+            assert!(update(&s, "default", None, Some(&obj(json!({ "np_next": n.clone() })))).is_err(), "{n}");
+        }
+        // the zone control
+        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zone": ["icon", "track", "nope", "icon"], "zone.style": "chips", "zone.mobile": "compact", "zone.width": "wide", "zone.playing_only": true } })))).unwrap();
+        assert_eq!(p.data["layout"], json!({ "zone": ["icon", "track"], "zone.style": "chips", "zone.mobile": "compact", "zone.width": "wide", "zone.playing_only": true }));
+        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel.actions": ["sleep", "eq", "fly"] } })))).unwrap();
+        assert_eq!(p.data["layout"], json!({ "zonepanel.actions": ["sleep", "eq"] }));
+        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel": ["cover", "volume", "x"], "zonepanel.style": "tiles", "zonepanel.sort": "playing", "zonepanel.width": "wide", "zonepanel.expand": true } })))).unwrap();
+        assert_eq!(p.data["layout"], json!({ "zonepanel": ["cover", "volume"], "zonepanel.style": "tiles", "zonepanel.sort": "playing", "zonepanel.width": "wide", "zonepanel.expand": true }));
+        assert!(update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel.labels": "icons" } })))).is_ok());
+        for bad_l in [json!({ "zonepanel.labels": "emoji" }), json!({ "zonepanel.style": "grid" }), json!({ "zonepanel.sort": "size" }), json!({ "zonepanel.expand": 1 }), json!({ "zone.style": "list" }), json!({ "zone.width": 3 }), json!({ "zone.playing_only": "yes" }), json!({ "zone": "icon" })] {
+            assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_l.clone() })))).is_err(), "{bad_l}");
+        }
         // Now Playing colours
         assert_eq!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "theme" })))).unwrap().data["np_colors"], "theme");
         assert!(update(&s, "default", None, Some(&obj(json!({ "np_colors": "rainbow" })))).is_err());

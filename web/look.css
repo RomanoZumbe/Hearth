@@ -271,7 +271,7 @@
 #player[data-hide~="shuffle"] .p-shuffle,
 #player[data-hide~="repeat"] .p-repeat,
 #player[data-hide~="signal"] .fmt,
-#player[data-hide~="zone"] .zone-btn,
+#player[data-hide~="zone"] .zone-ctl,
 #player[data-hide~="volume"] .vol { display: none; }
 .np-view[data-hide~="background"] .np-bg { display: none; }
 .np-view[data-hide~="glow"] .np-glow { display: none; }

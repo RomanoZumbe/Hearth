@@ -179,6 +179,58 @@ for (const [style, size] of [["vintage", [1920, 480]], ["led", [1280, 800]], ["p
   check(`…on screen, nothing cut off`, m?.meter && m.meter.b <= m.vh + 1 && m.meter.r <= m.vw + 1 && m.below.length === 0, m);
   check(`…drawn`, m?.ink > 50, m?.ink);
 }
+// the zone control: chips on wide screens, its own (compact) style on phones; nothing overflows
+await setProfile({ layout: { "zone.style": "chips", "zone.mobile": "compact", zone: ["icon", "name", "chevron", "pulse", "group"] } });
+const zoneProbe = `() => { ${H}
+  const ctl = q("#player .zone-ctl"), bar = q("#player");
+  return { chips: [...document.querySelectorAll("#player .zc-chip")].filter(shown).length, compact: shown(q("#player .zone-btn.compact")), ctl: box(ctl), bar: box(bar),
+    hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+}`;
+m = await page("zone-chips-1280", `${BASE}/#/albums`, 1280, 800, zoneProbe, 2500);
+check("zone control as chips on a wide screen", m?.chips >= 2 && !m.compact, m);
+check("…inside the player bar, nothing wider than the screen", m?.ctl && m.ctl.r <= m.vw + 1 && !m.hscroll, m);
+m = await page("zone-compact-390", `${BASE}/#/albums`, 390, 844, zoneProbe, 2500);
+check("on a phone: its own style (compact)", m && m.compact && m.chips === 0, m);
+check("…nothing wider than the screen", m && !m.hscroll, m);
+await setProfile({ layout: null });
+
+// wide, short screens: the right side (up next, album tracks, clock, VU meters) and the
+// spectrum behind; other screens don't show the right side
+const sideProbe = `() => { ${H}
+  const side = q(".np-side"), view = q(".np-view");
+  return { side: box(side), shown: shown(side), info: box(q(".np-info")), cover: box(q(".np-cover")), vw: innerWidth, vh: innerHeight,
+    items: side ? side.querySelectorAll("li").length : 0, clock: side?.querySelector(".np-clock-time")?.textContent || "",
+    below: view ? [...view.querySelectorAll("*")].filter((el) => shown(el) && el.getBoundingClientRect().bottom > innerHeight + 1 && !el.closest(".np-bg, .np-shade")).map((el) => el.className).slice(0, 4) : [] };
+}`;
+await api(`/zones/${zone.id}/queue`, { album_id: album.id, mode: "replace" });
+let coverBottom = 0;
+for (const side of ["next", "album", "clock", "vu"]) {
+  await setProfile({ np_display: "cover", np_side: side, np_spectrum: "bottom" });
+  m = await page(`side-${side}-1920x480`, kiosk, 1920, 480, sideProbe, 3000);
+  check(`right side (${side}) on the bar display: shown, on screen`, m?.shown && m.side.r <= m.vw + 1 && m.side.b <= m.vh + 1 && m.below.length === 0, m);
+  check(`…beside the track information, not over it`, m?.side && m.info && m.side.l >= m.info.r - 1, { side: m?.side, info: m?.info });
+  if (side === "album") check(`…the album's tracks listed`, m?.items >= 1, m?.items);
+  if (side === "clock") check(`…the time`, /\d/.test(m?.clock || ""), m?.clock);
+  coverBottom = m?.cover?.h || coverBottom;
+}
+const nextProbe = `() => { ${H} const li = [...document.querySelectorAll(".np-next li")]; return { n: li.length, art: box(li[0]?.querySelector(".art")), side: box(q(".np-side")), vh: innerHeight }; }`;
+// a queue long enough for Up next: every album of the test library
+for (const a of albums) if (a.id !== album.id) await fetch(`${BASE}/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ album_id: a.id, mode: "append" }) });
+await setProfile({ np_side: "next", np_next: 4 });
+const four = await page("side-next4-1920x480", kiosk, 1920, 480, nextProbe, 3000);
+await setProfile({ np_next: 2 });
+const two = await page("side-next2-1920x480", kiosk, 1920, 480, nextProbe, 3000);
+check("Up next: as many as chosen", four?.n <= 4 && two?.n <= 2 && two.n >= 1, [four?.n, two?.n]);
+check("…fewer means bigger", two?.art && four?.art && two.art.w > four.art.w + 10, [two?.art, four?.art]);
+check("…still on screen", two?.side && two.side.b <= two.vh + 1, two?.side);
+await setProfile({ np_side: "clock", np_spectrum: "behind" });
+m = await page("side-behind-1920x480", kiosk, 1920, 480, sideProbe, 3000);
+check("spectrum behind: the cover grows to the height", m?.cover && m.cover.h > coverBottom + 20 && m.cover.b <= m.vh, { now: m?.cover, before: coverBottom });
+check("…nothing cut off", m && m.below.length === 0, m?.below);
+m = await page("side-1280x800", kiosk, 1280, 800, sideProbe, 3000);
+check("a usual screen (1280×800): no right side", m && !m.shown, m);
+await setProfile({ np_side: "none", np_spectrum: "bottom" });
+
 // the Display panel stays at its button when a choice redraws Now Playing
 const panelProbe = `async () => { ${H}
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
