@@ -151,6 +151,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bridges", get(bridges))
         .route("/api/bridges/{id}", axum::routing::put(bridge_rename).delete(bridge_forget))
         .route("/api/bridges/{id}/devices/{dev}", axum::routing::put(bridge_device))
+        .route("/api/bridges/{id}/display", axum::routing::put(bridge_display))
+        .route("/api/bridges/{id}/power", post(bridge_power))
         .route("/api/inputs/{id}/enabled", post(input_enabled))
         .route("/api/inputs/{id}/name", post(input_name))
         .route("/api/zones/{id}/input", post(zone_input))
@@ -1434,6 +1436,24 @@ async fn bridge_device(State(s): State<AppState>, Path((id, dev)): Path<(String,
     let (zones, id2) = (s.zones.clone(), id.clone());
     blocking(move || crate::bridge::set_device(&zones, &id2, &dev, b)).await?;
     bridge_entry(&s, &id)
+}
+
+/// A bridge's screen: `{on?, output?, rotate?, brightness?, sleep_minutes?}` (`null`: default).
+async fn bridge_display(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<crate::bridge::DisplayPatch>) -> ApiResult<Value> {
+    let id2 = id.clone();
+    blocking(move || crate::bridge::set_display(&id2, b)).await?;
+    bridge_entry(&s, &id)
+}
+
+#[derive(Deserialize)]
+struct PowerBody {
+    action: String,
+}
+
+/// Restart or shut down a bridge's machine (`{action: "reboot" | "poweroff"}`).
+async fn bridge_power(Path(id): Path<String>, Json(b): Json<PowerBody>) -> Result<StatusCode, ApiError> {
+    blocking(move || crate::bridge::power(&id, &b.action)).await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 fn bridge_entry(s: &AppState, id: &str) -> ApiResult<Value> {

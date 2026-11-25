@@ -274,6 +274,9 @@ select.select {
 .bridge-head { display: flex; align-items: center; gap: calc(12px * var(--space)); margin-bottom: 10px; }
 .bridge-head .dbody { flex: 1; min-width: 0; }
 .bridge-head .dmeta { font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
+.display-controls .display-field { display: flex; flex-direction: column; gap: 2px; }
+.display-controls input[type=range] { width: 160px; }
+.bridge-power { display: flex; gap: calc(8px * var(--space)); margin-top: 12px; }
 .status-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); flex: none; }
 .status-dot.on { background: var(--ok, #3fb950); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok, #3fb950) 25%, transparent); }
 .warn-note { color: var(--text-2); border-left: 3px solid var(--accent); padding: 4px 10px; margin: 0 0 10px; }

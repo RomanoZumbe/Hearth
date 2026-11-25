@@ -46,6 +46,13 @@ struct Args {
     /// file, kept up to date (server address, web port, this bridge's zone).
     #[arg(long, value_name = "FILE")]
     kiosk_url_file: Option<std::path::PathBuf>,
+    /// This machine's screen shows Hearth and Hearth may set it up (on/off, rotation,
+    /// brightness, off when idle): write the wanted state to this file for the screen session.
+    #[arg(long, value_name = "FILE")]
+    display_file: Option<std::path::PathBuf>,
+    /// Hearth may restart or shut down this machine: runs CMD reboot or CMD poweroff.
+    #[arg(long, value_name = "CMD")]
+    power_cmd: Option<String>,
     /// List sound cards and inputs and exit.
     #[arg(long)]
     list_devices: bool,
@@ -73,5 +80,7 @@ fn main() {
         format: a.format.filter(|f| f != "f32"),
         state: a.state,
         kiosk_url_file: a.kiosk_url_file,
+        display_file: a.display_file,
+        power_cmd: a.power_cmd,
     });
 }

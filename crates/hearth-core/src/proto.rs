@@ -35,6 +35,11 @@
 //! | 20 InputData    | br→srv | `u16 index, u8 format, i64 captured_at (server clock ns), samples` |
 //! | 21 Volume       | both   | JSON [`Volume`]: srv→br set a card's mixer; br→srv its level (also when changed on the machine) |
 //! | 22 Kiosk        | srv→br | JSON [`Kiosk`]: what a screen on the bridge shows (only to bridges whose Hello has `kiosk: true`) |
+//! | 23 Power        | srv→br | JSON [`Power`]: restart or shut down the machine (only with Hello feature `power`) |
+//! | 24 Activity     | srv→br | JSON [`Activity`]: whether the zone its screen shows is playing (feature `display`; wakes the screen) |
+//!
+//! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
+//! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23).
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -99,6 +104,44 @@ pub struct Hello {
     /// A bridge with a screen: wants [`Msg::Kiosk`] (servers that don't know it ignore it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kiosk: bool,
+    /// Bridges: what else the machine can do ("display", "brightness", "power").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+}
+
+/// Message 23: restart or shut down a bridge's machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Power {
+    /// "reboot" or "poweroff".
+    pub action: String,
+}
+
+/// Message 24: the zone a bridge's screen shows started or stopped playing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Activity {
+    pub playing: bool,
+}
+
+/// How a bridge's screen behaves (part of [`BridgeConfig`], for bridges with `display`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisplayConfig {
+    /// The screen shows Hearth; off: it stays dark.
+    pub on: bool,
+    /// Turn the picture: 0, 90, 180 or 270 degrees; `None`: as set on the machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotate: Option<u16>,
+    /// Backlight, 0–100 (feature `brightness`); `None`: leave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<u8>,
+    /// Screen off after this many idle minutes (nothing touched, its zone not playing); 0 = never.
+    #[serde(default)]
+    pub sleep_minutes: u32,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self { on: true, rotate: None, brightness: None, sleep_minutes: 0 }
+    }
 }
 
 /// Message 22: the page a bridge's screen shows, on the server's web port.
@@ -150,6 +193,9 @@ pub struct BridgeConfig {
     pub outputs: std::collections::BTreeMap<String, OutputConfig>,
     #[serde(default)]
     pub inputs: std::collections::BTreeMap<String, InputConfig>,
+    /// The screen (bridges with the `display` feature); older bridges ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<DisplayConfig>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -220,6 +266,8 @@ pub enum Msg {
     InputData { index: u16, format: SampleFormat, captured_at: i64, data: Vec<u8> },
     Volume(Volume),
     Kiosk(Kiosk),
+    Power(Power),
+    Activity(Activity),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -433,6 +481,14 @@ impl Msg {
                 p.extend(serde_json::to_vec(k).unwrap());
                 22
             }
+            Msg::Power(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                23
+            }
+            Msg::Activity(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                24
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -543,6 +599,8 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         }
         21 => Msg::Volume(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         22 => Msg::Kiosk(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        23 => Msg::Power(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        24 => Msg::Activity(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -640,7 +698,7 @@ mod tests {
             Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
             other => panic!("{other:?}"),
         }
-        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false };
+        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false, features: vec![] };
         assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
     }
 
@@ -653,6 +711,10 @@ mod tests {
         let mut cfg = BridgeConfig::default();
         cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()), device_volume: true });
         cfg.inputs.insert("system".into(), InputConfig { enabled: false });
+        cfg.display = Some(DisplayConfig { on: true, rotate: Some(90), brightness: Some(40), sleep_minutes: 5 });
+        // Older bridges' configs (no display part) and older servers' (no display) still parse.
+        let old: BridgeConfig = serde_json::from_str(r#"{"outputs":{},"inputs":{}}"#).unwrap();
+        assert!(old.display.is_none());
         let msgs = [
             Msg::Devices(devices),
             Msg::BridgeConfig(cfg),
@@ -660,6 +722,8 @@ mod tests {
             Msg::InputStop { dev: "x".into() },
             Msg::Volume(Volume { dev: "x".into(), volume: 37, muted: true }),
             Msg::Kiosk(Kiosk { http_port: 9330, path: "/?kiosk=1&output=br%3Ax%3Ay#/now".into() }),
+            Msg::Power(Power { action: "reboot".into() }),
+            Msg::Activity(Activity { playing: true }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

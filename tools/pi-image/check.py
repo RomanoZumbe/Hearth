@@ -53,7 +53,7 @@ def cat(path):
     return debugfs(f"cat {path}")
 
 
-for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk"):
+for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk", "hearth-power"):
     check(f"/opt/hearth/bin/{f}", exists(f"/opt/hearth/bin/{f}"))
 check("waiting page and version", exists("/opt/hearth/share/waiting.html") and cat("/opt/hearth/VERSION").strip() != "", cat("/opt/hearth/VERSION"))
 wants = debugfs("ls -l /etc/systemd/system/multi-user.target.wants")
@@ -69,6 +69,11 @@ check("wlr-randr installed", exists("/usr/bin/wlr-randr"))
 check("overlayroot available (read-only system)", exists("/etc/overlayroot.conf"))
 check("logs in RAM", "Storage=volatile" in cat("/etc/systemd/journald.conf.d/hearth.conf"))
 check("python3 for the setup", exists("/usr/bin/python3"))
+sudoers = cat("/etc/sudoers.d/hearth-power")
+check("hearth may restart and shut down, nothing else", "NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff" in sudoers and "ALL=(root) NOPASSWD: ALL" not in sudoers, sudoers)
+check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hearth-power") or "0440" in debugfs("stat /etc/sudoers.d/hearth-power"), debugfs("stat /etc/sudoers.d/hearth-power")[:300])
+check("sudo installed", exists("/usr/bin/sudo"))
+check("backlight writable for the screen's brightness", "chgrp video" in cat("/etc/udev/rules.d/70-hearth-backlight.rules"))
 
 # the boot partition, through mtools in a container
 bootimg = os.path.join(OUT, "boot.vfat")

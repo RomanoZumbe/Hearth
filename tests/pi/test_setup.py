@@ -47,10 +47,14 @@ class Bridge(unittest.TestCase):
             out = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(out[0], "k3y with space")
         self.assertEqual(out[1:], [f"[{a}]" for a in ["--state", "/data/hearth/bridge-state.json", "--name", "Max's \"Den\" $HOME",
-                                                      "--server", "hearth.local", "--kiosk-url-file", "/run/hearth/kiosk.url"]])
+                                                      "--server", "hearth.local", "--kiosk-url-file", "/run/hearth/kiosk.url",
+                                                      "--power-cmd", "/opt/hearth/bin/hearth-power"]])
 
     def test_no_screen_no_kiosk_file(self):
         self.assertNotIn("--kiosk-url-file", hs.bridge_args(dict(hs.DEFAULTS, display="off"), "/x"))
+        self.assertNotIn("--display-file", hs.bridge_args(hs.DEFAULTS, "/x"))
+        args = hs.bridge_args(hs.DEFAULTS, "/x", screen=True)
+        self.assertEqual(args[args.index("--display-file") + 1], "/run/hearth/screen")
         self.assertNotIn("HEARTH_KEY", hs.bridge_conf(hs.DEFAULTS, "/x"))
 
 
@@ -116,6 +120,7 @@ class DryRun(unittest.TestCase):
             self.assertIn("--name Kitchen", r("run/hearth/bridge.conf"))
             self.assertIn("/data/hearth/bridge-state.json", r("run/hearth/bridge.conf"))
             self.assertEqual(r("run/hearth/display"), "rotate=0\n")
+            self.assertIn("--display-file /run/hearth/screen", r("run/hearth/bridge.conf"))
             self.assertIn("made /data", r("data/hearth/setup.log"))
             self.assertIn("--unit=hearth-reboot --property=After=cloud-final.service /usr/bin/systemctl reboot", out)
             # the next boot: nothing more to change, no reboot
@@ -129,13 +134,14 @@ class DryRun(unittest.TestCase):
             os.makedirs(os.path.join(d, "data"))
             subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True)
             self.assertFalse(os.path.exists(os.path.join(d, "run/hearth/display")))
+            self.assertNotIn("--display-file", open(os.path.join(d, "run/hearth/bridge.conf")).read())
             self.assertTrue(os.path.exists(os.path.join(d, "run/hearth/role-bridge")))
 
 
 class Scripts(unittest.TestCase):
     def test_shell_syntax(self):
         stage = os.path.join(ROOT, "tools/pi-image/stage-hearth")
-        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk")]
+        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk", "hearth-power")]
         for dirpath, _, names in os.walk(stage):
             scripts += [os.path.join(dirpath, n) for n in names if n.endswith(".sh")]
         scripts.append(os.path.join(ROOT, "tools/pi-image/build.sh"))
@@ -144,6 +150,34 @@ class Scripts(unittest.TestCase):
             r = subprocess.run([shell, "-n", s], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f"{s}: {r.stderr}")
             self.assertTrue(os.access(s, os.X_OK), f"{s} is not executable")
+
+    def test_kiosk_applies_the_screen_file(self):
+        """hearth-kiosk turns /run/hearth/screen into wlr-randr calls and backlight values."""
+        with tempfile.TemporaryDirectory() as d:
+            run, bl, bindir = (os.path.join(d, x) for x in ("run", "backlight/panel", "bin"))
+            for x in (run, bl, bindir):
+                os.makedirs(x)
+            calls = os.path.join(d, "calls")
+            with open(os.path.join(bindir, "wlr-randr"), "w") as f:
+                f.write(f'#!/bin/sh\n[ $# -eq 0 ] && {{ echo "DSI-1 \\"Panel\\""; echo "  Enabled: yes"; exit 0; }}\necho "$*" >> {calls}\n')
+            os.chmod(os.path.join(bindir, "wlr-randr"), 0o755)
+            for name, v in (("max_brightness", "255\n"), ("brightness", "255\n"), ("bl_power", "0\n")):
+                open(os.path.join(bl, name), "w").write(v)
+            open(os.path.join(run, "display"), "w").write("rotate=180\n")
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], HEARTH_RUN=run,
+                       HEARTH_BACKLIGHT=os.path.dirname(bl), HEARTH_KIOSK_ONCE="1")
+            kiosk = os.path.join(FILES, "hearth-kiosk")
+
+            def apply(screen):
+                open(os.path.join(run, "screen"), "w").write(screen)
+                subprocess.run(["sh", kiosk], env=env, check=True, capture_output=True)
+                c = open(calls).read().splitlines()[-1] if os.path.exists(calls) else ""
+                return c, open(os.path.join(bl, "brightness")).read().strip(), open(os.path.join(bl, "bl_power")).read().strip()
+
+            self.assertEqual(apply("screen=on\n"), ("--output DSI-1 --on --transform 180", "255", "0"))  # hearth.txt's rotation
+            self.assertEqual(apply("screen=on\nrotate=90\nbrightness=40\n"), ("--output DSI-1 --on --transform 90", "102", "0"))
+            self.assertEqual(apply("screen=on\nrotate=0\n"), ("--output DSI-1 --on --transform normal", "102", "0"))
+            self.assertEqual(apply("screen=off\nrotate=0\nbrightness=40\n"), ("--output DSI-1 --off", "102", "4"))
 
     def test_units_point_at_installed_files(self):
         for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service"):

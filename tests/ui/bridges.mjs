@@ -11,7 +11,7 @@ w.prompt = () => promptAnswer;
 const EP_PORT = process.env.HEARTH_EP_PORT || "19357";
 const FAKE = new URL("../fakes/run_fake_bridge.py", import.meta.url).pathname;
 const cfg = {
-  id: "kitchen", name: "Kitchen",
+  id: "kitchen", name: "Kitchen", features: ["display", "brightness", "power"],
   outputs: [{ dev: "virtual-1", name: "USB DAC", max_rate: 192000, volume_control: "card mixer “PCM”" }, { dev: "virtual-2", name: "HDMI", max_rate: 48000 }],
   inputs: [{ dev: "system", name: "System sound", kind: "system", rate: 48000, channels: 2, bits: 16 }, { dev: "line-in", name: "Line in", kind: "input", rate: 96000, channels: 2, bits: 24 }],
 };
@@ -69,6 +69,31 @@ promptAnswer = "Studio";
 sec("kitchen").querySelector('.bridge-head button[title="Rename"]').click();
 check("bridge renamed", await until(() => text(sec("kitchen")?.querySelector(".bridge-name")) === "Studio"));
 check("…its outputs follow", await untilAsync(async () => (await out("br:kitchen:virtual-1"))?.name === "Studio · Desk"));
+
+// ---- its screen and power (a bridge with the display, brightness and power features)
+const disp = () => sec("kitchen")?.querySelector(`.device-row[data-display="kitchen"]`);
+check("screen section for a bridge with a screen", await until(() => !!disp()) && text(sec("kitchen")).includes("Screen"));
+const dsel = (label) => [...disp().querySelectorAll("select")].find((s) => s.getAttribute("aria-label").startsWith(label));
+check("…shows its own zone by default, other speakers offered", dsel("Shows").value === "" && [...dsel("Shows").options].some((o) => o.value === "null-1"));
+change(dsel("Rotation"), "270");
+check("rotation saved", await untilAsync(async () => (await bridge("kitchen")).display.rotate === 270));
+change(dsel("Off when idle"), "5");
+check("idle time saved", await untilAsync(async () => (await bridge("kitchen")).display.sleep_minutes === 5));
+change(dsel("Shows"), "null-1");
+check("showing another speaker's zone", await untilAsync(async () => (await bridge("kitchen")).display.shown_output === "null-1"));
+const range = () => disp().querySelector('input[type="range"]');
+check("brightness slider (it has a backlight)", await until(() => !!range()));
+range().value = "35"; range().dispatchEvent(new w.Event("input"));
+check("brightness saved", await untilAsync(async () => (await bridge("kitchen")).display.brightness === 35));
+const dsw = () => disp().querySelector('input[type="checkbox"]');
+dsw().checked = false; dsw().dispatchEvent(new w.Event("change"));
+check("screen switched off", await untilAsync(async () => (await bridge("kitchen")).display.on === false));
+check("…row shows it off", await until(() => disp()?.classList.contains("off")));
+const pbtn = (a) => sec("kitchen").querySelector(`button[data-power="${a}"]`);
+check("restart and shut down buttons", !!pbtn("reboot") && !!pbtn("poweroff"));
+pbtn("reboot").click();
+check("…restart asked (after confirming)", await until(() => text($(".toast") || w.document.body).includes("restart")));
+check("a bridge without those features has no screen section or power buttons", !sec("server").querySelector("[data-display]") && !sec("server").querySelector("[data-power]"));
 
 // ---- toggling a switch keeps the place on the page
 const viewEl = $("#view") || w.document.querySelector("main");

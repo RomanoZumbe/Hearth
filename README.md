@@ -16,6 +16,9 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 # --no-system-sound restrict what the machine offers; --device ID offers exactly one card.
 # --kiosk-url-file FILE: for a screen on the bridge, writes the page to open (Now Playing,
 # expanded, this bridge's zone; with an access key a kiosk token instead of the key).
+# --display-file FILE: Hearth sets up that screen (on/off, rotation, brightness, off when
+# idle); the bridge writes the wanted state there. --power-cmd CMD: Hearth may restart or shut
+# down the machine (runs CMD reboot / CMD poweroff). Both in Settings -> Devices.
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
 tools/pi-image/build.sh                # a Raspberry Pi card image: bridge + screen (tools/pi-image/README.md)
 tools/build_arm64.sh                   # Raspberry Pi 3/4/5 (64-bit) builds of server and bridge,

@@ -25,6 +25,8 @@ use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
+pub mod screen;
+
 /// What this bridge offers and how it connects.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -52,6 +54,12 @@ pub struct Options {
     /// A screen shows Hearth: write the page it should open here (server address, web port,
     /// this bridge's zone), whenever it changes.
     pub kiosk_url_file: Option<PathBuf>,
+    /// This bridge controls the screen: write its wanted state here (on/off, rotation,
+    /// brightness; see [`screen`]), as the server sets it.
+    pub display_file: Option<PathBuf>,
+    /// The server may restart or shut down this machine: run this command with `reboot` or
+    /// `poweroff` as its argument.
+    pub power_cmd: Option<String>,
 }
 
 /// Saved between runs.
@@ -112,6 +120,9 @@ pub fn run(opts: Options) -> ! {
     };
     let name = opts.name.clone().unwrap_or_else(|| host.split('.').next().unwrap_or(&host).to_string());
     tracing::info!("bridge \"{name}\" ({id})");
+    if let Some(f) = &opts.display_file {
+        screen::start(f.clone());
+    }
     loop {
         let server = opts.server.clone();
         let addr = client::resolve(server.as_deref()).or_else(|e| match (&server, &state.server) {
@@ -247,6 +258,39 @@ fn write_kiosk_url(sh: &Shared, k: &proto::Kiosk) {
     }
 }
 
+/// What else this machine offers the server (Hello `features`).
+fn features(opts: &Options) -> Vec<String> {
+    let mut f = Vec::new();
+    if opts.display_file.is_some() {
+        f.push("display".to_string());
+        if screen::has_backlight() {
+            f.push("brightness".to_string());
+        }
+    }
+    if opts.power_cmd.is_some() {
+        f.push("power".to_string());
+    }
+    f
+}
+
+/// Restart or shut down this machine, as the server asked.
+fn power(opts: &Options, p: &proto::Power) {
+    let Some(cmd) = &opts.power_cmd else {
+        tracing::warn!("server asked to {}, but no --power-cmd is set", p.action);
+        return;
+    };
+    if p.action != "reboot" && p.action != "poweroff" {
+        tracing::warn!("unknown power action {:?}", p.action);
+        return;
+    }
+    tracing::info!("server asked to {}: running {cmd} {}", p.action, p.action);
+    match std::process::Command::new(cmd).arg(&p.action).status() {
+        Ok(st) if st.success() => {}
+        Ok(st) => tracing::warn!("{cmd} {}: {st}", p.action),
+        Err(e) => tracing::warn!("{cmd}: {e}"),
+    }
+}
+
 /// One control connection, until it closes.
 fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()> {
     let stream = client::connect(addr)?;
@@ -265,6 +309,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         device: None,
         host: client::machine_id(),
         kiosk: opts.kiosk_url_file.is_some(),
+        features: features(opts),
     };
     proto::write_msg(&mut &stream, &Msg::Hello(hello))?;
     let sh = Arc::new(Shared {
@@ -320,8 +365,15 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                         }
                     }
                 }
-                Msg::BridgeConfig(cfg) => apply_config(&sh, cfg),
+                Msg::BridgeConfig(cfg) => {
+                    if let Some(d) = cfg.display.clone() {
+                        screen::configure(d);
+                    }
+                    apply_config(&sh, cfg)
+                }
                 Msg::Kiosk(k) => write_kiosk_url(&sh, &k),
+                Msg::Activity(a) => screen::set_playing(a.playing),
+                Msg::Power(p) => power(&sh.opts, &p),
                 Msg::Volume(v) => match sh.controls.lock().get(&v.dev) {
                     Some(c) => c.set(Level { volume: v.volume.min(100), muted: v.muted }),
                     None => tracing::debug!("volume for {} ignored: Hearth doesn't use its mixer", v.dev),
@@ -338,6 +390,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         }
     })();
     sh.running.store(false, Ordering::Relaxed);
+    screen::set_playing(false);
     sh.captures.lock().clear();
     sh.controls.lock().clear();
     for (_, c) in sh.cards.lock().drain() {
@@ -520,6 +573,7 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
         device: Some(dev.to_string()),
         host: None,
         kiosk: false,
+        features: Vec::new(),
     };
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     proto::write_msg(&mut *writer.lock(), &Msg::Hello(hello))?;

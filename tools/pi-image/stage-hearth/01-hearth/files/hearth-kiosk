@@ -2,15 +2,53 @@
 # The screen: runs inside Cage (one app, full screen). Shows a waiting page until the bridge
 # has found the server and written the page to open (/run/hearth/kiosk.url), then Chromium in
 # kiosk mode; opens the new page whenever the bridge writes another one.
-URLFILE=/run/hearth/kiosk.url
+#
+# The bridge also writes how the screen should be (/run/hearth/screen, set in Hearth under
+# Settings → Devices): screen=on|off (off: switched off there, or idle), rotate=0|90|180|270,
+# brightness=0-100. Without a rotate line, hearth.txt's rotation applies (/run/hearth/display).
+# (HEARTH_RUN, HEARTH_BACKLIGHT and HEARTH_KIOSK_ONCE are for tests/pi/test_setup.py.)
+RUN=${HEARTH_RUN:-/run/hearth}
+BACKLIGHT=${HEARTH_BACKLIGHT:-/sys/class/backlight}
+URLFILE=$RUN/kiosk.url
+SCREENFILE=$RUN/screen
 WAITING=file:///opt/hearth/share/waiting.html
-PROFILE=/run/hearth/chromium   # in RAM: nothing written to the card
-rotate=$(sed -n 's/^rotate=//p' /run/hearth/display 2>/dev/null)
+PROFILE=$RUN/chromium   # in RAM: nothing written to the card
+BOOT_ROTATE=$(sed -n 's/^rotate=//p' "$RUN/display" 2>/dev/null)
 
-if [ -n "$rotate" ] && [ "$rotate" != 0 ]; then
-    out=$(wlr-randr 2>/dev/null | awk 'NR==1 {print $1}')
-    [ -n "$out" ] && wlr-randr --output "$out" --transform "$rotate" || true
-fi
+output() { wlr-randr 2>/dev/null | awk 'NR==1 {print $1}'; }
+
+# rotation, on/off and brightness, whenever the screen file changes
+applied=""
+apply_screen() {
+    want=$(cat "$SCREENFILE" 2>/dev/null)
+    [ "$want" = "$applied" ] && return
+    applied=$want
+    state=$(printf '%s\n' "$want" | sed -n 's/^screen=//p')
+    rotate=$(printf '%s\n' "$want" | sed -n 's/^rotate=//p')
+    bright=$(printf '%s\n' "$want" | sed -n 's/^brightness=//p')
+    [ -n "$rotate" ] || rotate=${BOOT_ROTATE:-0}
+    case "$rotate" in 0) transform=normal ;; 90|180|270) transform=$rotate ;; *) transform=normal ;; esac
+    out=$(output)
+    if [ -n "$out" ]; then
+        if [ "$state" = off ]; then
+            wlr-randr --output "$out" --off || true
+        else
+            wlr-randr --output "$out" --on --transform "$transform" || true
+        fi
+    fi
+    for bl in "$BACKLIGHT"/*; do
+        [ -w "$bl/brightness" ] || continue
+        if [ "$state" = off ]; then
+            echo 4 > "$bl/bl_power" 2>/dev/null
+        else
+            echo 0 > "$bl/bl_power" 2>/dev/null
+            if [ -n "$bright" ]; then
+                max=$(cat "$bl/max_brightness")
+                echo $(( (max * bright + 50) / 100 )) > "$bl/brightness"
+            fi
+        fi
+    done
+}
 
 browser() {
     chromium --kiosk --app="$1" --user-data-dir="$PROFILE" \
@@ -21,9 +59,15 @@ browser() {
     echo $!
 }
 
+if [ -n "$HEARTH_KIOSK_ONCE" ]; then
+    apply_screen
+    exit 0
+fi
+
 current=""
 pid=""
 while true; do
+    apply_screen
     want=$(cat "$URLFILE" 2>/dev/null)
     [ -n "$want" ] || want=$WAITING
     if [ "$want" != "$current" ] || ! kill -0 "$pid" 2>/dev/null; then
@@ -31,5 +75,5 @@ while true; do
         pid=$(browser "$want")
         current=$want
     fi
-    sleep 2
+    sleep 1
 done

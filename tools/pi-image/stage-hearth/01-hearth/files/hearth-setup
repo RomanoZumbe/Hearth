@@ -66,8 +66,10 @@ def parse_config(text):
     return cfg, problems
 
 
-def bridge_args(cfg, data_dir):
-    """Arguments for hearth-bridge (the key goes in the environment, not the arguments)."""
+def bridge_args(cfg, data_dir, screen=False):
+    """Arguments for hearth-bridge (the key goes in the environment, not the arguments). With
+    a screen, Hearth sets it up (on/off, rotation, brightness, off when idle) through
+    /run/hearth/screen, which hearth-kiosk applies. Hearth may restart or shut the Pi down."""
     args = ["--state", f"{data_dir}/bridge-state.json"]
     if cfg["name"]:
         args += ["--name", cfg["name"]]
@@ -75,12 +77,15 @@ def bridge_args(cfg, data_dir):
         args += ["--server", cfg["server"]]
     if cfg["display"] != "off":
         args += ["--kiosk-url-file", "/run/hearth/kiosk.url"]
+    if screen:
+        args += ["--display-file", "/run/hearth/screen"]
+    args += ["--power-cmd", "/opt/hearth/bin/hearth-power"]
     return args
 
 
-def bridge_conf(cfg, data_dir):
+def bridge_conf(cfg, data_dir, screen=False):
     """Shell fragment sourced by hearth-bridge-start (values quoted)."""
-    lines = ["# written by hearth-setup at boot", f"HEARTH_ARGS={shlex.quote(shlex.join(bridge_args(cfg, data_dir)))}"]
+    lines = ["# written by hearth-setup at boot", f"HEARTH_ARGS={shlex.quote(shlex.join(bridge_args(cfg, data_dir, screen)))}"]
     if cfg["key"]:
         lines.append(f"HEARTH_KEY={shlex.quote(cfg['key'])}")
         lines.append("export HEARTH_KEY")
@@ -248,15 +253,12 @@ def main():
 
     # what runs: the bridge (server role: phase 7), the screen
     os.makedirs(sysm.path("/run/hearth"), exist_ok=True)
-    if cfg["role"] == "bridge":
-        sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir), 0o600)
-        sysm.write("/run/hearth/role-bridge", "")
-        sysm.run("chown", "hearth:hearth", "/run/hearth", "/run/hearth/bridge.conf", check=False)
-    else:
-        log("role=server is not available in this image yet; starting as a bridge")
-        sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir), 0o600)
-        sysm.write("/run/hearth/role-bridge", "")
     screen = cfg["display"] == "on" or (cfg["display"] == "auto" and connected_display(root))
+    if cfg["role"] != "bridge":
+        log("role=server is not available in this image yet; starting as a bridge")
+    sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir, screen), 0o600)
+    sysm.write("/run/hearth/role-bridge", "")
+    sysm.run("chown", "hearth:hearth", "/run/hearth", "/run/hearth/bridge.conf", check=False)
     if screen:
         sysm.write("/run/hearth/display", f"rotate={cfg['rotate']}\n")
     log(f"{cfg['role']}, name {cfg['name'] or '(host name)'}, server {cfg['server'] or '(found automatically)'}, screen {'yes' if screen else 'no'}, data in {data_dir}")

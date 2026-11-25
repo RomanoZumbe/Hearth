@@ -52,6 +52,32 @@ struct Saved {
     outputs: BTreeMap<String, DevSaved>,
     #[serde(default)]
     inputs: BTreeMap<String, DevSaved>,
+    /// Its screen (bridges with the `display` feature).
+    #[serde(default, skip_serializing_if = "DisplaySaved::is_default")]
+    display: DisplaySaved,
+}
+
+/// What the user chose for a bridge's screen; `None` everywhere: the defaults.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+struct DisplaySaved {
+    /// Off: the screen stays dark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    on: Option<bool>,
+    /// The output whose zone it shows; `None`: its own first card that is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rotate: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    brightness: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sleep_minutes: Option<u32>,
+}
+
+impl DisplaySaved {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -82,6 +108,16 @@ struct Online {
     /// The bridge has a screen (Hello `kiosk`), and what it was last told to show.
     kiosk: bool,
     kiosk_sent: Option<proto::Kiosk>,
+    /// What else the machine can do (Hello `features`: display, brightness, power).
+    features: Vec<String>,
+    /// Last [`Msg::Activity`] sent: whether the zone its screen shows is playing.
+    activity_sent: Option<bool>,
+}
+
+impl Online {
+    fn has(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
 }
 
 /// The web port and whether an access key is needed, for kiosk pages (set at startup).
@@ -134,11 +170,20 @@ fn drop_kiosk_token(settings: &Settings, key: &str) {
     }
 }
 
-/// What a bridge's screen shows: the zone of its first card that is switched on.
+/// The output whose zone a bridge's screen shows: the one chosen in the settings, else its
+/// first card that is switched on.
+fn shown_output(r: &Registry, key: &str) -> Option<String> {
+    if let Some(o) = r.saved.get(key).and_then(|s| s.display.output.clone()) {
+        return Some(o);
+    }
+    let cfg = config_for(r, key);
+    cfg.outputs.iter().find(|(_, c)| c.enabled).map(|(dev, _)| output_id(key, dev))
+}
+
+/// What a bridge's screen shows: the zone of [`shown_output`].
 fn kiosk_for(r: &Registry, key: &str) -> Option<proto::Kiosk> {
     let &(http_port, auth) = WEB.get()?;
-    let cfg = config_for(r, key);
-    let card = cfg.outputs.iter().find(|(_, c)| c.enabled).map(|(dev, _)| output_id(key, dev));
+    let card = shown_output(r, key);
     let mut q = vec!["kiosk=1".to_string()];
     if let Some(c) = card {
         q.push(format!("output={}", url_encode(&c)));
@@ -240,6 +285,15 @@ fn config_for(r: &Registry, key: &str) -> proto::BridgeConfig {
         }
         for i in &on.devices.inputs {
             cfg.inputs.insert(i.dev.clone(), proto::InputConfig { enabled: input_enabled(saved.inputs.get(&i.dev), &i.kind) });
+        }
+        if on.has("display") {
+            let d = &saved.display;
+            cfg.display = Some(proto::DisplayConfig {
+                on: d.on.unwrap_or(true),
+                rotate: d.rotate,
+                brightness: d.brightness.filter(|_| on.has("brightness")),
+                sleep_minutes: d.sleep_minutes.unwrap_or(0),
+            });
         }
     }
     cfg
@@ -364,7 +418,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
         s.address = peer.split(':').next().unwrap_or(peer).to_string();
         s.version = hello.version.clone();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None });
+        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None });
         persist(r, &key);
         notify(r);
         Ok(())
@@ -641,6 +695,11 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
             "connected_since": on.map(|o| o.since), "last_seen": s.last_seen,
             "same_machine": on.is_some_and(|o| o.same_machine),
             "outputs": outputs, "inputs": inputs,
+            "features": on.map(|o| o.features.clone()).unwrap_or_default(),
+            "display": json!({
+                "on": s.display.on.unwrap_or(true), "output": s.display.output, "shown_output": shown_output(r, key),
+                "rotate": s.display.rotate, "brightness": s.display.brightness, "sleep_minutes": s.display.sleep_minutes.unwrap_or(0),
+            }),
         }));
     }
     out
@@ -823,6 +882,121 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
         notify(r);
         Ok(())
     })
+}
+
+/// Changes to a bridge's screen. Every field is optional; `null` puts one back to its default
+/// (output: its own first card; rotate: as set on the machine; brightness: left alone).
+#[derive(Debug, Default, Deserialize)]
+pub struct DisplayPatch {
+    pub on: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub output: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub rotate: Option<Option<u16>>,
+    #[serde(default, deserialize_with = "present")]
+    pub brightness: Option<Option<u8>>,
+    pub sleep_minutes: Option<u32>,
+}
+
+/// A field that is there, even as `null` (`Some(None)`), versus one left out (`None`).
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+pub fn set_display(key: &str, p: DisplayPatch) -> Result<()> {
+    if let Some(Some(r)) = p.rotate {
+        if ![0, 90, 180, 270].contains(&r) {
+            bail!("rotate must be 0, 90, 180 or 270");
+        }
+    }
+    if let Some(Some(b)) = p.brightness {
+        if b > 100 {
+            bail!("brightness is 0–100");
+        }
+    }
+    if p.sleep_minutes.is_some_and(|m| m > 24 * 60) {
+        bail!("sleep_minutes is at most a day (1440)");
+    }
+    if let Some(Some(o)) = &p.output {
+        if o.is_empty() || o.len() > 300 {
+            bail!("bad output id");
+        }
+    }
+    with(|r| {
+        let s = r.saved.get_mut(key).ok_or_else(|| anyhow!("no such bridge: {key}"))?;
+        let d = &mut s.display;
+        if let Some(on) = p.on {
+            d.on = (!on).then_some(false);
+        }
+        if let Some(o) = p.output {
+            d.output = o;
+        }
+        if let Some(rot) = p.rotate {
+            d.rotate = rot;
+        }
+        if let Some(b) = p.brightness {
+            d.brightness = b;
+        }
+        if let Some(m) = p.sleep_minutes {
+            d.sleep_minutes = (m > 0).then_some(m);
+        }
+        persist(r, key);
+        push_config(r, key);
+        // A different zone on the screen may be playing or not.
+        if let Some(on) = r.online.get_mut(key) {
+            on.activity_sent = None;
+        }
+        notify(r);
+        Ok(())
+    })
+}
+
+/// Restart (`reboot`) or shut down (`poweroff`) a connected bridge's machine.
+pub fn power(key: &str, action: &str) -> Result<()> {
+    if action != "reboot" && action != "poweroff" {
+        bail!("unknown action {action:?} (reboot or poweroff)");
+    }
+    with(|r| {
+        let on = r.online.get(key).ok_or_else(|| anyhow!("bridge {key} is not connected"))?;
+        if !on.has("power") {
+            bail!("bridge {key} can't be restarted or shut down from here");
+        }
+        tracing::info!("bridge {key}: {action}");
+        on.conn.send(Msg::Power(proto::Power { action: action.into() })).map_err(|e| anyhow!("bridge {key} unreachable: {e}"))?;
+        Ok(())
+    })
+}
+
+/// Keep bridges' screens informed whether the zone they show is playing (they wake up when
+/// it starts). Runs on its own thread, following zone and bridge changes.
+pub fn watch_activity(zones: Arc<ZoneManager>, mut rx: tokio::sync::broadcast::Receiver<Event>) {
+    let _ = std::thread::Builder::new().name("bridge-activity".into()).spawn(move || loop {
+        match rx.blocking_recv() {
+            Ok(Event::ZoneChanged { .. } | Event::ZoneRemoved { .. } | Event::BridgesChanged | Event::OutputsChanged) => update_activity(&zones),
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => update_activity(&zones),
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        }
+    });
+}
+
+fn update_activity(zones: &ZoneManager) {
+    let snaps = zones.snapshots();
+    let _ = with(|r| {
+        let keys: Vec<String> = r.online.iter().filter(|(_, o)| o.has("display")).map(|(k, _)| k.clone()).collect();
+        for key in keys {
+            let shown = shown_output(r, &key);
+            let playing = shown
+                .and_then(|o| snaps.iter().find(|z| z.outputs.iter().any(|x| x.id == o)))
+                .is_some_and(|z| z.state == crate::zone::PlayState::Playing);
+            let on = r.online.get_mut(&key).expect("listed");
+            if on.activity_sent != Some(playing) {
+                let _ = on.conn.send(Msg::Activity(proto::Activity { playing }));
+                on.activity_sent = Some(playing);
+            }
+        }
+        Ok(())
+    });
 }
 
 /// Forget a bridge that isn't connected (its settings are deleted).

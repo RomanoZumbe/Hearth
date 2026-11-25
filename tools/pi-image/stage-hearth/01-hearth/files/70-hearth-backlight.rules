@@ -1,0 +1,3 @@
+# Hearth sets the screen's brightness (Settings → Devices): the video group (the hearth user)
+# may write the backlight's brightness and power.
+SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power"

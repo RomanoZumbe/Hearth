@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phases 1–3 done** (2026-11-25); phases 4–7 open. Self-contained.
+Status: **phases 1–4 done** (2026-11-25); phases 5–7 open. Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -163,6 +163,46 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
    - Screen off after N minutes idle, waking when playback starts.
    - Reboot and shutdown commands.
    - Name and cards as today.
+
+   *As built:*
+   - **HEP:**
+     - Hello `features` (bridges): `display`, `brightness` (a backlight in
+       `/sys/class/backlight`), `power`.
+     - BridgeConfig `display`: `{on, rotate?, brightness?, sleep_minutes}`, only to bridges
+       with `display`; older bridges ignore it.
+     - 23 Power `{action: reboot|poweroff}`, 24 Activity `{playing}`: whether the zone the
+       screen shows plays. The server follows zone and bridge events on a thread
+       (`bridge::watch_activity`) and sends it on changes.
+   - **Server:** a bridge's saved settings gain `display` (on, shown output, rotate,
+     brightness, idle minutes). `PUT /api/bridges/{id}/display` (`null` = default),
+     `POST /api/bridges/{id}/power` (202). The kiosk page follows the chosen output, which
+     can be any speaker's.
+   - **Bridge:** `--display-file FILE` (module `screen`) writes `screen=on|off`, `rotate=`,
+     `brightness=` atomically. The bridge decides idle: any key/button/wheel/touch event on
+     `/dev/input/event*` (read directly, new devices every 5 s), its zone not playing.
+     `--power-cmd CMD` runs `CMD reboot|poweroff`.
+   - **Image:**
+     - hearth-setup passes `--display-file /run/hearth/screen` (only with a screen) and
+       `--power-cmd /opt/hearth/bin/hearth-power`;
+     - `hearth-power` runs `sudo -n systemctl reboot|poweroff`, and `/etc/sudoers.d/hearth-power`
+       allows exactly those two;
+     - a udev rule lets the video group write the backlight;
+     - `hearth-kiosk` applies the screen file every second: `wlr-randr --on/--off
+       --transform`, `bl_power` and `brightness`. Without a rotate line, hearth.txt's
+       rotation applies.
+   - **Web:** Settings → Devices, per bridge: a Screen row (shows Hearth on/off, which zone,
+     rotation, off when idle, brightness slider) and Restart / Shut down buttons with a
+     confirmation.
+   - **Tests:**
+     - suite `screen` (27 checks, real bridge, a FIFO as touch screen, a 1 s "minute"):
+       settings in the file, idle off, wake on touch and on playback, switched off, another
+       zone, power command, refusals, kept offline;
+     - `bridgesgui` +13 UI checks; proto roundtrip; unit tests for the screen logic;
+     - `piimage` +1 (hearth-kiosk against a fake wlr-randr and backlight);
+     - `check.py`: sudoers, udev rule, hearth-power.
+   - **Not yet tested on a Pi:** whether Cage keeps running with its only output switched
+     off, and the official display's backlight. A touch that wakes the screen also reaches
+     the page.
 
 5. **Updates from the server.**
    - The server offers bridge builds from a configured folder (arm64 and x86-64, with version

@@ -106,6 +106,7 @@ async fn main() -> Result<()> {
         tracing::info!("access key required for the API and endpoints");
     }
     hearth::bridge::set_web(http_port, access_key.is_some());
+    hearth::bridge::watch_activity(zones.clone(), events.subscribe());
     if cfg.endpoint_port != 0 {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port, access_key.clone())?;
     }

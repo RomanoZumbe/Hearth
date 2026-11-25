@@ -4134,7 +4134,73 @@ function bridgeSection(b) {
     b.online && !cards.length && !inputs.length ? h("p", { class: "muted small" }, "It offers no devices.") : null,
     cards.length ? h("div", { class: "device-list" }, cards) : null,
     inputs.length ? [h("div", { class: "sub-title" }, "Inputs"), h("div", { class: "device-list" }, inputs)] : null,
+    b.online ? bridgeDisplay(b) : null,
+    b.online ? bridgePower(b) : null,
     !b.online ? h("p", { class: "muted small" }, "Its cards and inputs appear when it connects again; the choices made here are kept.") : null);
+}
+
+/// Change a bridge's screen (`null` puts a setting back to its default).
+const putDisplay = (b, body, msg) => attempt(() => api(`/bridges/${encodeURIComponent(b.id)}/display`, { method: "PUT", body }), msg);
+
+const SLEEP_CHOICES = [[0, "Never"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"], [60, "1 hour"]];
+
+/// A bridge's screen (bridges that show Hearth on a screen of their own, like the Pi image).
+function bridgeDisplay(b) {
+  if (!(b.features || []).includes("display")) return null;
+  const d = b.display || {};
+  const sw = h("input", { type: "checkbox", checked: d.on !== false, "aria-label": `Screen of ${b.name} on` });
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    if (!(await putDisplay(b, { on: sw.checked }, `Screen ${sw.checked ? "on" : "off"}`))) sw.checked = !sw.checked;
+    sw.disabled = false;
+    refreshDevices?.();
+  });
+  const sel = (label, options, value, onchange) => {
+    const s = h("select", { "aria-label": `${label} (${b.name})` }, options.map(([v, l]) => h("option", { value: String(v), selected: String(v) === String(value) }, l)));
+    s.addEventListener("change", () => onchange(s.value));
+    return h("label", { class: "display-field" }, h("span", { class: "muted small" }, label), s);
+  };
+  // Which zone it shows: its own card's (default) or any other speaker's.
+  const own = b.outputs.filter((c) => c.enabled).map((c) => c.output_id);
+  const others = S.outputs.filter((o) => !own.includes(o.id)).sort((x, y) => x.name.localeCompare(y.name));
+  const shows = sel("Shows", [["", "Its own speaker's zone"], ...b.outputs.filter((c) => c.enabled).slice(1).map((c) => [c.output_id, `${c.name}'s zone`]), ...others.map((o) => [o.id, `${o.name}'s zone`])],
+    d.output || "", (v) => putDisplay(b, { output: v || null }, "Screen follows another zone"));
+  const rotate = sel("Rotation", [["", "As set on the device"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], d.rotate ?? "",
+    (v) => putDisplay(b, { rotate: v === "" ? null : Number(v) }, "Rotation set"));
+  const sleep = sel("Off when idle", SLEEP_CHOICES, d.sleep_minutes || 0, (v) => putDisplay(b, { sleep_minutes: Number(v) }, Number(v) ? "The screen goes off when idle" : "The screen stays on"));
+  let brightness = null;
+  if ((b.features || []).includes("brightness")) {
+    const r = h("input", { type: "range", min: 5, max: 100, step: 5, value: d.brightness ?? 100, "aria-label": `Brightness of ${b.name}'s screen` });
+    let timer;
+    r.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => putDisplay(b, { brightness: Number(r.value) }), 250);
+    });
+    brightness = h("label", { class: "display-field" }, h("span", { class: "muted small" }, "Brightness"), r);
+  }
+  return [
+    h("div", { class: "sub-title" }, "Screen"),
+    h("div", { class: "device-list" },
+      h("div", { class: `device-row stack${d.on === false ? " off" : ""}`, "data-display": b.id },
+        h("div", { class: "drow-main" },
+          icon("speaker"),
+          h("div", { class: "dbody" }, h("div", { class: "dname" }, "Shows Hearth"),
+            h("div", { class: "dmeta" }, d.on === false ? "off" : "Now Playing; wakes when its zone plays or when touched")),
+          h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
+        h("div", { class: "dcontrols display-controls" }, shows, rotate, sleep, brightness))),
+  ];
+}
+
+/// Restart or shut down a bridge's machine (bridges started with --power-cmd, like the Pi image).
+function bridgePower(b) {
+  if (!(b.features || []).includes("power")) return null;
+  const act = (action, label, question) => h("button", { class: "btn ghost small", "data-power": action, onclick: async () => {
+    if (!window.confirm(question)) return;
+    await attempt(() => post(`/bridges/${encodeURIComponent(b.id)}/power`, { action }), `${b.name}: ${label.toLowerCase()}…`);
+  } }, label);
+  return h("div", { class: "bridge-power" },
+    act("reboot", "Restart", `Restart ${b.name}? Its speakers stop for about a minute.`),
+    act("poweroff", "Shut down", `Shut down ${b.name}? It stays off until its power is switched off and on again.`));
 }
 
 const FORMATS = [["f32", "32-bit float"], ["s24", "24-bit"], ["s16", "16-bit (half the traffic)"], ["flac", "FLAC (lossless, less traffic)"]];

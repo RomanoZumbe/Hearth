@@ -42,6 +42,19 @@ tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz   # first boot in QEM
    - It switches the system to read-only and restarts once.
    - The Pi then appears in Hearth under Settings → Devices; switch its sound cards on there.
 
+## Setting it up from Hearth
+
+Settings → Devices, under the Pi's name:
+- **Screen:**
+  - whether it shows Hearth;
+  - which zone it shows (its own speaker's, or any other's);
+  - rotation (overrides `rotate` in `hearth.txt`);
+  - screen off after an idle time: nothing touched, its zone not playing. It wakes when its
+    zone starts playing or when touched;
+  - brightness, for screens with a backlight, like the official display.
+- **Restart / Shut down.** The `hearth` user may run exactly `systemctl reboot` and
+  `systemctl poweroff` as root, nothing else.
+
 ## Read-only system
 
 The system partition is read-only (overlayroot), so cutting the power can't damage it. Writes go
@@ -63,7 +76,8 @@ to RAM and are gone after a restart.
 |---|---|
 | `/opt/hearth/bin/hearth-setup` | runs at every start: reads `hearth.txt`, writes `/run/hearth/*`, makes `/data` the first time, sets the DAC overlay and the read-only switch |
 | `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`) |
-| `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url`, and shows a waiting page until then |
+| `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url` (a waiting page until then) and applies `/run/hearth/screen` (on/off, rotation, brightness) |
+| `/opt/hearth/bin/hearth-power` | restart or shut down when Hearth asks (`/etc/sudoers.d/hearth-power`) |
 | `/boot/firmware/hearth.txt` | the settings |
 
 ## Tested so far
