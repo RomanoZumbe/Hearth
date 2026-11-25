@@ -1,0 +1,3 @@
+# Server role: USB drives with a file system are mounted read-only below /media/hearth for the
+# music library (hearth-usb@.service; it does nothing on a bridge).
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hearth-usb@%k.service"

@@ -39,7 +39,8 @@ tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz   # first boot in QEM
    - `readonly`: yes or no.
    - `encoder`, `encoder_button`, `buttons`, `ir`, `ir_protocols`, `ir_keymap`: a volume
      knob, buttons and an IR remote (see below).
-3. **First start:**
+3. **For a Hearth server** instead of a speaker, set `role = server` (see "As the Hearth server").
+4. **First start:**
    - The Pi makes the `/data` partition from the rest of the card.
    - It switches the system to read-only and restarts once.
    - The Pi then appears in Hearth under Settings → Devices; switch its sound cards on there.
@@ -87,6 +88,28 @@ ir = 23                                   # IR receiver, e.g. TSOP38238 (3.3 V, 
   3. Put them in `hearth-remote.toml` on the boot partition (an example is there).
   4. Set `ir_keymap = hearth-remote.toml`, and `ir_protocols` to that protocol.
 
+## As the Hearth server
+
+`role = server` in `hearth.txt` makes the Pi the Hearth server itself. A Pi 4 or 5 is
+recommended.
+- **The app** is at `http://<the Pi>:9330`. Its name comes from `name` (or the host name),
+  and `key` is its access key.
+- **Its own sound card** (`dac`) is a speaker in Hearth.
+- **Music comes from:**
+  - USB drives: plugged in, they are mounted read-only below `/media/hearth/usb-<label>`
+    and the library is scanned;
+  - a network share: `share = //nas.local/music` (Windows/Samba, with `share_user` and
+    `share_password`, or as guest) or `share = nas.local:/volume1/music` (NFS), mounted
+    read-only at `/media/hearth/share` on first use.
+- **Its data:** the library database, bridge builds for updates
+  (`/data/hearth/bridge-builds`) and the Android app (`/data/hearth/app`) live on `/data`.
+- **Its configuration** is written from `hearth.txt` at every start
+  (`/run/hearth/hearth.toml`). Settings of your own go in `/data/hearth/extra.toml`, which is
+  added to it (don't repeat the settings hearth.txt makes).
+- **A screen, buttons, knob and remote** work as on a bridge. A bridge without sound cards
+  runs next to the server for them. They show and control the zone of the Pi's own sound
+  card, and Settings → Devices lists them under the Pi's name.
+
 ## Read-only system
 
 The system partition is read-only (overlayroot), so cutting the power can't damage it. Writes go
@@ -109,6 +132,8 @@ to RAM and are gone after a restart.
 | `/opt/hearth/bin/hearth-setup` | runs at every start: reads `hearth.txt`, writes `/run/hearth/*`, makes `/data` the first time, sets the DAC overlay and the read-only switch |
 | `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`). It runs an update from `/data/hearth/update` when there is one, else the built-in `/opt/hearth/bin/hearth-bridge` |
 | `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url` (a waiting page until then) and applies `/run/hearth/screen` (on/off, rotation, brightness) |
+| `hearth-server.service` | the server, with `role = server` (`/opt/hearth/bin/hearth`, web app in `/opt/hearth/share`) |
+| `hearth-usb@.service` | server role: mounts a USB drive for the library (`hearth-usb`, started by udev) |
 | `hearth-ir.service` | sets up the IR receiver from `hearth.txt` (`ir-keytable`; only with `ir =`) |
 | `/opt/hearth/bin/hearth-power` | restart or shut down when Hearth asks (`/etc/sudoers.d/hearth-power`) |
 | `/boot/firmware/hearth.txt` | the settings |

@@ -1,0 +1,48 @@
+#!/bin/sh
+# Server role: mounts a USB drive read-only for the music library (hearth-usb mount sda1),
+# below /media/hearth/usb-<label>, and asks the server to scan; unmounts when it is removed.
+# (HEARTH_MEDIA, HEARTH_RUN, HEARTH_DEV and HEARTH_SCAN_URL are for tests/pi/test_setup.py.)
+set -e
+MEDIA=${HEARTH_MEDIA:-/media/hearth}
+RUN=${HEARTH_RUN:-/run/hearth}
+dev=${HEARTH_DEV:-/dev}/$2
+case "$2" in *[!A-Za-z0-9]*|"") echo "hearth-usb: bad device name" >&2; exit 2 ;; esac
+label=$(blkid -o value -s LABEL "$dev" 2>/dev/null || true)
+name=$(printf '%s' "${label:-$2}" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40)
+dir="$MEDIA/usb-$name"
+
+scan() {
+    # the server scans its library (it may not be up yet at boot: it scans when it starts)
+    python3 - "$RUN/server.key" "${HEARTH_SCAN_URL:-http://127.0.0.1:9330/api/library/scan}" <<'PY' || true
+import os, sys, urllib.request
+key = open(sys.argv[1]).read().strip() if os.path.exists(sys.argv[1]) else ""
+r = urllib.request.Request(sys.argv[2], method="POST", data=b"{}",
+                           headers={"content-type": "application/json", **({"authorization": f"Bearer {key}"} if key else {})})
+try:
+    urllib.request.urlopen(r, timeout=5)
+except Exception as e:
+    print(f"hearth-usb: no scan started ({e})", file=sys.stderr)
+PY
+}
+
+case "$1" in
+    mount)
+        # two drives with the same label: the second gets -2
+        n=1
+        while mountpoint -q "$dir" 2>/dev/null; do n=$((n + 1)); dir="$MEDIA/usb-$name-$n"; done
+        mkdir -p "$dir"
+        mount -o ro,nosuid,nodev,noexec "$dev" "$dir"
+        echo "$dir" > "$RUN/usb-$2"
+        echo "hearth-usb: $dev on $dir"
+        scan
+        ;;
+    unmount)
+        dir=$(cat "$RUN/usb-$2" 2>/dev/null || echo "$dir")
+        umount -l "$dir" 2>/dev/null || true
+        rmdir "$dir" 2>/dev/null || true
+        rm -f "$RUN/usb-$2"
+        echo "hearth-usb: $dev removed"
+        scan
+        ;;
+    *) echo "usage: hearth-usb mount|unmount <device>" >&2; exit 2 ;;
+esac

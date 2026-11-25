@@ -245,11 +245,13 @@ fn listing(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> (proto::Devices
     (proto::Devices { outputs, inputs }, details)
 }
 
-fn send_devices(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> Result<bool> {
+/// Send the device list if it changed (`first`: always; an empty list is news to the server
+/// too, it answers with the configuration and what the screen shows).
+fn send_devices(sh: &Shared, max_rates: &mut HashMap<String, u32>, first: bool) -> Result<bool> {
     let (list, details) = listing(sh, max_rates);
     {
         let mut sent = sh.sent.lock();
-        if *sent == list {
+        if *sent == list && !first {
             return Ok(false);
         }
         *sh.inputs.lock() = details;
@@ -394,7 +396,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                             message: format!("the new build didn't start; back to {}", update::version()),
                         }));
                     }
-                    send_devices(&sh, &mut max_rates)?;
+                    send_devices(&sh, &mut max_rates, true)?;
                     spawn_device_watch(sh.clone(), max_rates.clone());
                 }
                 Msg::TimeResp { t1, t2, t3 } => {
@@ -467,7 +469,7 @@ fn spawn_device_watch(sh: Arc<Shared>, mut max_rates: HashMap<String, u32>) {
             if !sh.running.load(Ordering::Relaxed) {
                 break;
             }
-            match send_devices(&sh, &mut max_rates) {
+            match send_devices(&sh, &mut max_rates, false) {
                 Ok(true) => {
                     let (cards, inputs) = {
                         let sent = sh.sent.lock();

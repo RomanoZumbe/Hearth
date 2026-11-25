@@ -33,6 +33,9 @@ DEFAULTS = {
     "ir": "",
     "ir_protocols": "all",
     "ir_keymap": "",
+    "share": "",
+    "share_user": "",
+    "share_password": "",
 }
 # button actions → Linux key codes (what the bridge turns into Hearth controls)
 KEYS = {"playpause": 164, "play": 207, "pause": 119, "stop": 166, "next": 163, "previous": 165,
@@ -79,6 +82,9 @@ def parse_config(text):
         problems.append(f"ir_protocols: one or more of {', '.join(sorted(IR_PROTOCOLS))}, not {cfg['ir_protocols']!r}")
         protos = ["all"]
     cfg["ir_protocols"] = ",".join(protos)
+    if cfg["share"] and share_kind(cfg["share"]) is None:
+        problems.append(f"share: //host/share (Windows/Samba) or host:/path (NFS), not {cfg['share']!r}")
+        cfg["share"] = ""
     if cfg["ir_keymap"] and not re.fullmatch(r"[A-Za-z0-9_.-]+", cfg["ir_keymap"]):
         problems.append(f"ir_keymap: a file name on the boot partition, not {cfg['ir_keymap']!r}")
         cfg["ir_keymap"] = ""
@@ -161,7 +167,11 @@ def bridge_args(cfg, data_dir, screen=False):
     args = ["--state", f"{data_dir}/bridge-state.json"]
     if cfg["name"]:
         args += ["--name", cfg["name"]]
-    if cfg["server"]:
+    if cfg["role"] == "server":
+        # next to the server on this Pi: only the screen, buttons and power; the server plays
+        # on this Pi's sound card itself
+        args += ["--server", "127.0.0.1", "--only-device", "none", "--no-inputs", "--no-system-sound"]
+    elif cfg["server"]:
         args += ["--server", cfg["server"]]
     if cfg["display"] != "off":
         args += ["--kiosk-url-file", "/run/hearth/kiosk.url"]
@@ -173,6 +183,68 @@ def bridge_args(cfg, data_dir, screen=False):
     # updates from Hearth, with the previous build kept to go back to (hearth-bridge-start)
     args += ["--update-dir", f"{data_dir}/update"]
     return args
+
+
+MEDIA = "/media/hearth"  # the server's music: USB drives and the share are mounted below
+
+
+def share_kind(share):
+    """"cifs" for //host/share[/path], "nfs" for host:/path, else None."""
+    if re.fullmatch(r"//[A-Za-z0-9._-]+/[^\s]+", share):
+        return "cifs"
+    if re.fullmatch(r"[A-Za-z0-9._-]+:/(?!/)[^\s]*", share):
+        return "nfs"
+    return None
+
+
+def toml_str(v):
+    return json.dumps(v, ensure_ascii=False)  # a JSON string is a valid TOML basic string
+
+
+def server_toml(cfg, data_dir, hostname, extra=""):
+    """The server's configuration (rewritten at every start; own settings go in extra.toml
+    in the data folder and are appended)."""
+    lines = [
+        "# written by hearth-setup at every start from hearth.txt;",
+        f"# add your own settings to {data_dir}/extra.toml",
+        'listen = "0.0.0.0:9330"',
+        f"name = {toml_str(cfg['name'] or hostname or 'Hearth')}",
+        f"database = {toml_str(data_dir + '/hearth.db')}",
+        f"music_dirs = [{toml_str(MEDIA)}]",
+        'web_root = "/opt/hearth/share/web"',
+        'themes_dir = "/opt/hearth/share/themes"',
+        "local_outputs = true",
+        "rescan_minutes = 30",
+        f"bridge_builds = {toml_str(data_dir + '/bridge-builds')}",
+        f"app_dir = {toml_str(data_dir + '/app')}",
+    ]
+    if cfg["key"]:
+        lines.append(f"access_key = {toml_str(cfg['key'])}")
+    text = "\n".join(lines) + "\n"
+    if extra.strip():
+        text += "\n# from extra.toml\n" + extra.rstrip("\n") + "\n"
+    return text
+
+
+def share_units(cfg):
+    """systemd units mounting the share (read-only, on first use) at /media/hearth/share, and
+    the credentials file's text (None: no credentials)."""
+    kind = share_kind(cfg["share"])
+    where = f"{MEDIA}/share"
+    cred = None
+    if kind == "cifs":
+        if cfg["share_user"]:
+            cred = f"username={cfg['share_user']}\npassword={cfg['share_password']}\n"
+            auth = "credentials=/run/hearth/share.cred"
+        else:
+            auth = "guest"
+        options = f"ro,{auth},uid=hearth,gid=hearth,iocharset=utf8,nofail"
+    else:
+        options = "ro,soft,nofail"
+    mount = (f"[Unit]\nDescription=Hearth: music share {cfg['share']}\nAfter=network-online.target\nWants=network-online.target\n\n"
+             f"[Mount]\nWhat={cfg['share']}\nWhere={where}\nType={kind}\nOptions={options}\nTimeoutSec=30\n")
+    automount = f"[Unit]\nDescription=Hearth: music share (mounted on first use)\n\n[Automount]\nWhere={where}\n"
+    return mount, automount, cred
 
 
 def bridge_conf(cfg, data_dir, screen=False):
@@ -349,8 +421,28 @@ def main():
     # what runs: the bridge (server role: phase 7), the screen
     os.makedirs(sysm.path("/run/hearth"), exist_ok=True)
     screen = cfg["display"] == "on" or (cfg["display"] == "auto" and connected_display(root))
-    if cfg["role"] != "bridge":
-        log("role=server is not available in this image yet; starting as a bridge")
+    if cfg["role"] == "server":
+        hostname = sysm.read("/etc/hostname").strip()
+        extra = sysm.read(f"{data_dir}/extra.toml")
+        sysm.write("/run/hearth/hearth.toml", server_toml(cfg, data_dir, hostname, extra), 0o640)
+        sysm.write("/run/hearth/role-server", "")
+        sysm.run("chown", "root:hearth", "/run/hearth/hearth.toml", check=False)
+        os.makedirs(sysm.path(MEDIA), exist_ok=True)
+        for d in ("bridge-builds", "app"):
+            os.makedirs(sysm.path(f"{data_dir}/{d}"), exist_ok=True)
+        sysm.run("chown", "hearth:hearth", f"{data_dir}/bridge-builds", f"{data_dir}/app", check=False)
+        # for hearth-usb: start a library scan when a drive is plugged in
+        sysm.write("/run/hearth/server.key", cfg["key"] + "\n", 0o600)
+        if cfg["share"]:
+            mount, automount, cred = share_units(cfg)
+            if cred is not None:
+                sysm.write("/run/hearth/share.cred", cred, 0o600)
+            unit = "media-hearth-share"
+            sysm.write(f"/run/systemd/system/{unit}.mount", mount)
+            sysm.write(f"/run/systemd/system/{unit}.automount", automount)
+            sysm.run("systemctl", "daemon-reload", check=False)
+            sysm.run("systemctl", "start", "--no-block", f"{unit}.automount", check=False)
+        log(f"server: music from USB drives{' and ' + cfg['share'] if cfg['share'] else ''}")
     sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir, screen), 0o600)
     sysm.write("/run/hearth/role-bridge", "")
     if cfg["ir"]:

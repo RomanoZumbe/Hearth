@@ -1,0 +1,11 @@
+[Unit]
+Description=Hearth: music from USB drive %I
+BindsTo=dev-%i.device
+After=dev-%i.device hearth-setup.service
+ConditionPathExists=/run/hearth/role-server
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/hearth/bin/hearth-usb mount %I
+ExecStop=/opt/hearth/bin/hearth-usb unmount %I

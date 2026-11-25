@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """First boot of a built Hearth image in QEMU's Raspberry Pi 3 (no root, no real Pi).
 
-    tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz
+    tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz [hearth.txt]
+
+With a hearth.txt (e.g. `role = server`), that one is put on the copy's boot partition first;
+for the server role it also checks that the server started and made its database on /data.
 
 Boots a copy of the image (enlarged to 8 GB: QEMU wants a power-of-two card) and waits until
 hearth-setup has run and restarted the machine (QEMU then exits). Then checks the copy: the
@@ -30,6 +33,16 @@ def check(name, cond, info=""):
 
 subprocess.run(["xz", "-dc", sys.argv[1]], stdout=open(img, "wb"), check=True)
 subprocess.run(["truncate", "-s", "8G", img], check=True)
+custom = sys.argv[2] if len(sys.argv) > 2 else None
+server_role = False
+if custom:
+    text = open(custom).read()
+    server_role = any(l.split("=", 1)[0].strip() == "role" and l.split("=", 1)[1].strip() == "server" for l in text.splitlines() if "=" in l and not l.strip().startswith("#"))
+    start0 = json.loads(subprocess.run(["sfdisk", "--json", img], capture_output=True, text=True, check=True).stdout)["partitiontable"]["partitions"][0]["start"]
+    open(os.path.join(OUT, "smoke-hearth.txt"), "w").write(text)
+    subprocess.run(["docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-v", f"{OUT}:/w", "hearth-arm64-build",
+                    "mcopy", "-o", "-i", f"/w/smoke.img@@{start0 * 512}", "/w/smoke-hearth.txt", "::hearth.txt"], check=True)
+    print(f"hearth.txt from {custom}" + (" (server role)" if server_role else ""), flush=True)
 cmdline = open(os.path.join(OUT, "boot/cmdline.txt")).read()
 partuuid = re.search(r"root=PARTUUID=(\S+)", cmdline).group(1)
 open(console, "w").close()
@@ -78,6 +91,11 @@ if len(parts) == 3:
     slog = subprocess.run(["debugfs", "-R", "cat /hearth/setup.log", data], capture_output=True, text=True).stdout
     print(slog.strip())
     check("…holding Hearth's data and the setup log", "made /data" in slog, slog[-500:])
+    if server_role:
+        listing = subprocess.run(["debugfs", "-R", "ls -l /hearth", data], capture_output=True, text=True).stdout
+        check("server role: the server ran and made its database", "hearth.db" in listing, listing)
+if server_role:
+    check("server role: hearth-server.service started", "Started hearth-server.service" in log or "Hearth server" in log, "\n".join(l for l in log.splitlines() if "hearth" in l.lower())[-1500:])
 rootimg = os.path.join(OUT, "smoke-root.ext4")
 subprocess.run(["dd", f"if={img}", f"of={rootimg}", "bs=1M", f"skip={parts[1]['start'] * 512}", f"count={parts[1]['size'] * 512}",
                 "iflag=skip_bytes,count_bytes", "status=none"], check=True)

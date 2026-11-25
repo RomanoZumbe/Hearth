@@ -6,3 +6,5 @@ fonts-noto-color-emoji
 overlayroot
 initramfs-tools
 ir-keytable
+cifs-utils
+nfs-common

@@ -4,15 +4,20 @@
 # Raspberry Pi Imager ("Edit settings") as usual.
 
 # bridge: this Pi is a speaker (and screen) for your Hearth server.
+# server: this Pi is the Hearth server (a Pi 4 or 5 recommended): your music library, its own
+#         sound card as a speaker, the app at http://<this Pi>:9330. See "Server" below.
 role = bridge
 
-# Name shown in Hearth (empty: the host name set in Raspberry Pi Imager).
+# Name shown in Hearth (empty: the host name set in Raspberry Pi Imager). As a server: the
+# server's name.
 name =
 
 # Your Hearth server, "host" or "host:port" (empty: found automatically on the network).
+# Not used as a server.
 server =
 
-# The server's access key, if it has one.
+# The server's access key, if it has one. As a server: the key it asks for (empty: open to
+# everyone on your network).
 key =
 
 # Show Hearth on an attached screen: auto (when one is connected), on, off.
@@ -52,3 +57,12 @@ ir_protocols = all
 # Your remote's buttons: a keymap file on this partition (see hearth-remote.toml; find your
 # remote's codes with "ir-keytable -t" over SSH). Empty: Windows Media Center remotes.
 ir_keymap =
+
+# Server (role = server). Music comes from USB drives, mounted read-only when plugged in, and
+# from a network share:
+#   //nas.local/music       a Windows or Samba share (with share_user/share_password, or as
+#                           guest when they are empty)
+#   nas.local:/volume1/music  an NFS export
+share =
+share_user =
+share_password =

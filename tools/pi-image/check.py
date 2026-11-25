@@ -53,11 +53,11 @@ def cat(path):
     return debugfs(f"cat {path}")
 
 
-for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir"):
+for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir", "hearth-usb"):
     check(f"/opt/hearth/bin/{f}", exists(f"/opt/hearth/bin/{f}"))
 check("waiting page and version", exists("/opt/hearth/share/waiting.html") and cat("/opt/hearth/VERSION").strip() != "", cat("/opt/hearth/VERSION"))
 wants = debugfs("ls -l /etc/systemd/system/multi-user.target.wants")
-for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service"):
+for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service", "hearth-server.service"):
     check(f"{u} enabled", u in wants)
 check("rpi-resize disabled (the space becomes /data)", "rpi-resize" not in wants and "rpi-resize" not in debugfs("ls -l /etc/systemd/system/sysinit.target.wants"))
 passwd, group = cat("/etc/passwd"), cat("/etc/group")
@@ -74,6 +74,11 @@ check("hearth may restart and shut down, nothing else", "NOPASSWD: /usr/bin/syst
 check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hearth-power") or "0440" in debugfs("stat /etc/sudoers.d/hearth-power"), debugfs("stat /etc/sudoers.d/hearth-power")[:300])
 check("sudo installed", exists("/usr/bin/sudo"))
 check("ir-keytable installed (IR remotes)", exists("/usr/bin/ir-keytable"))
+# the server role
+check("server role: the web app and themes", exists("/opt/hearth/share/web/index.html") and exists("/opt/hearth/share/web/app.js") and exists("/opt/hearth/share/themes/dracula.toml"))
+check("…no personal themes from the build machine", "custom-" not in debugfs("ls /opt/hearth/share/themes"), debugfs("ls /opt/hearth/share/themes")[:400])
+check("…USB drives mounted for the library", "hearth-usb@" in cat("/etc/udev/rules.d/71-hearth-usb.rules") and exists("/etc/systemd/system/hearth-usb@.service"))
+check("…network shares: cifs-utils and nfs-common", exists("/usr/sbin/mount.cifs") and exists("/usr/sbin/mount.nfs"))
 unit = cat("/etc/systemd/system/hearth-bridge.service")
 check("the bridge is always restarted (a failed update goes back after a few starts)", "StartLimitIntervalSec=0" in unit and "Restart=always" in unit, unit)
 check("the start script picks updates from /data", "/data/hearth/update" in cat("/opt/hearth/bin/hearth-bridge-start"))

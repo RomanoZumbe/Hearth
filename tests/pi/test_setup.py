@@ -2,7 +2,7 @@
 shell scripts, tested here without a Pi: hearth.txt parsing, the bridge's arguments (names
 with spaces and quotes survive the start script), config.txt and cmdline.txt edits, planning
 the /data partition, and a dry run of the whole setup against a fake file system."""
-import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest, warnings
+import importlib.machinery, importlib.util, json, os, re, subprocess, sys, tempfile, unittest, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
 
@@ -136,6 +136,66 @@ class Controls(unittest.TestCase):
         self.assertTrue({"KEY_PLAYPAUSE", "KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_NEXTSONG", "KEY_PREVIOUSSONG"} <= set(codes.values()))
 
 
+class Server(unittest.TestCase):
+    CONFIG_FIELDS = set(re.findall(r"^    pub ([a-z_0-9]+):", open(os.path.join(ROOT, "src/config.rs")).read(), re.M))
+
+    def test_server_config(self):
+        import tomllib
+        cfg = dict(hs.DEFAULTS, role="server", key='k"ey\\x', name="")
+        text = hs.server_toml(cfg, "/data/hearth", "piserver", extra='lead_ms = 500\n')
+        conf = tomllib.loads(text)
+        self.assertEqual(set(conf) - self.CONFIG_FIELDS, set(), "every key is a server setting (the server ignores unknown ones)")
+        self.assertEqual((conf["name"], conf["access_key"], conf["database"]), ("piserver", 'k"ey\\x', "/data/hearth/hearth.db"))
+        self.assertEqual((conf["music_dirs"], conf["local_outputs"], conf["lead_ms"]), (["/media/hearth"], True, 500))
+        self.assertNotIn("access_key", tomllib.loads(hs.server_toml(dict(cfg, key=""), "/x", "h")))
+
+    def test_shares(self):
+        self.assertEqual([hs.share_kind(x) for x in ("//nas.local/music", "//nas/music/flac", "nas.local:/volume1/music", "nas", "//nas", "http://x/y")],
+                         ["cifs", "cifs", "nfs", None, None, None])
+        mount, auto, cred = hs.share_units(dict(hs.DEFAULTS, share="//nas.local/music", share_user="me", share_password="p w=1"))
+        self.assertIn("What=//nas.local/music\nWhere=/media/hearth/share\nType=cifs\nOptions=ro,credentials=/run/hearth/share.cred,", mount)
+        self.assertEqual(cred, "username=me\npassword=p w=1\n")
+        self.assertIn("Where=/media/hearth/share", auto)
+        mount, _, cred = hs.share_units(dict(hs.DEFAULTS, share="//nas/music"))
+        self.assertTrue("Options=ro,guest," in mount and cred is None)
+        mount, _, cred = hs.share_units(dict(hs.DEFAULTS, share="nas:/music"))
+        self.assertTrue("Type=nfs\nOptions=ro,soft,nofail" in mount and cred is None)
+        _, p = hs.parse_config("share = ftp://nas/music\n")
+        self.assertTrue(any("share:" in x for x in p), p)
+
+    def test_bridge_next_to_the_server(self):
+        args = hs.bridge_args(dict(hs.DEFAULTS, role="server", server="elsewhere"), "/x", screen=True)
+        self.assertEqual(args[args.index("--server") + 1], "127.0.0.1")
+        self.assertNotIn("elsewhere", args)
+        self.assertEqual(args[args.index("--only-device") + 1], "none")
+        self.assertTrue({"--no-inputs", "--no-system-sound", "--display-file", "--controls"} <= set(args))
+
+    def test_first_boot_as_server(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = lambda p, t: (os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True), open(os.path.join(d, p), "w").write(t))
+            w("boot/firmware/hearth.txt", "role = server\nkey = s3cret\nshare = //nas.local/music\nshare_user = me\nshare_password = pw\n")
+            w("etc/hostname", "piserver\n")
+            os.makedirs(os.path.join(d, "data"))
+            w("data/hearth/extra.toml", "lead_ms = 600\n")
+            out = subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True).stdout
+            r = lambda p: open(os.path.join(d, p)).read()
+            mode = lambda p: os.stat(os.path.join(d, p)).st_mode & 0o777
+            self.assertIn('name = "piserver"', r("run/hearth/hearth.toml"))
+            self.assertIn('access_key = "s3cret"', r("run/hearth/hearth.toml"))
+            self.assertIn("lead_ms = 600", r("run/hearth/hearth.toml"))
+            self.assertEqual(mode("run/hearth/hearth.toml"), 0o640)
+            self.assertTrue(os.path.exists(os.path.join(d, "run/hearth/role-server")))
+            self.assertTrue(os.path.exists(os.path.join(d, "run/hearth/role-bridge")), "the screen-and-buttons bridge runs too")
+            self.assertIn("--only-device none", r("run/hearth/bridge.conf"))
+            self.assertIn("HEARTH_KEY=s3cret", r("run/hearth/bridge.conf"))
+            self.assertEqual((r("run/hearth/share.cred"), mode("run/hearth/share.cred")), ("username=me\npassword=pw\n", 0o600))
+            self.assertEqual((r("run/hearth/server.key"), mode("run/hearth/server.key")), ("s3cret\n", 0o600))
+            self.assertIn("Type=cifs", r("run/systemd/system/media-hearth-share.mount"))
+            self.assertIn("systemctl start --no-block media-hearth-share.automount", out)
+            self.assertTrue(os.path.isdir(os.path.join(d, "media/hearth")))
+            self.assertIn("server: music from USB drives and //nas.local/music", r("data/hearth/setup.log"))
+
+
 class BootFiles(unittest.TestCase):
     def test_config_txt(self):
         base = "dtparam=audio=on\n[pi4]\narm_boost=1\n"
@@ -224,7 +284,7 @@ class DryRun(unittest.TestCase):
 class Scripts(unittest.TestCase):
     def test_shell_syntax(self):
         stage = os.path.join(ROOT, "tools/pi-image/stage-hearth")
-        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir")]
+        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir", "hearth-usb")]
         for dirpath, _, names in os.walk(stage):
             scripts += [os.path.join(dirpath, n) for n in names if n.endswith(".sh")]
         scripts.append(os.path.join(ROOT, "tools/pi-image/build.sh"))
@@ -280,13 +340,55 @@ class Scripts(unittest.TestCase):
             subprocess.run(["sh", ir], env=env, check=True, capture_output=True)
             self.assertEqual(open(calls).read().splitlines(), ["-s rc0 -c -p nec,rc-5 -w /boot/firmware/hearth-remote.toml", "-s rc0 -p all"])
 
+    def test_usb_drives(self):
+        """hearth-usb mounts a drive read-only under its label, asks the server to scan (here a
+        local stand-in, never the real server) and cleans up when the drive goes."""
+        import http.server, threading
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits.append((self.path, self.headers.get("authorization")))
+                self.send_response(202)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as d:
+            media, run, bindir = (os.path.join(d, x) for x in ("media", "run", "bin"))
+            for x in (media, run, bindir):
+                os.makedirs(x)
+            calls = os.path.join(d, "calls")
+            for prog, body in (("blkid", "echo 'My Music'"), ("mount", f'echo "mount $*" >> {calls}'), ("umount", f'echo "umount $*" >> {calls}'),
+                               ("mountpoint", "exit 1")):
+                open(os.path.join(bindir, prog), "w").write(f"#!/bin/sh\n{body}\n")
+                os.chmod(os.path.join(bindir, prog), 0o755)
+            open(os.path.join(run, "server.key"), "w").write("s3cret\n")
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], HEARTH_MEDIA=media, HEARTH_RUN=run, HEARTH_DEV="/dev",
+                       HEARTH_SCAN_URL=f"http://127.0.0.1:{srv.server_port}/api/library/scan")
+            usb = os.path.join(FILES, "hearth-usb")
+            subprocess.run(["sh", usb, "mount", "sda1"], env=env, check=True, capture_output=True)
+            where = os.path.join(media, "usb-My_Music")
+            self.assertEqual(open(calls).read().splitlines(), [f"mount -o ro,nosuid,nodev,noexec /dev/sda1 {where}"])
+            self.assertTrue(os.path.isdir(where))
+            self.assertEqual(hits, [("/api/library/scan", "Bearer s3cret")])
+            subprocess.run(["sh", usb, "unmount", "sda1"], env=env, check=True, capture_output=True)
+            self.assertEqual(open(calls).read().splitlines()[-1], f"umount -l {where}")
+            self.assertFalse(os.path.exists(where) or os.path.exists(os.path.join(run, "usb-sda1")))
+            self.assertEqual(len(hits), 2, "a scan after removing it too")
+            r = subprocess.run(["sh", usb, "mount", "../etc"], env=env, capture_output=True)
+            self.assertEqual(r.returncode, 2)
+        srv.shutdown()
+
     def test_units_point_at_installed_files(self):
-        for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service"):
+        for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service", "hearth-server.service", "hearth-usb@.service"):
             text = open(os.path.join(FILES, unit)).read()
             for line in text.splitlines():
                 if line.startswith("ExecStart="):
                     for word in line.split("=", 1)[1].split():
-                        if word.startswith("/opt/hearth/bin/"):
+                        if word.startswith("/opt/hearth/bin/") and word not in ("/opt/hearth/bin/hearth", "/opt/hearth/bin/hearth-bridge"):  # built
                             self.assertTrue(os.path.exists(os.path.join(FILES, os.path.basename(word))), word)
 
 

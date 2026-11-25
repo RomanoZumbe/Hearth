@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phases 1–6 done** (2026-11-25); phase 7 open. Self-contained.
+Status: **all phases (1–7) done** (2026-11-25). Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -300,6 +300,41 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
      `hearth.txt`).
    - Its own sound cards are outputs directly, and the kiosk shows its local zone.
    - Pi 4/5 recommended.
+
+   *As built:*
+   - **hearth-setup**, with `role = server`:
+     - writes `/run/hearth/hearth.toml` at every start: listen `0.0.0.0:9330`, name, access
+       key, database/bridge builds/app on `/data`, `music_dirs = ["/media/hearth"]`,
+       `local_outputs`, `rescan_minutes = 30`. It appends `/data/hearth/extra.toml`;
+     - writes `role-server`, and `server.key` (root only) for USB scans;
+     - for `share`, writes runtime systemd mount and automount units in `/run/systemd/system`
+       (cifs with a credentials file or as guest, or nfs; read-only, `nofail`).
+     - The setup tests check that every generated key is a field of `Config`: the server
+       ignores unknown keys, so a typo would otherwise go unnoticed.
+   - **Next to the server**, the bridge runs with `--server 127.0.0.1 --only-device none
+     --no-inputs --no-system-sound`, so the screen, power, buttons and updates all work. The
+     server's `shown_output` gives a card-less bridge on its own machine its first local
+     output. It re-pushes that bridge's config when the outputs change. The web app hides the
+     "same machine" note for such a bridge.
+   - **Fix found here:** the bridge didn't send an empty device list (equal to the "nothing
+     sent yet" default), so the server never pushed the kiosk page to a card-less bridge. It
+     now always sends the first list.
+   - **Image:**
+     - `hearth-server.service`;
+     - udev `71-hearth-usb.rules` → `hearth-usb@<dev>.service` → `hearth-usb` (mounts
+       read-only below `/media/hearth/usb-<label>`, asks the server to scan, cleans up on
+       removal);
+     - cifs-utils and nfs-common;
+     - the web app and the themes tracked in git under `/opt/hearth/share` (no personal
+       themes from the build machine).
+   - **Tests:**
+     - suite `serverpi` (11 checks): the real server with the generated config (only paths
+       and port moved), the library from a "USB drive", and the real card-less bridge from
+       `bridge_args`. Covers access key, own card, kiosk URL, knob, screen idle and wake;
+     - `piimage` +5: config keys, shares, bridge arguments, server first boot, `hearth-usb`
+       against fake mount tools and a local stand-in for the scan call;
+     - `check.py` +4; `smoke.py [hearth.txt]` boots a copy with any hearth.txt (with
+       `role = server` it also checks the server started and made its database).
 
 ## Critical files
 - **New:** `tools/build_arm64.sh`, `tools/pi-image/` (pi-gen config, `stage-hearth`, units,

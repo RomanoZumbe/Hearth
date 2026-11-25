@@ -1,0 +1,19 @@
+[Unit]
+Description=Hearth server (role = server in hearth.txt)
+After=network-online.target sound.target hearth-setup.service
+Wants=network-online.target
+Requires=hearth-setup.service
+ConditionPathExists=/run/hearth/role-server
+StartLimitIntervalSec=0
+
+[Service]
+User=hearth
+Group=hearth
+SupplementaryGroups=audio
+ExecStart=/opt/hearth/bin/hearth --config /run/hearth/hearth.toml
+Restart=always
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

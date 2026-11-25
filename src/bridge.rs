@@ -180,15 +180,30 @@ fn drop_kiosk_token(settings: &Settings, key: &str) {
     }
 }
 
-/// The output whose zone a bridge's screen shows: the one chosen in the settings, else its
-/// first card that is switched on.
+/// The output whose zone a bridge's screen shows (and its buttons control): the one chosen in
+/// the settings, else its first card that is switched on, else, for a bridge without cards on
+/// this server's machine (the Pi image's server role: screen and buttons only), this server's
+/// first sound card.
 fn shown_output(r: &Registry, key: &str) -> Option<String> {
     if let Some(o) = r.saved.get(key).and_then(|s| s.display.output.clone()) {
         return Some(o);
     }
     let cfg = config_for(r, key);
-    cfg.outputs.iter().find(|(_, c)| c.enabled).map(|(dev, _)| output_id(key, dev))
+    if let Some(o) = cfg.outputs.iter().find(|(_, c)| c.enabled).map(|(dev, _)| output_id(key, dev)) {
+        return Some(o);
+    }
+    let on = r.online.get(key)?;
+    if !on.same_machine || !on.devices.outputs.is_empty() {
+        return None;
+    }
+    let zones = ZONES.get()?;
+    let mut local: Vec<_> = zones.output_entries().into_iter().filter(|e| e.info.kind == crate::output::OutputKind::Local && e.enabled).map(|e| e.info.id).collect();
+    local.sort();
+    local.into_iter().next()
 }
+
+/// The zones, for [`shown_output`] (set by [`watch_activity`]).
+static ZONES: OnceLock<Arc<ZoneManager>> = OnceLock::new();
 
 /// What a bridge's screen shows: the zone of [`shown_output`].
 fn kiosk_for(r: &Registry, key: &str) -> Option<proto::Kiosk> {
@@ -1017,9 +1032,21 @@ pub fn power(key: &str, action: &str) -> Result<()> {
 /// Keep bridges' screens informed whether the zone they show is playing (they wake up when
 /// it starts). Runs on its own thread, following zone and bridge changes.
 pub fn watch_activity(zones: Arc<ZoneManager>, mut rx: tokio::sync::broadcast::Receiver<Event>) {
+    let _ = ZONES.set(zones.clone());
     let _ = std::thread::Builder::new().name("bridge-activity".into()).spawn(move || loop {
         match rx.blocking_recv() {
-            Ok(Event::ZoneChanged { .. } | Event::ZoneRemoved { .. } | Event::BridgesChanged | Event::OutputsChanged) => update_activity(&zones),
+            Ok(Event::OutputsChanged) => {
+                // A screen showing this server's own card follows when its cards change.
+                let _ = with(|r| {
+                    let keys: Vec<String> = r.online.iter().filter(|(_, o)| o.kiosk && o.same_machine && o.devices.outputs.is_empty()).map(|(k, _)| k.clone()).collect();
+                    for k in keys {
+                        push_config(r, &k);
+                    }
+                    Ok(())
+                });
+                update_activity(&zones)
+            }
+            Ok(Event::ZoneChanged { .. } | Event::ZoneRemoved { .. } | Event::BridgesChanged) => update_activity(&zones),
             Ok(_) => {}
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => update_activity(&zones),
             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

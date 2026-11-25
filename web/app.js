@@ -4131,7 +4131,7 @@ function bridgeSection(b) {
       h("div", { class: "dbody" }, h("div", { class: "section-title bridge-name", style: { margin: 0 } }, b.name), h("div", { class: "dmeta" }, meta)),
       rename, forget),
     b.online ? bridgeUpdate(b) : null,
-    b.same_machine ? h("p", { class: "small warn-note" }, "This bridge runs on the server's own machine, so its cards are also listed under This server. Use one of them, or start the bridge with --only-device.") : null,
+    b.same_machine && b.outputs.length ? h("p", { class: "small warn-note" }, "This bridge runs on the server's own machine, so its cards are also listed under This server. Use one of them, or start the bridge with --only-device.") : null,
     b.online && !cards.length && !inputs.length ? h("p", { class: "muted small" }, "It offers no devices.") : null,
     cards.length ? h("div", { class: "device-list" }, cards) : null,
     inputs.length ? [h("div", { class: "sub-title" }, "Inputs"), h("div", { class: "device-list" }, inputs)] : null,

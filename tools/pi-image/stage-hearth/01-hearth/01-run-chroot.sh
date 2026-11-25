@@ -3,7 +3,7 @@
 id hearth > /dev/null 2>&1 || useradd --system --home-dir /var/lib/hearth --create-home --shell /usr/sbin/nologin hearth
 usermod -aG audio,video,render,input hearth
 install -d -o hearth -g hearth /var/lib/hearth
-systemctl enable hearth-setup.service hearth-bridge.service hearth-kiosk.service hearth-ir.service
+systemctl enable hearth-setup.service hearth-bridge.service hearth-kiosk.service hearth-ir.service hearth-server.service
 # the first-boot partition grow would take the space meant for /data
 systemctl disable rpi-resize.service 2> /dev/null || true
 # logs in RAM: the system is read-only anyway, and the card is spared

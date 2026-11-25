@@ -26,7 +26,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 tools/publish_bridge.sh                # build the bridge for Pis and x86-64 and offer it as an
                                        # update (folder: bridge_builds, default target/bridge-builds)
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)
-tools/pi-image/build.sh                # a Raspberry Pi card image: bridge + screen (tools/pi-image/README.md)
+tools/pi-image/build.sh                # a Raspberry Pi card image: bridge + screen, or the server itself
+                                       # (role = server in hearth.txt; tools/pi-image/README.md)
 tools/build_arm64.sh                   # Raspberry Pi 3/4/5 (64-bit) builds of server and bridge,
                                        # in a Docker container: target/arm64/dist/
 

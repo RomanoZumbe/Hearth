@@ -21,6 +21,9 @@ cp -a tools/pi-image/stage-hearth/. "$PG/stage-hearth/"
 F="$PG/stage-hearth/01-hearth/files"
 mkdir -p "$F/bin"
 cp target/arm64/dist/hearth target/arm64/dist/hearth-bridge "$F/bin/"
+# the web app and the bundled themes for the server role (only files in git: no own themes)
+mkdir -p "$F/share"
+git ls-files -z web themes | xargs -0 cp --parents -t "$F/share/"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)+$(git rev-parse --short HEAD)"
 echo "$VERSION" > "$F/VERSION"
 chmod +x "$PG/stage-hearth/prerun.sh" "$PG"/stage-hearth/*/*.sh
