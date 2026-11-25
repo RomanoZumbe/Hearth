@@ -122,6 +122,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/settings/discogs", axum::routing::put(discogs_token_put))
         .route("/api/tracks/{id}", get(track))
         .route("/api/tracks/{id}/details", get(track_details))
+        .route("/api/tracks/{id}/meta", get(track_meta_get).patch(track_meta_patch))
+        .route("/api/tracks/meta", axum::routing::patch(tracks_meta_patch))
+        .route("/api/albums/{id}/meta", axum::routing::patch(album_meta_patch))
         .route("/api/tracks/{id}/waveform", get(track_waveform))
         .route("/api/albums/{id}/details", get(album_details))
         .route("/api/albums/{id}/info", get(album_info))
@@ -264,7 +267,8 @@ async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Valu
     let tracks = s.lib.album_tracks(id)?;
     let online_art = s.lib.album_art_is_remote(id)?;
     let cover = s.lib.cover_info(id)?;
-    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover })))
+    let edits = s.lib.album_edits(id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits })))
 }
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -274,6 +278,75 @@ async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Res
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let (data, mime) = art.ok_or_else(|| not_found("artwork"))?;
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+}
+
+// ---------- metadata edits ----------
+async fn track_meta_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let m = blocking(move || lib.track_meta(id)).await?.ok_or_else(|| not_found("track"))?;
+    Ok(Json(json!(m)))
+}
+
+#[derive(Deserialize)]
+struct MetaChange {
+    #[serde(default)]
+    set: serde_json::Map<String, Value>,
+    #[serde(default)]
+    reset: Vec<String>,
+}
+
+/// Apply edits, tell the clients which albums changed (and where regrouped albums went).
+async fn apply_edits(s: &AppState, changes: Vec<crate::library::edits::TrackChange>) -> Result<Value, ApiError> {
+    let lib = s.lib.clone();
+    let ids: Vec<i64> = changes.iter().map(|c| c.id).collect();
+    let before: Vec<(i64, i64)> = {
+        let lib = s.lib.clone();
+        let ids = ids.clone();
+        blocking(move || Ok(ids.iter().filter_map(|&i| lib.track(i).ok().flatten().map(|t| (i, t.album_id))).collect())).await?
+    };
+    let after = blocking(move || lib.edit_tracks(&changes)).await?;
+    let mut albums: Vec<i64> = before.iter().map(|b| b.1).chain(after.values().copied()).collect();
+    albums.sort();
+    albums.dedup();
+    let mut moved: Vec<(i64, i64)> = before.iter().filter_map(|(t, a)| after.get(t).filter(|n| *n != a).map(|n| (*a, *n))).collect();
+    moved.sort();
+    moved.dedup();
+    let _ = s.events.send(Event::MetaChanged { albums: albums.clone(), moved: moved.clone() });
+    Ok(json!({ "tracks": after, "albums": albums, "moved": moved }))
+}
+
+async fn track_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<MetaChange>) -> ApiResult<Value> {
+    apply_edits(&s, vec![crate::library::edits::TrackChange { id, set: b.set, reset: b.reset }]).await?;
+    let lib = s.lib.clone();
+    let m = blocking(move || lib.track_meta(id)).await?.ok_or_else(|| not_found("track"))?;
+    Ok(Json(json!(m)))
+}
+
+#[derive(Deserialize)]
+struct TracksMeta {
+    changes: Vec<crate::library::edits::TrackChange>,
+}
+
+/// Several tracks at once: each with its own values and resets.
+async fn tracks_meta_patch(State(s): State<AppState>, Json(b): Json<TracksMeta>) -> ApiResult<Value> {
+    Ok(Json(apply_edits(&s, b.changes).await?))
+}
+
+/// Album-wide fields (album, album artist, year, genre) for all the album's tracks.
+async fn album_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<MetaChange>) -> ApiResult<Value> {
+    use crate::library::edits::ALBUM_FIELDS;
+    if let Some(k) = b.set.keys().chain(b.reset.iter()).find(|k| !ALBUM_FIELDS.contains(&k.as_str())) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, format!("{k} isn't an album field (album, album_artist, year, genre)")));
+    }
+    let lib = s.lib.clone();
+    let ids = blocking(move || lib.album_track_ids(id)).await?;
+    if ids.is_empty() {
+        return Err(not_found("album"));
+    }
+    let changes = ids.iter().map(|&i| crate::library::edits::TrackChange { id: i, set: b.set.clone(), reset: b.reset.clone() }).collect();
+    let mut r = apply_edits(&s, changes).await?;
+    r["album_id"] = r["tracks"][ids[0].to_string()].clone();
+    Ok(Json(r))
 }
 
 fn cover_changed(s: &AppState, album_id: i64, v: i64) -> Value {

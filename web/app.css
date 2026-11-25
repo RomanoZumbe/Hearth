@@ -1211,3 +1211,47 @@ html.np-expanded .np-view[data-spectrum="behind"] .np-spectrum { width: 100%; ma
 }
 .cv-sources .chip { cursor: pointer; }
 .cv-sources .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+
+/* editing metadata: Edit info (one track), Edit album (fields and a grid of its tracks) */
+.modal.meta-edit { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
+.modal.album-edit { width: min(900px, calc(100vw - 32px)); }
+.modal.meta-edit h2 { margin: 0 0 6px; }
+.me-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin: 10px 0 4px; }
+.me-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.me-album .me-nums { grid-template-columns: 90px minmax(0, 1fr); }
+.me-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.me-label { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 5px; }
+.me-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.me-input { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.me-input .rename-input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; }
+.me-field.edited .rename-input { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.me-reset svg { width: 14px; height: 14px; }
+.me-table-wrap { margin-top: 14px; max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.me-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.me-table th { position: sticky; top: 0; background: var(--bg-raised); text-align: left; font-size: 12px; font-weight: 600; color: var(--text-2); padding: 6px 6px; z-index: 1; }
+.me-table td { padding: 2px 4px; border-top: 1px solid var(--line); }
+.me-col-disc_no, .me-col-track_no { width: 64px; }
+.me-col-reset { width: 36px; text-align: center; }
+.me-cell { width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 5px 6px; }
+.me-cell:hover { border-color: var(--line); }
+.me-cell:focus { outline: none; border-color: var(--accent); background: var(--bg-sunk); }
+.me-cell.edited { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 70%, transparent); }
+tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
+.me-mark { display: inline-grid; margin-left: 6px; color: var(--accent); vertical-align: middle; }
+.me-mark svg { width: 12px; height: 12px; }
+.cv-actions .spacer { flex: 1; }
+@media (max-width: 600px) {
+  .me-grid { grid-template-columns: 1fr; }
+  /* each track as a small card: number (and disc) on the left, title over artist */
+  .me-table thead { display: none; }
+  .me-table, .me-table tbody { display: block; }
+  .me-table tbody tr { display: grid; grid-template-columns: 52px minmax(0, 1fr) 36px; border-top: 1px solid var(--line); padding: 2px 0; }
+  .me-table tbody tr:first-child { border-top: 0; }
+  .me-table td { border-top: 0; width: auto; }
+  .me-table .me-col-track_no { grid-column: 1; grid-row: 1; }
+  .me-table .me-col-disc_no { grid-column: 1; grid-row: 2; }
+  .me-table .me-col-title { grid-column: 2; grid-row: 1; }
+  .me-table .me-col-artist { grid-column: 2; grid-row: 2; }
+  .me-table .me-col-reset { grid-column: 3; grid-row: 1; }
+  .me-table .me-col-artist .me-cell { color: var(--text-2); }
+}

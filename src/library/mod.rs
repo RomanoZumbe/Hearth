@@ -2,6 +2,7 @@
 
 mod collections;
 pub mod covers;
+pub mod edits;
 pub mod tags;
 pub mod analysis;
 pub mod query;
@@ -293,6 +294,7 @@ impl Library {
         // Schema v3: genres as tags; v4: tag categories. Also (re)creates the tag views.
         tags::migrate(&conn, version)?;
         covers::migrate(&conn)?;
+        edits::migrate(&conn)?;
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '4')", [])?;
         Ok(Self { conn: Mutex::new(conn), music_dirs })
     }

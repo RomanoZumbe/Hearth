@@ -21,6 +21,9 @@ pub enum Event {
     ArtUpdated { kind: String, id: i64 },
     /// An album's cover was changed or restored: clients reload it with the new version.
     CoverChanged { album_id: i64, v: i64 },
+    /// Track metadata was edited: these albums changed (before and after; an album may have
+    /// been regrouped under a new id).
+    MetaChanged { albums: Vec<i64>, moved: Vec<(i64, i64)> },
     /// Tags changed in the background (genres looked up online).
     TagsChanged,
     /// A track's audio analysis (waveform, loudness) is available.

@@ -255,6 +255,35 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   check(`…'Use this cover' visible in the window`, m?.use && m.use.b <= m.modal.b + 1 && m.use.t >= m.modal.t, m);
 }
 
+// Edit album and Edit info windows: everything inside the window, nothing wider than the screen
+const meProbe = `async () => { ${H}
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  q(".album-edit-btn")?.click();
+  for (let i = 0; i < 40 && !q(".modal.album-edit .me-table tbody tr"); i++) await wait(100);
+  await wait(400);
+  const m = q(".modal.album-edit"), mb = m?.getBoundingClientRect();
+  const inside = (el) => { const r = el.getBoundingClientRect(); return r.left >= mb.left - 1 && r.right <= mb.right + 1; };
+  const out = { modal: box(m), fieldsInside: m ? [...m.querySelectorAll(".me-field input")].every(inside) : false,
+    wrapInside: m ? inside(m.querySelector(".me-table-wrap")) : false, titleCell: box(m?.querySelector('.me-table tbody input[name="title"]')),
+    save: box([...(m?.querySelectorAll(".cv-actions button") || [])].find((b) => b.textContent === "Save")),
+    hscroll: document.documentElement.scrollWidth > innerWidth + 1, mscroll: m ? m.scrollWidth > m.clientWidth + 1 : null, vw: innerWidth, vh: innerHeight };
+  m?.querySelector(".modal-x")?.click(); await wait(300);
+  document.querySelector('table.tracks tr[data-track] button[title="Edit info…"]')?.click();
+  for (let i = 0; i < 40 && document.querySelectorAll(".modal.meta-edit .me-field").length < 8; i++) await wait(100);
+  await wait(300);
+  const t = q(".modal.meta-edit"), tb = t?.getBoundingClientRect();
+  out.track = box(t); out.trackInside = t ? [...t.querySelectorAll(".me-field input")].every((el) => { const r = el.getBoundingClientRect(); return r.left >= tb.left - 1 && r.right <= tb.right + 1 && r.width >= 40; }) : false;
+  out.tscroll = t ? t.scrollWidth > t.clientWidth + 1 : null;
+  return out;
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`meta-edit-${w2}x${h2}`, `${BASE}/#/album/${coverAlbum.id}`, w2, h2, meProbe, 2500);
+  check(`Edit album (${w2}×${h2}): the window fits the screen`, m?.modal && m.modal.r <= m.vw + 1 && m.modal.l >= -1 && m.modal.b <= m.vh + 1 && !m.hscroll && !m.mscroll, m);
+  check(`…fields and the track grid inside it, title cells usable (≥ 120 px)`, m?.fieldsInside && m.wrapInside && m.titleCell?.w >= 120, m);
+  check(`…Save visible`, m?.save && m.save.b <= m.modal.b + 1, m);
+  check(`Edit info (${w2}×${h2}): fits, every field inside and usable`, m?.track && m.track.r <= m.vw + 1 && m.track.l >= -1 && m.trackInside && !m.tscroll, m);
+}
+
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
 // the Edit window, on a desktop and a phone
 const tagJson = (method, path, body) => fetch(BASE + "/api" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

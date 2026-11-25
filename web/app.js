@@ -688,6 +688,9 @@ function onEvent(m) {
     case "cover_changed":
       onCoverChanged(m.album_id, m.v);
       break;
+    case "meta_changed":
+      onMetaChanged(m.albums, m.moved);
+      break;
     case "art_updated":
       onArtUpdated(m.kind, m.id);
       break;
@@ -2013,7 +2016,7 @@ async function renderAlbum(id, token) {
     const [svc, ...rest] = id.split(":");
     return renderStreamingAlbum(svc, rest.join(":"), token);
   }
-  const [{ album, tracks, online_art, cover }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
+  const [{ album, tracks, online_art, cover, edits = {} }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
   if (cover?.v) coverV.set(album.id, cover.v);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
@@ -2039,6 +2042,7 @@ async function renderAlbum(id, token) {
       onkeydown: (e) => { if (e.key === "Enter") playAlbum(album.id, i); } },
     h("td", { class: "num", hidden: !cols.has("num") }, t.track_no ?? i + 1),
     h("td", {}, h("div", { class: "title" }, t.title,
+      edits[t.id] ? h("span", { class: "me-mark", title: `Edited in Hearth: ${edits[t.id].map((f) => META_LABEL[f] || f).join(", ")}` }, icon("pencil")) : null,
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
       h("span", { class: "ttags", hidden: !cols.has("tags") })),
     variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
@@ -2047,6 +2051,7 @@ async function renderAlbum(id, token) {
       trackTagButton(t, () => refreshTags()),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
+      editInfoButton(t),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
     h("td", { class: "dur", hidden: !cols.has("dur") }, fmtTime(t.duration_ms))));
@@ -2072,7 +2077,8 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue"),
           h("button", { class: "btn ghost", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
           favButton("album", album.id, true),
-          h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details")),
+          h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
+          h("button", { class: "btn ghost album-edit-btn", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit")),
         cover?.custom
           ? h("div", { class: "small muted cover-note", style: { marginTop: "10px" } }, `Your own cover${COVER_FROM[cover.source] ? ` (from ${COVER_FROM[cover.source]})` : ""}. `,
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); coverModal(album, cover, render); } }, "Change"), " · ",
@@ -2414,6 +2420,7 @@ async function renderSearch(q, token) {
           rowActions(
             trackTagButton(t),
             h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
+            editInfoButton(t),
             h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
             h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
           h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
@@ -3767,6 +3774,7 @@ function trackRow(t, i, onPlay, opts = {}) {
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
+      t.album_id ? editInfoButton(t) : null,
       ...(opts.extra ? opts.extra(t, i) : [])),
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
 }
@@ -3963,6 +3971,156 @@ function tagEditModal(t, done) {
           if (await attempt(() => api(`/tags/${t.id}`, { method: "DELETE" }).then(() => true), "Tag deleted")) { tagsCache = null; location.hash = "#/tags"; }
         } }, icon("x"), "Delete"))));
   }, "tag-edit");
+}
+
+// ---------- editing metadata: one track, a whole album ----------
+const META_LABEL = { title: "Title", artist: "Artist", album: "Album", album_artist: "Album artist", track_no: "Track", disc_no: "Disc", year: "Year", genre: "Genre" };
+const META_NUM = new Set(["track_no", "disc_no", "year"]);
+const metaStr = (v) => (v == null ? "" : String(v));
+const editInfoButton = (t) => h("button", { class: "icon-btn sm", title: "Edit info…", onclick: (e) => { e.stopPropagation(); trackEditModal(t.id); } }, icon("pencil"));
+
+/// Where an edit took the albums: follow a regrouped album, redraw pages that show them.
+function onMetaChanged(albums = [], moved = []) {
+  const r = route();
+  if (r.name === "album") {
+    const to = moved.find(([from]) => from === +r.arg);
+    // a regrouped album: show it under its new id, unless the old one still has tracks
+    if (to) api(`/albums/${r.arg}`).then(() => render(), () => location.replace(`#/album/${to[1]}`));
+    else if (albums.includes(+r.arg)) render();
+    return;
+  }
+  if (["albums", "artists", "artist", "search", "tag", "playlist", "favorites", "now"].includes(r.name)) render();
+}
+
+/// Save edits; return the server's answer (tracks → albums, moved albums).
+async function saveMeta(changes, msg = "Saved") {
+  if (!changes.length) return { tracks: {}, moved: [], albums: [] };
+  return attempt(() => api("/tracks/meta", { method: "PATCH", body: { changes } }), msg);
+}
+
+/// "Edit info": all fields of one track, edited ones marked, each with a reset to the file's value.
+function trackEditModal(trackId) {
+  modal(async (panel) => {
+    let m;
+    try { m = await api(`/tracks/${trackId}/meta`); } catch (e) { panel.append(h("p", { class: "muted" }, `Couldn't read the track: ${e.message}`)); return; }
+    const inputs = {};
+    const resets = new Set();
+    const row = (f) => {
+      const edited = m.edited.includes(f);
+      const input = h("input", { class: "rename-input", name: f, value: metaStr(m.current[f]), inputmode: META_NUM.has(f) ? "numeric" : null, "aria-label": META_LABEL[f],
+        placeholder: META_NUM.has(f) ? "—" : "" });
+      inputs[f] = input;
+      const reset = edited ? h("button", { type: "button", class: "icon-btn sm me-reset", title: `Back to the file's value: ${metaStr(m.original[f]) || "(none)"}`, "aria-label": `Reset ${META_LABEL[f]}`,
+        onclick: () => { input.value = metaStr(m.original[f]); resets.add(f); wrap.classList.remove("edited"); reset.remove(); } }, icon("undo")) : null;
+      input.addEventListener("input", () => resets.delete(f));
+      const wrap = h("label", { class: `me-field${edited ? " edited" : ""}`, "data-field": f }, h("span", { class: "me-label" }, META_LABEL[f], edited ? h("span", { class: "me-dot", title: "Edited in Hearth" }) : null),
+        h("span", { class: "me-input" }, input, reset));
+      return wrap;
+    };
+    const save = async () => {
+      const set = {};
+      for (const [f, input] of Object.entries(inputs)) {
+        if (resets.has(f)) continue;
+        const v = input.value.trim();
+        if (v !== metaStr(m.current[f])) set[f] = META_NUM.has(f) ? (v === "" ? null : v) : (f === "genre" && v === "" ? null : v);
+      }
+      const reset = [...resets];
+      if (!Object.keys(set).length && !reset.length) return closeModal();
+      const r = await attempt(() => api(`/tracks/${trackId}/meta`, { method: "PATCH", body: { set, reset } }), "Saved");
+      if (r) closeModal();
+    };
+    panel.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); save(); } });
+    panel.append(h("h2", {}, "Edit info"),
+      h("p", { class: "small muted", style: { marginTop: 0 } }, "Changes are kept in Hearth; your music files stay as they are."),
+      h("div", { class: "me-grid" }, row("title"), row("artist"), row("album"), row("album_artist"),
+        h("div", { class: "me-nums" }, row("track_no"), row("disc_no"), row("year")), row("genre")),
+      h("div", { class: "cv-actions" }, h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Save")));
+    inputs.title.focus();
+  }, "meta-edit");
+}
+
+/// "Edit album": the album's fields on top, a grid of all its tracks below (edit in place,
+/// Enter goes down a row, like a spreadsheet).
+function albumEditModal(album, tracks, edits = {}) {
+  modal((panel) => {
+    const genres = [...new Set(tracks.map((t) => t.genre || ""))];
+    const top = {
+      album: album.title, album_artist: album.artist, year: album.year ?? "", genre: genres.length === 1 ? genres[0] : null,
+    };
+    const topIn = {};
+    const field = (f, mixed) => {
+      const input = h("input", { class: "rename-input", name: f, value: mixed ? "" : metaStr(top[f]), placeholder: mixed ? "(several)" : (META_NUM.has(f) ? "—" : ""), "aria-label": META_LABEL[f], inputmode: META_NUM.has(f) ? "numeric" : null });
+      topIn[f] = input;
+      return h("label", { class: "me-field", "data-field": f }, h("span", { class: "me-label" }, META_LABEL[f]), h("span", { class: "me-input" }, input));
+    };
+    const COLS = ["disc_no", "track_no", "title", "artist"];
+    const multiDisc = tracks.some((t) => (t.disc_no || 1) > 1);
+    const cols = multiDisc ? COLS : COLS.slice(1);
+    const cells = new Map(); // track id → {field: input}
+    const body = h("tbody", {}, tracks.map((t, r) => {
+      const ed = new Set(edits[t.id] || []);
+      const ins = {};
+      cells.set(t.id, ins);
+      const resetBtn = ed.size ? h("button", { type: "button", class: "icon-btn sm me-reset", title: `Back to the file's values (${[...ed].map((f) => META_LABEL[f]).join(", ")})`, "aria-label": `Reset track ${r + 1}`,
+        onclick: () => { ins.__reset = true; tr.classList.add("me-will-reset"); resetBtn.disabled = true; } }, icon("undo")) : null;
+      const tr = h("tr", { "data-track": t.id }, cols.map((f, c) => {
+        const input = h("input", { class: `me-cell${ed.has(f) ? " edited" : ""}`, name: f, value: metaStr(t[f]), "aria-label": `${META_LABEL[f]}, track ${r + 1}`, inputmode: META_NUM.has(f) ? "numeric" : null,
+          "data-row": r, "data-col": c });
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const next = body.querySelector(`input[data-row="${r + (e.key === "ArrowUp" ? -1 : 1)}"][data-col="${c}"]`);
+            if (next) { next.focus(); next.select(); }
+          }
+        });
+        ins[f] = input;
+        return h("td", { class: `me-col-${f}` }, input);
+      }), h("td", { class: "me-col-reset" }, resetBtn));
+      return tr;
+    }));
+    const save = async () => {
+      const albumSet = {};
+      for (const [f, input] of Object.entries(topIn)) {
+        const v = input.value.trim();
+        const was = top[f] == null ? null : metaStr(top[f]);
+        if (was === null && v === "") continue; // "(several)" left alone
+        if (v !== was) albumSet[f] = META_NUM.has(f) ? (v === "" ? null : v) : (f === "genre" && v === "" ? null : v);
+      }
+      const changes = [];
+      for (const t of tracks) {
+        const ins = cells.get(t.id);
+        const set = { ...albumSet };
+        for (const f of cols) {
+          const v = ins[f].value.trim();
+          if (v !== metaStr(t[f])) set[f] = META_NUM.has(f) ? (v === "" ? null : v) : v;
+        }
+        const ch = { id: t.id, set };
+        if (ins.__reset) ch.reset = [...(edits[t.id] || [])].filter((f) => !(f in set));
+        if (Object.keys(set).length || ch.reset?.length) changes.push(ch);
+      }
+      if (!changes.length) return closeModal();
+      const r = await saveMeta(changes, "Album saved");
+      if (!r) return;
+      closeModal();
+      const to = r.tracks?.[tracks[0].id];
+      if (to && to !== album.id) location.hash = `#/album/${to}`;
+    };
+    const resetAll = Object.keys(edits).length ? h("button", { type: "button", class: "btn ghost small", onclick: async () => {
+      if (!window.confirm("Undo all edits of this album's tracks? They show what the files say again.")) return;
+      const r = await saveMeta(tracks.filter((t) => edits[t.id]).map((t) => ({ id: t.id, reset: edits[t.id] })), "Back to the files' values");
+      if (!r) return;
+      closeModal();
+      const to = r.tracks?.[tracks[0].id];
+      if (to && to !== album.id) location.hash = `#/album/${to}`;
+    } }, icon("undo"), "Undo all edits") : null;
+    panel.append(h("h2", {}, "Edit album"),
+      h("p", { class: "small muted", style: { marginTop: 0 } }, "Changes are kept in Hearth; your music files stay as they are. Album fields apply to every track."),
+      h("div", { class: "me-grid me-album" }, field("album"), field("album_artist"), h("div", { class: "me-nums" }, field("year"), field("genre", top.genre === null))),
+      h("div", { class: "me-table-wrap" }, h("table", { class: "me-table" },
+        h("thead", {}, h("tr", {}, cols.map((f) => h("th", { class: `me-col-${f}` }, META_LABEL[f])), h("th", { class: "me-col-reset" }))), body)),
+      h("div", { class: "cv-actions" }, resetAll, h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"), h("button", { class: "btn primary", onclick: save }, "Save")));
+    topIn.album.focus();
+  }, "meta-edit album-edit");
 }
 
 // ---------- album covers: upload or search online ----------

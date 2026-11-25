@@ -23,15 +23,17 @@ pub struct ScanStats {
     pub total: u64,
 }
 
-struct Meta {
-    title: String,
-    artist: String,
-    album: String,
-    album_artist: String,
-    track_no: Option<u32>,
-    disc_no: Option<u32>,
-    year: Option<u16>,
-    genre: Option<String>,
+pub(super) struct Meta {
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: String,
+    pub(super) album_artist: String,
+    pub(super) track_no: Option<u32>,
+    pub(super) disc_no: Option<u32>,
+    pub(super) year: Option<u16>,
+    pub(super) genre: Option<String>,
+    /// The year was set by an edit (it then overrides the album's year).
+    pub(super) year_edited: bool,
     duration_ms: u64,
     sample_rate: Option<u32>,
     bit_depth: Option<u8>,
@@ -101,7 +103,7 @@ fn is_audio(p: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn read_meta(path: &Path) -> Result<Meta> {
+pub(super) fn read_meta(path: &Path) -> Result<Meta> {
     let tf = lofty::read_from_path(path)?;
     let props = tf.properties();
     let tag = tf.primary_tag().or_else(|| tf.first_tag());
@@ -121,6 +123,7 @@ fn read_meta(path: &Path) -> Result<Meta> {
         album: get(ItemKey::AlbumTitle).unwrap_or(dir_name),
         album_artist: get(ItemKey::AlbumArtist).unwrap_or_else(|| artist.clone()),
         artist,
+        year_edited: false,
         track_no: tag.and_then(|t| t.track()),
         disc_no: tag.and_then(|t| t.disk()),
         year: tag.and_then(|t| t.date()).map(|d| d.year),
@@ -172,7 +175,8 @@ fn artist_id(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<i64> {
     tx.query_row("SELECT id FROM artists WHERE name = ?1", [name], |r| r.get(0))
 }
 
-fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>) -> rusqlite::Result<i64> {
+/// `set_year`: the album takes this track's year even when it has one (edits, re-reads).
+fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>, set_year: bool) -> rusqlite::Result<i64> {
     let aid = artist_id(tx, &m.album_artist)?;
     tx.execute(
         "INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?1, ?2, ?3)",
@@ -186,6 +190,9 @@ fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>) -> rusqlite::Res
         "UPDATE albums SET year = COALESCE(year, ?2), art_path = COALESCE(?3, art_path) WHERE id = ?1",
         params![id, m.year, art.map(|p| p.to_string_lossy().into_owned())],
     )?;
+    if set_year {
+        tx.execute("UPDATE albums SET year = ?2 WHERE id = ?1", params![id, m.year])?;
+    }
     Ok(id)
 }
 
@@ -227,6 +234,83 @@ fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+
+/// Read one file (unless it is unchanged and `force` is off) with its edits applied, and store
+/// it. Returns `Some(true)` for an updated track, `Some(false)` for a new one.
+fn index_file(tx: &Transaction<'_>, path: &Path, key: &str, mtime: i64, size: i64, edits: &super::edits::Edits, force: bool) -> Result<Option<bool>> {
+    let existing: Option<(i64, i64, i64)> = tx
+        .query_row("SELECT id, mtime, size FROM tracks WHERE path = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    if !force && matches!(existing, Some((_, m, s)) if m == mtime && s == size) {
+        return Ok(None);
+    }
+    let mut meta = match read_meta(path) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("skipping {}: {e}", path.display());
+            return Ok(None);
+        }
+    };
+    if let Some(e) = edits.get(key) {
+        super::edits::apply(&mut meta, e);
+    }
+    let cover = path.parent().and_then(folder_cover);
+    let album = album_id(tx, &meta, cover.as_deref(), force || meta.year_edited)?;
+    tx.execute(
+        "INSERT INTO tracks(path, mtime, size, title, artist, album_id, track_no, disc_no, genre,
+            duration_ms, sample_rate, bit_depth, channels, codec, embedded_art,
+            rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+         ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
+            title=excluded.title, artist=excluded.artist, album_id=excluded.album_id,
+            track_no=excluded.track_no, disc_no=excluded.disc_no, genre=excluded.genre,
+            duration_ms=excluded.duration_ms, sample_rate=excluded.sample_rate,
+            bit_depth=excluded.bit_depth, channels=excluded.channels, codec=excluded.codec,
+            embedded_art=excluded.embedded_art, rg_track_gain=excluded.rg_track_gain,
+            rg_track_peak=excluded.rg_track_peak, rg_album_gain=excluded.rg_album_gain,
+            rg_album_peak=excluded.rg_album_peak",
+        params![
+            key, mtime, size, meta.title, meta.artist, album, meta.track_no, meta.disc_no, meta.genre,
+            meta.duration_ms as i64, meta.sample_rate, meta.bit_depth, meta.channels, meta.codec,
+            meta.embedded_art, meta.rg[0], meta.rg[1], meta.rg[2], meta.rg[3]
+        ],
+    )?;
+    let track_id: i64 = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [key], |r| r.get(0))?;
+    tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [track_id])?;
+    for name in split_artists(&meta.artist) {
+        let aid = artist_id(tx, &name)?;
+        tx.execute("INSERT OR IGNORE INTO track_artists(track_id, artist_id) VALUES (?1, ?2)", params![track_id, aid])?;
+    }
+    super::tags::set_track_genres(tx, track_id, meta.genre.as_deref())?;
+    Ok(Some(existing.is_some()))
+}
+
+/// After files were (re)read: merge compilations, drop orphaned albums and artists, refresh
+/// genre tags.
+fn tidy(tx: &Transaction<'_>) -> Result<()> {
+    merge_compilations(tx)?;
+    tx.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)", [])?;
+    tx.execute("DELETE FROM track_artists WHERE track_id NOT IN (SELECT id FROM tracks)", [])?;
+    tx.execute(
+        "DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)
+           AND id NOT IN (SELECT DISTINCT artist_id FROM track_artists)",
+        [],
+    )?;
+    super::tags::sync_genre_tags(tx)?;
+    Ok(())
+}
+
+/// Read these files again at once (after their edits changed), then tidy up.
+pub(super) fn reindex(tx: &Transaction<'_>, paths: &[String], edits: &super::edits::Edits) -> Result<()> {
+    for key in paths {
+        let path = Path::new(key);
+        let Ok(md) = std::fs::metadata(path) else { continue };
+        let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        index_file(tx, path, key, mtime, md.len() as i64, edits, true)?;
+    }
+    tidy(tx)
+}
+
 pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanStats> {
     let mut stats = ScanStats::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -234,6 +318,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
 
     let mut conn = lib.conn.lock();
     let tx = conn.transaction()?;
+    let edits = super::edits::load(&tx)?;
 
     for root in &lib.music_dirs {
         for entry in WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
@@ -256,58 +341,13 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
             let key = path.to_string_lossy().into_owned();
             seen.insert(key.clone());
 
-            let existing: Option<(i64, i64, i64)> = tx
-                .query_row("SELECT id, mtime, size FROM tracks WHERE path = ?1", [&key], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
-                .optional()?;
-            if matches!(existing, Some((_, m, s)) if m == mtime && s == size) {
-                continue;
-            }
-            let meta = match read_meta(path) {
-                Ok(m) => m,
-                Err(e) => {
-                    tracing::warn!("skipping {}: {e}", path.display());
-                    continue;
-                }
-            };
-            let cover = path.parent().and_then(folder_cover);
-            let album = album_id(&tx, &meta, cover.as_deref())?;
-            tx.execute(
-                "INSERT INTO tracks(path, mtime, size, title, artist, album_id, track_no, disc_no, genre,
-                    duration_ms, sample_rate, bit_depth, channels, codec, embedded_art,
-                    rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
-                 ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime, size=excluded.size,
-                    title=excluded.title, artist=excluded.artist, album_id=excluded.album_id,
-                    track_no=excluded.track_no, disc_no=excluded.disc_no, genre=excluded.genre,
-                    duration_ms=excluded.duration_ms, sample_rate=excluded.sample_rate,
-                    bit_depth=excluded.bit_depth, channels=excluded.channels, codec=excluded.codec,
-                    embedded_art=excluded.embedded_art, rg_track_gain=excluded.rg_track_gain,
-                    rg_track_peak=excluded.rg_track_peak, rg_album_gain=excluded.rg_album_gain,
-                    rg_album_peak=excluded.rg_album_peak",
-                params![
-                    key, mtime, size, meta.title, meta.artist, album, meta.track_no, meta.disc_no, meta.genre,
-                    meta.duration_ms as i64, meta.sample_rate, meta.bit_depth, meta.channels, meta.codec,
-                    meta.embedded_art, meta.rg[0], meta.rg[1], meta.rg[2], meta.rg[3]
-                ],
-            )?;
-            let track_id: i64 = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&key], |r| r.get(0))?;
-            tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [track_id])?;
-            for name in split_artists(&meta.artist) {
-                let aid = artist_id(&tx, &name)?;
-                tx.execute("INSERT OR IGNORE INTO track_artists(track_id, artist_id) VALUES (?1, ?2)", params![track_id, aid])?;
-            }
-            super::tags::set_track_genres(&tx, track_id, meta.genre.as_deref())?;
-            if existing.is_some() {
-                stats.updated += 1;
-            } else {
-                stats.added += 1;
+            match index_file(&tx, path, &key, mtime, size, &edits, false)? {
+                Some(true) => stats.updated += 1,
+                Some(false) => stats.added += 1,
+                None => {}
             }
         }
     }
-
-    merge_compilations(&tx)?;
 
     // Drop tracks whose files disappeared, then orphaned albums/artists.
     let stale: Vec<(i64, String)> = {
@@ -319,14 +359,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
         tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
     }
     stats.removed = stale.len() as u64;
-    tx.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)", [])?;
-    tx.execute("DELETE FROM track_artists WHERE track_id NOT IN (SELECT id FROM tracks)", [])?;
-    tx.execute(
-        "DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)
-           AND id NOT IN (SELECT DISTINCT artist_id FROM track_artists)",
-        [],
-    )?;
-    super::tags::sync_genre_tags(&tx)?;
+    tidy(&tx)?;
     stats.total = tx.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))? as u64;
     tx.commit()?;
     progress(examined);
