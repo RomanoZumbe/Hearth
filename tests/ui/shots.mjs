@@ -1,0 +1,137 @@
+// Layout checks "layoutshots" (UI plan phase 0b): the web app in a real browser (headless
+// Chromium in Docker, image hearth-shot from tools/ui-shot) at real screen sizes, measured with
+// element boxes, not pixels. Screenshots go to the log folder for a look.
+//   HEARTH_URL=http://127.0.0.1:9350 node tests/ui/shots.mjs LOGDIR
+// Something plays on a virtual output (silent) for the Now Playing views.
+import { spawn, execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+
+const BASE = process.env.HEARTH_URL || "http://127.0.0.1:9350";
+const OUT = process.argv[2] || ".";
+const PORT = 9400 + (process.pid % 500);
+let failures = 0;
+const check = (name, cond, info = "") => {
+  if (!cond) failures++;
+  console.log(cond ? "PASS" : "FAIL", name, cond ? "" : JSON.stringify(info).slice(0, 600));
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const api = async (p, body) => {
+  const t = await (await fetch(BASE + "/api" + p, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {})).text();
+  return t ? JSON.parse(t) : null;
+};
+
+// the browser
+const name = `hearth-shot-${process.pid}`;
+execFileSync("docker", ["run", "-d", "--rm", "--name", name, "--network", "host", "hearth-shot", "chromium", "--headless=new", "--no-sandbox",
+  "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${PORT}`, "--remote-debugging-address=127.0.0.1", "about:blank"]);
+const stop = () => { try { execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" }); } catch { /* gone */ } };
+process.on("exit", stop);
+let ver = null;
+for (let i = 0; i < 60 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); } catch { await sleep(250); } }
+if (!ver) { console.log("FAIL the browser starts"); console.log(JSON.stringify({ failures: 1 })); process.exit(0); }
+
+/** A page at a size: open, wait, measure with `probe` (runs in the page), screenshot. */
+async function page(label, url, width, height, probe, settle = 2500) {
+  const t = await (await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: "PUT" })).json();
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener("open", r, { once: true }));
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } });
+  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width <= 760 });
+  await send("Page.enable");
+  await send("Page.navigate", { url });
+  await sleep(settle);
+  const r = await send("Runtime.evaluate", { expression: `(${probe})()`, returnByValue: true, awaitPromise: true });
+  const shot = await send("Page.captureScreenshot", { format: "png" });
+  if (shot.result?.data) writeFileSync(`${OUT}/shot-${label}.png`, Buffer.from(shot.result.data, "base64"));
+  ws.close();
+  await fetch(`http://127.0.0.1:${PORT}/json/close/${t.id}`).catch(() => {});
+  if (r.result?.exceptionDetails) return { error: r.result.exceptionDetails.text };
+  return r.result?.result?.value;
+}
+
+// measuring helpers, defined in the page
+const H = `
+  const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+  const q = (s) => document.querySelector(s);
+  const shown = (el) => !!el && getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none" && el.getClientRects().length > 0;
+  const hit = (a, b) => a && b && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+`;
+
+// something plays on a virtual output (silent)
+const outputs = await api("/outputs");
+const oid = outputs.find((o) => o.kind === "null")?.id || outputs[0].id;
+const zone = (await api("/zones")).find((z) => z.outputs.some((o) => o.id === oid));
+const albums = await api("/albums");
+const album = albums.find((a) => a.title === "Origin of Symmetry") || albums[0];
+await api(`/zones/${zone.id}/queue`, { album_id: album.id, mode: "replace" });
+for (let i = 0; i < 40 && (await api(`/zones/${zone.id}`)).state !== "playing"; i++) await sleep(250);
+const kiosk = `${BASE}/?kiosk=1&output=${encodeURIComponent(oid)}#/now`;
+
+const npProbe = `() => { ${H}
+  const view = q(".np-view"), cover = q(".np-cover"), ctl = q(".np-controls"), title = q(".np-title");
+  const lh = title ? parseFloat(getComputedStyle(title).lineHeight) || parseFloat(getComputedStyle(title).fontSize) * 1.1 : 0;
+  return {
+    expanded: document.documentElement.classList.contains("np-expanded"),
+    shell: { sidebar: shown(q(".sidebar")), topbar: shown(q(".topbar")), player: shown(q(".player")) },
+    cover: box(cover), controls: box(ctl), title: box(title), lineHeight: lh, zone: box(q(".np-zone")),
+    info: box(q(".np-info")), vw: innerWidth, vh: innerHeight,
+    scrolls: view ? view.scrollHeight - view.clientHeight : null,
+    hscroll: document.documentElement.scrollWidth > innerWidth + 1,
+    menu: box(q(".sidebar .nav")),
+    below: view ? [...view.querySelectorAll("*")].filter((el) => shown(el) && el.getBoundingClientRect().bottom > innerHeight + 1 && !el.closest(".np-bg, .np-shade")).slice(0, 6)
+      .map((el) => el.tagName.toLowerCase() + "." + [...el.classList].join(".") + "@" + Math.round(el.getBoundingClientRect().top) + "-" + Math.round(el.getBoundingClientRect().bottom)) : [],
+  };
+}`;
+
+// 1920×480 bar display (the Pi's), kiosk
+let m = await page("1920x480-kiosk", kiosk, 1920, 480, npProbe, 3500);
+check("1920×480: Now Playing expanded", m?.expanded, m);
+check("…the menu, top bar and player bar are hidden", m && !m.shell.sidebar && !m.shell.topbar && !m.shell.player, m?.shell);
+check("…the cover fits the height", m?.cover && m.cover.t >= 0 && m.cover.b <= m.vh && m.cover.h >= 250, m?.cover);
+check("…the controls are on screen", m?.controls && m.controls.b <= m.vh, { controls: m?.controls, vh: m?.vh });
+check("…the title takes at most two lines", m?.title && m.title.h <= m.lineHeight * 2.3, { title: m?.title, lh: m?.lineHeight });
+check("…the cover and the text don't overlap", m?.cover && m.info && !hitJs(m.cover, m.info), { cover: m?.cover, info: m?.info });
+// (the blurred background is drawn larger than the view on purpose, so the view's scroll
+// height says nothing: look for content that ends below the screen)
+check("…nothing is cut off", m && m.below.length === 0 && !m.hscroll, { below: m?.below, h: m?.hscroll });
+
+// 1280×800, expanded
+m = await page("1280x800-kiosk", kiosk, 1280, 800, npProbe, 3000);
+check("1280×800 expanded: the app around it is hidden", m && !m.shell.sidebar && !m.shell.topbar && !m.shell.player, m?.shell);
+check("…the cover is on screen", m?.cover && m.cover.b <= m.vh && m.cover.l >= 0, m?.cover);
+
+// 480×1920 portrait bar, and a phone: stacked
+for (const [w, h] of [[480, 1920], [390, 844]]) {
+  m = await page(`${w}x${h}-kiosk`, kiosk, w, h, npProbe, 3000);
+  check(`${w}×${h} expanded: the cover above the text`, m?.cover && m.info && m.cover.b <= m.info.t + 1, { cover: m?.cover, info: m?.info });
+  check(`…nothing wider than the screen`, m && !m.hscroll && m.cover.r <= m.vw + 1, m);
+  check(`…the zone name fits`, m?.zone && m.zone.r <= m.vw + 1, m?.zone);
+}
+
+// album page on a phone and on a desktop
+const albumProbe = `() => { ${H}
+  const head = q(".album-head"), art = head?.querySelector(":scope > .art"), meta = head?.querySelector(".album-meta");
+  const row = q(".tracks tr"), tt = row?.querySelector(".title");
+  const visibleBtns = row ? [...row.querySelectorAll(".row-actions .icon-btn")].filter(shown).map((b) => b.title || b.className) : [];
+  const labels = [...(meta?.querySelectorAll(".actions .btn-label") || [])].filter(shown).length;
+  return { art: box(art), meta: box(meta), title: box(tt), titleLines: tt ? Math.round(tt.getBoundingClientRect().height / (parseFloat(getComputedStyle(tt).lineHeight) || 20)) : 0,
+    visibleBtns, labels, more: shown(q(".head-more-btn")), vw: innerWidth, hscroll: document.documentElement.scrollWidth > innerWidth + 1 };
+}`;
+m = await page("390x844-album", `${BASE}/#/album/${album.id}`, 390, 844, albumProbe);
+check("phone album page: cover above the information", m?.art && m.meta && m.art.b <= m.meta.t + 1, m);
+check("…the Details toggle shows", m?.more);
+check("…secondary buttons as icons only (one label: Play)", m?.labels === 1, m?.labels);
+check("…track rows: the favourite and ⋯ only", m && m.visibleBtns.length === 2 && m.visibleBtns.includes("More"), m?.visibleBtns);
+check("…the track title on one line", m?.titleLines === 1, { lines: m?.titleLines, title: m?.title });
+check("…nothing wider than the screen", m && !m.hscroll);
+m = await page("1280x800-album", `${BASE}/#/album/${album.id}`, 1280, 800, albumProbe);
+check("desktop album page: cover beside the information", m?.art && m.meta && m.art.r <= m.meta.l + 1, m);
+check("…buttons with their labels, no Details toggle", m && m.labels >= 3 && !m.more, m);
+
+await api(`/zones/${zone.id}/control`, { action: "stop" });
+function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }
+console.log(JSON.stringify({ failures }));
+process.exit(0);

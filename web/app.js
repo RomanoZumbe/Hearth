@@ -721,7 +721,11 @@ function popover(anchor, build) {
   placePopover(pop, anchor);
   if (!pop.contains(document.activeElement)) pop.querySelector("button, input")?.focus();
 }
+/// Where a popover opens when its anchor isn't shown (a row action opened from the ⋯ menu).
+let popAnchor = null;
 function placePopover(pop, anchor) {
+  if (!anchor.getClientRects().length && popAnchor?.isConnected) anchor = popAnchor;
+  popAnchor = null;
   const r = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
   const left = Math.min(Math.max(12, r.right - pw), innerWidth - pw - 12);
@@ -731,6 +735,27 @@ function placePopover(pop, anchor) {
   pop.style.top = `${Math.max(12, top)}px`;
 }
 function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
+
+/// A track row's actions. Phones show only the favourite and a ⋯ button, which lists the
+/// others with their names (app.css); larger screens show them all on hover as before.
+function rowActions(...items) {
+  const btns = items.flat().filter(Boolean);
+  const more = h("button", { class: "icon-btn sm row-more", type: "button", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => {
+    e.stopPropagation();
+    const a = e.currentTarget;
+    popover(a, (pop) => {
+      pop.classList.add("row-menu");
+      pop.setAttribute("role", "menu");
+      pop.append(...btns.filter((b) => !b.classList.contains("fav-btn")).map((b) => h("button", { class: "pi", role: "menuitem", disabled: b.disabled, onclick: (ev) => {
+        ev.stopPropagation();
+        closePopover();
+        popAnchor = a; // a popover the action opens appears at the ⋯ button
+        b.click();
+      } }, b.querySelector("svg")?.cloneNode(true), h("span", { class: "grow" }, b.title || b.getAttribute("aria-label") || ""))));
+    });
+  } }, icon("more"));
+  return h("td", { class: "row-actions" }, ...btns, more);
+}
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopover(); });
 
 // ---------- signal path ----------
@@ -1736,7 +1761,7 @@ async function renderAlbum(id, token) {
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
       h("span", { class: "ttags", hidden: !cols.has("tags") })),
     variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
-    h("td", { class: "row-actions" },
+    rowActions(
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
@@ -2097,7 +2122,7 @@ async function renderSearch(q, token) {
         h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
           h("td", { class: "num" }, art(t.album_id, t.album)),
           h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
-          h("td", { class: "row-actions" },
+          rowActions(
             trackTagButton(t),
             h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
             h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
@@ -2996,7 +3021,7 @@ function renderNow() {
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
-      h("div", { class: "np-zone" }, zoneIcon(z), zoneLabel(z)),
+      h("div", { class: "np-zone", title: zoneLabel(z) }, zoneIcon(z), h("span", { class: "np-zone-name" }, zoneLabel(z))),
       h("h1", { class: "np-title" }, np.title),
       h("div", { class: "np-artist" }, live ? (z.live_title || np.artist) : np.artist),
       np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
@@ -3267,7 +3292,7 @@ function trackRow(t, i, onPlay, opts = {}) {
   return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
     h("td", { class: "num" }, opts.number ?? (t.track_no ?? i + 1)),
     h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
-    h("td", { class: "row-actions" },
+    rowActions(
       favButton("track", t.id),
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
       h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),

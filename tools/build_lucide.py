@@ -25,7 +25,7 @@ MAP = {
     "i-speaker": "speaker", "i-album": "disc-3", "i-artist": "mic-vocal", "i-search": "search", "i-plus": "plus",
     "i-next-up": "list-start", "i-x": "x", "i-chevron": "chevron-down", "i-link": "link", "i-unlink": "unlink",
     "i-gear": "settings", "i-radio": "radio", "i-heart": "heart", "i-heart-fill": "heart", "i-pencil": "pencil",
-    "i-check": "check", "i-move": "arrow-right-to-line",
+    "i-check": "check", "i-move": "arrow-right-to-line", "i-more": "ellipsis",
     "z-speaker": "speaker", "z-sofa": "sofa", "z-tv": "tv", "z-kitchen": "chef-hat", "z-dining": "utensils",
     "z-bed": "bed-double", "z-bath": "bath", "z-office": "briefcase", "z-laptop": "laptop",
     "z-headphones": "headphones", "z-kids": "toy-brick", "z-garden": "flower-2", "z-patio": "sun",

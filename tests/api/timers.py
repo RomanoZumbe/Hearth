@@ -25,11 +25,12 @@ def api(path, body=None, method=None):
 
 
 def level():
-    for _ in range(20):  # the fake rewrites its state file; a read can catch it half-written
+    s = {}
+    for _ in range(40):  # the fake rewrites its state file; a read can catch it half-written
         try:
             s = json.load(open(LOG))["streams"][-1]
             break
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, KeyError, OSError):
             time.sleep(0.05)
     return 20 * math.log10(s["recent"] / 2 ** 23) if s.get("recent") else -120
 

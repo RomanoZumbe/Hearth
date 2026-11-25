@@ -68,13 +68,41 @@ pub(crate) fn duplicates<'a>(ids: impl Iterator<Item = &'a str> + Clone) -> std:
     ids.filter(|id| named_twin(id, "/proc").is_some_and(|t| all.contains(t.as_str()))).map(str::to_string).collect()
 }
 
-/// "bcm2835 Headphones, bcm2835 Headphones" → "bcm2835 Headphones" (ALSA repeats the card
-/// name as the device name).
+/// A readable sound card name from ALSA's "card, device" description:
+/// * "bcm2835 Headphones, bcm2835 Headphones" → "bcm2835 Headphones" (the name repeated);
+/// * "vc4-hdmi, MAI PCM i2s-hifi-0" → "HDMI" ("vc4-hdmi-1, …" → "HDMI 2");
+/// * "snd_rpi_hifiberry_dac, HifiBerry DAC HiFi pcm5102a-hifi-0" → "HifiBerry DAC HiFi" (a
+///   driver id first: the device part, without its technical tail like "pcm5102a-hifi-0").
+///
+/// Names that are already readable ("HDA Intel PCH, ALC897 Analog") stay as they are.
 pub(crate) fn tidy_name(name: &str) -> String {
-    match name.split_once(", ") {
-        Some((a, b)) if a == b => a.to_string(),
-        _ => name.to_string(),
+    let Some((a, b)) = name.split_once(", ") else { return name.to_string() };
+    if a == b {
+        return a.to_string();
     }
+    if a.to_ascii_lowercase().contains("hdmi") && !a.contains(' ') {
+        return match a.rsplit(['-', 'i']).next().and_then(|n| n.parse::<u32>().ok()) {
+            Some(n) if a.ends_with(char::is_numeric) => format!("HDMI {}", n + 1),
+            _ => "HDMI".to_string(),
+        };
+    }
+    // a driver id (no spaces, lower case, digits, _ and -) before the readable part
+    let driver_id = !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if driver_id {
+        let technical = |w: &str| {
+            let mut parts = w.split('-');
+            let last = parts.next_back().unwrap_or("");
+            w.contains('-') && !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        let mut words: Vec<&str> = b.split_whitespace().collect();
+        while words.last().is_some_and(|w| technical(w)) {
+            words.pop();
+        }
+        if !words.is_empty() {
+            return words.join(" ");
+        }
+    }
+    name.to_string()
 }
 
 pub fn list_devices(all: bool) -> Vec<DeviceEntry> {
@@ -119,7 +147,14 @@ mod twin_tests {
         assert_eq!(named_twin("alsa:hw:CARD=3,DEV=0", r), None, "no such card");
         assert_eq!(named_twin("alsa:default", r), None);
         assert_eq!(tidy_name("bcm2835 Headphones, bcm2835 Headphones"), "bcm2835 Headphones");
-        assert_eq!(tidy_name("vc4-hdmi, MAI PCM i2s-hifi-0"), "vc4-hdmi, MAI PCM i2s-hifi-0");
+        assert_eq!(tidy_name("vc4-hdmi, MAI PCM i2s-hifi-0"), "HDMI");
+        assert_eq!(tidy_name("vc4-hdmi-1, MAI PCM i2s-hifi-0"), "HDMI 2");
+        assert_eq!(tidy_name("vc4hdmi0, MAI PCM i2s-hifi-0"), "HDMI 1");
+        assert_eq!(tidy_name("snd_rpi_hifiberry_dac, HifiBerry DAC HiFi pcm5102a-hifi-0"), "HifiBerry DAC HiFi");
+        assert_eq!(tidy_name("HDA Intel PCH, ALC897 Analog"), "HDA Intel PCH, ALC897 Analog");
+        assert_eq!(tidy_name("HDA NVidia, HDMI 0"), "HDA NVidia, HDMI 0");
+        assert_eq!(tidy_name("USB Audio"), "USB Audio");
+        assert_eq!(tidy_name("snd_x, pcm-0"), "snd_x, pcm-0", "nothing readable left: unchanged");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

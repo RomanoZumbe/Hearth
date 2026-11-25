@@ -648,14 +648,15 @@ pub fn admit_card(hello: &proto::Hello) -> Result<Card> {
     })
 }
 
-/// A card's output name: "Bridge · Card", or just the bridge's name when it has one card and
-/// that card has no name of its own (a Pi with one DAC).
+/// A card's output name: "Bridge · Card", or just the bridge's name when it is the bridge's
+/// only card that is switched on and has no name of its own (a Pi with one DAC, its HDMI off).
 fn card_name(r: &Registry, key: &str, dev: &str) -> Option<String> {
     let on = r.online.get(key)?;
     let card = on.devices.outputs.iter().find(|o| o.dev == dev)?;
     let saved = r.saved.get(key).cloned().unwrap_or_default();
+    let cards_on = on.devices.outputs.iter().filter(|o| output_enabled(saved.outputs.get(&o.dev))).count();
     Some(match saved.outputs.get(dev).and_then(|d| d.name.clone()) {
-        None if on.devices.outputs.len() == 1 => display_name(&saved),
+        None if cards_on <= 1 => display_name(&saved),
         n => format!("{} · {}", display_name(&saved), n.unwrap_or_else(|| card.name.clone())),
     })
 }
@@ -890,7 +891,9 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
                 // Off: its output goes away (the bridge closes the card too).
                 drop_card(r.online.get_mut(key).expect("online"), dev);
             }
-            if p.name.is_some() {
+            // A rename, or a card switched on or off (a bridge with one card on is named
+            // by the bridge alone): the playing cards get their names now.
+            if p.name.is_some() || p.enabled.is_some() {
                 rename_cards(r, key, zones);
             }
             // A new format applies to the playing card at once (endpoints decode every format).
