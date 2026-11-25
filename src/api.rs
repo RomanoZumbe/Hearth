@@ -154,6 +154,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bridges/{id}/display", axum::routing::put(bridge_display))
         .route("/api/bridges/{id}/power", post(bridge_power))
         .route("/api/bridges/{id}/update", post(bridge_update))
+        .route("/api/bridges/{id}/controls", axum::routing::put(bridge_controls))
         .route("/api/bridge-builds", get(bridge_builds))
         .route("/api/inputs/{id}/enabled", post(input_enabled))
         .route("/api/inputs/{id}/name", post(input_name))
@@ -1476,6 +1477,18 @@ async fn bridge_build_file(Path(arch): Path<String>) -> Result<Response, ApiErro
     let b = tokio::task::spawn_blocking(move || crate::bridge::build_for(&arch)).await.ok().flatten().ok_or_else(|| not_found("bridge build"))?;
     let data = tokio::fs::read(&b.path).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(([(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::HeaderName::from_static("x-hearth-sha256"), b.sha256)], data).into_response())
+}
+
+#[derive(Deserialize)]
+struct ControlsBody {
+    enabled: bool,
+}
+
+/// Use or ignore a bridge's buttons, knob and remote (`{enabled}`).
+async fn bridge_controls(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<ControlsBody>) -> ApiResult<Value> {
+    let id2 = id.clone();
+    blocking(move || crate::bridge::set_controls(&id2, b.enabled)).await?;
+    bridge_entry(&s, &id)
 }
 
 fn bridge_entry(s: &AppState, id: &str) -> ApiResult<Value> {

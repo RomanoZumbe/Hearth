@@ -28,3 +28,27 @@ dac = auto
 # Read-only system: yes keeps the card safe when the power is cut (settings live on a
 # separate data partition). Set no to update the system with apt, then back to yes.
 readonly = yes
+
+# Buttons, a rotary knob and an IR remote on the Pi's GPIO pins (BCM numbers). They control
+# this Pi's zone in Hearth (Settings → Devices can switch them off). USB keyboards' media keys
+# work without any setting. A DAC HAT uses pins 2, 3 and 18–21: pick others.
+#
+# Rotary knob for the volume: its two pins, optionally the steps per click (default 2;
+# try 1 or 4 if one click moves the volume twice or only every other click).
+#   encoder = 17,27
+encoder =
+# The knob's push button: play/pause.
+#   encoder_button = 22
+encoder_button =
+# Buttons, "pin:action", comma separated. Actions: playpause, play, pause, stop, next,
+# previous, volumeup, volumedown, mute. Wired between the pin and ground.
+#   buttons = 5:previous, 6:playpause, 13:next
+buttons =
+# IR receiver (e.g. a TSOP38238) on this pin.
+#   ir = 23
+ir =
+# Which remotes it understands: all, or e.g. nec, rc-5, rc-6, sony.
+ir_protocols = all
+# Your remote's buttons: a keymap file on this partition (see hearth-remote.toml; find your
+# remote's codes with "ir-keytable -t" over SSH). Empty: Windows Media Center remotes.
+ir_keymap =

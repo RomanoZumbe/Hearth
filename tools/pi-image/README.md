@@ -37,6 +37,8 @@ tools/pi-image/smoke.py target/pi-image/hearth-pi-*.img.xz   # first boot in QEM
    - `rotate`: turn the picture (0, 90, 180, 270);
    - `dac`: your DAC's overlay, e.g. `hifiberry-dacplus`;
    - `readonly`: yes or no.
+   - `encoder`, `encoder_button`, `buttons`, `ir`, `ir_protocols`, `ir_keymap`: a volume
+     knob, buttons and an IR remote (see below).
 3. **First start:**
    - The Pi makes the `/data` partition from the rest of the card.
    - It switches the system to read-only and restarts once.
@@ -58,6 +60,32 @@ Settings → Devices, under the Pi's name:
   minutes of starting, it goes back to the previous one and Hearth says so.
 - **Restart / Shut down.** The `hearth` user may run exactly `systemctl reboot` and
   `systemctl poweroff` as root, nothing else.
+
+## Buttons, knob and IR remote
+
+Wire them to the GPIO pins and name the pins (BCM numbers) in `hearth.txt`:
+
+```
+encoder = 17,27                           # rotary knob: volume (optional third value: steps per click)
+encoder_button = 22                       # its push button: play/pause
+buttons = 5:previous, 6:playpause, 13:next  # between the pin and ground
+ir = 23                                   # IR receiver, e.g. TSOP38238 (3.3 V, ground, data)
+```
+
+- They control this Pi's zone: the one its screen shows, otherwise its own speaker's. Grouped
+  zones turn every speaker up or down.
+- Settings → Devices can switch them off.
+- USB keyboards and remotes with media keys work without any setting.
+- A DAC HAT uses pins 2, 3 and 18–21. hearth-setup warns about those, and about pins used
+  twice; the messages are in `/data/hearth/setup.log`.
+
+**IR remotes:**
+- Without a keymap, Windows Media Center remotes work.
+- For any other remote:
+  1. Log in over SSH and run `ir-keytable -s rc0 -p all -t`.
+  2. Press each button, and note the protocol and scancode it prints.
+  3. Put them in `hearth-remote.toml` on the boot partition (an example is there).
+  4. Set `ir_keymap = hearth-remote.toml`, and `ir_protocols` to that protocol.
 
 ## Read-only system
 
@@ -81,6 +109,7 @@ to RAM and are gone after a restart.
 | `/opt/hearth/bin/hearth-setup` | runs at every start: reads `hearth.txt`, writes `/run/hearth/*`, makes `/data` the first time, sets the DAC overlay and the read-only switch |
 | `hearth-bridge.service` | the bridge (`/opt/hearth/bin/hearth-bridge-start` with the settings from `/run/hearth/bridge.conf`). It runs an update from `/data/hearth/update` when there is one, else the built-in `/opt/hearth/bin/hearth-bridge` |
 | `hearth-kiosk.service` | Cage + Chromium on tty1, only with a screen. It opens the page the bridge writes to `/run/hearth/kiosk.url` (a waiting page until then) and applies `/run/hearth/screen` (on/off, rotation, brightness) |
+| `hearth-ir.service` | sets up the IR receiver from `hearth.txt` (`ir-keytable`; only with `ir =`) |
 | `/opt/hearth/bin/hearth-power` | restart or shut down when Hearth asks (`/etc/sudoers.d/hearth-power`) |
 | `/boot/firmware/hearth.txt` | the settings |
 

@@ -39,10 +39,11 @@
 //! | 24 Activity     | srv→br | JSON [`Activity`]: whether the zone its screen shows is playing (feature `display`; wakes the screen) |
 //! | 25 Update       | srv→br | JSON [`Update`]: download this bridge build, check it and restart into it (feature `update`) |
 //! | 26 UpdateStatus | br→srv | JSON [`UpdateStatus`]: how an update went (downloading, failed, restarting) |
+//! | 27 Control      | br→srv | JSON [`Control`]: a button, knob or remote on the bridge machine (feature `controls`) |
 //!
 //! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
 //! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23),
-//! `update` (message 25; Hello `arch` says which build it needs).
+//! `update` (message 25; Hello `arch` says which build it needs), `controls` (message 27).
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -125,6 +126,21 @@ pub struct Update {
     /// Hex SHA-256 of the file.
     pub sha256: String,
     pub size: u64,
+}
+
+/// Message 27: someone pressed a button, turned a knob or used a remote on the bridge machine;
+/// the server applies it to the bridge's zone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    /// "play_pause", "play", "pause", "stop", "next", "previous", "volume" (by `steps`) or "mute".
+    pub action: String,
+    /// Volume steps, + louder, − quieter.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub steps: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 /// Message 26: what became of an update.
@@ -298,6 +314,7 @@ pub enum Msg {
     Activity(Activity),
     Update(Update),
     UpdateStatus(UpdateStatus),
+    Control(Control),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -527,6 +544,10 @@ impl Msg {
                 p.extend(serde_json::to_vec(x).unwrap());
                 26
             }
+            Msg::Control(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                27
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -641,6 +662,7 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         24 => Msg::Activity(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         25 => Msg::Update(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         26 => Msg::UpdateStatus(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        27 => Msg::Control(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -766,6 +788,8 @@ mod tests {
             Msg::Activity(Activity { playing: true }),
             Msg::Update(Update { version: "0.2.0+abc".into(), http_port: 9330, path: "/bridge/aarch64/hearth-bridge".into(), sha256: "00".repeat(32), size: 7 }),
             Msg::UpdateStatus(UpdateStatus { version: "0.2.0+abc".into(), state: "failed".into(), message: "checksum".into() }),
+            Msg::Control(Control { action: "volume".into(), steps: -3 }),
+            Msg::Control(Control { action: "next".into(), steps: 0 }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         for m in msgs {

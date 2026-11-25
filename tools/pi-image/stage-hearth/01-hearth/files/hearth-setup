@@ -27,7 +27,18 @@ DEFAULTS = {
     "rotate": "0",
     "dac": "auto",
     "readonly": "yes",
+    "encoder": "",
+    "encoder_button": "",
+    "buttons": "",
+    "ir": "",
+    "ir_protocols": "all",
+    "ir_keymap": "",
 }
+# button actions → Linux key codes (what the bridge turns into Hearth controls)
+KEYS = {"playpause": 164, "play": 207, "pause": 119, "stop": 166, "next": 163, "previous": 165,
+        "volumeup": 115, "volumedown": 114, "mute": 113}
+DAC_PINS = {2, 3, 18, 19, 20, 21}  # I2C and I2S, used by DAC HATs
+IR_PROTOCOLS = {"all", "nec", "rc-5", "rc-5-sz", "rc-6", "jvc", "sony", "sanyo", "sharp", "mce_kbd", "xmp", "imon", "rc-mm"}
 CHOICES = {
     "role": {"bridge", "server"},
     "display": {"auto", "on", "off"},
@@ -63,7 +74,84 @@ def parse_config(text):
     if cfg["dac"] != "auto" and not re.fullmatch(r"[A-Za-z0-9_,=.-]+", cfg["dac"]):
         problems.append(f"dac: not an overlay name: {cfg['dac']!r}")
         cfg["dac"] = "auto"
+    protos = [p.strip().lower() for p in cfg["ir_protocols"].split(",") if p.strip()]
+    if not protos or any(p not in IR_PROTOCOLS for p in protos):
+        problems.append(f"ir_protocols: one or more of {', '.join(sorted(IR_PROTOCOLS))}, not {cfg['ir_protocols']!r}")
+        protos = ["all"]
+    cfg["ir_protocols"] = ",".join(protos)
+    if cfg["ir_keymap"] and not re.fullmatch(r"[A-Za-z0-9_.-]+", cfg["ir_keymap"]):
+        problems.append(f"ir_keymap: a file name on the boot partition, not {cfg['ir_keymap']!r}")
+        cfg["ir_keymap"] = ""
     return cfg, problems
+
+
+def input_overlays(cfg):
+    """config.txt lines for the knob, buttons and IR receiver, and problems found. Each pin is
+    used once; pins a DAC HAT needs are only warned about (a Pi without a HAT may use them)."""
+    lines, problems, used = [], [], {}
+
+    def pin(text, what):
+        try:
+            n = int(text.strip())
+        except ValueError:
+            problems.append(f"{what}: not a pin number: {text.strip()!r}")
+            return None
+        if not 0 <= n <= 27:
+            problems.append(f"{what}: pin {n} is not a GPIO pin (0–27)")
+            return None
+        if n in used:
+            problems.append(f"{what}: pin {n} is already used by {used[n]}")
+            return None
+        used[n] = what
+        if n in DAC_PINS:
+            problems.append(f"{what}: pin {n} is used by DAC HATs (I2C/I2S); fine without one")
+        return n
+
+    if cfg["encoder"]:
+        parts = [p for p in cfg["encoder"].split(",")]
+        steps = 2
+        if len(parts) == 3:
+            try:
+                steps = int(parts[2])
+            except ValueError:
+                steps = 0
+            if steps not in (1, 2, 4):
+                problems.append(f"encoder: steps per click are 1, 2 or 4, not {parts[2].strip()!r}")
+                steps = 2
+        if len(parts) not in (2, 3):
+            problems.append(f"encoder: two pins, e.g. 17,27, not {cfg['encoder']!r}")
+        else:
+            a, b = pin(parts[0], "encoder"), pin(parts[1], "encoder")
+            if a is not None and b is not None:
+                # relative steps on REL_DIAL (7): the bridge turns them into volume steps
+                lines.append(f"dtoverlay=rotary-encoder,pin_a={a},pin_b={b},relative_axis=1,linux_axis=7,steps-per-period={steps}")
+    if cfg["encoder_button"]:
+        n = pin(cfg["encoder_button"], "encoder_button")
+        if n is not None:
+            lines.append(f"dtoverlay=gpio-key,gpio={n},keycode={KEYS['playpause']},label=playpause")
+    for item in (x for x in cfg["buttons"].split(",") if x.strip()):
+        if ":" not in item:
+            problems.append(f"buttons: \"pin:action\", not {item.strip()!r}")
+            continue
+        p, action = item.split(":", 1)
+        action = action.strip().lower()
+        if action not in KEYS:
+            problems.append(f"buttons: unknown action {action!r} ({', '.join(KEYS)})")
+            continue
+        n = pin(p, f"button {action}")
+        if n is not None:
+            lines.append(f"dtoverlay=gpio-key,gpio={n},keycode={KEYS[action]},label={action}")
+    if cfg["ir"]:
+        n = pin(cfg["ir"], "ir")
+        if n is not None:
+            lines.append(f"dtoverlay=gpio-ir,gpio_pin={n}")
+    return lines, problems
+
+
+def ir_conf(cfg):
+    """Settings for hearth-ir (sourced by root: values quoted)."""
+    keymap = f"/boot/firmware/{cfg['ir_keymap']}" if cfg["ir_keymap"] else ""
+    return f"# written by hearth-setup at boot\nPROTOCOLS={shlex.quote(cfg['ir_protocols'])}\nKEYMAP={shlex.quote(keymap)}\n"
 
 
 def bridge_args(cfg, data_dir, screen=False):
@@ -80,6 +168,8 @@ def bridge_args(cfg, data_dir, screen=False):
     if screen:
         args += ["--display-file", "/run/hearth/screen"]
     args += ["--power-cmd", "/opt/hearth/bin/hearth-power"]
+    # buttons, knob, IR remote and media keys control this Pi's zone
+    args += ["--controls"]
     # updates from Hearth, with the previous build kept to go back to (hearth-bridge-start)
     args += ["--update-dir", f"{data_dir}/update"]
     return args
@@ -94,15 +184,15 @@ def bridge_conf(cfg, data_dir, screen=False):
     return "\n".join(lines) + "\n"
 
 
-def config_txt(text, dac):
+def config_txt(text, dac, extra=()):
     """config.txt with Hearth's block at the end: the DAC overlay (none for `auto`: HATs with
-    an EEPROM load their own)."""
+    an EEPROM load their own), then `extra` lines (knob, buttons, IR receiver)."""
     lines = text.splitlines()
     if MARK in lines:
         lines = lines[: lines.index(MARK)]
     while lines and not lines[-1].strip():
         lines.pop()
-    block = [MARK, "[all]"] + ([f"dtoverlay={dac}"] if dac != "auto" else [])
+    block = [MARK, "[all]"] + ([f"dtoverlay={dac}"] if dac != "auto" else []) + list(extra)
     return "\n".join(lines + ["", *block]) + "\n"
 
 
@@ -245,8 +335,11 @@ def main():
     sysm.run("chown", "-R", "hearth:hearth", data_dir, check=False)
 
     # boot settings: DAC overlay, no resize, read-only system (only once /data exists)
-    if sysm.write("/boot/firmware/config.txt", config_txt(sysm.read("/boot/firmware/config.txt"), cfg["dac"])):
-        log(f"DAC: {cfg['dac']}")
+    overlays, input_problems = input_overlays(cfg)
+    for p in input_problems:
+        log(f"hearth.txt {p}")
+    if sysm.write("/boot/firmware/config.txt", config_txt(sysm.read("/boot/firmware/config.txt"), cfg["dac"], overlays)):
+        log(f"DAC: {cfg['dac']}" + (f"; controls: {', '.join(l.split(',')[0].split('=')[1] for l in overlays)}" if overlays else ""))
         sysm.reboot = True
     readonly = cfg["readonly"] == "yes" and have_data
     if sysm.write("/boot/firmware/cmdline.txt", cmdline_txt(sysm.read("/boot/firmware/cmdline.txt"), readonly)):
@@ -260,6 +353,11 @@ def main():
         log("role=server is not available in this image yet; starting as a bridge")
     sysm.write("/run/hearth/bridge.conf", bridge_conf(cfg, data_dir, screen), 0o600)
     sysm.write("/run/hearth/role-bridge", "")
+    if cfg["ir"]:
+        if cfg["ir_keymap"] and not os.path.exists(sysm.path(f"/boot/firmware/{cfg['ir_keymap']}")):
+            log(f"hearth.txt ir_keymap: no file {cfg['ir_keymap']} on the boot partition; using the default keymap")
+            cfg["ir_keymap"] = ""
+        sysm.write("/run/hearth/ir.conf", ir_conf(cfg))
     sysm.run("chown", "hearth:hearth", "/run/hearth", "/run/hearth/bridge.conf", check=False)
     if screen:
         sysm.write("/run/hearth/display", f"rotate={cfg['rotate']}\n")

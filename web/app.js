@@ -4136,6 +4136,7 @@ function bridgeSection(b) {
     cards.length ? h("div", { class: "device-list" }, cards) : null,
     inputs.length ? [h("div", { class: "sub-title" }, "Inputs"), h("div", { class: "device-list" }, inputs)] : null,
     b.online ? bridgeDisplay(b) : null,
+    b.online ? bridgeControls(b) : null,
     b.online ? bridgePower(b) : null,
     !b.online ? h("p", { class: "muted small" }, "Its cards and inputs appear when it connects again; the choices made here are kept.") : null);
 }
@@ -4208,6 +4209,32 @@ function bridgeDisplay(b) {
           h("label", { class: "switch" }, sw, h("span", { class: "track" }))),
         h("div", { class: "dcontrols display-controls" }, shows, rotate, sleep, brightness))),
   ];
+}
+
+const CONTROL_NAMES = { play_pause: "play/pause", next: "next", previous: "previous", play: "play", pause: "pause", stop: "stop", mute: "mute" };
+
+/// Buttons, a knob and an IR remote on a bridge (started with --controls, like the Pi image):
+/// on/off, and what was used last.
+function bridgeControls(b) {
+  if (!(b.features || []).includes("controls")) return null;
+  const c = b.controls || { enabled: true };
+  const sw = h("input", { type: "checkbox", checked: c.enabled, "aria-label": `Buttons and remote of ${b.name}` });
+  sw.addEventListener("change", async () => {
+    sw.disabled = true;
+    const ok = await attempt(() => api(`/bridges/${encodeURIComponent(b.id)}/controls`, { method: "PUT", body: { enabled: sw.checked } }),
+      sw.checked ? "Buttons and remote on" : "Buttons and remote ignored");
+    if (!ok) sw.checked = !sw.checked;
+    sw.disabled = false;
+    refreshDevices?.();
+  });
+  const last = c.last ? `last: ${CONTROL_NAMES[c.last.action] || c.last.action} ${ago(c.last.at)}` : null;
+  const zone = b.display?.shown_output ? S.outputs.find((o) => o.id === b.display.shown_output)?.name : null;
+  const meta = [c.enabled ? (zone ? `control ${zone}'s zone` : "control its zone") : "ignored", last].filter(Boolean).join(" · ");
+  return h("div", { class: "device-list" },
+    h("div", { class: `device-row${c.enabled ? "" : " off"}`, "data-controls": b.id },
+      icon("speaker"),
+      h("div", { class: "dbody" }, h("div", { class: "dname" }, "Buttons, knob and remote"), h("div", { class: "dmeta ellipsis" }, meta)),
+      h("label", { class: "switch" }, sw, h("span", { class: "track" }))));
 }
 
 /// Restart or shut down a bridge's machine (bridges started with --power-cmd, like the Pi image).

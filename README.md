@@ -21,6 +21,8 @@ cp hearth.example.toml hearth.toml      # set music_dirs
 # down the machine (runs CMD reboot / CMD poweroff). Both in Settings -> Devices.
 # --update-dir DIR: Hearth may update the bridge (Settings -> Devices -> Update): it downloads,
 # checks and keeps new builds in DIR and exits; whatever starts it runs DIR/hearth-bridge.
+# --controls: buttons, a rotary knob, an IR remote and media keys (/dev/input) control the
+# bridge's zone: play/pause, next, previous, stop, volume, mute.
 tools/publish_bridge.sh                # build the bridge for Pis and x86-64 and offer it as an
                                        # update (folder: bridge_builds, default target/bridge-builds)
 # (hearth-endpoint still works for one release: it runs the bridge in single-card mode.)

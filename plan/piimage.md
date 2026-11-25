@@ -1,7 +1,7 @@
 # Plan: Hearth Pi image
 
 
-Status: **phases 1–5 done** (2026-11-25); phases 6–7 open. Self-contained.
+Status: **phases 1–6 done** (2026-11-25); phase 7 open. Self-contained.
 ## Context
 You want a flashable image for Raspberry Pi 3 and newer. It holds the OS, the Hearth bridge
 and everything else needed, so a Pi becomes a Hearth speaker by flashing a card. A bridge
@@ -256,6 +256,43 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
      previous) and sends a new HEP Control message. The server applies it to the zone of that
      bridge's output.
    - Pins and the remote's keymap are set in `hearth.txt`.
+
+   *As built:*
+   - **HEP:** 27 Control `{action: play_pause|play|pause|stop|next|previous|volume|mute,
+     steps}`, bridge to server, with Hello feature `controls`.
+   - **Server:**
+     - controls act on the bridge's zone: the zone of `shown_output` (what its screen shows,
+       else its own first card);
+     - a volume step is 2 %, applied to every output of the zone; mute toggles them all;
+     - per bridge `controls` on/off (`PUT /api/bridges/{id}/controls`);
+     - the list shows `controls: {enabled, last: {action, at}}`.
+   - **Bridge:**
+     - module `keys` reads `/dev/input/event*` once for everything. The screen's idle
+       tracking now uses it too; before, `screen` had its own reader;
+     - `--controls` maps media keys, held volume keys and `REL_DIAL` steps to Control, and
+       ignores mouse `REL_X`, touch, releases and other keys.
+   - **Image:**
+     - hearth.txt `encoder` (two pins, optional steps per click 1/2/4), `encoder_button`,
+       `buttons` (`pin:action`), `ir`, `ir_protocols`, `ir_keymap`;
+     - hearth-setup writes the `rotary-encoder` (`relative_axis=1,linux_axis=7`),
+       `gpio-key` and `gpio-ir` overlays into its config.txt block and checks the pins
+       (0–27, each once, a warning for the DAC pins 2, 3 and 18–21);
+     - `/run/hearth/ir.conf` feeds `hearth-ir.service` (root, `ir-keytable -c -p … -w
+       keymap`);
+     - `ir-keytable` is installed, and there is an example `hearth-remote.toml` (NEC) on
+       the boot partition;
+     - the bridge always runs with `--controls`.
+   - **Web:** Settings → Devices shows a "Buttons, knob and remote" row with a switch, the
+     zone it controls and the last one used.
+   - **Tests:**
+     - suite `controls` (18 checks) plus `controlsarm64`: the real bridge with a FIFO as
+       input device. Covers the knob, volume keys (also held), play/pause, next, mute,
+       grouped volume, non-controls, switching off and on;
+     - `piimage` +4: overlays, problems, the keymap template, `hearth-ir` against a fake
+       `ir-keytable`;
+     - `bridgesgui` +3; unit tests for parsing and the control mapping.
+   - **Not yet tested on a Pi:** the overlays with real hardware (rotary-encoder steps per
+     click vary by knob), and IR receivers.
 
 7. **Server variant.**
    - `role=server` runs `hearth` with a generated `/data/hearth/hearth.toml`.

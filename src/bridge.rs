@@ -58,6 +58,9 @@ struct Saved {
     /// Its screen (bridges with the `display` feature).
     #[serde(default, skip_serializing_if = "DisplaySaved::is_default")]
     display: DisplaySaved,
+    /// Its buttons, knob and remote are ignored (`Some(false)`); on by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controls: Option<bool>,
 }
 
 /// What the user chose for a bridge's screen; `None` everywhere: the defaults.
@@ -117,6 +120,8 @@ struct Online {
     activity_sent: Option<bool>,
     /// How the last update went (reported by the bridge), while connected.
     update_status: Option<proto::UpdateStatus>,
+    /// The last button, knob or remote action and when (ms), while connected.
+    last_control: Option<(String, i64)>,
 }
 
 impl Online {
@@ -424,7 +429,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
         s.version = hello.version.clone();
         s.arch = hello.arch.clone().filter(|a| valid_arch(a)).unwrap_or_default();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None, update_status: None });
+        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None, update_status: None, last_control: None });
         persist(r, &key);
         notify(r);
         Ok(())
@@ -498,6 +503,24 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                     if let Some(o) = zones.output(&oid).filter(|o| known && o.has_device_volume()) {
                         o.note_device_level(v.volume.min(100), v.muted);
                         crate::output::volume_changed(&oid);
+                    }
+                }
+                Msg::Control(c) => {
+                    // Its buttons, knob and remote act on the bridge's zone (the one its screen shows).
+                    let target = with(|r| {
+                        if !ours(r) {
+                            return Ok(None);
+                        }
+                        let on = r.saved.get(&key).and_then(|s| s.controls) != Some(false);
+                        if let Some(o) = r.online.get_mut(&key) {
+                            o.last_control = Some((describe_control(&c), now_ms()));
+                        }
+                        notify(r);
+                        Ok(if on { shown_output(r, &key) } else { None })
+                    })?;
+                    match target.and_then(|o| zones.zone_of_output(&o)) {
+                        Some(z) => control_zone(zones, &z, &c),
+                        None => tracing::debug!("bridge {key}: {} ignored (controls off or no zone)", describe_control(&c)),
                     }
                 }
                 Msg::UpdateStatus(mut st) => with(|r| {
@@ -715,6 +738,10 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
             "arch": s.arch,
             "update": on.filter(|o| o.has("update")).and_then(|_| build_for(&s.arch)).filter(|b| b.version != s.version)
                 .map(|b| json!({ "version": b.version, "size": b.size })),
+            "controls": json!({
+                "enabled": s.controls != Some(false),
+                "last": on.and_then(|o| o.last_control.as_ref()).map(|(a, t)| json!({ "action": a, "at": t })),
+            }),
             "update_status": on.and_then(|o| o.update_status.as_ref()).map(|u| json!({ "version": u.version, "state": u.state, "message": u.message })),
             "display": json!({
                 "on": s.display.on.unwrap_or(true), "output": s.display.output, "shown_output": shown_output(r, key),
@@ -1017,6 +1044,64 @@ fn update_activity(zones: &ZoneManager) {
         }
         Ok(())
     });
+}
+
+// ---------- buttons, knob, remote ----------
+
+/// Volume change per knob step or key press, in percent.
+const VOLUME_STEP: i32 = 2;
+
+fn describe_control(c: &proto::Control) -> String {
+    match c.action.as_str() {
+        "volume" => format!("volume {:+}", c.steps.clamp(-50, 50) * VOLUME_STEP),
+        a => a.chars().take(20).collect(),
+    }
+}
+
+/// Apply a bridge's button, knob or remote action to a zone.
+fn control_zone(zones: &ZoneManager, zone: &str, c: &proto::Control) {
+    use crate::zone::Cmd;
+    let cmd = match c.action.as_str() {
+        "play_pause" => Some(Cmd::PlayPause),
+        "play" => Some(Cmd::Play),
+        "pause" => Some(Cmd::Pause),
+        "stop" => Some(Cmd::Stop),
+        "next" => Some(Cmd::Next),
+        "previous" => Some(Cmd::Previous),
+        "volume" | "mute" => {
+            let outputs: Vec<_> = zones.snapshot(zone).map(|z| z.outputs).unwrap_or_default().iter().filter_map(|o| zones.output(&o.id)).collect();
+            if c.action == "volume" {
+                let delta = c.steps.clamp(-50, 50) * VOLUME_STEP;
+                for o in &outputs {
+                    o.set_volume((o.volume() as i32 + delta).clamp(0, 100) as u32);
+                }
+            } else {
+                let mute = !outputs.iter().all(|o| o.muted());
+                for o in &outputs {
+                    o.set_muted(mute);
+                }
+            }
+            Some(Cmd::Refresh)
+        }
+        other => {
+            tracing::debug!("unknown control {other:?}");
+            None
+        }
+    };
+    if let Some(cmd) = cmd {
+        let _ = zones.send(zone, cmd);
+    }
+}
+
+/// Use or ignore a bridge's buttons, knob and remote.
+pub fn set_controls(key: &str, enabled: bool) -> Result<()> {
+    with(|r| {
+        let s = r.saved.get_mut(key).ok_or_else(|| anyhow!("no such bridge: {key}"))?;
+        s.controls = (!enabled).then_some(false);
+        persist(r, key);
+        notify(r);
+        Ok(())
+    })
 }
 
 // ---------- updates ----------

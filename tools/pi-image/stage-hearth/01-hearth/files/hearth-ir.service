@@ -1,0 +1,13 @@
+[Unit]
+Description=Hearth: IR remote (protocols and keymap from hearth.txt)
+After=hearth-setup.service systemd-udev-settle.service
+Requires=hearth-setup.service
+ConditionPathExists=/run/hearth/ir.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/hearth/bin/hearth-ir
+
+[Install]
+WantedBy=multi-user.target

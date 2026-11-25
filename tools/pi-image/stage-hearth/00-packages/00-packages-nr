@@ -5,3 +5,4 @@ fonts-noto-core
 fonts-noto-color-emoji
 overlayroot
 initramfs-tools
+ir-keytable

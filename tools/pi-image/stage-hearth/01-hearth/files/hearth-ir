@@ -1,0 +1,17 @@
+#!/bin/sh
+# Sets up the IR receiver from hearth.txt (ir_protocols, ir_keymap; hearth-setup writes
+# /run/hearth/ir.conf): which remote protocols it decodes and which buttons send which keys.
+# (HEARTH_RUN and HEARTH_RC are for tests/pi/test_setup.py.)
+. "${HEARTH_RUN:-/run/hearth}/ir.conf"
+found=""
+for rc in "${HEARTH_RC:-/sys/class/rc}"/rc*; do
+    [ -e "$rc" ] || continue
+    found=1
+    dev=$(basename "$rc")
+    if [ -n "$KEYMAP" ]; then
+        ir-keytable -s "$dev" -c -p "$PROTOCOLS" -w "$KEYMAP"
+    else
+        ir-keytable -s "$dev" -p "$PROTOCOLS"
+    fi
+done
+[ -n "$found" ] || echo "hearth-ir: no IR receiver found (is ir = <pin> right?)" >&2

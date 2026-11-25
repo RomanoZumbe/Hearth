@@ -58,6 +58,10 @@ struct Args {
     /// image's start script does, and goes back to the previous build if a new one fails).
     #[arg(long, value_name = "DIR")]
     update_dir: Option<std::path::PathBuf>,
+    /// Buttons, a rotary knob (REL_DIAL), an IR remote and media keys on this machine
+    /// (/dev/input) control this bridge's zone in Hearth.
+    #[arg(long)]
+    controls: bool,
     /// List sound cards and inputs and exit.
     #[arg(long)]
     list_devices: bool,
@@ -88,5 +92,6 @@ fn main() {
         display_file: a.display_file,
         power_cmd: a.power_cmd,
         update_dir: a.update_dir,
+        controls: a.controls,
     });
 }

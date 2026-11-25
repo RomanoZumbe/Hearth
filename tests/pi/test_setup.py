@@ -50,7 +50,7 @@ class Bridge(unittest.TestCase):
         self.assertEqual(out[0], "k3y with space")
         self.assertEqual(out[1:], [f"[{a}]" for a in ["--state", "/data/hearth/bridge-state.json", "--name", "Max's \"Den\" $HOME",
                                                       "--server", "hearth.local", "--kiosk-url-file", "/run/hearth/kiosk.url",
-                                                      "--power-cmd", "/opt/hearth/bin/hearth-power", "--update-dir", "/data/hearth/update"]])
+                                                      "--power-cmd", "/opt/hearth/bin/hearth-power", "--controls", "--update-dir", "/data/hearth/update"]])
 
     def test_start_script_updates_and_goes_back(self):
         """An update runs instead of the built-in program; a new build that fails three starts
@@ -92,6 +92,48 @@ class Bridge(unittest.TestCase):
         args = hs.bridge_args(hs.DEFAULTS, "/x", screen=True)
         self.assertEqual(args[args.index("--display-file") + 1], "/run/hearth/screen")
         self.assertNotIn("HEARTH_KEY", hs.bridge_conf(hs.DEFAULTS, "/x"))
+
+
+class Controls(unittest.TestCase):
+    def test_overlays(self):
+        cfg, p = hs.parse_config("encoder = 17, 27\nencoder_button = 22\nbuttons = 5:previous, 6:PlayPause, 13:next\nir = 23\n"
+                                 "ir_protocols = NEC, rc-5\nir_keymap = hearth-remote.toml\n")
+        self.assertEqual(p, [])
+        lines, problems = hs.input_overlays(cfg)
+        self.assertEqual(problems, [])
+        self.assertEqual(lines, [
+            "dtoverlay=rotary-encoder,pin_a=17,pin_b=27,relative_axis=1,linux_axis=7,steps-per-period=2",
+            "dtoverlay=gpio-key,gpio=22,keycode=164,label=playpause",
+            "dtoverlay=gpio-key,gpio=5,keycode=165,label=previous",
+            "dtoverlay=gpio-key,gpio=6,keycode=164,label=playpause",
+            "dtoverlay=gpio-key,gpio=13,keycode=163,label=next",
+            "dtoverlay=gpio-ir,gpio_pin=23",
+        ])
+        self.assertEqual(hs.ir_conf(cfg), "# written by hearth-setup at boot\nPROTOCOLS=nec,rc-5\nKEYMAP=/boot/firmware/hearth-remote.toml\n")
+        self.assertEqual(hs.input_overlays(hs.DEFAULTS), ([], []))
+
+    def test_problems(self):
+        cfg, p = hs.parse_config("encoder = 17\nbuttons = 5:explode, 6, 40:next, 17:mute\nir = 18\nir_protocols = morse\nir_keymap = ../etc/passwd\n")
+        self.assertEqual(len(p), 2, p)  # protocols, keymap
+        self.assertEqual((cfg["ir_protocols"], cfg["ir_keymap"]), ("all", ""))
+        lines, problems = hs.input_overlays(cfg)
+        text = "\n".join(problems)
+        for want in ("two pins", "unknown action 'explode'", "\"pin:action\"", "not a GPIO pin", "used by DAC HATs"):
+            self.assertIn(want, text)
+        self.assertEqual(lines, ["dtoverlay=gpio-key,gpio=17,keycode=113,label=mute", "dtoverlay=gpio-ir,gpio_pin=18"])  # 18: only a warning
+        _, problems = hs.input_overlays(hs.parse_config("encoder = 5,6\nbuttons = 6:next\n")[0])
+        self.assertIn("pin 6 is already used by encoder", "\n".join(problems))
+        lines, problems = hs.input_overlays(hs.parse_config("encoder = 5,6,4\n")[0])
+        self.assertTrue(lines[0].endswith("steps-per-period=4") and not problems)
+        lines, problems = hs.input_overlays(hs.parse_config("encoder = 5,6,3\n")[0])
+        self.assertTrue(lines[0].endswith("steps-per-period=2") and "1, 2 or 4" in problems[0])
+
+    def test_remote_keymap_template(self):
+        import tomllib
+        km = tomllib.load(open(os.path.join(FILES, "hearth-remote.toml"), "rb"))
+        codes = km["protocols"][0]["scancodes"]
+        self.assertEqual(km["protocols"][0]["protocol"], "nec")
+        self.assertTrue({"KEY_PLAYPAUSE", "KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_NEXTSONG", "KEY_PREVIOUSSONG"} <= set(codes.values()))
 
 
 class BootFiles(unittest.TestCase):
@@ -137,7 +179,7 @@ class DryRun(unittest.TestCase):
     def test_first_boot(self):
         with tempfile.TemporaryDirectory() as d:
             w = lambda p, t: (os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True), open(os.path.join(d, p), "w").write(t))
-            w("boot/firmware/hearth.txt", "name = Kitchen\ndac = hifiberry-dac\n")
+            w("boot/firmware/hearth.txt", "name = Kitchen\ndac = hifiberry-dac\nencoder = 17,27\nir = 23\nir_keymap = mine.toml\n")
             w("boot/firmware/config.txt", "dtparam=audio=on\n")
             w("boot/firmware/cmdline.txt", "console=tty1 root=PARTUUID=x-02 rootwait resize\n")
             w("etc/fstab", "proc /proc proc defaults 0 0\n")
@@ -151,6 +193,10 @@ class DryRun(unittest.TestCase):
             self.assertIn("mkfs.ext4 -q -F -L hearthdata /dev/mmcblk0p3", out)
             self.assertIn("LABEL=hearthdata /data ext4", r("etc/fstab"))
             self.assertIn("dtoverlay=hifiberry-dac", r("boot/firmware/config.txt"))
+            self.assertIn("dtoverlay=rotary-encoder,pin_a=17,pin_b=27", r("boot/firmware/config.txt"))
+            self.assertIn("dtoverlay=gpio-ir,gpio_pin=23", r("boot/firmware/config.txt"))
+            self.assertIn("KEYMAP=''", r("run/hearth/ir.conf"))  # mine.toml isn't there: the default keymap
+            self.assertIn("no file mine.toml", r("data/hearth/setup.log"))
             self.assertIn("overlayroot=tmpfs:recurse=0", r("boot/firmware/cmdline.txt"))
             self.assertNotIn(" resize", r("boot/firmware/cmdline.txt"))
             self.assertIn("--name Kitchen", r("run/hearth/bridge.conf"))
@@ -170,6 +216,7 @@ class DryRun(unittest.TestCase):
             os.makedirs(os.path.join(d, "data"))
             subprocess.run([sys.executable, SETUP, "--root", d], capture_output=True, text=True, check=True)
             self.assertFalse(os.path.exists(os.path.join(d, "run/hearth/display")))
+            self.assertFalse(os.path.exists(os.path.join(d, "run/hearth/ir.conf")))
             self.assertNotIn("--display-file", open(os.path.join(d, "run/hearth/bridge.conf")).read())
             self.assertTrue(os.path.exists(os.path.join(d, "run/hearth/role-bridge")))
 
@@ -177,7 +224,7 @@ class DryRun(unittest.TestCase):
 class Scripts(unittest.TestCase):
     def test_shell_syntax(self):
         stage = os.path.join(ROOT, "tools/pi-image/stage-hearth")
-        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk", "hearth-power")]
+        scripts = [os.path.join(FILES, f) for f in ("hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir")]
         for dirpath, _, names in os.walk(stage):
             scripts += [os.path.join(dirpath, n) for n in names if n.endswith(".sh")]
         scripts.append(os.path.join(ROOT, "tools/pi-image/build.sh"))
@@ -215,8 +262,26 @@ class Scripts(unittest.TestCase):
             self.assertEqual(apply("screen=on\nrotate=0\n"), ("--output DSI-1 --on --transform normal", "102", "0"))
             self.assertEqual(apply("screen=off\nrotate=0\nbrightness=40\n"), ("--output DSI-1 --off", "102", "4"))
 
+    def test_ir_setup(self):
+        """hearth-ir sets each receiver's protocols, and the keymap when there is one."""
+        with tempfile.TemporaryDirectory() as d:
+            run, rc, bindir = (os.path.join(d, x) for x in ("run", "rc", "bin"))
+            for x in (run, os.path.join(rc, "rc0"), bindir):
+                os.makedirs(x)
+            calls = os.path.join(d, "calls")
+            open(os.path.join(bindir, "ir-keytable"), "w").write(f'#!/bin/sh\necho "$*" >> {calls}\n')
+            os.chmod(os.path.join(bindir, "ir-keytable"), 0o755)
+            env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"], HEARTH_RUN=run, HEARTH_RC=rc)
+            ir = os.path.join(FILES, "hearth-ir")
+            cfg = dict(hs.DEFAULTS, ir="23", ir_protocols="nec,rc-5", ir_keymap="hearth-remote.toml")
+            open(os.path.join(run, "ir.conf"), "w").write(hs.ir_conf(cfg))
+            subprocess.run(["sh", ir], env=env, check=True, capture_output=True)
+            open(os.path.join(run, "ir.conf"), "w").write(hs.ir_conf(hs.DEFAULTS))
+            subprocess.run(["sh", ir], env=env, check=True, capture_output=True)
+            self.assertEqual(open(calls).read().splitlines(), ["-s rc0 -c -p nec,rc-5 -w /boot/firmware/hearth-remote.toml", "-s rc0 -p all"])
+
     def test_units_point_at_installed_files(self):
-        for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service"):
+        for unit in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service"):
             text = open(os.path.join(FILES, unit)).read()
             for line in text.splitlines():
                 if line.startswith("ExecStart="):

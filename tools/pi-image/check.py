@@ -53,11 +53,11 @@ def cat(path):
     return debugfs(f"cat {path}")
 
 
-for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk", "hearth-power"):
+for f in ("hearth", "hearth-bridge", "hearth-setup", "hearth-bridge-start", "hearth-kiosk", "hearth-power", "hearth-ir"):
     check(f"/opt/hearth/bin/{f}", exists(f"/opt/hearth/bin/{f}"))
 check("waiting page and version", exists("/opt/hearth/share/waiting.html") and cat("/opt/hearth/VERSION").strip() != "", cat("/opt/hearth/VERSION"))
 wants = debugfs("ls -l /etc/systemd/system/multi-user.target.wants")
-for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service"):
+for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service", "hearth-ir.service"):
     check(f"{u} enabled", u in wants)
 check("rpi-resize disabled (the space becomes /data)", "rpi-resize" not in wants and "rpi-resize" not in debugfs("ls -l /etc/systemd/system/sysinit.target.wants"))
 passwd, group = cat("/etc/passwd"), cat("/etc/group")
@@ -73,6 +73,7 @@ sudoers = cat("/etc/sudoers.d/hearth-power")
 check("hearth may restart and shut down, nothing else", "NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff" in sudoers and "ALL=(root) NOPASSWD: ALL" not in sudoers, sudoers)
 check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hearth-power") or "0440" in debugfs("stat /etc/sudoers.d/hearth-power"), debugfs("stat /etc/sudoers.d/hearth-power")[:300])
 check("sudo installed", exists("/usr/bin/sudo"))
+check("ir-keytable installed (IR remotes)", exists("/usr/bin/ir-keytable"))
 unit = cat("/etc/systemd/system/hearth-bridge.service")
 check("the bridge is always restarted (a failed update goes back after a few starts)", "StartLimitIntervalSec=0" in unit and "Restart=always" in unit, unit)
 check("the start script picks updates from /data", "/data/hearth/update" in cat("/opt/hearth/bin/hearth-bridge-start"))
@@ -85,11 +86,13 @@ subprocess.run(["dd", f"if={img}", f"of={bootimg}", "bs=1M", f"skip={boot['start
 boot_dir = os.path.join(OUT, "boot")
 os.makedirs(boot_dir, exist_ok=True)
 r = sh("docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-v", f"{OUT}:/w", "hearth-arm64-build",
-       "sh", "-c", "mcopy -n -o -i /w/boot.vfat ::hearth.txt ::cmdline.txt ::config.txt ::kernel8.img ::bcm2710-rpi-3-b.dtb ::bcm2711-rpi-4-b.dtb ::bcm2712-rpi-5-b.dtb /w/boot/ 2>&1; mdir -b -i /w/boot.vfat ::/ | head -200")
+       "sh", "-c", "mcopy -n -o -i /w/boot.vfat ::hearth.txt ::hearth-remote.toml ::cmdline.txt ::config.txt ::kernel8.img ::bcm2710-rpi-3-b.dtb ::bcm2711-rpi-4-b.dtb ::bcm2712-rpi-5-b.dtb /w/boot/ 2>&1; mdir -b -i /w/boot.vfat ::/ | head -200")
 listing = r.stdout
 check("boot partition readable", r.returncode == 0 and "kernel8.img" in listing, r.stdout[-500:] + r.stderr[-500:])
 rd = lambda n: open(os.path.join(boot_dir, n)).read() if os.path.exists(os.path.join(boot_dir, n)) else ""
 check("hearth.txt on the boot partition", "role = bridge" in rd("hearth.txt"))
+check("…with the buttons, knob and remote settings", "encoder =" in rd("hearth.txt") and "ir_keymap =" in rd("hearth.txt"))
+check("an example remote keymap next to it", "[protocols.scancodes]" in rd("hearth-remote.toml"))
 check("cmdline.txt: no first-boot resize", rd("cmdline.txt") and "resize" not in rd("cmdline.txt").split(), rd("cmdline.txt"))
 check("kernel for 64-bit Pis (kernel8 / kernel_2712)", "kernel8.img" in listing and "kernel_2712.img" in listing)
 check("device trees for Pi 3, 4 and 5", all(d in listing for d in ("bcm2710-rpi-3-b.dtb", "bcm2711-rpi-4-b.dtb", "bcm2712-rpi-5-b.dtb")))

@@ -1,0 +1,18 @@
+# Keymap for an IR remote: which button sends which key. Use it with "ir_keymap =
+# hearth-remote.toml" in hearth.txt. To find your remote's codes, log in over SSH and run
+#   ir-keytable -s rc0 -p all -t
+# then press each button: it prints the protocol and the scancode. Put them below.
+#
+# The example is a common small NEC remote (the kind sold with Arduino kits); check yours.
+# Keys Hearth uses: KEY_PLAYPAUSE, KEY_PLAY, KEY_PAUSE, KEY_STOP, KEY_NEXTSONG,
+# KEY_PREVIOUSSONG, KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE.
+[[protocols]]
+name = "hearth"
+protocol = "nec"
+[protocols.scancodes]
+0x44 = "KEY_PREVIOUSSONG"
+0x40 = "KEY_NEXTSONG"
+0x43 = "KEY_PLAYPAUSE"
+0x15 = "KEY_VOLUMEUP"
+0x07 = "KEY_VOLUMEDOWN"
+0x09 = "KEY_MUTE"

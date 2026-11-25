@@ -58,7 +58,7 @@ pub fn render(cfg: &proto::DisplayConfig, lit: bool) -> String {
 }
 
 /// Start following the screen: write the initial state (on, as set on the machine) and keep
-/// it up to date. Input devices are read from `/dev/input` (`HEARTH_INPUT_DIR` for tests).
+/// it up to date, noticing touches through [`crate::keys`].
 pub fn start(file: PathBuf) {
     let touched = Arc::new(AtomicI64::new(now_ms()));
     let screen = Screen { file, cfg: proto::DisplayConfig::default(), playing: false, touched: touched.clone(), written: None };
@@ -66,8 +66,11 @@ pub fn start(file: PathBuf) {
         return;
     }
     update();
-    let dir = std::env::var_os("HEARTH_INPUT_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/dev/input"));
-    let _ = std::thread::Builder::new().name("input-watch".into()).spawn(move || watch_inputs(&dir, touched));
+    crate::keys::on_event(move |e| {
+        if crate::keys::is_activity(e) {
+            touched.store(now_ms(), Ordering::Relaxed);
+        }
+    });
     let _ = std::thread::Builder::new().name("screen".into()).spawn(|| loop {
         std::thread::sleep(Duration::from_millis(500));
         update();
@@ -147,68 +150,6 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Read every `event*` device in `dir` (new ones too) and note when anything is touched.
-fn watch_inputs(dir: &Path, touched: Arc<AtomicI64>) {
-    let mut reading = std::collections::HashSet::new();
-    loop {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if !name.starts_with("event") || reading.contains(&name) {
-                    continue;
-                }
-                let path = e.path();
-                match std::fs::File::open(&path) {
-                    Ok(f) => {
-                        reading.insert(name.clone());
-                        let (touched, n) = (touched.clone(), name.clone());
-                        let _ = std::thread::Builder::new().name(format!("input-{name}")).spawn(move || read_events(f, &touched, &n));
-                    }
-                    Err(e) => {
-                        // No access (not in the input group): don't retry every round.
-                        tracing::debug!("{}: {e}", path.display());
-                        reading.insert(name);
-                    }
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
-}
-
-/// `struct input_event`: a timeval, then u16 type, u16 code, i32 value.
-const EVENT_SIZE: usize = 2 * std::mem::size_of::<usize>() + 8;
-const EV_KEY: u16 = 1;
-const EV_REL: u16 = 2;
-const EV_ABS: u16 = 3;
-
-/// Whether an input event is something a person did (keys, buttons, wheels, touch), not
-/// sync or status reports.
-pub fn is_activity(ev: &[u8]) -> bool {
-    if ev.len() < EVENT_SIZE {
-        return false;
-    }
-    let t = EVENT_SIZE - 8;
-    let kind = u16::from_ne_bytes([ev[t], ev[t + 1]]);
-    matches!(kind, EV_KEY | EV_REL | EV_ABS)
-}
-
-fn read_events(mut f: std::fs::File, touched: &AtomicI64, name: &str) {
-    use std::io::Read;
-    let mut buf = [0u8; EVENT_SIZE * 16];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if buf[..n].chunks(EVENT_SIZE).any(is_activity) {
-                    touched.store(now_ms(), Ordering::Relaxed);
-                }
-            }
-        }
-    }
-    tracing::debug!("input {name} closed");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,18 +171,5 @@ mod tests {
         let c = proto::DisplayConfig { on: true, rotate: Some(90), brightness: Some(140), sleep_minutes: 1 };
         assert_eq!(render(&c, false), "screen=off\nrotate=90\nbrightness=100\n");
         assert_eq!(render(&proto::DisplayConfig::default(), true), "screen=on\n");
-    }
-
-    #[test]
-    fn activity_events() {
-        let ev = |kind: u16| {
-            let mut e = vec![0u8; EVENT_SIZE];
-            e[EVENT_SIZE - 8..EVENT_SIZE - 6].copy_from_slice(&kind.to_ne_bytes());
-            e
-        };
-        assert!(is_activity(&ev(EV_KEY)) && is_activity(&ev(EV_ABS)) && is_activity(&ev(EV_REL)));
-        assert!(!is_activity(&ev(0)), "EV_SYN");
-        assert!(!is_activity(&ev(4)), "EV_MSC");
-        assert!(!is_activity(&[1, 2, 3]));
     }
 }

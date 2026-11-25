@@ -25,6 +25,7 @@ use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
+pub mod keys;
 pub mod screen;
 pub mod update;
 
@@ -64,7 +65,13 @@ pub struct Options {
     /// The server may update this bridge: new builds are staged here (see [`update`]); whatever
     /// starts the bridge has to run `DIR/hearth-bridge` when it exists.
     pub update_dir: Option<PathBuf>,
+    /// Buttons, a rotary knob, an IR remote and media keys on this machine control its zone
+    /// (see [`keys`]).
+    pub controls: bool,
 }
+
+/// The connection to the server right now (for controls, which come from other threads).
+static CURRENT: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 
 /// Saved between runs.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -129,6 +136,18 @@ pub fn run(opts: Options) -> ! {
     }
     if let Some(d) = &opts.update_dir {
         update::start(d);
+    }
+    if opts.controls {
+        keys::on_event(|e| {
+            let Some(c) = keys::control_for(e) else { return };
+            match CURRENT.lock().clone() {
+                Some(sh) => {
+                    tracing::info!("control: {}{}", c.action, if c.steps != 0 { format!(" {:+}", c.steps) } else { String::new() });
+                    let _ = sh.send(&Msg::Control(c));
+                }
+                None => tracing::info!("control {} ignored: not connected to the server", c.action),
+            }
+        });
     }
     loop {
         let server = opts.server.clone();
@@ -280,6 +299,9 @@ fn features(opts: &Options) -> Vec<String> {
     if opts.update_dir.is_some() {
         f.push("update".to_string());
     }
+    if opts.controls {
+        f.push("controls".to_string());
+    }
     f
 }
 
@@ -339,6 +361,8 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         controls: Mutex::new(HashMap::new()),
         mixers: Mutex::new(HashMap::new()),
     });
+
+    *CURRENT.lock() = Some(sh.clone());
 
     // Time sync: a fast burst at the start, then once a second. Doubles as keepalive.
     {
@@ -419,6 +443,12 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         }
     })();
     sh.running.store(false, Ordering::Relaxed);
+    {
+        let mut cur = CURRENT.lock();
+        if cur.as_ref().is_some_and(|c| Arc::ptr_eq(c, &sh)) {
+            *cur = None;
+        }
+    }
     screen::set_playing(false);
     sh.captures.lock().clear();
     sh.controls.lock().clear();
