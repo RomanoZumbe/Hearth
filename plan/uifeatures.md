@@ -9,7 +9,9 @@ You asked for:
 - layout options for the zone control in the bottom bar;
 - radio and other inputs in separate views;
 - images, icons, a description and more on tags;
-- (added) a phone layout fix for the album page: one column at the top.
+- (added) a phone layout fix for the album page: one column at the top;
+- (added) a fix for expanded Now Playing, whose cover overlaps the side menu (seen on the Pi's
+  1920×480 bar display, and at 1280×800 too), and a layout for very wide, short screens.
 
 **Your decisions (2026-11-25):**
 - **VU styles:** vintage needles, modern LED bars, broadcast PPM, and neon/glow. Every style
@@ -59,6 +61,39 @@ You asked for:
    - **Tests:** a jsdom suite at phone width: the order (cover, information, tracks), the
      toggle, the remembered state, what stays visible when collapsed, desktop unchanged. A
      check that the phone stylesheet stacks `.album-head` in one column.
+
+0b. **Expanded Now Playing covers the whole window; very wide, short screens** (quick fix).
+   - **Found on the Pi** (headless Chromium screenshots of the kiosk page at 1920×480 and at
+     1280×800): in expanded mode the side menu, top bar and player bar stay visible through
+     the view. The cover is drawn on top of the menu items, and on the short screen the
+     player bar overlaps the transport controls.
+   - **Fix:** expanded mode (kiosk, and `F` / the expand button on any device) covers the
+     whole window with an opaque layer. The menu, top bar and player bar are hidden and take
+     no clicks. The view's own controls (collapse, fullscreen, wave) stay, and Esc / the
+     collapse button bring the shell back. In kiosk mode, a touch shows the menu as an
+     overlay for the idle time (as planned in phase 2 of the Pi image).
+   - **Layout by aspect ratio:** for wide, short windows (ratio ≥ 2.5:1 or height ≤ 560 px,
+     e.g. 1920×480 bar displays), the cover is sized to the height (minus a margin), the text
+     column takes the rest, and the title scales with the height (`clamp` on `vh`) and
+     wraps to at most two lines. The waveform and controls sit in one row under the title,
+     and the quality chips, zone chip and wave fit in without scrolling. Tall, narrow windows
+     (480×1920, portrait phones) stack the cover over the text, sized to the width.
+   - **Zone chip:** long names are cut with an ellipsis. Together with the naming item below,
+     it shows "KellerHifi" instead of "KELLERHIFI · SND_RPI_HIFIBERRY_DAC, HIFIBERRY DAC HIFI
+     PCM5102A-HIFI-0".
+   - **Card names (small, server/bridge):**
+     - a bridge whose only card *switched on* is the one playing is named just by the bridge
+       (today the count includes cards that are off, like HDMI);
+     - ALSA's raw card names get a readable form where ALSA has one (the card's long name,
+       e.g. "HiFiBerry DAC").
+   - **Tests:**
+     - screenshot checks with a headless Chromium container (`hearth-shot`, Debian with
+       Chromium, run with `--network host` against a test server) at 1920×480, 480×1920,
+       1280×800 and 390×844. The check compares element boxes from the page
+       (`getBoundingClientRect` dumped by a small script), not pixels: the cover doesn't
+       intersect the menu, the controls don't overlap the player bar, nothing scrolls;
+     - a jsdom check that expanded mode marks the shell hidden;
+     - unit tests for the naming rule.
 
 1. **Inputs get their own view** (small, and it unblocks the nav changes).
    - New route `#/inputs` ("Inputs"): every live input (bridge and server audio inputs,
