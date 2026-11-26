@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–3 done (2026-11-26); phases 4–11 planned.
+Status: phases 0–4 done (2026-11-26); phases 5–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -196,6 +196,19 @@ users together. Separately, the current queue can be saved as a playlist.
    - The listening plan's phase 5 ("per person") is replaced by this.
    - **Tests:** the fixture with plays by several users; exact numbers per user and
      overall.
+
+   **Done (2026-11-26), as built:**
+   - Plays have `user_id` and `user_name` (the name then): who queued or started the item.
+   - `user` on `/api/plays` and `/api/reports/*` ("me", "all", an id): a person sees their own
+     (others' or everyone's refused), admins their own by default and anyone's or everyone's,
+     guests and devices the household's (as before accounts).
+   - History, the reports and the year in review: admins get a person filter; others always
+     see their own. The Played list says whose play it was when showing more than one person.
+   - `/api/reports/people` (admins) and History → People: who listens how much, top artists
+     side by side, shared favourites (two or more people; guests don't count), how alike two
+     people are (cosine of their artist play counts, 0–100, with the artists they share),
+     who starts what where (plays per person and zone).
+   - Not done here: "listened along" (phase 10, shared sessions).
 
 5. **Party mode and requests.**
    - **Per zone:** additions by listeners (and users, if chosen) go into a **requests** lane

@@ -625,6 +625,13 @@ for (const [w, hgt] of [[1280, 900], [390, 844]]) {
   check(`the login page (${w}px): shown, the card on screen`, m?.loginShown && m.login && m.login.l >= 0 && m.login.r <= m.vw + 1 && m.login.t >= 0, m);
 }
 await asAdmin("/settings/access", { guests: true }, "PUT");
+// History → People (admins; the fixture's plays are from before accounts, so one row)
+const pplProbe = `() => { ${H} const cards = [...document.querySelectorAll(".people-report .viz-card")].map(box);
+  return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, cards, maxR: Math.max(0, ...cards.map((c) => c.r)) }; }`;
+for (const [w, hgt] of [[1280, 900], [390, 844]]) {
+  m = await page(`people-${w}`, `${BASE}/#/history/people`, w, hgt, pplProbe, 3000, { cookie: sess, storage: { "hearth.reports": JSON.stringify({ period: "all" }) } });
+  check(`History → People (${w}px): the cards, nothing wider than the screen`, m && m.cards.length === 5 && !m.hscroll && m.maxR <= m.vw + 1, m);
+}
 function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }
 console.log(JSON.stringify({ failures }));
 process.exit(0);

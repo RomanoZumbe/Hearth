@@ -533,17 +533,54 @@ struct ReportQuery {
     limit: Option<usize>,
     /// year: which calendar year (default: this one).
     year: Option<i32>,
+    /// Whose listening (multi-user): "me" (default), "all" or a user id; see `whose`.
+    user: Option<String>,
+    /// people: the two people whose taste to compare.
+    a: Option<i64>,
+    b: Option<i64>,
+}
+
+/// Whose listening a history or report shows (multi-user phase 4):
+/// - before there are users: everyone's;
+/// - a person: their own (asking for someone else's or everyone's is refused);
+/// - an admin: their own unless they ask for everyone ("all") or someone (an id);
+/// - guests and devices (kiosk screens): the household's, as before accounts.
+fn whose(s: &AppState, who: &crate::auth::Who, asked: Option<&str>) -> Result<Option<i64>, ApiError> {
+    use crate::auth::Who;
+    if !crate::users::any(s.zones.settings()) {
+        return Ok(None);
+    }
+    let asked = asked.filter(|a| !a.is_empty());
+    let id = |a: &str| a.parse::<i64>().map_err(|_| ApiError(StatusCode::BAD_REQUEST, "user: me, all or a user id".into()));
+    match who {
+        Who::User { user, .. } => match asked {
+            None | Some("me") => Ok(Some(user.id)),
+            Some(a) if who.is_admin() => if a == "all" { Ok(None) } else { id(a).map(Some) },
+            Some(a) if a != "all" && id(a)? == user.id => Ok(Some(user.id)),
+            Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "you may only see your own listening".into())),
+        },
+        Who::Open | Who::Key => match asked { None | Some("all") | Some("me") => Ok(None), Some(a) => id(a).map(Some) },
+        _ => match asked {
+            None | Some("all") | Some("me") => Ok(None),
+            Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "you may only see the household's listening".into())),
+        },
+    }
 }
 
 /// `GET /api/reports/{top|time|places|summary|year|years}`.
-async fn report(State(s): State<AppState>, Path(kind): Path<String>, Query(q): Query<ReportQuery>) -> ApiResult<Value> {
+async fn report(State(s): State<AppState>, Path(kind): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<ReportQuery>) -> ApiResult<Value> {
+    let user = whose(&s, &who, q.user.as_deref())?;
+    if kind == "people" && !who.is_admin() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "only admins compare people's listening".into()));
+    }
     let bad = |e: anyhow::Error| ApiError(StatusCode::BAD_REQUEST, e.to_string());
     let (mut from, mut to) = crate::library::reports::period(q.period.as_deref().unwrap_or("all")).map_err(bad)?;
     if q.from.is_some() || q.to.is_some() {
         (from, to) = (q.from, q.to);
     }
     let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
-    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium };
+    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium, user };
+    let (a, b) = (q.a, q.b);
     let measure = q.measure.unwrap_or_else(|| "plays".into());
     if measure != "plays" && measure != "time" {
         return Err(ApiError(StatusCode::BAD_REQUEST, "measure: plays or time".into()));
@@ -559,8 +596,9 @@ async fn report(State(s): State<AppState>, Path(kind): Path<String>, Query(q): Q
             "places" => json!({ "rows": lib.report_places(&scope, by.as_deref().unwrap_or("zone"), &measure)?, "from": from, "to": to }),
             "summary" => { let mut v = lib.report_summary(&scope)?; v["from"] = json!(from); v["to"] = json!(to); v }
             "year" => lib.report_year(&scope, year)?,
-            "years" => json!({ "years": lib.report_years()? }),
-            _ => anyhow::bail!("reports: top, time, places, summary, year or years"),
+            "years" => json!({ "years": lib.report_years(user)? }),
+            "people" => { let mut v = lib.report_people(&scope, a, b)?; v["from"] = json!(from); v["to"] = json!(to); v }
+            _ => anyhow::bail!("reports: top, time, places, summary, year, years or people"),
         })
     })
     .await?;
@@ -619,14 +657,17 @@ struct PlaysQuery {
     from: Option<i64>,
     to: Option<i64>,
     limit: Option<usize>,
+    /// Whose plays: "me" (default), "all" or a user id (see `whose`).
+    user: Option<String>,
 }
 
 /// Plays newest first; `before` (a start time) pages back; `counted=true` leaves skips out.
-async fn plays_list(State(s): State<AppState>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
+async fn plays_list(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
+    let user = whose(&s, &who, q.user.as_deref())?;
     let lib = s.lib.clone();
     // a zone means its speakers: plays on them alone or in any group
     let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
-    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, outputs, input: q.input, medium: q.medium, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
+    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, outputs, input: q.input, medium: q.medium, counted_only: q.counted, before: q.before, from: q.from, to: q.to, user };
     Ok(Json(json!(blocking(move || lib.plays(&f, q.limit.unwrap_or(50))).await?)))
 }
 

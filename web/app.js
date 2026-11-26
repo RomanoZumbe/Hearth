@@ -1432,7 +1432,8 @@ function playRow(p) {
   h("span", { class: "play-text" },
     h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null,
       p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null),
-    h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "))),
+    h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "),
+      ME.mode === "users" && whoseParam() !== "me" ? h("span", { class: "play-who" }, ` · ${p.user_name || "a guest"}`) : null)),
   h("span", { class: "play-when small muted" },
     h("span", {}, new Date(p.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), " · ", len),
     h("span", { class: "ellipsis" }, icon(playKindIcon(p.kind)), where)),
@@ -1450,6 +1451,7 @@ async function loadPlays(reset = false, older = false) {
   if (f.output) q.set("output", f.output);
   if (f.counted) q.set("counted", "true");
   if (f.medium) q.set("medium", f.medium);
+  if (whoseParam()) q.set("user", whoseParam());
   if (older && PLAYS.list.length) q.set("before", PLAYS.list[PLAYS.list.length - 1].started);
   const got = await api(`/plays?${q}`).catch(() => []);
   PLAYS.list = older ? [...PLAYS.list, ...got] : got;
@@ -1493,6 +1495,7 @@ async function renderHistory(arg, token) {
   const [first, sub] = (arg || "").split("/");
   const tab = HIST_TABS.some(([k]) => k === first) ? first : "played";
   if (tab === "year") return renderYear(sub, token);
+  if (first === "people") return renderPeople(token);
   if (tab !== "played") return renderReports(tab, token);
   const [settings] = await Promise.all([api("/plays/settings").catch(() => ({ paused: false, days: 0 })), loadMedia()]);
   if (stale(token)) return;
@@ -1518,13 +1521,14 @@ async function renderHistory(arg, token) {
       h("label", { class: "small history-rec" }, h("span", { class: "switch" }, pause, h("span", { class: "track" })), "Record"),
       h("label", { class: "small muted history-keep" }, "Keep ", keep)),
     historyTabs("played"),
-    h("div", { class: "plays-tools" }, seg, zone, medium, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
+    h("div", { class: "plays-tools" }, seg, personSelect(() => loadPlays(true)), zone, medium, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
     PLAYS.box);
   loadPlays(true);
 }
 
 function historyTabs(active) {
-  return h("nav", { class: "tabs history-tabs", role: "tablist" }, HIST_TABS.map(([k, l]) =>
+  const tabs = [...HIST_TABS, ...(ME.mode === "users" && ME.admin && meUser() ? [["people", "People"]] : [])];
+  return h("nav", { class: "tabs history-tabs", role: "tablist" }, tabs.map(([k, l]) =>
     h("a", { href: `#/history/${k}`, role: "tab", class: k === active ? "active" : "", "aria-selected": String(k === active) }, l)));
 }
 
@@ -1532,9 +1536,23 @@ function historyTabs(active) {
 const REP = (() => {
   let saved = {};
   try { saved = JSON.parse(store.get("hearth.reports", "{}")) || {}; } catch { /* ignore */ }
-  return { period: "month", from: "", to: "", output: "", kind: "", medium: "", measure: "plays", topBy: "artist", timeBy: "", ...saved, colors: new Map() };
+  return { period: "month", from: "", to: "", output: "", kind: "", medium: "", measure: "plays", topBy: "artist", timeBy: "", user: "me", ...saved, colors: new Map() };
 })();
-const repSave = () => store.set("hearth.reports", JSON.stringify({ period: REP.period, from: REP.from, to: REP.to, output: REP.output, kind: REP.kind, medium: REP.medium, measure: REP.measure, topBy: REP.topBy, timeBy: REP.timeBy }));
+const repSave = () => store.set("hearth.reports", JSON.stringify({ period: REP.period, from: REP.from, to: REP.to, output: REP.output, kind: REP.kind, medium: REP.medium, measure: REP.measure, topBy: REP.topBy, timeBy: REP.timeBy, user: REP.user, cmpA: REP.cmpA, cmpB: REP.cmpB }));
+/// Whose listening the history shows (multi-user): a person sees their own; admins pick ("me",
+/// "all" or someone's id); guests see the household's.
+const whoseParam = () => (ME.mode !== "users" || !meUser() ? null : ME.admin ? REP.user || "me" : "me");
+/// Admins: Me, Everyone or one person.
+function personSelect(redraw) {
+  if (!(ME.mode === "users" && meUser() && ME.admin)) return null;
+  const sel = h("select", { class: "select small person-filter", "aria-label": "Whose listening" },
+    h("option", { value: "me", selected: (REP.user || "me") === "me" }, "Me"), h("option", { value: "all", selected: REP.user === "all" }, "Everyone"));
+  api("/users").then((list) => {
+    for (const u of list.filter((x) => x.id !== meUser().id)) sel.append(h("option", { value: String(u.id), selected: REP.user === String(u.id) }, u.name));
+  }).catch(() => {});
+  sel.addEventListener("change", () => { REP.user = sel.value; repSave(); redraw(); });
+  return sel;
+}
 const PERIODS = [["week", "This week"], ["month", "This month"], ["year", "This year"], ["all", "All time"], ["custom", "Custom"]];
 /// The chosen period as times (ms) and the one before it, for comparing (same length).
 function repRange() {
@@ -1563,6 +1581,7 @@ function repQuery(extra = {}, range = repRange()) {
   if (REP.output) q.set("output", REP.output);
   if (REP.kind) q.set("kind", REP.kind);
   if (REP.medium) q.set("medium", REP.medium);
+  if (whoseParam()) q.set("user", whoseParam());
   for (const [k, v] of Object.entries(extra)) if (v != null && v !== "") q.set(k, v);
   return q.toString();
 }
@@ -1774,9 +1793,60 @@ function reportFilters(tab, redraw) {
   return h("div", { class: "report-filters" },
     seg(PERIODS, REP.period, (v) => { REP.period = v; }, "rep-period"),
     REP.period === "custom" ? h("span", { class: "rep-dates" }, fromIn, "–", toIn) : null,
+    tab !== "people" ? personSelect(redraw) : null,
     speakerSelect(REP.output, (v) => { REP.output = v; repSave(); redraw(); }),
     kind, medium,
-    tab !== "overview" ? seg([["plays", "Plays"], ["time", "Time"]], REP.measure, (v) => { REP.measure = v; }, "rep-measure") : null);
+    tab !== "overview" && tab !== "people" ? seg([["plays", "Plays"], ["time", "Time"]], REP.measure, (v) => { REP.measure = v; }, "rep-measure") : null);
+}
+
+/// History → People (admins): who listens how much, top artists side by side, what people
+/// share, how alike two people's taste is, who starts what where.
+async function renderPeople(token) {
+  const box = h("div", { class: "people-report" }, h("div", { class: "viz-loading muted small" }, "Working it out…"));
+  const redraw = () => renderPeople(++renderToken);
+  show(h("div", { class: "view-head" }, h("h1", {}, "History")), historyTabs("people"), reportFilters("people", redraw), box);
+  let r, users = [];
+  try { [r, users] = await Promise.all([repGet("people", { a: REP.cmpA, b: REP.cmpB }), api("/users").catch(() => [])]); } catch (e) { box.replaceChildren(h("div", { class: "empty" }, e.message)); return; }
+  if (stale(token)) return;
+  const named = r.people.filter((x) => x.user_id != null);
+  // the two to compare: as chosen, else the two who listen most
+  if (named.length >= 2 && (!named.some((x) => String(x.user_id) === String(REP.cmpA)) || !named.some((x) => String(x.user_id) === String(REP.cmpB)) || String(REP.cmpA) === String(REP.cmpB))) {
+    REP.cmpA = named[0].user_id; REP.cmpB = named[1].user_id; repSave();
+    if (!r.overlap) return redraw();
+  }
+  const nameOf = (x) => x.name || "Guests and before accounts";
+  const av = (x) => avatar(x.user_id != null ? { name: x.name || "?", color: users.find((u) => u.id === x.user_id)?.color || `hsl(${hashHue(x.name || "?")} 50% 42%)` } : null);
+  if (!r.people.length) { box.replaceChildren(h("div", { class: "empty" }, h("h2", {}, "Nothing recorded in this period"))); return; }
+  const maxT = Math.max(1, ...r.people.map((x) => x.time_ms));
+  const how = vizCard("Who listens how much", h("div", { class: "ppl-bars" }, r.people.map((x) => h("div", { class: "ppl-row", "data-user": x.user_id ?? "none" }, av(x),
+    h("div", { class: "grow", style: { minWidth: 0 } },
+      h("div", { class: "ppl-name ellipsis" }, nameOf(x)),
+      h("div", { class: "ppl-track" }, h("span", { class: "ppl-bar", style: { width: `${(x.time_ms / maxT) * 100}%` } })),
+      h("div", { class: "small muted" }, `${fmtCount(x.plays)} plays · ${fmtHours(x.time_ms)} · ${fmtCount(x.artists)} artists · ${x.days} day${x.days === 1 ? "" : "s"}`))))),
+  () => vizTable(["Person", "Plays", "Time", "Artists", "Days"], r.people.map((x) => [nameOf(x), fmtCount(x.plays), fmtHours(x.time_ms), fmtCount(x.artists), x.days])));
+  const tops = vizCard("Top artists, side by side", h("div", { class: "ppl-tops" }, r.people.map((x) => h("div", { class: "ppl-top", "data-user": x.user_id ?? "none" },
+    h("div", { class: "ppl-top-head" }, av(x), h("span", { class: "ellipsis" }, nameOf(x))),
+    h("ol", {}, (r.top[x.user_id ?? "none"] || []).map((a) => h("li", {}, h("span", { class: "ellipsis grow" }, a.name), h("span", { class: "small muted" }, fmtCount(a.plays)))))))));
+  const shared = vizCard("Shared favourites", r.shared.length ? h("ol", { class: "ppl-shared" }, r.shared.map((a) => h("li", {}, h("span", { class: "ellipsis grow", style: { fontWeight: 600 } }, a.name),
+    h("span", { class: "small muted" }, `${a.people} people · ${fmtCount(a.plays)} plays · ${a.names.join(", ")}`)))) : vizEmpty("No artist yet that two people both played."));
+  const sel = (key) => {
+    const s2 = h("select", { class: "select small", "aria-label": key === "cmpA" ? "First person" : "Second person" }, named.map((x) => h("option", { value: x.user_id, selected: String(x.user_id) === String(REP[key]) }, nameOf(x))));
+    s2.addEventListener("change", () => { REP[key] = s2.value; repSave(); redraw(); });
+    return s2;
+  };
+  const o = r.overlap;
+  const alike = vizCard("How alike", named.length < 2 ? vizEmpty("Two people need to have listened for this.") : h("div", { class: "ppl-alike" },
+    h("div", { class: "ppl-pick" }, sel("cmpA"), h("span", { class: "muted" }, "and"), sel("cmpB")),
+    o ? h("div", { class: "ppl-score" }, h("span", { class: "ppl-pct" }, `${o.score}%`), h("span", { class: "small muted" }, "alike, by the artists they play and how often")) : null,
+    o?.common.length ? h("div", {}, h("div", { class: "small muted", style: { margin: "8px 0 4px" } }, "Both listen to"),
+      h("ol", { class: "ppl-shared" }, o.common.map((c) => h("li", {}, h("span", { class: "ellipsis grow" }, c.name), h("span", { class: "small muted" }, `${c.a} · ${c.b} plays`))))) : o ? vizEmpty("No artist in common yet.") : null));
+  const zones = [...new Set(r.added.map((x) => x.zone))];
+  const people = r.people.map((x) => x.user_id ?? null);
+  const cell = (uid, z) => r.added.find((x) => (x.user_id ?? null) === uid && x.zone === z)?.plays || 0;
+  const added = vizCard("Who starts what where", h("div", { class: "ppl-table-wrap" }, h("table", { class: "viz-table ppl-added" },
+    h("thead", {}, h("tr", {}, h("th", {}, ""), zones.map((z) => h("th", {}, z)))),
+    h("tbody", {}, people.map((uid) => h("tr", { "data-user": uid ?? "none" }, h("th", {}, nameOf(r.people.find((x) => (x.user_id ?? null) === uid))), zones.map((z) => h("td", {}, fmtCount(cell(uid, z))))))))));
+  box.replaceChildren(how, tops, shared, alike, added);
 }
 
 /// Open the Played list for one day (from a bar or a calendar square).
@@ -1871,14 +1941,16 @@ function yearStory(y) {
 }
 
 async function renderYear(sub, token) {
-  const [{ years }] = await Promise.all([api("/reports/years").catch(() => ({ years: [] })), loadMedia()]);
+  const wq = whoseParam() ? `user=${encodeURIComponent(whoseParam())}` : "";
+  const [{ years }] = await Promise.all([api(`/reports/years?${wq}`).catch(() => ({ years: [] })), loadMedia()]);
   if (stale(token)) return;
   const year = Number(sub) || years[0] || new Date().getFullYear();
   const picker = years.length ? h("div", { class: "seg yr-picker", role: "group", "aria-label": "Year" }, years.map((yy) => h("a", { class: yy === year ? "on" : "", href: `#/history/year/${yy}`, "aria-pressed": String(yy === year) }, String(yy)))) : null;
   const box = h("div", { class: "yr" }, h("div", { class: "viz-loading muted small" }, "Working it out…"));
-  show(h("div", { class: "view-head" }, h("h1", {}, "History")), historyTabs("year"), picker, box);
+  const person = personSelect(() => renderYear(sub, ++renderToken));
+  show(h("div", { class: "view-head" }, h("h1", {}, "History")), historyTabs("year"), h("div", { class: "yr-tools" }, picker, person), box);
   let y;
-  try { y = await api(`/reports/year?year=${year}`); } catch (e) { box.replaceChildren(h("div", { class: "empty" }, `Couldn't work it out: ${e.message}`)); return; }
+  try { y = await api(`/reports/year?year=${year}${wq ? `&${wq}` : ""}`); } catch (e) { box.replaceChildren(h("div", { class: "empty" }, `Couldn't work it out: ${e.message}`)); return; }
   if (stale(token)) return;
   if (!y.summary.plays && !y.summary.time_ms) { box.replaceChildren(h("div", { class: "empty" }, h("h2", {}, `Nothing recorded in ${year}`), h("p", { class: "muted" }, "Hearth tells the story of a year once you've listened in it."))); return; }
   // the story counts plays (whatever the reports' Plays/Time switch says)

@@ -56,6 +56,10 @@ pub(super) fn migrate(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // columns added later
     let _ = c.execute("ALTER TABLE plays ADD COLUMN medium TEXT", []);
+    // multi-user phase 4: whose play it is (who queued or started it), with their name then
+    let _ = c.execute("ALTER TABLE plays ADD COLUMN user_id INTEGER", []);
+    let _ = c.execute("ALTER TABLE plays ADD COLUMN user_name TEXT", []);
+    let _ = c.execute("CREATE INDEX IF NOT EXISTS plays_user ON plays(user_id, started)", []);
     // the live-input history of recognition phase 3 moves in (once)
     let has_heard: bool = c.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'heard'", [], |_| Ok(true)).optional()?.unwrap_or(false);
     if has_heard {
@@ -139,10 +143,15 @@ pub struct Play {
     /// The physical medium (live inputs): its id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medium: Option<String>,
+    /// Whose play it is (multi-user): who queued or started it, and their name then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
 }
 
 pub(super) const PLAY_COLS: &str = "id, kind, started, ended, played_ms, counted, skipped, track_id, album_id, title, artist, album, mbid, duration_ms,
-    zone_id, zone_name, outputs, input_id, input_name, source, player, codec, rate, bits, lossless, art, art_url, medium";
+    zone_id, zone_name, outputs, input_id, input_name, source, player, codec, rate, bits, lossless, art, art_url, medium, user_id, user_name";
 
 pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
     let id: i64 = r.get(0)?;
@@ -180,6 +189,8 @@ pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
             .or(art_url)
             .or_else(|| album_id.filter(|a| *a > 0).map(|a| format!("/api/albums/{a}/art"))),
         medium: r.get(27)?,
+        user_id: r.get(28)?,
+        user_name: r.get(29)?,
     })
 }
 
@@ -208,6 +219,8 @@ pub struct PlayStart {
     pub input_id: Option<String>,
     pub input_name: Option<String>,
     pub medium: Option<String>,
+    pub user_id: Option<i64>,
+    pub user_name: Option<String>,
 }
 
 /// Which plays to list.
@@ -223,6 +236,8 @@ pub struct PlayFilter {
     pub before: Option<i64>,
     pub from: Option<i64>,
     pub to: Option<i64>,
+    /// One person's plays (multi-user).
+    pub user: Option<i64>,
 }
 
 impl Library {
@@ -238,11 +253,11 @@ impl Library {
     pub fn play_open(&self, p: &PlayStart) -> Result<i64> {
         let c = self.conn.lock();
         c.execute(
-            "INSERT INTO plays(kind, started, track_id, path, title, artist, album, album_artist, album_id, duration_ms, zone_id, zone_name, outputs, source, codec, rate, bits, lossless, art_url, input_id, input_name, medium)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            "INSERT INTO plays(kind, started, track_id, path, title, artist, album, album_artist, album_id, duration_ms, zone_id, zone_name, outputs, source, codec, rate, bits, lossless, art_url, input_id, input_name, medium, user_id, user_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
             params![
                 p.kind, p.started, p.track_id, p.path, p.title, p.artist, p.album, p.album_artist, p.album_id, p.duration_ms, p.zone_id, p.zone_name,
-                p.outputs.to_string(), p.source, p.codec, p.rate, p.bits, p.lossless, p.art_url, p.input_id, p.input_name, p.medium
+                p.outputs.to_string(), p.source, p.codec, p.rate, p.bits, p.lossless, p.art_url, p.input_id, p.input_name, p.medium, p.user_id, p.user_name
             ],
         )?;
         Ok(c.last_insert_rowid())
@@ -286,11 +301,11 @@ impl Library {
             "SELECT {PLAY_COLS} FROM plays p
               WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR zone_id = ?2) AND (?3 IS NULL OR input_id = ?3){on_outputs}
                 AND (?4 = 0 OR counted = 1 OR ended IS NULL) AND started < ?5 AND started >= ?6 AND started < ?7
-                AND (?9 IS NULL OR medium = ?9)
+                AND (?9 IS NULL OR medium = ?9) AND (?10 IS NULL OR user_id = ?10)
               ORDER BY started DESC, id DESC LIMIT ?8"
         ))?;
         let r = st.query_map(
-            params![f.kind, zone, f.input, f.counted_only, f.before.unwrap_or(i64::MAX), f.from.unwrap_or(0), f.to.unwrap_or(i64::MAX), limit.clamp(1, 500) as i64, f.medium],
+            params![f.kind, zone, f.input, f.counted_only, f.before.unwrap_or(i64::MAX), f.from.unwrap_or(0), f.to.unwrap_or(i64::MAX), limit.clamp(1, 500) as i64, f.medium, f.user],
             play_row,
         )?;
         Ok(r.collect::<rusqlite::Result<_>>()?)

@@ -22,6 +22,8 @@ pub struct Scope {
     /// 'library', 'radio', 'input', 'stream'.
     pub kind: Option<String>,
     pub medium: Option<String>,
+    /// One person's plays (multi-user).
+    pub user: Option<i64>,
 }
 
 impl Scope {
@@ -44,6 +46,10 @@ impl Scope {
         if let Some(m) = &self.medium {
             w.push("p.medium = ?".into());
             a.push(Sql::Text(m.clone()));
+        }
+        if let Some(u) = self.user {
+            w.push("p.user_id = ?".into());
+            a.push(Sql::Integer(u));
         }
         (w.join(" AND "), a)
     }
@@ -307,10 +313,97 @@ impl Library {
 
 impl Library {
     /// The years with plays (local time), newest first.
-    pub fn report_years(&self) -> Result<Vec<i32>> {
+    /// Multi-user: the people side by side, in the scope's period (its `user` is ignored):
+    /// - `people`: each person's plays, time, artists, days (`user_id` null: guests and plays
+    ///   from before accounts);
+    /// - `top`: each person's five most played artists;
+    /// - `shared`: artists two or more people played, by how many people, then plays;
+    /// - `overlap` (with `a` and `b`): how alike two people's taste is (cosine similarity of
+    ///   their artist play counts, 0–100) and the artists they share;
+    /// - `added`: who started what in which zone (plays per person and zone).
+    pub fn report_people(&self, scope: &Scope, a: Option<i64>, b: Option<i64>) -> Result<Value> {
+        let scope = Scope { user: None, ..scope.clone() };
+        let (w, args) = scope.sql();
         let c = self.conn.lock();
-        let mut st = c.prepare(&format!("SELECT DISTINCT CAST(strftime('%Y', {LOCAL}) AS INTEGER) FROM plays p ORDER BY 1 DESC"))?;
-        let r = st.query_map([], |r| r.get(0))?;
+        let people: Vec<Value> = {
+            let mut st = c.prepare(&format!(
+                "SELECT p.user_id, MAX(p.user_name), COALESCE(SUM(p.counted), 0), COALESCE(SUM(p.played_ms), 0),
+                        COUNT(DISTINCT CASE WHEN p.counted = 1 AND trim(p.artist) != '' THEN lower(trim(p.artist)) END),
+                        COUNT(DISTINCT date(p.started / 1000, 'unixepoch', 'localtime'))
+                   FROM plays p WHERE {w} GROUP BY p.user_id ORDER BY 4 DESC, 3 DESC"
+            ))?;
+            let r = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(json!({ "user_id": r.get::<_, Option<i64>>(0)?, "name": r.get::<_, Option<String>>(1)?, "plays": r.get::<_, i64>(2)?, "time_ms": r.get::<_, i64>(3)?,
+                           "artists": r.get::<_, i64>(4)?, "days": r.get::<_, i64>(5)? }))
+            })?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        // each person's artists with counted plays
+        let artist_counts = |uid: Option<i64>| -> Result<Vec<(String, String, i64)>> {
+            let mut a2 = args.clone();
+            a2.push(match uid { Some(u) => Sql::Integer(u), None => Sql::Null });
+            let mut st = c.prepare(&format!(
+                "SELECT lower(trim(p.artist)) AS k, MIN(p.artist), SUM(p.counted) AS n FROM plays p
+                  WHERE {w} AND p.user_id IS ? AND p.counted = 1 AND trim(p.artist) != '' GROUP BY k ORDER BY n DESC, k"
+            ))?;
+            let r = st.query_map(rusqlite::params_from_iter(a2.iter()), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok(r.collect::<rusqlite::Result<_>>()?)
+        };
+        let mut top = serde_json::Map::new();
+        for p in &people {
+            let uid = p["user_id"].as_i64();
+            let rows: Vec<Value> = artist_counts(uid)?.into_iter().take(5).map(|(_, name, n)| json!({ "name": name, "plays": n })).collect();
+            top.insert(uid.map_or("none".to_string(), |u| u.to_string()), json!(rows));
+        }
+        let shared: Vec<Value> = {
+            let mut st = c.prepare(&format!(
+                "SELECT lower(trim(p.artist)) AS k, MIN(p.artist), COUNT(DISTINCT p.user_id) AS people, SUM(p.counted) AS n, GROUP_CONCAT(DISTINCT p.user_name)
+                   FROM plays p WHERE {w} AND p.counted = 1 AND p.user_id IS NOT NULL AND trim(p.artist) != ''
+                  GROUP BY k HAVING people >= 2 ORDER BY people DESC, n DESC, k LIMIT 10"
+            ))?;
+            let r = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                let names: String = r.get::<_, Option<String>>(4)?.unwrap_or_default();
+                let mut names: Vec<&str> = names.split(',').filter(|n| !n.is_empty()).collect();
+                names.sort_unstable();
+                Ok(json!({ "name": r.get::<_, String>(1)?, "people": r.get::<_, i64>(2)?, "plays": r.get::<_, i64>(3)?, "names": names }))
+            })?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        let overlap = match (a, b) {
+            (Some(a), Some(b)) => {
+                let (ca, cb) = (artist_counts(Some(a))?, artist_counts(Some(b))?);
+                let mb: std::collections::HashMap<&str, (&str, i64)> = cb.iter().map(|(k, n, c)| (k.as_str(), (n.as_str(), *c))).collect();
+                let (mut dot, na, nb) = (0f64, ca.iter().map(|x| (x.2 * x.2) as f64).sum::<f64>(), cb.iter().map(|x| (x.2 * x.2) as f64).sum::<f64>());
+                let mut common: Vec<(String, i64, i64)> = Vec::new();
+                for (k, name, n) in &ca {
+                    if let Some((_, m)) = mb.get(k.as_str()) {
+                        dot += (*n * *m) as f64;
+                        common.push((name.clone(), *n, *m));
+                    }
+                }
+                common.sort_by(|x, y| y.1.min(y.2).cmp(&x.1.min(x.2)).then_with(|| x.0.cmp(&y.0)));
+                let score = if na > 0.0 && nb > 0.0 { (dot / (na.sqrt() * nb.sqrt()) * 100.0).round() as i64 } else { 0 };
+                json!({ "a": a, "b": b, "score": score, "common": common.iter().take(10).map(|(n, x, y)| json!({ "name": n, "a": x, "b": y })).collect::<Vec<_>>() })
+            }
+            _ => Value::Null,
+        };
+        let added: Vec<Value> = {
+            let mut st = c.prepare(&format!(
+                "SELECT p.user_id, MAX(p.user_name), p.zone_name, COUNT(*) AS n, COALESCE(SUM(p.counted), 0)
+                   FROM plays p WHERE {w} AND p.zone_name != '' GROUP BY p.user_id, p.zone_name ORDER BY n DESC"
+            ))?;
+            let r = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                Ok(json!({ "user_id": r.get::<_, Option<i64>>(0)?, "name": r.get::<_, Option<String>>(1)?, "zone": r.get::<_, String>(2)?, "plays": r.get::<_, i64>(3)?, "counted": r.get::<_, i64>(4)? }))
+            })?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        Ok(json!({ "people": people, "top": top, "shared": shared, "overlap": overlap, "added": added }))
+    }
+
+    pub fn report_years(&self, user: Option<i64>) -> Result<Vec<i32>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!("SELECT DISTINCT CAST(strftime('%Y', {LOCAL}) AS INTEGER) FROM plays p WHERE (?1 IS NULL OR p.user_id = ?1) ORDER BY 1 DESC"))?;
+        let r = st.query_map([user], |r| r.get(0))?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
     }
 

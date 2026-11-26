@@ -38,7 +38,16 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     let outputs = serde_json::Value::Array(
         z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect(),
     );
-    let base = PlayStart { zone_id: Some(z.id.clone()), zone_name: z.name.clone(), outputs, started: chrono::Utc::now().timestamp_millis(), ..Default::default() };
+    // whose play it is: who queued or started the item (multi-user)
+    let base = PlayStart {
+        zone_id: Some(z.id.clone()),
+        zone_name: z.name.clone(),
+        outputs,
+        started: chrono::Utc::now().timestamp_millis(),
+        user_id: np.added_by,
+        user_name: np.added_by_name.clone(),
+        ..Default::default()
+    };
     if let Some(input) = np.stream_url.as_deref().and_then(|u| u.strip_prefix("capture:")) {
         // a live input: its tracks are recorded per input when something recognises them (the
         // source's own reports, AcoustID); otherwise one play for the session, per medium
