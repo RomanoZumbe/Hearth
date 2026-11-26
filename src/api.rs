@@ -2505,6 +2505,7 @@ async fn inputs(State(s): State<AppState>, Query(q): Query<InputsQuery>) -> ApiR
                 "active": i.active, "listeners": i.listeners, "blocked_zones": blocked,
                 "enabled": true, "own": crate::inputs::is_ours(&i.id), "device_name": device_name,
                 "recognized": crate::recognize::get(&i.id),
+                "recording": crate::recorder::status(&i.id),
             })
         })
         .collect();

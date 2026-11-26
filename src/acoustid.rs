@@ -317,6 +317,18 @@ pub fn best_match(v: &Value) -> Result<Option<Match>> {
     Ok(best)
 }
 
+/// Recognise a piece of audio (interleaved s16, at most the first two minutes are used) when a
+/// key and fpcalc are there; `Ok(None)` when not recognised or not set up. For recordings.
+pub fn identify(lib: &Library, pcm: &[i16], rate: u32, channels: u16, length_ms: i64) -> Result<Option<Match>> {
+    let Some(key) = key(lib) else { return Ok(None) };
+    if !fpcalc_available() {
+        return Ok(None);
+    }
+    let max = MAX_AUDIO_S * rate as usize * channels as usize;
+    let fp = fingerprint(&pcm[..pcm.len().min(max)], rate, channels)?;
+    lookup(&key, &fp, (length_ms + 500) / 1000, None)
+}
+
 /// Fingerprint raw audio (interleaved s16le) with `fpcalc`.
 fn fingerprint(pcm: &[i16], rate: u32, channels: u16) -> Result<String> {
     let mut child = Command::new(fpcalc_path())

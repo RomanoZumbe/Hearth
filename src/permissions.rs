@@ -53,6 +53,8 @@ pub enum Cap {
     Metadata,
     /// Delete from the history; history and play settings.
     History,
+    /// Record live inputs (the record button).
+    Record,
     /// Review recordings and rips, import them into the music folder or discard them.
     Import,
     /// Settings, EQ, speakers, devices, bridges, inputs, services, rescans.
@@ -63,7 +65,7 @@ pub enum Cap {
 
 /// The abilities in the matrix, in the order Settings shows them, with their names and the
 /// words for "your role may not …".
-pub const CAPS: [(Cap, &str, &str); 16] = [
+pub const CAPS: [(Cap, &str, &str); 17] = [
     (Cap::Play, "Play in a zone that's idle", "start playing here"),
     (Cap::Replace, "Replace what's playing", "replace what's playing; add it to the queue instead"),
     (Cap::Add, "Add to the queue", "add to the queue"),
@@ -78,6 +80,7 @@ pub const CAPS: [(Cap, &str, &str); 16] = [
     (Cap::Appearance, "Appearance profiles, themes, wave designs", "change the appearance profiles"),
     (Cap::Metadata, "Edit metadata, covers, tags, pictures", "edit metadata, covers or tags"),
     (Cap::History, "Delete from the history, history settings", "change the history"),
+    (Cap::Record, "Record live inputs", "record"),
     (Cap::Import, "Review and import recordings and rips", "review, import or discard recordings and rips"),
     (Cap::Settings, "Settings, EQ, speakers, devices, rescans", "change settings"),
 ];
@@ -87,14 +90,43 @@ pub const CAPS: [(Cap, &str, &str); 16] = [
 pub struct Matrix {
     pub user: BTreeSet<Cap>,
     pub listener: BTreeSet<Cap>,
+    /// The abilities there were when it was saved: ones added since get their defaults.
+    #[serde(default)]
+    pub known: BTreeSet<Cap>,
+}
+
+fn all_caps() -> BTreeSet<Cap> {
+    CAPS.iter().map(|c| c.0).collect()
+}
+
+/// A matrix saved before some abilities existed: those get their defaults (a matrix without
+/// `known` is from before "record" and "import").
+fn upgrade(mut m: Matrix) -> Matrix {
+    if m.known.is_empty() {
+        m.known = all_caps();
+        m.known.remove(&Cap::Record);
+        m.known.remove(&Cap::Import);
+    }
+    let d = Matrix::default();
+    for c in all_caps().difference(&m.known.clone()) {
+        if d.user.contains(c) {
+            m.user.insert(*c);
+        }
+        if d.listener.contains(c) {
+            m.listener.insert(*c);
+        }
+    }
+    m.known = all_caps();
+    m
 }
 
 impl Default for Matrix {
     fn default() -> Self {
         use Cap::*;
         Matrix {
-            user: [Play, Add, Reorder, Pause, Control, Zones, Playlists, Favorites, Library, Alarms, Appearance].into_iter().collect(),
+            user: [Play, Add, Reorder, Pause, Control, Zones, Playlists, Favorites, Library, Alarms, Appearance, Record].into_iter().collect(),
             listener: [Play, Add, Pause, Favorites].into_iter().collect(),
+            known: all_caps(),
         }
     }
 }
@@ -108,7 +140,7 @@ pub fn matrix(settings: &Settings) -> Matrix {
     if let Some(m) = store().read().clone() {
         return m;
     }
-    let m: Matrix = settings.kv("permissions").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let m: Matrix = settings.kv("permissions").and_then(|j| serde_json::from_str(&j).ok()).map(upgrade).unwrap_or_default();
     *store().write() = Some(m.clone());
     m
 }
@@ -116,6 +148,7 @@ pub fn matrix(settings: &Settings) -> Matrix {
 pub fn set_matrix(settings: &Settings, mut m: Matrix) -> anyhow::Result<Matrix> {
     m.user.remove(&Cap::Users);
     m.listener.remove(&Cap::Users);
+    m.known = all_caps();
     settings.set_kv("permissions", &serde_json::to_string(&m)?)?;
     *store().write() = Some(m.clone());
     Ok(m)
@@ -191,6 +224,9 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     if path.starts_with("/api/drafts") {
         return Need::Cap(Import);
     }
+    if path == "/api/inputs/{id}/record" && !read {
+        return Need::Cap(Record);
+    }
     if read {
         return Open;
     }
@@ -226,6 +262,19 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
 mod tests {
     use super::*;
     use axum::http::Method;
+
+    #[test]
+    fn older_matrices_get_new_abilities_by_their_defaults() {
+        // saved before "record" and "import": users get record (default), not import
+        let old: Matrix = serde_json::from_str(r#"{"user": ["play", "add"], "listener": ["play"]}"#).unwrap();
+        let m = upgrade(old);
+        assert!(m.user.contains(&Cap::Record) && !m.user.contains(&Cap::Import) && !m.listener.contains(&Cap::Record));
+        // saved knowing record, which an admin took away: stays away
+        let mut set = Matrix::default();
+        set.user.remove(&Cap::Record);
+        let again = upgrade(serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap());
+        assert!(!again.user.contains(&Cap::Record));
+    }
 
     #[test]
     fn routes_and_roles() {

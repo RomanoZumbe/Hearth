@@ -113,6 +113,85 @@ pub fn verify(path: &Path) -> Result<u64> {
     Ok(samples)
 }
 
+/// Decode a FLAC file in pieces, as interleaved integers at its own bit depth.
+pub fn decode_each(path: &Path, mut f: impl FnMut(&[i32]) -> Result<()>) -> Result<(u32, usize, u32)> {
+    use symphonia::core::codecs::audio::AudioDecoderOptions;
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    let (rate, channels, bits, _, _) = hearth_core::flacfile::read_streaminfo(path)?;
+    let mss = MediaSourceStream::new(Box::new(std::fs::File::open(path)?), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("flac");
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())?;
+    let track = format.default_track(symphonia::core::formats::TrackType::Audio).ok_or_else(|| anyhow!("no audio in the file"))?.clone();
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("no audio in the file"))?.clone();
+    let mut dec = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default())?;
+    let mut buf: Vec<i32> = Vec::new();
+    while let Ok(Some(p)) = format.next_packet() {
+        let d = dec.decode(&p)?;
+        buf.resize(d.samples_interleaved(), 0);
+        d.copy_to_slice_interleaved(&mut buf);
+        for s in &mut buf {
+            *s >>= 32 - bits;
+        }
+        f(&buf)?;
+    }
+    Ok((rate, channels, bits))
+}
+
+/// Cut a session file into track files: `ranges` are (first sample, end sample) per channel,
+/// in order, not overlapping; each becomes `dir/<name>`, checked by decoding it again.
+/// Returns each file's samples per channel.
+pub fn cut(session: &Path, ranges: &[(u64, u64)], dir: &Path, names: &[String]) -> Result<Vec<u64>> {
+    ensure!(ranges.len() == names.len(), "a name per range");
+    ensure!(ranges.windows(2).all(|w| w[0].1 <= w[1].0) && ranges.iter().all(|r| r.0 < r.1), "the parts overlap or are empty");
+    let (rate, channels, bits, total, _) = hearth_core::flacfile::read_streaminfo(session)?;
+    let size = std::fs::metadata(session)?.len();
+    check_space(dir, size)?;
+    let mut at = 0u64; // samples per channel decoded so far
+    let mut i = 0;
+    let mut w: Option<hearth_core::flacfile::Writer> = None;
+    let mut done = Vec::new();
+    let finish = |w: hearth_core::flacfile::Writer, name: &str, done: &mut Vec<u64>| -> Result<()> {
+        w.finish()?;
+        done.push(verify(&dir.join(name)).with_context(|| format!("checking {name}"))?);
+        Ok(())
+    };
+    decode_each(session, |buf| {
+        let frames = (buf.len() / channels) as u64;
+        let mut f = 0u64;
+        while f < frames && i < ranges.len() {
+            let (s, e) = ranges[i];
+            let pos = at + f;
+            if pos < s {
+                f = (s - at).min(frames);
+                continue;
+            }
+            if w.is_none() {
+                w = Some(hearth_core::flacfile::Writer::create(&dir.join(&names[i]), rate, channels, bits, &Default::default(), Some(e - s))?);
+            }
+            let upto = (e - at).min(frames);
+            w.as_mut().unwrap().push(&buf[f as usize * channels..upto as usize * channels])?;
+            f = upto;
+            if at + f >= e {
+                finish(w.take().unwrap(), &names[i], &mut done)?;
+                i += 1;
+            }
+        }
+        at += frames;
+        Ok(())
+    })?;
+    // a range running past the end of the session ends with it
+    if let Some(wr) = w.take() {
+        finish(wr, &names[i], &mut done)?;
+        i += 1;
+    }
+    ensure!(i == ranges.len(), "the session ends at {total} samples, before part {}", i + 1);
+    Ok(done)
+}
+
 /// Write one track into a draft's folder from interleaved integer samples, check it, and add
 /// it to the draft.
 pub fn write_track(lib: &Library, draft: i64, t: NewTrack, rate: u32, channels: usize, bits: u32, samples: &[i32]) -> Result<i64> {

@@ -149,7 +149,13 @@ impl Source {
 
     /// Start receiving audio (starts the capture if this is the first listener).
     pub fn subscribe(self: &Arc<Self>) -> Result<Receiver<Captured>> {
-        let (tx, rx) = bounded(BACKLOG);
+        self.subscribe_with(BACKLOG)
+    }
+
+    /// Like [`Source::subscribe`] with a backlog of `chunks` (a recording rides out a slow disk
+    /// instead of dropping audio).
+    pub fn subscribe_with(self: &Arc<Self>, chunks: usize) -> Result<Receiver<Captured>> {
+        let (tx, rx) = bounded(chunks);
         self.subs.lock().push(tx);
         if !self.running.swap(true, Ordering::SeqCst) {
             tracing::info!("capture started: {}", self.name);

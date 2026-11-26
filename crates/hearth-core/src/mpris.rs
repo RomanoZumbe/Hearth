@@ -180,9 +180,11 @@ pub fn now_playing() -> Option<Track> {
     let names = parse_names(&busctl(&["call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"])?);
     let mut paused = None;
     for n in names {
+        // the name first: the position read last is the freshest when it's reported
+        let player = identity(&n);
         let Some(out) = busctl(&["get-property", &n, PLAYER, "org.mpris.MediaPlayer2.Player", "PlaybackStatus", "Metadata", "Position"]) else { continue };
         let Some(mut t) = parse_player(&n, &out) else { continue };
-        t.player = identity(&n);
+        t.player = player;
         if t.playing {
             return Some(t);
         }

@@ -1,6 +1,6 @@
 # Plan: CD ripping and recording, with a review inbox
 
-Status: **phase 1 done (2026-11-26)**; phases 2–3 (recording) next, then 4–6 (ripping).
+Status: **phases 1–2 done (2026-11-26)**; phase 3 (the recording editor) next, then 4–6 (ripping).
 
 ## Context
 You want two ways to bring new music into the library:
@@ -207,6 +207,27 @@ you correct metadata and pictures before they go into the music folder as `Artis
      - silence and length stops;
      - a recording without a zone playing the input.
    - All silent.
+   - **Done, as built:**
+     - `src/recorder.rs`: one `session.flac` per recording (the source's rate; 16 bit when the
+       source says so, else 24), kept with the draft for phase 3; tracks are cut from it
+       (`drafts::cut`) and remember their range (`start_sample`, `end_sample`).
+     - Cuts: the source's reports (position lined up on the reference clock), moved onto a
+       silence within 2 s; else silences (AcoustID's silence settings, 100 ms windows). Names:
+       reports, else AcoustID per part (first two minutes), else none ("Track N" on import).
+       Albums: one draft each, parts without an album join their neighbour; nothing known:
+       "Recording 26 Nov".
+     - Not built: AcoustID correcting a cut by the recognised length (cuts are moved by hand in
+       phase 3).
+     - A new ability **record** (users and admins by default). Saved permission matrices now
+       remember which abilities they knew (`known`): ones added later get their defaults.
+     - Safety stops in Settings → Import (`recording`: `silence_stop_s`, `max_s`); the reason
+       is in the draft (`extra.stopped`). A server stopped mid-recording leaves the draft as
+       "needs a look".
+     - The MPRIS reader now reads the player's name before its position, so the position is
+       fresh when reported.
+     - Web: record button and REC badge (running time, tracks so far; click to stop) on Inputs,
+       the player bar and Now Playing; live state in Review.
+     - Suites `recording` (API, 32 checks) and `recordinggui`.
 
 3. **The review editor for recordings.**
    - the waveform per draft with cut points (drag, add, remove);

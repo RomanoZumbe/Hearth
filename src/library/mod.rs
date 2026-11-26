@@ -284,6 +284,9 @@ impl Library {
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;
         conn.execute_batch(drafts::SCHEMA)?;
+        for col in ["start_sample INTEGER", "end_sample INTEGER"] {
+            let _ = conn.execute(&format!("ALTER TABLE draft_tracks ADD COLUMN {col}"), []);
+        }
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // Columns added later; "duplicate column" errors on existing databases are expected.
         for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {

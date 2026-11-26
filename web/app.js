@@ -497,7 +497,7 @@ const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
 /// everything). Elements marked `data-need="<ability>"` are hidden without it, those marked
 /// `data-need-off` are shown dimmed and can't be used.
 const can = (cap) => !Array.isArray(ME.can) || ME.can.includes(cap);
-const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "import", "settings", "users"];
+const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "record", "import", "settings", "users"];
 function applyCaps() {
   let st = document.getElementById("caps-style");
   if (!st) { st = document.createElement("style"); st.id = "caps-style"; document.head.append(st); }
@@ -529,6 +529,7 @@ async function loadMe() {
   applyCaps();
   renderUserMenu();
   refreshDraftBadge();
+  loadRecordings();
   render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
@@ -1107,6 +1108,7 @@ function onEvent(m) {
       // An input was added, removed, switched on or off, or started/stopped recording.
       clearTimeout(onEvent.inTimer);
       onEvent.inTimer = setTimeout(async () => {
+        await loadRecordings();
         if (route().name === "inputs" || route().name === "radio") { await loadInputs(); const box = document.querySelector(".live-inputs"); if (box) box.replaceChildren(...liveInputsSection()); const link = document.querySelector(".inputs-link"); if (link) link.hidden = !liveInputs.length; }
         refreshDevices?.();
       }, 150);
@@ -1147,6 +1149,7 @@ function onEvent(m) {
     }
     case "drafts_changed":
       setDraftBadge(m.count);
+      if (RECS.size) loadRecordings();
       if (route().name === "review" && !route().arg) render();
       else if (route().name === "review") REVIEW.changed?.();
       break;
@@ -1374,7 +1377,52 @@ function ownMediaModal() {
 }
 /** "96 kHz · 24-bit" for an audio input, nothing for system audio (always 48 kHz/16-bit). */
 const inputQuality = (inp) => (inp.kind === "input" && inp.rate ? [fmtRate(inp.rate), inp.bits ? `${inp.bits}-bit` : null, inp.channels === 1 ? "mono" : null].filter(Boolean).join(" · ") : "");
-const recDot = (inp) => (inp.active ? h("span", { class: "rec-dot", title: "Recording now", role: "img", "aria-label": "Recording now" }) : null);
+const recDot = (inp) => (inp.active ? h("span", { class: "rec-dot", title: "Live now (a zone or a recording listens)", role: "img", "aria-label": "Live now" }) : null);
+
+// ---------- recording live inputs (ripping plan, phase 2) ----------
+const RECS = new Map(); // input id → its recording (with _t0: performance.now() at its start)
+async function loadRecordings() {
+  let list = [];
+  try { list = await api("/recordings"); } catch { /* not allowed or older server */ }
+  RECS.clear();
+  for (const r of list) RECS.set(r.input_id, { ...r, _t0: performance.now() - r.elapsed_ms });
+  paintRecSlots();
+}
+/// A place showing an input's recording: the REC badge (click: stop) or the record button.
+function recSlot(inputId, cls = "") {
+  const el = h("span", { class: `rec-slot ${cls}`, "data-rec-input": inputId });
+  paintRecSlot(el);
+  return el;
+}
+function paintRecSlots() { for (const el of document.querySelectorAll(".rec-slot")) paintRecSlot(el); tickRecs(); }
+function paintRecSlot(el) {
+  const id = el.dataset.recInput, r = RECS.get(id);
+  const name = liveInputs.find((i) => i.id === id)?.name || "this input";
+  if (r) {
+    const stop = async (e) => {
+      e.stopPropagation();
+      if (r.stopping || r.cutting) return;
+      const ok = await attempt(() => api(`/inputs/${encodeURIComponent(id)}/record`, { method: "DELETE" }).then(() => true), "Stopped: the recording is being cut into tracks, then it waits in Review");
+      if (ok) loadRecordings();
+    };
+    el.replaceChildren(h("button", { type: "button", class: `rec-badge${r.cutting ? " cutting" : ""}`, "data-need-off": "record", title: r.cutting ? "Cutting into tracks…" : `Recording ${name}: click to stop`, "aria-label": "Stop recording", onclick: stop },
+      h("i", { class: "rec-light", "aria-hidden": "true" }), h("b", {}, r.cutting ? "CUT" : "REC"), h("span", { class: "rec-time", "data-t0": r._t0 }, fmtTime(r.elapsed_ms)),
+      r.tracks ? h("span", { class: "rec-tracks" }, `· ${r.tracks}`) : "", r.cutting ? "" : icon("stop")));
+  } else {
+    el.replaceChildren(h("button", { type: "button", class: "icon-btn sm rec-btn", "data-need": "record", title: `Record ${name}`, "aria-label": `Record ${name}`, onclick: async (e) => {
+      e.stopPropagation();
+      const res = await attempt(() => post(`/inputs/${encodeURIComponent(id)}/record`), `Recording ${name}`);
+      if (res) loadRecordings();
+    } }, icon("record")));
+  }
+}
+function tickRecs() {
+  for (const t of document.querySelectorAll(".rec-time[data-t0]")) {
+    if (t.closest(".rec-badge.cutting")) continue;
+    t.textContent = fmtTime(performance.now() - +t.dataset.t0);
+  }
+}
+setInterval(tickRecs, 1000);
 let recogSettings = null;
 async function loadRecognition() { try { recogSettings = await api("/recognition"); } catch { recogSettings = null; } }
 function inputList() {
@@ -1400,6 +1448,7 @@ function inputList() {
             if (r) { recogSettings = r; render(); }
           } }, icon("wave"));
       })() : null,
+      recSlot(inp.id),
       h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); if (!blocked) playInput(inp, e.currentTarget); } }, icon("play")));
   }));
 }
@@ -1417,7 +1466,7 @@ function liveInputsSection() {
 /// Live inputs: what devices play (system audio) and audio inputs (line in, turntable,
 /// microphones), each playable in the current zone.
 async function renderInputs(_arg, token) {
-  await Promise.all([loadInputs(), loadRecognition(), loadMedia()]);
+  await Promise.all([loadInputs(), loadRecognition(), loadMedia(), loadRecordings()]);
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Inputs")),
@@ -3012,6 +3061,7 @@ function renderPlayer() {
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
   if (medChip) P.sub.append(" ", medChip);
+  if (live && z.input) P.sub.append(" ", recSlot(z.input, "in-bar"));
   const playing = z?.state === "playing";
   P.play.replaceChildren(icon(playing ? "pause" : "play"));
   P.play.disabled = !z || !z.queue.length;
@@ -4867,6 +4917,7 @@ function renderNow() {
       const id = z.input;
       if (id) mediumPicker(e.currentTarget, id, z.medium, (m) => attempt(() => api(`/inputs/${encodeURIComponent(id)}/medium`, { method: "PUT", body: { medium: m.id } })));
     }) : null,
+    live && z.input ? recSlot(z.input, "np-rec") : null,
     np.recognized ? recChip(np.recognized) : null,
     np.listening ? h("span", { class: "np-chip rec-chip rec-listening", title: "Recognising the track with AcoustID: known once it has ended, then the next ones as they start" }, "Listening…") : null,
     z.external ? h("span", { class: "np-chip" }, z.external) : null,
@@ -6216,8 +6267,10 @@ async function renderReview(arg, token) {
     h("div", { class: "grow", style: { minWidth: 0 } },
       h("div", { class: "ellipsis rv-title" }, draftTitle(d)),
       h("div", { class: "ellipsis small" }, d.album_artist || "Unknown artist"),
-      h("div", { class: "ellipsis small muted" }, [d.source || DRAFT_KIND[d.kind] || d.kind, draftWhen(d.created)].join(" · ")),
-      h("div", { class: "small muted" }, `${d.track_count} track${d.track_count === 1 ? "" : "s"} · ${fmtTime(d.duration_ms)}`)),
+      h("div", { class: "ellipsis small muted" }, d.kind === "recording" && d.source ? d.source : [d.source || DRAFT_KIND[d.kind] || d.kind, draftWhen(d.created)].join(" · ")),
+      d.recording ? h("div", { class: "small rv-live" }, d.recording.cutting ? "Cutting into tracks…" : `Recording · ${fmtTime(d.recording.elapsed_ms)}${d.recording.tracks ? ` · ${d.recording.tracks} track${d.recording.tracks === 1 ? "" : "s"} so far` : ""}`)
+        : h("div", { class: "small muted" }, `${d.track_count} track${d.track_count === 1 ? "" : "s"} · ${fmtTime(d.duration_ms)}`),
+      d.extra?.stopped ? h("div", { class: "small muted rv-stopped" }, `Stopped: ${d.extra.stopped}`) : null),
     h("span", { class: `badge rv-state rv-${d.state}` }, DRAFT_STATE[d.state] || d.state));
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Review")),
@@ -6375,8 +6428,9 @@ async function renderDraft(id, token) {
   show(
     h("div", { class: "view-head" }, h("a", { class: "btn ghost small", href: "#/review" }, "← Review"), h("h1", { class: "ellipsis" }, draftTitle(d)), h("span", { class: "spacer" }),
       h("span", { class: `badge rv-state rv-${d.state}` }, DRAFT_STATE[d.state] || d.state)),
-    h("div", { class: "small muted", style: { marginTop: "-6px", marginBottom: "12px" } }, [d.source || DRAFT_KIND[d.kind], draftWhen(d.created)].filter(Boolean).join(" · "),
-      d.problem ? h("span", { class: "rv-problem" }, ` · ${d.problem}`) : null),
+    h("div", { class: "small muted", style: { marginTop: "-6px", marginBottom: "12px" } }, d.kind === "recording" && d.source ? d.source : [d.source || DRAFT_KIND[d.kind], draftWhen(d.created)].filter(Boolean).join(" · "),
+      d.problem ? h("span", { class: "rv-problem" }, ` · ${d.problem}`) : null,
+      d.extra?.stopped ? h("span", {}, ` · stopped: ${d.extra.stopped}`) : null),
     h("div", { class: "rv-editor" }, coverBox, h("div", { class: "grow", style: { minWidth: 0 } }, panelFields, target)),
     h("div", { class: "section-title" }, "Tracks ", duration),
     h("table", { class: "tracks rv-tracks" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "#"), h("th", {}, "Disc"), h("th", {}, "Title"), h("th", {}, "Artist"), h("th", {}, ""), h("th", {}, ""))), tbody),
@@ -6387,6 +6441,24 @@ async function renderDraft(id, token) {
     h("div", { class: "rv-actions" }, h("button", { class: "btn ghost", "data-action": "discard", onclick: discard }, icon("x"), "Discard"), h("span", { class: "spacer" }),
       h("button", { class: "btn primary", "data-action": "import", disabled: busy, onclick: () => doImport() }, "Import into the library")));
   drawTarget();
+}
+
+/// Settings → Import: when a recording stops by itself.
+function recordingSettings() {
+  const box = h("div", { class: "settings-group", id: "recording-settings" });
+  const draw = async () => {
+    let r;
+    try { r = await api("/settings/recording"); } catch { return box.replaceChildren(); }
+    const sil = h("input", { class: "rename-input", type: "number", min: 1, max: 600, step: 1, value: Math.max(1, Math.round(r.silence_stop_s / 60)), style: { width: "80px" }, "aria-label": "Stop after this many minutes of silence" });
+    const max = h("input", { class: "rename-input", type: "number", min: 1, max: 24, step: 0.5, value: Math.round(r.max_s / 360) / 10, style: { width: "80px" }, "aria-label": "Longest recording in hours" });
+    const saveIt = () => attempt(() => api("/settings/recording", { method: "PUT", body: { silence_stop_s: Math.round(+sil.value * 60), max_s: Math.round(+max.value * 3600) } }), "Saved");
+    box.replaceChildren(h("h3", {}, "Recording"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } }, "The record button on an input records it into Review, cut into tracks and named by what the source reports or AcoustID. It stops by itself after a long silence, at the longest length, or when the disk gets full."),
+      h("div", { class: "te-row small" }, "Stop after", sil, "minutes of silence, or after", max, "hours",
+        h("button", { class: "btn small primary", onclick: saveIt }, "Save")));
+  };
+  draw();
+  return box;
 }
 
 /// Settings → Library: where imports go and how files are named.
@@ -7277,7 +7349,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");

@@ -69,7 +69,7 @@ ROLES = {"user": {"cookie": user}, "listener": {"cookie": listener}, "guest": {}
 
 # ---- the specification: the ability each write route needs (the plan's role table)
 CAN = {
-    "user": {"play", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance"},
+    "user": {"play", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "record"},
     "listener": {"play", "add", "pause", "favorites"},
 }
 CAN["guest"], CAN["device"] = CAN["listener"], CAN["user"]
@@ -176,7 +176,7 @@ check("a stopped queue: a user may clear it (tidying, not replacing)", req(f"/ap
 # ---- the matrix
 check("only admins see the matrix", req("/api/permissions", cookie=user)[0] == 403 and req("/api/permissions")[0] == 403)
 code, m = req("/api/permissions", cookie=admin)
-check("admins see it, with the abilities' names and the defaults", code == 200 and len(m["caps"]) == 16 and set(m["matrix"]["listener"]) == CAN["listener"] and m["defaults"] == m["matrix"], m)
+check("admins see it, with the abilities' names and the defaults", code == 200 and len(m["caps"]) == 17 and set(m["matrix"]["listener"]) == CAN["listener"] and m["defaults"] == m["matrix"], m)
 me = lambda auth: req("/api/me", **auth)[1]["can"]
 check("/api/me says what one may do", set(me(ROLES["listener"])) == CAN["listener"] and set(me(ROLES["user"])) == CAN["user"] and "users" in me({"cookie": admin}), me(ROLES["listener"]))
 new = {"user": sorted(CAN["user"]), "listener": sorted(CAN["listener"] | {"control"})}

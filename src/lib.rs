@@ -31,6 +31,7 @@ pub mod metadata;
 pub mod mbfill;
 pub mod media;
 pub mod recognize;
+pub mod recorder;
 pub mod mpd;
 pub mod output;
 pub mod party;

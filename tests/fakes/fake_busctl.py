@@ -2,8 +2,8 @@
 """A fake `busctl --user --json=short …` for the bridge's MPRIS reader. It answers ListNames,
 the player properties (PlaybackStatus Metadata Position) and Identity from the JSON file in
 HEARTH_FAKE_MPRIS: {"players": [{"name", "identity", "status", "title", "artist": [..],
-"album", "length_us", "position_us", "art"}]}. No real session bus is touched."""
-import json, os, sys
+"album", "length_us", "position_us" or "started_at", "art"}]}. No real session bus is touched."""
+import time, json, os, sys
 
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 try:
@@ -40,6 +40,8 @@ elif args[:1] == ["get-property"]:
                     md["mpris:artUrl"] = {"type": "s", "data": p["art"]}
                 out({"type": "a{sv}", "data": md})
             elif prop == "Position":
-                out({"type": "x", "data": p.get("position_us", 0)})
+                # "started_at" (epoch seconds): the position runs like a real player's
+                pos = int((time.time() - p["started_at"]) * 1e6) if "started_at" in p else p.get("position_us", 0)
+                out({"type": "x", "data": max(0, pos)})
 else:
     sys.exit(1)

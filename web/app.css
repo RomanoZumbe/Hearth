@@ -1732,3 +1732,20 @@ html.nav-collapsed .nav-badge { position: absolute; top: 2px; right: 2px; margin
   .rv-tracks td:nth-child(4), .rv-tracks td:nth-child(5) { grid-column: 2 / -2; }
   .rv-cover-edit .art { width: 120px; height: 120px; }
 }
+
+/* ---------- recording: the record button and the REC badge ---------- */
+.rec-slot { display: inline-flex; align-items: center; vertical-align: middle; }
+.rec-btn svg { width: 18px; height: 18px; }
+.rec-badge { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid color-mix(in srgb, #e5484d 55%, transparent);
+  background: color-mix(in srgb, #e5484d 16%, transparent); color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.rec-badge b { color: #e5484d; font-weight: 800; letter-spacing: .5px; }
+.rec-badge svg { width: 12px; height: 12px; fill: currentColor; opacity: .8; }
+.rec-badge:hover { background: color-mix(in srgb, #e5484d 26%, transparent); }
+.rec-light { width: 8px; height: 8px; border-radius: 50%; background: #e5484d; animation: rec-pulse 1.2s ease-in-out infinite; }
+.rec-badge.cutting { cursor: progress; border-color: var(--line); background: var(--bg-hover); }
+.rec-badge.cutting .rec-light { background: var(--text-3); }
+.rec-badge.cutting b { color: var(--text-2); }
+.rec-tracks { color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) { .rec-light { animation: none; } }
+.rec-slot.in-bar .rec-btn { width: 24px; height: 24px; }
+.rv-live { color: #e5484d; font-weight: 600; }

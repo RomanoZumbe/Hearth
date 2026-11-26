@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS draft_tracks (
     keep         INTEGER NOT NULL DEFAULT 1,
     incomplete   INTEGER NOT NULL DEFAULT 0,
     note         TEXT,
-    mb_recording TEXT
+    mb_recording TEXT,
+    start_sample INTEGER,                        -- recordings: the part of the session file
+    end_sample   INTEGER
 );
 CREATE INDEX IF NOT EXISTS draft_tracks_draft ON draft_tracks(draft_id, pos);
 "#;
@@ -68,6 +70,10 @@ pub struct DraftTrack {
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mb_recording: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_sample: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_sample: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,6 +105,9 @@ pub struct Draft {
 /// A new draft's tracks (files already in its staging folder).
 #[derive(Debug, Clone, Default)]
 pub struct NewTrack {
+    pub start_sample: Option<i64>,
+    pub end_sample: Option<i64>,
+    pub keep: Option<bool>,
     pub number: Option<i64>,
     pub disc_no: Option<i64>,
     pub title: String,
@@ -183,6 +192,8 @@ fn track_row(r: &Row) -> rusqlite::Result<DraftTrack> {
         incomplete: r.get("incomplete")?,
         note: r.get("note")?,
         mb_recording: r.get("mb_recording")?,
+        start_sample: r.get("start_sample")?,
+        end_sample: r.get("end_sample")?,
     })
 }
 
@@ -200,15 +211,21 @@ impl Library {
         let c = self.conn.lock();
         let pos: i64 = c.query_row("SELECT COALESCE(MAX(pos), -1) + 1 FROM draft_tracks WHERE draft_id = ?1", [draft], |r| r.get(0))?;
         c.execute(
-            "INSERT INTO draft_tracks(draft_id, pos, number, disc_no, title, artist, file, rate, channels, bits, samples, incomplete, note, mb_recording)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![draft, pos, t.number, t.disc_no, t.title, t.artist, t.file, t.rate, t.channels, t.bits, t.samples, t.incomplete, t.note, t.mb_recording],
+            "INSERT INTO draft_tracks(draft_id, pos, number, disc_no, title, artist, file, rate, channels, bits, samples, incomplete, note, mb_recording, start_sample, end_sample, keep)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            params![draft, pos, t.number, t.disc_no, t.title, t.artist, t.file, t.rate, t.channels, t.bits, t.samples, t.incomplete, t.note, t.mb_recording, t.start_sample, t.end_sample, t.keep.unwrap_or(true)],
         )?;
         Ok(c.last_insert_rowid())
     }
 
     pub fn set_draft_state(&self, id: i64, state: &str, problem: Option<&str>) -> Result<()> {
         self.conn.lock().execute("UPDATE drafts SET state = ?2, problem = ?3 WHERE id = ?1", params![id, state, problem])?;
+        Ok(())
+    }
+
+    /// Album fields set by Hearth (a recording's names), not the review.
+    pub fn set_draft_album(&self, id: i64, album: &str, album_artist: &str, mb_release: Option<&str>) -> Result<()> {
+        self.conn.lock().execute("UPDATE drafts SET album = ?2, album_artist = ?3, mb_release = ?4 WHERE id = ?1", params![id, album, album_artist, mb_release])?;
         Ok(())
     }
 

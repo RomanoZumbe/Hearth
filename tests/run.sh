@@ -386,6 +386,29 @@ suite_draftsgui() {
     for v in $(cover_env) HEARTH_TEST_DRAFTS=1; do unset "${v%%=*}"; done
     DRAFTS_MUSIC="$WORK/music/$lib" run node tests/ui/drafts.mjs web
 }
+suite_recording() {
+    : > "$WORK/covers-fake.log"; : > "$WORK/fpcalc.log"
+    fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    src="$WORK/rec-src-$$.wav"; mpris="$WORK/rec-mpris-$$.json"; staging="$WORK/staging-$SUITE-$$"
+    echo '{"players": []}' > "$mpris"
+    python3 -c "import wave; w = wave.open('$src', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(19200)); w.close()"
+    export $(cover_env) HEARTH_ACOUSTID_API=http://127.0.0.1:18610/acoustid HEARTH_FPCALC="$ROOT/tests/fakes/fake_fpcalc.py" HEARTH_FAKE_FPCALC_LOG="$WORK/fpcalc.log"
+    HEARTH_FAKE_MPRIS="$mpris" HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -readrate_initial_burst 0 -i $src -f s16le -ac 2 -ar 48000 -" server basic "null_outputs = 1" "capture = true" "staging_dir = \"$staging\""
+    for v in $(cover_env) HEARTH_ACOUSTID_API=x HEARTH_FPCALC=x HEARTH_FAKE_FPCALC_LOG=x; do unset "${v%%=*}"; done
+    run python3 tests/api/recording.py "$src" "$mpris" "$staging"
+}
+suite_recordinggui() {
+    src="$WORK/recgui-src-$$.wav"; staging="$WORK/staging-$SUITE-$$"
+    python3 - "$src" << 'PY'
+import math, struct, sys, wave
+w = wave.open(sys.argv[1], "wb"); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+for f, secs in [(0, 0.3), (440, 1.5), (0, 1), (660, 1.5), (0, 60)]:
+    w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (int(math.sin(2 * math.pi * f * i / 48000) * 9000) if f else 0 for i in range(int(secs * 48000)))))
+w.close()
+PY
+    HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -readrate_initial_burst 0 -i $src -f s16le -ac 2 -ar 48000 -" server basic "null_outputs = 1" "capture = true" "staging_dir = \"$staging\""
+    run node tests/ui/recording.mjs web
+}
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -502,7 +525,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

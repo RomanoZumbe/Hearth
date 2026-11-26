@@ -34,7 +34,10 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/drafts/{id}/tracks/{track}/audio", get(audio))
         .route("/api/drafts/{id}/musicbrainz", post(musicbrainz))
         .route("/api/drafts/{id}/import", post(import))
-        .route("/api/settings/import", get(settings_get).put(settings_put));
+        .route("/api/settings/import", get(settings_get).put(settings_put))
+        .route("/api/inputs/{id}/record", post(record_start).delete(record_stop))
+        .route("/api/recordings", get(recordings))
+        .route("/api/settings/recording", get(rec_settings_get).put(rec_settings_put));
     if std::env::var("HEARTH_TEST_DRAFTS").as_deref() == Ok("1") {
         r.route("/api/drafts/test", post(test_draft))
     } else {
@@ -53,6 +56,7 @@ fn shown(s: &AppState, id: i64) -> anyhow::Result<Value> {
     let plan = drafts::plan(&s.lib, &set, &d).ok();
     let mut v = json!(d);
     v["duration_ms"] = json!(d.tracks.iter().filter(|t| t.keep).map(|t| t.duration_ms).sum::<i64>());
+    v["recording"] = json!(crate::recorder::by_draft(d.id));
     v["target"] = json!(plan.map(|p| json!({ "music_dir": p.music_dir, "folder": p.folder, "files": p.files.iter().map(|f| &f.1).collect::<Vec<_>>(), "album_artist": p.album_artist, "compilation": p.compilation, "exists": p.exists })));
     Ok(v)
 }
@@ -64,6 +68,7 @@ async fn list(State(s): State<AppState>) -> ApiResult<Value> {
             let mut v = json!(d);
             v["duration_ms"] = json!(d.tracks.iter().filter(|t| t.keep).map(|t| t.duration_ms).sum::<i64>());
             v["track_count"] = json!(d.tracks.len());
+            v["recording"] = json!(crate::recorder::by_draft(d.id));
             v.as_object_mut().unwrap().remove("tracks");
             v
         }).collect();
@@ -225,6 +230,33 @@ async fn settings_put(State(s): State<AppState>, Json(b): Json<drafts::ImportSet
     let (settings, lib) = (s.zones.settings().clone(), s.lib.clone());
     let set = blocking(move || drafts::set_import_settings(&settings, &lib, b)).await?;
     Ok(Json(json!(set)))
+}
+
+async fn record_start(axum::Extension(who): axum::Extension<Who>, Path(id): Path<String>) -> ApiResult<Value> {
+    let owner = match &who {
+        Who::User { user, .. } => Some(user.id),
+        _ => None,
+    };
+    let draft = blocking(move || crate::recorder::start(&id, owner)).await?;
+    Ok(Json(json!({ "draft_id": draft })))
+}
+
+async fn record_stop(Path(id): Path<String>) -> ApiResult<Value> {
+    let draft = blocking(move || crate::recorder::stop(&id)).await?;
+    Ok(Json(json!({ "draft_id": draft })))
+}
+
+async fn recordings() -> ApiResult<Value> {
+    Ok(Json(json!(crate::recorder::all())))
+}
+
+async fn rec_settings_get(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::recorder::settings(s.zones.settings()))))
+}
+
+async fn rec_settings_put(State(s): State<AppState>, Json(b): Json<crate::recorder::RecSettings>) -> ApiResult<Value> {
+    let settings = s.zones.settings().clone();
+    Ok(Json(json!(blocking(move || crate::recorder::set_settings(&settings, b)).await?)))
 }
 
 async fn test_draft(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(b): Json<drafts::TestDraft>) -> ApiResult<Value> {
