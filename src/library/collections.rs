@@ -233,6 +233,19 @@ impl Library {
     // ---------- multiple artists ----------
 
     /// Albums by others on which the artist is credited on at least one track.
+    /// The artist's songs on other people's albums (compilations, soundtracks, guest spots),
+    /// in album order.
+    pub fn artist_tracks_elsewhere(&self, artist_id: i64) -> Result<Vec<Track>> {
+        let c = self.conn.lock();
+        let sql = format!(
+            "{TRACK_SELECT} WHERE al.artist_id != ?1 AND t.id IN (SELECT ta2.track_id FROM track_artists ta2 WHERE ta2.artist_id = ?1)
+             ORDER BY al.year, al.title COLLATE NOCASE, t.disc_no, t.track_no"
+        );
+        let mut st = c.prepare(&sql)?;
+        let r = st.query_map([artist_id], row_track)?;
+        Ok(r.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn appearances(&self, artist_id: i64) -> Result<Vec<Album>> {
         let c = self.conn.lock();
         let sql = format!(

@@ -150,6 +150,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tracks/{id}/waveform", get(track_waveform))
         .route("/api/albums/{id}/details", get(album_details))
         .route("/api/albums/{id}/info", get(album_info))
+        .route("/api/artists/{id}", get(artist_get))
         .route("/api/artists/{id}/info", get(artist_info))
         .route("/api/artists/{id}/news", get(artist_news))
         .route("/api/search", get(search))
@@ -1492,6 +1493,14 @@ async fn item_tag_add(State(s): State<AppState>, Path((kind, id)): Path<(String,
 async fn item_tag_remove(State(s): State<AppState>, Path((kind, id, tag)): Path<(String, i64, i64)>) -> ApiResult<Value> {
     s.lib.untag_item(&kind, id, tag)?;
     Ok(Json(json!(s.lib.item_tags(&kind, id)?)))
+}
+
+/// One artist: name, how many albums they're on, and their songs on other people's albums
+/// (for artists who only appear on compilations, the page has nothing else to show).
+async fn artist_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let a = s.lib.artists(None)?.into_iter().find(|a| a.id == id).ok_or_else(|| not_found("artist"))?;
+    let tracks = s.lib.artist_tracks_elsewhere(id)?;
+    Ok(Json(json!({ "id": a.id, "name": a.name, "album_count": a.album_count, "tracks": tracks })))
 }
 
 async fn artist_appearances(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {

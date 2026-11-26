@@ -3320,7 +3320,7 @@ async function renderArtist(id, token) {
   }
   const albums = await api(`/albums?artist_id=${encodeURIComponent(id)}`);
   if (stale(token)) return;
-  if (!albums.length) return show(h("div", { class: "empty" }, h("h2", {}, "Artist not found")));
+  if (!albums.length) return renderGuestArtist(id, token);
   const name = albums[0].artist;
   const total = albums.reduce((a, x) => a + x.track_count, 0);
   const appearsOn = h("div", {});
@@ -3352,6 +3352,37 @@ async function renderArtist(id, token) {
     h("div", { class: "grid" }, albums.map(albumCard)),
     appearsOn,
   );
+}
+
+/// An artist without albums of their own: their songs on compilations, soundtracks and other
+/// people's albums, and those albums.
+async function renderGuestArtist(id, token) {
+  const a = await api(`/artists/${encodeURIComponent(id)}`).catch(() => null);
+  const appears = a ? await api(`/artists/${encodeURIComponent(id)}/appearances`).catch(() => []) : [];
+  if (stale(token)) return;
+  if (!a) return show(h("div", { class: "empty" }, h("h2", {}, "Artist not found")));
+  await loadFavs();
+  const tracks = a.tracks || [];
+  const ids = tracks.map((t) => t.id);
+  const picture = artistArt(a.id, a.name, "clickable");
+  picture.title = "About the artist";
+  picture.addEventListener("click", () => openArtistDetail(a.id, a.name));
+  picture.append(h("button", { class: "cover-change", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(a.id, a.name); } }, icon("pencil")));
+  show(
+    h("div", { class: "artist-hero guest-artist" }, picture,
+      h("div", { style: { minWidth: 0 } },
+        h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist"),
+        h("h1", {}, a.name),
+        h("div", { class: "muted" }, `${tracks.length} song${tracks.length === 1 ? "" : "s"} on ${appears.length} album${appears.length === 1 ? "" : "s"} by others`),
+        h("div", { class: "actions", style: { marginTop: "14px" } },
+          h("button", { class: "btn primary", disabled: !ids.length, onclick: () => queue({ track_ids: ids, mode: "replace" }) }, icon("play"), "Play"),
+          h("button", { class: "btn ghost", onclick: () => openArtistDetail(a.id, a.name) }, icon("info"), "About & news"),
+          favButton("artist", a.id, true)))),
+    tracks.length ? h("div", { class: "section-title" }, "Songs") : null,
+    tracks.length ? h("table", { class: "tracks" }, h("tbody", {}, tracks.map((t, i) => trackRow(t, i, () => queue({ track_ids: ids, mode: "replace", start: i }), { number: i + 1, showAlbum: true })))) : null,
+    appears.length ? h("div", { class: "section-title" }, "Appears on") : null,
+    appears.length ? h("div", { class: "grid" }, appears.map(albumCard)) : null);
+  markPlayingTracks();
 }
 
 // ---------- search ----------

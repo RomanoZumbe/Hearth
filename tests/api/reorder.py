@@ -118,4 +118,11 @@ check("removing it", req(f"/api/artists/{aid}/image", "DELETE")[0] == 204 and re
 req(f"/api/artists/{aid}/image", "PUT", raw=red, headers={"content-type": "image/png"})
 check("uploading again after removing", req(f"/api/artists/{aid}/image")[1] == red)
 
+# ---- an artist without albums of their own (only on a compilation)
+guest = next(a for a in api("/api/artists") if a["name"] == "Other Artist")
+check("…has no albums of their own", api(f"/api/albums?artist_id={guest['id']}") == [])
+g = api(f"/api/artists/{guest['id']}")
+check("the artist: name and their songs on others' albums", g["name"] == "Other Artist" and len(g["tracks"]) >= 1 and all(t["album"] == "Hi-Res Sampler" for t in g["tracks"]), g)
+check("an unknown artist", req("/api/artists/999999")[0] == 404)
+
 print(json.dumps({"ok": ok, "fail": fail}))

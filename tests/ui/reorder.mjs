@@ -88,6 +88,15 @@ remove.click(); await sleep(800);
 check("…removed: gone on the server and on the page, the initials back", (await nativeFetch(`${BASE}/api/artists/${long.artist_id}/image`)).status === 404 && imgs().length === 0
   && !!$(".artist-hero .art .initials") && !dlg());
 
+// ---- an artist who is only on a compilation: a page, not "Artist not found"
+const guest = (await call("/artists")).find((a) => a.name === "Other Artist");
+await go(`#/artist/${guest.id}`); await sleep(900);
+check("an artist only on a compilation gets a page", text($(".artist-hero h1")) === "Other Artist" && !/not found/i.test(text(w.document.querySelector(".view"))));
+check("…with their songs and the album they appear on", w.document.querySelectorAll(".view .tracks tr[data-track]").length >= 1 && /Hi-Res Sampler/.test(text(w.document.querySelector(".view .grid"))));
+check("…and the picture's pencil", !!$(".artist-hero .cover-change"));
+await go("#/artist/999999"); await sleep(600);
+check("an artist that doesn't exist: not found", /Artist not found/.test(text(w.document.querySelector(".view"))));
+
 check("no JS errors", errors.length === 0, errors.join(" | "));
 console.log(JSON.stringify({ failures }));
 process.exit(0);
