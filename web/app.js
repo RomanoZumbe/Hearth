@@ -6939,7 +6939,29 @@ function settingsApp() {
       typeof app.calibrate === "function" ? calibrationRows() : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
-      h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?"))))));
+      appVersionRow(app, call)));
+}
+
+/// App tab: the app's version, and a check for a newer one on the server now (the app also looks
+/// once a day by itself). The app answers through `window.hearthUpdateResult`.
+function appVersionRow(app, call) {
+  const state = h("div", { class: "small muted app-update-state", role: "status" });
+  const MSG = { current: (v) => `Up to date${v ? ` (${v} is the newest)` : ""}.`, available: (v) => `Version ${v} is available: the app offers to download it.`, failed: () => "Couldn't reach the server." };
+  const check = h("button", { class: "btn ghost small", "data-action": "check-update", onclick: () => {
+    state.textContent = "Checking…";
+    check.disabled = true;
+    clearTimeout(appVersionRow.timer);
+    appVersionRow.timer = setTimeout(() => { if (state.textContent === "Checking…") { state.textContent = MSG.failed(); check.disabled = false; } }, 15000);
+    try { app.checkForUpdates(); } catch { state.textContent = MSG.failed(); check.disabled = false; }
+  } }, "Check for updates");
+  window.hearthUpdateResult = (r) => {
+    clearTimeout(appVersionRow.timer);
+    check.disabled = false;
+    state.textContent = (MSG[r?.state] || MSG.failed)(r?.version || "");
+  };
+  return h("div", { class: "device-row app-version" },
+    h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "App version"), h("div", { class: "small muted" }, call("appVersion", "?")), state),
+    typeof app.checkForUpdates === "function" ? check : null);
 }
 
 /// App tab: show what the phone plays while its audio is shared. Android only lets an app see
