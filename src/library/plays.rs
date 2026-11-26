@@ -82,6 +82,15 @@ pub fn counts(played_ms: i64, duration_ms: Option<i64>) -> bool {
     played_ms >= 30_000 / scale() && (duration_ms.is_none_or(|d| d <= 0 || played_ms * 2 >= d) || played_ms >= 240_000 / scale())
 }
 
+/// SQL (on alias `p`): the play's speakers include one of these ids (quoted safely).
+pub fn outputs_clause(ids: &[String]) -> String {
+    if ids.is_empty() {
+        return "0".into();
+    }
+    let list = ids.iter().map(|i| format!("'{}'", i.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
+    format!("EXISTS (SELECT 1 FROM json_each(p.outputs) o WHERE json_extract(o.value, '$.id') IN ({list}))")
+}
+
 /// One play.
 #[derive(Debug, Clone, Serialize)]
 pub struct Play {
@@ -206,6 +215,8 @@ pub struct PlayStart {
 pub struct PlayFilter {
     pub kind: Option<String>,
     pub zone: Option<String>,
+    /// Plays on any of these speakers (alone or in a group); used instead of `zone` when set.
+    pub outputs: Option<Vec<String>>,
     pub input: Option<String>,
     pub medium: Option<String>,
     pub counted_only: bool,
@@ -257,15 +268,19 @@ impl Library {
     /// Plays, newest first.
     pub fn plays(&self, f: &PlayFilter, limit: usize) -> Result<Vec<Play>> {
         let c = self.conn.lock();
+        let (zone, on_outputs) = match &f.outputs {
+            Some(o) => (None, format!(" AND {}", outputs_clause(o))),
+            None => (f.zone.clone(), String::new()),
+        };
         let mut st = c.prepare(&format!(
-            "SELECT {PLAY_COLS} FROM plays
-              WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR zone_id = ?2) AND (?3 IS NULL OR input_id = ?3)
+            "SELECT {PLAY_COLS} FROM plays p
+              WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR zone_id = ?2) AND (?3 IS NULL OR input_id = ?3){on_outputs}
                 AND (?4 = 0 OR counted = 1 OR ended IS NULL) AND started < ?5 AND started >= ?6 AND started < ?7
                 AND (?9 IS NULL OR medium = ?9)
               ORDER BY started DESC, id DESC LIMIT ?8"
         ))?;
         let r = st.query_map(
-            params![f.kind, f.zone, f.input, f.counted_only, f.before.unwrap_or(i64::MAX), f.from.unwrap_or(0), f.to.unwrap_or(i64::MAX), limit.clamp(1, 500) as i64, f.medium],
+            params![f.kind, zone, f.input, f.counted_only, f.before.unwrap_or(i64::MAX), f.from.unwrap_or(0), f.to.unwrap_or(i64::MAX), limit.clamp(1, 500) as i64, f.medium],
             play_row,
         )?;
         Ok(r.collect::<rusqlite::Result<_>>()?)

@@ -559,6 +559,7 @@ const isLinkedArtist = (svc, id) => S.linked.artists.some((a) => a.service === s
 
 async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
+  refreshSpeakerSelects();
   const r = route().name;
   if (r === "settings" && ["devices", "sonos", "browser", ""].includes(route().arg)) renderSettings();
   else if (r === "zones") renderZones();
@@ -694,6 +695,7 @@ function onEvent(m) {
       break;
     case "plays_changed":
       if (route().name === "history" && PLAYS.box?.isConnected) { clearTimeout(PLAYS.t); PLAYS.t = setTimeout(() => loadPlays(true), 400); }
+      else if (route().name === "history" && document.querySelector(".reports")) { clearTimeout(PLAYS.rt); PLAYS.rt = setTimeout(() => render(), 5000); }
       break;
     case "history_changed":
       if (route().name === "inputs" && HIST.box?.isConnected) { clearTimeout(HIST.t); HIST.t = setTimeout(drawHistory, 300); }
@@ -761,6 +763,7 @@ function rerenderIfZoneDependent() {
   else if (r === "settings" && route().arg === "zones") renderSettings();
   else if (r === "now") npOnZoneChange();
   else if (r === "album") markPlayingTracks();
+  if (r === "history") refreshSpeakerSelects();
   // the Equalizer opened before the zones were known (a reload, a bookmark): draw it now
   else if (r === "eq" && S.zones.size && !EQ.canvas?.isConnected) render();
 }
@@ -979,7 +982,7 @@ async function renderInputs(_arg, token) {
 }
 
 // ---------- History: everything played ("Recently played") ----------
-const PLAYS = { box: null, filter: { kind: "", zone: "", counted: false, medium: "" }, list: [], more: true };
+const PLAYS = { box: null, filter: { kind: "", output: "", counted: false, medium: "" }, list: [], more: true };
 const PLAY_KINDS = [["", "All"], ["library", "Library"], ["radio", "Radio"], ["input", "Inputs"], ["stream", "Streaming"]];
 const playKindIcon = (k) => ({ library: "album", radio: "radio", input: "mic", stream: "wave" }[k] || "album");
 function playDayLabel(ms) {
@@ -1012,8 +1015,9 @@ function playRow(p) {
 async function loadPlays(reset = false, older = false) {
   const f = PLAYS.filter;
   const q = new URLSearchParams({ limit: "60" });
+  if (PLAYS.dayFrom) { q.set("from", PLAYS.dayFrom); q.set("to", PLAYS.dayFrom + 86400000); }
   if (f.kind) q.set("kind", f.kind);
-  if (f.zone) q.set("zone", f.zone);
+  if (f.output) q.set("output", f.output);
   if (f.counted) q.set("counted", "true");
   if (f.medium) q.set("medium", f.medium);
   if (older && PLAYS.list.length) q.set("before", PLAYS.list[PLAYS.list.length - 1].started);
@@ -1028,6 +1032,7 @@ function drawPlays() {
   const days = new Map();
   for (const p of PLAYS.list) { const d = dayStart(p.started); if (!days.has(d)) days.set(d, []); days.get(d).push(p); }
   box.replaceChildren(...[
+    PLAYS.dayFrom ? h("div", { class: "plays-day-filter small" }, `Only ${playDayLabel(PLAYS.dayFrom)} · `, h("a", { href: "#", onclick: (e) => { e.preventDefault(); PLAYS.dayFrom = null; loadPlays(true); } }, "show all")) : null,
     PLAYS.list.length ? null : h("div", { class: "empty" }, h("h2", {}, "Nothing played yet"), h("p", { class: "muted" }, "What you listen to in Hearth shows up here: albums, radio, live inputs.")),
     ...[...days].map(([d, list]) => h("section", { class: "play-day", "data-day": d },
       h("div", { class: "play-day-head" }, h("span", { class: "section-title", style: { margin: 0 } }, playDayLabel(d)),
@@ -1041,7 +1046,22 @@ function drawPlays() {
     PLAYS.more && PLAYS.list.length ? h("button", { class: "btn ghost small plays-more", onclick: () => loadPlays(false, true) }, "Show more") : null,
   ].filter(Boolean));
 }
-async function renderHistory(_arg, token) {
+const HIST_TABS = [["played", "Played"], ["overview", "Overview"], ["top", "Top"], ["time", "Time"], ["places", "Places"]];
+/// A speaker select (filled in again when the speakers arrive; a reload draws before they do).
+function speakerSelect(value, onChange, label = "All speakers") {
+  const sel = h("select", { class: "select small speaker-filter", "aria-label": "Speaker" });
+  sel.fill = () => {
+    const v = sel.value || value;
+    sel.replaceChildren(h("option", { value: "" }, label), ...S.outputs.filter((o) => o.enabled !== false).sort((a, b) => a.name.localeCompare(b.name)).map((o) => h("option", { value: o.id, selected: o.id === v }, o.name)));
+  };
+  sel.fill();
+  sel.addEventListener("change", () => { value = sel.value; onChange(sel.value); });
+  return sel;
+}
+function refreshSpeakerSelects() { for (const s of document.querySelectorAll(".speaker-filter")) s.fill?.(); }
+async function renderHistory(arg, token) {
+  const tab = HIST_TABS.some(([k]) => k === arg) ? arg : "played";
+  if (tab !== "played") return renderReports(tab, token);
   const [settings] = await Promise.all([api("/plays/settings").catch(() => ({ paused: false, days: 0 })), loadMedia()]);
   if (stale(token)) return;
   const seg = h("div", { class: "seg plays-kind", role: "group", "aria-label": "Kind" }, PLAY_KINDS.map(([v, l]) =>
@@ -1050,9 +1070,7 @@ async function renderHistory(_arg, token) {
       for (const b of e.currentTarget.parentNode.children) { b.classList.toggle("on", b === e.currentTarget); b.setAttribute("aria-pressed", String(b === e.currentTarget)); }
       loadPlays(true);
     } }, l)));
-  const zone = h("select", { class: "select small", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
-    sortedZones().map((z) => h("option", { value: z.id, selected: PLAYS.filter.zone === z.id }, z.name)));
-  zone.addEventListener("change", () => { PLAYS.filter.zone = zone.value; loadPlays(true); });
+  const zone = speakerSelect(PLAYS.filter.output, (v) => { PLAYS.filter.output = v; loadPlays(true); });
   const medium = h("select", { class: "select small", "aria-label": "Medium" }, h("option", { value: "" }, "All media"),
     MEDIA.media.map((m) => h("option", { value: m.id, selected: PLAYS.filter.medium === m.id }, m.name)));
   medium.addEventListener("change", () => { PLAYS.filter.medium = medium.value; loadPlays(true); });
@@ -1067,9 +1085,328 @@ async function renderHistory(_arg, token) {
     h("div", { class: "view-head" }, h("h1", {}, "History"), h("span", { class: "spacer" }),
       h("label", { class: "small history-rec" }, h("span", { class: "switch" }, pause, h("span", { class: "track" })), "Record"),
       h("label", { class: "small muted history-keep" }, "Keep ", keep)),
+    historyTabs("played"),
     h("div", { class: "plays-tools" }, seg, zone, medium, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
     PLAYS.box);
   loadPlays(true);
+}
+
+function historyTabs(active) {
+  return h("nav", { class: "tabs history-tabs", role: "tablist" }, HIST_TABS.map(([k, l]) =>
+    h("a", { href: `#/history/${k}`, role: "tab", class: k === active ? "active" : "", "aria-selected": String(k === active) }, l)));
+}
+
+// ---------- reports: charts over the listening history ----------
+const REP = (() => {
+  let saved = {};
+  try { saved = JSON.parse(store.get("hearth.reports", "{}")) || {}; } catch { /* ignore */ }
+  return { period: "month", from: "", to: "", output: "", kind: "", medium: "", measure: "plays", topBy: "artist", timeBy: "", ...saved, colors: new Map() };
+})();
+const repSave = () => store.set("hearth.reports", JSON.stringify({ period: REP.period, from: REP.from, to: REP.to, output: REP.output, kind: REP.kind, medium: REP.medium, measure: REP.measure, topBy: REP.topBy, timeBy: REP.timeBy }));
+const PERIODS = [["week", "This week"], ["month", "This month"], ["year", "This year"], ["all", "All time"], ["custom", "Custom"]];
+/// The chosen period as times (ms) and the one before it, for comparing (same length).
+function repRange() {
+  const now = new Date();
+  const day0 = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  let from = null, to = null;
+  switch (REP.period) {
+    case "week": { const d = new Date(day0(now)); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); from = d.getTime(); break; }
+    case "month": from = new Date(now.getFullYear(), now.getMonth(), 1).getTime(); break;
+    case "year": from = new Date(now.getFullYear(), 0, 1).getTime(); break;
+    case "custom": {
+      from = REP.from ? new Date(`${REP.from}T00:00:00`).getTime() : null;
+      to = REP.to ? new Date(`${REP.to}T00:00:00`).getTime() + 86400000 : null;
+      break;
+    }
+    default: break;
+  }
+  const end = to ?? now.getTime();
+  const prev = from != null ? { from: from - (end - from), to: from } : null;
+  return { from, to, end, prev };
+}
+function repQuery(extra = {}, range = repRange()) {
+  const q = new URLSearchParams();
+  if (range.from != null) q.set("from", range.from);
+  if (range.to != null) q.set("to", range.to);
+  if (REP.output) q.set("output", REP.output);
+  if (REP.kind) q.set("kind", REP.kind);
+  if (REP.medium) q.set("medium", REP.medium);
+  for (const [k, v] of Object.entries(extra)) if (v != null && v !== "") q.set(k, v);
+  return q.toString();
+}
+const repGet = (kind, extra, range) => api(`/reports/${kind}?${repQuery(extra, range)}`);
+const fmtCount = (n) => Number(n || 0).toLocaleString();
+const fmtHours = (ms) => { const h = ms / 3600000; return h >= 10 ? `${Math.round(h)} h` : h >= 1 ? `${h.toFixed(1)} h` : `${Math.round(ms / 60000)} min`; };
+const repValue = (r) => (REP.measure === "time" ? r.time_ms : r.plays);
+const repFmt = (v) => (REP.measure === "time" ? fmtHours(v) : `${fmtCount(v)} play${v === 1 ? "" : "s"}`);
+
+/// One floating tooltip for every chart: marks carry their text in data-tip.
+function vizTip() {
+  let tip = document.getElementById("viz-tip");
+  if (!tip) { tip = h("div", { id: "viz-tip", class: "viz-tip", role: "tooltip", hidden: true }); document.body.append(tip); }
+  return tip;
+}
+function withTips(el) {
+  const show = (e) => {
+    const m = e.target.closest?.("[data-tip]");
+    const tip = vizTip();
+    if (!m || !el.contains(m)) { tip.hidden = true; return; }
+    tip.textContent = m.dataset.tip;
+    tip.hidden = false;
+    const x = e.clientX ?? m.getBoundingClientRect().left, y = e.clientY ?? m.getBoundingClientRect().top;
+    const r = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(innerWidth - r.width - 8, x + 12))}px`;
+    tip.style.top = `${Math.max(8, y - r.height - 12)}px`;
+  };
+  el.addEventListener("pointermove", show);
+  el.addEventListener("focusin", (e) => show({ target: e.target, clientX: e.target.getBoundingClientRect?.().left, clientY: e.target.getBoundingClientRect?.().top }));
+  el.addEventListener("pointerleave", () => { vizTip().hidden = true; });
+  el.addEventListener("focusout", () => { vizTip().hidden = true; });
+  return el;
+}
+const svgEl = (tag, attrs = {}, kids = []) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v);
+  for (const k of [].concat(kids)) if (k) e.append(k);
+  return e;
+};
+/// A card: a title, the chart, and a "Table" toggle that shows the same numbers as a table.
+function vizCard(title, chart, table, cls = "") {
+  const body = h("div", { class: "viz-body" }, chart);
+  let asTable = false;
+  const toggle = table ? h("button", { class: "btn ghost small viz-table-btn", "aria-pressed": "false", onclick: () => {
+    asTable = !asTable;
+    toggle.setAttribute("aria-pressed", String(asTable));
+    toggle.textContent = asTable ? "Chart" : "Table";
+    body.replaceChildren(asTable ? table() : chart);
+  } }, "Table") : null;
+  return h("section", { class: `viz-card ${cls}` }, h("div", { class: "viz-head" }, h("h3", {}, title), h("span", { class: "spacer" }), toggle), body);
+}
+function vizTable(cols, rows) {
+  return h("table", { class: "viz-table" }, h("thead", {}, h("tr", {}, cols.map((c) => h("th", {}, c)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c))))));
+}
+const vizEmpty = (text = "Nothing played in this period.") => h("div", { class: "viz-empty muted small" }, text);
+
+/// Big numbers with the change from the period before.
+function statTiles(cur, prev) {
+  const tile = (label, v, pv, fmt, key) => {
+    const d = pv == null || pv === 0 ? null : (v - pv) / pv;
+    return h("div", { class: "stat-tile", "data-stat": key }, h("div", { class: "stat-label" }, label), h("div", { class: "stat-value" }, fmt(v)),
+      d == null ? h("div", { class: "stat-delta muted" }, prev ? "–" : "") : Math.round(d * 100) === 0 ? h("div", { class: "stat-delta muted" }, "same as before")
+        : h("div", { class: `stat-delta ${d > 0 ? "up" : "down"}` }, `${d > 0 ? "▲" : "▼"} ${Math.abs(Math.round(d * 100))}%`, h("span", { class: "muted" }, " vs. before")));
+  };
+  return h("div", { class: "stat-tiles" },
+    tile("Plays", cur.plays, prev?.plays, fmtCount, "plays"),
+    tile("Listening time", cur.time_ms, prev?.time_ms, fmtHours, "time"),
+    tile("Artists", cur.artists, prev?.artists, fmtCount, "artists"),
+    tile("Albums", cur.albums, prev?.albums, fmtCount, "albums"),
+    tile("Days with music", cur.days, prev?.days, fmtCount, "days"),
+    tile("Longest streak", cur.streak?.longest || 0, prev?.streak?.longest, (n) => `${n} day${n === 1 ? "" : "s"}`, "streak"));
+}
+
+/// Vertical bars over time (one series, the theme's accent): a bar per day, week or month.
+function timeBars(series, by, onPick) {
+  if (!series.length) return vizEmpty();
+  const W = Math.max(860, series.length * 14), H = 220, pad = { l: 44, r: 6, t: 10, b: 22 };
+  const vals = series.map(repValue), max = Math.max(1, ...vals);
+  const nice = (m) => { const p = 10 ** Math.floor(Math.log10(m)); return Math.ceil(m / p) * p; };
+  const top = REP.measure === "time" ? Math.max(3600000, Math.ceil(max / 3600000) * 3600000) : nice(max);
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b, bw = iw / series.length;
+  const g = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "viz-svg time-bars", role: "img", "aria-label": `${REP.measure === "time" ? "Listening time" : "Plays"} per ${by}` });
+  for (let i = 0; i <= 2; i++) {
+    const v = (top * i) / 2, y = pad.t + ih - (ih * v) / top;
+    g.append(svgEl("line", { x1: pad.l, x2: W - pad.r, y1: y, y2: y, class: "viz-grid" }), svgEl("text", { x: pad.l - 6, y: y + 4, class: "viz-axis", "text-anchor": "end" }, [document.createTextNode(REP.measure === "time" ? fmtHours(v) : fmtCount(Math.round(v)))]));
+  }
+  const label = (k) => (by === "month" ? new Date(`${k}-01T00:00:00`).toLocaleDateString([], { month: "short", year: "2-digit" }) : new Date(`${k}T00:00:00`).toLocaleDateString([], { day: "numeric", month: "short" }));
+  const every = Math.ceil(series.length / 8);
+  series.forEach((s, i) => {
+    const v = repValue(s), hgt = Math.max(v > 0 ? 2 : 0, (ih * v) / top), x = pad.l + i * bw + 1, w = Math.max(1, bw - 2), y = pad.t + ih - hgt, r = Math.min(4, w / 2, hgt);
+    const d = hgt > 0 ? `M${x},${pad.t + ih}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${pad.t + ih}Z` : "";
+    const tip = `${by === "week" ? "Week of " : ""}${label(s.key)}${by === "day" ? "" : ""}: ${fmtCount(s.plays)} play${s.plays === 1 ? "" : "s"} · ${fmtHours(s.time_ms)}`;
+    const hit = svgEl("rect", { x: pad.l + i * bw, y: pad.t, width: bw, height: ih, class: "viz-hit", "data-tip": tip, "data-key": s.key, tabindex: 0 });
+    hit.addEventListener("click", () => onPick?.(s.key));
+    g.append(svgEl("path", { d, class: "viz-bar" }), hit);
+    if (i % every === 0) g.append(svgEl("text", { x: pad.l + i * bw + bw / 2, y: H - 6, class: "viz-axis", "text-anchor": "middle" }, [document.createTextNode(label(s.key))]));
+  });
+  return withTips(h("div", { class: "viz-scroll" }, g));
+}
+
+/// A ranked list with bars (one series): pictures, names, the value; a click opens the page.
+function rankBars(rows, opts = {}) {
+  if (!rows.length) return vizEmpty();
+  const max = Math.max(1, ...rows.map(repValue));
+  return withTips(h("ol", { class: "rank-bars" }, rows.map((r, i) => {
+    const href = opts.href?.(r);
+    const tag = href ? "a" : "div";
+    return h("li", {}, h(tag, { class: "rank-row", href, "data-tip": `${r.label}${r.sub ? ` — ${r.sub}` : ""}: ${fmtCount(r.plays)} play${r.plays === 1 ? "" : "s"} · ${fmtHours(r.time_ms)}` },
+      h("span", { class: "rank-n" }, i + 1),
+      opts.art ? (r.art_url ? urlArt(r.art_url, r.label, "rank-art") : art(null, r.label, "rank-art")) : null,
+      h("span", { class: "rank-text" }, h("span", { class: "ellipsis rank-label" }, r.label), r.sub ? h("span", { class: "ellipsis small muted" }, r.sub) : null,
+        h("span", { class: "rank-track" }, (() => { const b = h("span", { class: "rank-bar" }); b.style.width = repValue(r) > 0 ? `${Math.max(2, (repValue(r) / max) * 100)}%` : "0"; return b; })())),
+      h("span", { class: "rank-v small" }, repFmt(repValue(r)))));
+  })));
+}
+
+/// When you listen: hour × weekday cells, one hue from faint to strong (with a legend).
+function heatmap(m) {
+  const vals = (REP.measure === "time" ? m.time_ms : m.plays);
+  const max = Math.max(0, ...vals.flat());
+  if (!max) return vizEmpty();
+  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const level = (v) => (v <= 0 ? 0 : Math.min(5, 1 + Math.floor((v / max) * 4.999)));
+  const grid = h("div", { class: "heatmap", role: "grid", "aria-label": "When you listen: hour of day by weekday" },
+    h("span", { class: "hm-corner" }), ...Array.from({ length: 24 }, (_, hr) => h("span", { class: "hm-hour" }, hr % 6 === 0 ? String(hr).padStart(2, "0") : "")),
+    ...days.flatMap((d, di) => [h("span", { class: "hm-day" }, d), ...Array.from({ length: 24 }, (_, hr) => {
+      const v = vals[di][hr];
+      return h("span", { class: `hm-cell l${level(v)}`, tabindex: v ? 0 : -1, role: "gridcell", "data-tip": `${d} ${String(hr).padStart(2, "0")}:00–${String((hr + 1) % 24).padStart(2, "0")}:00: ${fmtCount(m.plays[di][hr])} plays · ${fmtHours(m.time_ms[di][hr])}` });
+    })]));
+  const legend = h("div", { class: "hm-legend small muted" }, "Less", [0, 1, 2, 3, 4, 5].map((l) => h("span", { class: `hm-cell l${l}` })), "More");
+  return withTips(h("div", {}, grid, legend));
+}
+
+/// The year as days (columns of weeks), one hue from faint to strong; a click opens the day.
+function calendar(series, onPick) {
+  const byDay = new Map(series.map((s) => [s.key, s]));
+  const end = new Date(); end.setHours(0, 0, 0, 0);
+  const start = new Date(end); start.setDate(start.getDate() - 364 - ((start.getDay() + 6) % 7));
+  const max = Math.max(0, ...series.map(repValue));
+  const level = (v) => (v <= 0 ? 0 : Math.min(5, 1 + Math.floor((v / Math.max(1, max)) * 4.999)));
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const weeks = [];
+  for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 7)) {
+    const wk = [];
+    for (let i = 0; i < 7; i++) { const x = new Date(d); x.setDate(x.getDate() + i); wk.push(x > end ? null : x); }
+    weeks.push(wk);
+  }
+  let lastMonth = -1;
+  const grid = h("div", { class: "calendar", role: "grid", "aria-label": "Listening per day over the last year" }, weeks.map((wk) => {
+    const first = wk[0];
+    const m = first.getMonth();
+    // a month's name where it starts, not in a first column that's about to change month
+    const label = m !== lastMonth && !(lastMonth === -1 && first.getDate() > 21) ? first.toLocaleDateString([], { month: "short" }) : "";
+    lastMonth = m;
+    return h("div", { class: "cal-week" }, h("span", { class: "cal-month" }, label), wk.map((d) => {
+      if (!d) return h("span", { class: "cal-day none" });
+      const s = byDay.get(iso(d)), v = s ? repValue(s) : 0;
+      const cell = h("span", { class: `cal-day hm-cell l${level(v)}`, tabindex: v ? 0 : -1, role: "gridcell", "data-key": iso(d),
+        "data-tip": `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" })}: ${s ? `${fmtCount(s.plays)} plays · ${fmtHours(s.time_ms)}` : "nothing"}` });
+      if (s) cell.addEventListener("click", () => onPick?.(iso(d)));
+      return cell;
+    }));
+  }));
+  const wrap = h("div", { class: "viz-scroll" }, grid);
+  requestAnimationFrame(() => { wrap.scrollLeft = wrap.scrollWidth; }); // today in view on a narrow screen
+  return withTips(wrap);
+}
+
+/// Shares as a ring (fixed colour per entity, at most six and "Other"), with a legend of values.
+function ring(rows, title, key = title) {
+  rows = rows.filter((r) => repValue(r) > 0);
+  if (!rows.length) return vizEmpty();
+  const total = rows.reduce((a, r) => a + repValue(r), 0);
+  let parts = rows.slice(0, 6);
+  if (rows.length > 6) parts = [...parts, { key: "__other", label: "Other", plays: rows.slice(6).reduce((a, r) => a + r.plays, 0), time_ms: rows.slice(6).reduce((a, r) => a + r.time_ms, 0) }];
+  // a colour stays with its entity (first come, first served per chart), never with its rank
+  const colors = REP.colors.get(key) || new Map();
+  REP.colors.set(key, colors);
+  for (const p of parts) if (p.key !== "__other" && !colors.has(p.key) && colors.size < 6) colors.set(p.key, colors.size + 1);
+  const slot = (p) => (p.key === "__other" || !colors.has(p.key) ? "other" : colors.get(p.key));
+  const R = 52, C = 2 * Math.PI * R, gap = parts.length > 1 ? 2 : 0;
+  const g = svgEl("svg", { viewBox: "0 0 140 140", class: "viz-ring", role: "img", "aria-label": title });
+  let at = 0;
+  for (const p of parts) {
+    const len = (repValue(p) / total) * C;
+    g.append(svgEl("circle", { cx: 70, cy: 70, r: R, class: `ring-seg s${slot(p)}`, "stroke-dasharray": `${Math.max(0.5, len - gap)} ${C}`, "stroke-dashoffset": -at, transform: "rotate(-90 70 70)",
+      "data-tip": `${p.label}: ${repFmt(repValue(p))} (${Math.round((repValue(p) / total) * 100)}%)`, tabindex: 0 }));
+    at += len;
+  }
+  g.append(svgEl("text", { x: 70, y: 68, class: "ring-total", "text-anchor": "middle" }, [document.createTextNode(REP.measure === "time" ? fmtHours(total) : fmtCount(total))]),
+    svgEl("text", { x: 70, y: 84, class: "ring-sub", "text-anchor": "middle" }, [document.createTextNode(REP.measure === "time" ? "listened" : "plays")]));
+  const legend = h("ul", { class: "ring-legend" }, parts.map((p) => h("li", { "data-key": p.key }, h("span", { class: `ring-dot s${slot(p)}` }), h("span", { class: "ellipsis" }, p.label),
+    h("span", { class: "ring-v small" }, `${Math.round((repValue(p) / total) * 100)}%`))));
+  return withTips(h("div", { class: "ring-wrap" }, g, legend));
+}
+const rankTable = (rows) => () => vizTable(["#", "Name", "", "Plays", "Time"], rows.map((r, i) => [i + 1, r.label, r.sub || "", fmtCount(r.plays), fmtHours(r.time_ms)]));
+
+/// The filter row above the charts: period (and its dates), speaker, source, medium, measure.
+function reportFilters(tab, redraw) {
+  const seg = (opts, val, set, cls) => h("div", { class: `seg ${cls}`, role: "group" }, opts.map(([v, l]) => h("button", { class: val === v ? "on" : "", "data-value": v, "aria-pressed": String(val === v),
+    onclick: () => { set(v); repSave(); redraw(); } }, l)));
+  const fromIn = h("input", { type: "date", class: "rename-input", value: REP.from, "aria-label": "From" });
+  const toIn = h("input", { type: "date", class: "rename-input", value: REP.to, "aria-label": "To" });
+  for (const i of [fromIn, toIn]) i.addEventListener("change", () => { REP.from = fromIn.value; REP.to = toIn.value; repSave(); redraw(); });
+  const kind = h("select", { class: "select small", "aria-label": "Source" }, [["", "All sources"], ["library", "Library"], ["radio", "Radio"], ["input", "Live inputs"], ["stream", "Streaming"]].map(([v, l]) => h("option", { value: v, selected: REP.kind === v }, l)));
+  kind.addEventListener("change", () => { REP.kind = kind.value; repSave(); redraw(); });
+  const medium = h("select", { class: "select small", "aria-label": "Medium" }, h("option", { value: "" }, "All media"), MEDIA.media.map((m) => h("option", { value: m.id, selected: REP.medium === m.id }, m.name)));
+  medium.addEventListener("change", () => { REP.medium = medium.value; repSave(); redraw(); });
+  return h("div", { class: "report-filters" },
+    seg(PERIODS, REP.period, (v) => { REP.period = v; }, "rep-period"),
+    REP.period === "custom" ? h("span", { class: "rep-dates" }, fromIn, "–", toIn) : null,
+    speakerSelect(REP.output, (v) => { REP.output = v; repSave(); redraw(); }),
+    kind, medium,
+    tab !== "overview" ? seg([["plays", "Plays"], ["time", "Time"]], REP.measure, (v) => { REP.measure = v; }, "rep-measure") : null);
+}
+
+/// Open the Played list for one day (from a bar or a calendar square).
+function showDay(key) {
+  PLAYS.dayFrom = new Date(`${key}T00:00:00`).getTime();
+  location.hash = "#/history/played";
+}
+
+async function renderReports(tab, token) {
+  await loadMedia();
+  if (stale(token)) return;
+  const box = h("div", { class: "reports" });
+  const draw = async () => {
+    const my = (draw.n = (draw.n || 0) + 1);
+    const range = repRange();
+    filters.replaceWith((filters = reportFilters(tab, draw)));
+    box.replaceChildren(h("div", { class: "viz-loading muted small" }, "Working it out…"));
+    const span = range.end - (range.from ?? (range.end - 400 * 86400000));
+    const autoBy = span <= 32 * 86400000 ? "day" : span <= 370 * 86400000 ? "week" : "month";
+    const by = tab === "time" && REP.timeBy ? REP.timeBy : autoBy;
+    let parts;
+    try {
+      if (tab === "overview") {
+        const [sum, prev, series, artists, albums] = await Promise.all([repGet("summary", {}, range), range.prev ? repGet("summary", {}, range.prev) : null, repGet("time", { by: autoBy }, range),
+          repGet("top", { by: "artist", limit: 5 }, range), repGet("top", { by: "album", limit: 5 }, range)]);
+        parts = [statTiles(sum, prev),
+          vizCard(`Listening per ${autoBy}`, timeBars(series.series, autoBy, autoBy === "day" ? showDay : null), () => vizTable([autoBy, "Plays", "Time"], series.series.map((s) => [s.key, fmtCount(s.plays), fmtHours(s.time_ms)])), "wide"),
+          vizCard("Top artists", rankBars(artists.rows, { art: true, href: (r) => (r.artist_id ? `#/artist/${r.artist_id}` : null) }), rankTable(artists.rows)),
+          vizCard("Top albums", rankBars(albums.rows, { art: true, href: (r) => (r.album_id ? `#/album/${r.album_id}` : null) }), rankTable(albums.rows))];
+      } else if (tab === "top") {
+        await (catsCache ? null : getTags().catch(() => null));
+        const kinds = [["artist", "Artists"], ["album", "Albums"], ["track", "Tracks"], ["genre", "Genres"], ...(catsCache || []).filter((c) => c.kind !== "genre").map((c) => [`tag:${c.id}`, c.name])];
+        if (!kinds.some(([k]) => k === REP.topBy)) REP.topBy = "artist";
+        const res = await repGet("top", { by: REP.topBy, limit: 50, measure: REP.measure }, range);
+        const href = (r) => REP.topBy === "artist" ? (r.artist_id ? `#/artist/${r.artist_id}` : null) : REP.topBy === "album" || REP.topBy === "track" ? (r.album_id ? `#/album/${r.album_id}` : null) : `#/tag/${r.key}`;
+        parts = [h("div", { class: "seg top-by", role: "group" }, kinds.map(([k, l]) => h("button", { class: REP.topBy === k ? "on" : "", "data-value": k, onclick: () => { REP.topBy = k; repSave(); draw(); } }, l))),
+          vizCard(kinds.find(([k]) => k === REP.topBy)[1], rankBars(res.rows, { art: ["artist", "album", "track"].includes(REP.topBy), href }), rankTable(res.rows), "wide")];
+      } else if (tab === "time") {
+        const yearRange = { from: Date.now() - 371 * 86400000, to: null };
+        const [hw, series, year] = await Promise.all([repGet("time", { by: "hour_weekday" }, range), repGet("time", { by }, range), repGet("time", { by: "day" }, { ...range, from: yearRange.from, to: null })]);
+        const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+        parts = [vizCard("When you listen", heatmap(hw), () => vizTable(["", ...Array.from({ length: 24 }, (_, i) => String(i))], days.map((d, i) => [d, ...(REP.measure === "time" ? hw.time_ms[i].map((v) => fmtHours(v)) : hw.plays[i])])), "wide"),
+          vizCard("The last year, day by day", calendar(year.series, showDay), () => vizTable(["Day", "Plays", "Time"], year.series.map((s) => [s.key, fmtCount(s.plays), fmtHours(s.time_ms)])), "wide"),
+          vizCard(h("span", {}, "Over time ", h("span", { class: "seg rep-by", role: "group" }, [["day", "Days"], ["week", "Weeks"], ["month", "Months"]].map(([k, l]) => h("button", { class: by === k ? "on" : "", "data-value": k, onclick: () => { REP.timeBy = k; repSave(); draw(); } }, l)))),
+            timeBars(series.series, by, by === "day" ? showDay : null), () => vizTable([by, "Plays", "Time"], series.series.map((s) => [s.key, fmtCount(s.plays), fmtHours(s.time_ms)])), "wide")];
+      } else {
+        const want = [["zone", "Zones"], ["speaker", "Speakers"], ["source", "Sources"], ["medium", "Media"], ["quality", "Quality"]];
+        const res = await Promise.all(want.map(([b]) => repGet("places", { by: b, measure: REP.measure }, range)));
+        parts = want.map(([b, l], i) => {
+          const rows = res[i].rows.map((r) => (b === "medium" && r.key ? { ...r, label: mediumById(r.key)?.name || r.label } : r));
+          return vizCard(l, ring(rows, l, b), () => vizTable(["", "Plays", "Time"], rows.map((r) => [r.label, fmtCount(r.plays), fmtHours(r.time_ms)])), `place-${b}`);
+        });
+      }
+    } catch (e) {
+      parts = [h("div", { class: "empty" }, `Couldn't work it out: ${e.message}`)];
+    }
+    if (my !== draw.n || stale(token)) return;
+    box.replaceChildren(...parts);
+  };
+  let filters = h("div");
+  show(h("div", { class: "view-head" }, h("h1", {}, "History")), historyTabs(tab), filters, box);
+  draw();
 }
 
 // ---------- listening history ("Recently heard") ----------

@@ -1,0 +1,342 @@
+//! Reports over `plays` (the listening history): top lists, time patterns, places, and totals.
+//! Every report takes a period and filters (zone, kind of source, medium) and counts either
+//! plays (counted ones, by the Last.fm rule) or listening time (everything heard, skips too).
+//! Times are bucketed in the server's local time zone.
+
+use anyhow::{bail, Result};
+use rusqlite::types::Value as Sql;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::Library;
+
+/// What every report is about.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Scope {
+    /// Start and end of the period (ms); absent: everything.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub zone: Option<String>,
+    /// Plays on any of these speakers (alone or in a group); used instead of `zone` when set.
+    pub outputs: Option<Vec<String>>,
+    /// 'library', 'radio', 'input', 'stream'.
+    pub kind: Option<String>,
+    pub medium: Option<String>,
+}
+
+impl Scope {
+    /// The WHERE clause (on table alias `p`) and its parameters.
+    fn sql(&self) -> (String, Vec<Sql>) {
+        let mut w = vec!["p.started >= ?".to_string(), "p.started < ?".to_string()];
+        let mut a = vec![Sql::Integer(self.from.unwrap_or(0)), Sql::Integer(self.to.unwrap_or(i64::MAX))];
+        match (&self.outputs, &self.zone) {
+            (Some(o), _) => w.push(super::plays::outputs_clause(o)),
+            (None, Some(z)) => {
+                w.push("p.zone_id = ?".into());
+                a.push(Sql::Text(z.clone()));
+            }
+            _ => {}
+        }
+        if let Some(k) = &self.kind {
+            w.push("p.kind = ?".into());
+            a.push(Sql::Text(k.clone()));
+        }
+        if let Some(m) = &self.medium {
+            w.push("p.medium = ?".into());
+            a.push(Sql::Text(m.clone()));
+        }
+        (w.join(" AND "), a)
+    }
+}
+
+/// One row of a ranked or grouped report.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Row {
+    pub key: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sub: String,
+    /// Counted plays.
+    pub plays: i64,
+    /// Everything heard (ms), skips included.
+    pub time_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_url: Option<String>,
+}
+
+fn order(measure: &str) -> &'static str {
+    if measure == "time" { "time_ms DESC, plays DESC" } else { "plays DESC, time_ms DESC" }
+}
+
+const SUMS: &str = "SUM(p.counted) AS plays, SUM(p.played_ms) AS time_ms";
+
+/// The local-time expression of a play's start, for strftime.
+const LOCAL: &str = "p.started / 1000, 'unixepoch', 'localtime'";
+
+impl Library {
+    /// Top artists, albums, tracks, genres or a tag category's tags.
+    pub fn report_top(&self, scope: &Scope, by: &str, measure: &str, limit: usize) -> Result<Vec<Row>> {
+        let (w, args) = scope.sql();
+        let limit = limit.clamp(1, 500);
+        let ord = order(measure);
+        let sql = match by {
+            "artist" => format!(
+                "SELECT lower(trim(p.artist)) AS k, MIN(p.artist), '', {SUMS}, NULL, NULL,
+                        (SELECT a.id FROM artists a WHERE lower(trim(a.name)) = lower(trim(p.artist)) LIMIT 1) FROM plays p
+                  WHERE {w} AND trim(p.artist) != '' GROUP BY k HAVING plays > 0 OR time_ms > 0 ORDER BY {ord} LIMIT {limit}"
+            ),
+            "album" => format!(
+                "SELECT lower(trim(p.album)) || char(31) || lower(trim(COALESCE(NULLIF(p.album_artist, ''), p.artist))) AS k, MIN(p.album),
+                        MIN(COALESCE(NULLIF(p.album_artist, ''), p.artist)), {SUMS}, MAX(p.album_id), NULL, NULL FROM plays p
+                  WHERE {w} AND trim(p.album) != '' AND p.kind != 'radio' GROUP BY k ORDER BY {ord} LIMIT {limit}"
+            ),
+            "track" => format!(
+                "SELECT COALESCE(CAST(p.track_id AS TEXT), lower(trim(p.title)) || char(31) || lower(trim(p.artist))) AS k, MIN(p.title), MIN(p.artist),
+                        {SUMS}, MAX(p.album_id), MAX(p.track_id), NULL FROM plays p
+                  WHERE {w} GROUP BY k ORDER BY {ord} LIMIT {limit}"
+            ),
+            "genre" => self.tag_report_sql(&w, ord, limit, "(SELECT id FROM tag_categories WHERE kind = 'genre')"),
+            other => match other.strip_prefix("tag:").and_then(|c| c.parse::<i64>().ok()) {
+                Some(cat) => self.tag_report_sql(&w, ord, limit, &cat.to_string()),
+                None => bail!("top: by artist, album, track, genre or tag:<category id>"),
+            },
+        };
+        let c = self.conn.lock();
+        let mut st = c.prepare(&sql)?;
+        let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+            let album_id: Option<i64> = r.get(5)?;
+            let artist_id: Option<i64> = r.get(7)?;
+            Ok(Row {
+                key: r.get(0)?,
+                label: r.get(1)?,
+                sub: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                plays: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                time_ms: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                album_id,
+                track_id: r.get(6)?,
+                artist_id,
+                art_url: album_id.filter(|a| *a > 0).map(|a| format!("/api/albums/{a}/art")).or_else(|| artist_id.map(|a| format!("/api/artists/{a}/image"))),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Plays by tag: a track's own tags and its album's, once each (library plays only).
+    fn tag_report_sql(&self, w: &str, ord: &str, limit: usize, category: &str) -> String {
+        format!(
+            "WITH pt AS (
+                 SELECT DISTINCT p.id AS pid, x.tag_id FROM plays p
+                   JOIN (SELECT e.track_id AS tid, e.tag_id FROM track_tags_eff e
+                         UNION SELECT t.id, a.tag_id FROM tracks t JOIN album_tags_eff a ON a.album_id = t.album_id) x ON x.tid = p.track_id
+                  WHERE {w} AND p.kind = 'library')
+             SELECT CAST(g.id AS TEXT), g.name, '', SUM(p.counted) AS plays, SUM(p.played_ms) AS time_ms, NULL, NULL, NULL
+               FROM pt JOIN plays p ON p.id = pt.pid JOIN tags g ON g.id = pt.tag_id
+              WHERE g.category_id = {category} GROUP BY g.id ORDER BY {ord} LIMIT {limit}"
+        )
+    }
+
+    /// Time patterns: `hour_weekday` (7 × 24), or a series per `day`, `week` or `month`.
+    pub fn report_time(&self, scope: &Scope, by: &str) -> Result<Value> {
+        let (w, args) = scope.sql();
+        let c = self.conn.lock();
+        match by {
+            "hour_weekday" => {
+                // weekday 0 = Monday … 6 = Sunday
+                let sql = format!(
+                    "SELECT (CAST(strftime('%w', {LOCAL}) AS INTEGER) + 6) % 7, CAST(strftime('%H', {LOCAL}) AS INTEGER), {SUMS}
+                       FROM plays p WHERE {w} GROUP BY 1, 2"
+                );
+                let mut plays = vec![vec![0i64; 24]; 7];
+                let mut time = vec![vec![0i64; 24]; 7];
+                let mut st = c.prepare(&sql)?;
+                let mut rows = st.query(rusqlite::params_from_iter(args.iter()))?;
+                while let Some(r) = rows.next()? {
+                    let (d, h): (i64, i64) = (r.get(0)?, r.get(1)?);
+                    plays[d as usize][h as usize] = r.get::<_, Option<i64>>(2)?.unwrap_or(0);
+                    time[d as usize][h as usize] = r.get::<_, Option<i64>>(3)?.unwrap_or(0);
+                }
+                Ok(json!({ "by": "hour_weekday", "plays": plays, "time_ms": time }))
+            }
+            "day" | "week" | "month" => {
+                let bucket = match by {
+                    "day" => format!("strftime('%Y-%m-%d', {LOCAL})"),
+                    // ISO-like week: the Monday it starts on
+                    "week" => format!("date({LOCAL}, '-' || ((CAST(strftime('%w', {LOCAL}) AS INTEGER) + 6) % 7) || ' days')"),
+                    _ => format!("strftime('%Y-%m', {LOCAL})"),
+                };
+                let sql = format!("SELECT {bucket} AS b, {SUMS} FROM plays p WHERE {w} GROUP BY b ORDER BY b");
+                let mut st = c.prepare(&sql)?;
+                let rows: Vec<Value> = st
+                    .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                        Ok(json!({ "key": r.get::<_, String>(0)?, "plays": r.get::<_, Option<i64>>(1)?.unwrap_or(0), "time_ms": r.get::<_, Option<i64>>(2)?.unwrap_or(0) }))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(json!({ "by": by, "series": rows }))
+            }
+            _ => bail!("time: by hour_weekday, day, week or month"),
+        }
+    }
+
+    /// Places: by `zone`, `speaker`, `source` (kind), `medium` or `quality`.
+    pub fn report_places(&self, scope: &Scope, by: &str, measure: &str) -> Result<Vec<Row>> {
+        let (w, args) = scope.sql();
+        let ord = order(measure);
+        let sql = match by {
+            // each combination of speakers is a place of its own (a group isn't its first speaker's zone)
+            "zone" => format!(
+                "SELECT CASE WHEN p.outputs IN ('', '[]') THEN COALESCE(p.input_id, p.zone_id, '')
+                             ELSE (SELECT group_concat(id, '+') FROM (SELECT json_extract(o.value, '$.id') AS id FROM json_each(p.outputs) o ORDER BY id)) END AS k,
+                        MAX(p.zone_name), '', {SUMS} FROM plays p WHERE {w} GROUP BY k ORDER BY {ord}"
+            ),
+            "speaker" => format!(
+                "SELECT json_extract(o.value, '$.id'), MIN(json_extract(o.value, '$.name')), MIN(json_extract(o.value, '$.kind')), {SUMS}
+                   FROM plays p, json_each(p.outputs) o WHERE {w} GROUP BY 1 ORDER BY {ord}"
+            ),
+            "source" => format!("SELECT p.kind, p.kind, '', {SUMS} FROM plays p WHERE {w} GROUP BY 1 ORDER BY {ord}"),
+            "medium" => format!("SELECT COALESCE(p.medium, ''), COALESCE(p.medium, ''), '', {SUMS} FROM plays p WHERE {w} AND p.kind = 'input' GROUP BY 1 ORDER BY {ord}"),
+            "quality" => format!(
+                "SELECT CASE WHEN p.lossless = 1 AND (COALESCE(p.rate, 0) > 48000 OR COALESCE(p.bits, 0) > 16) THEN 'hires'
+                             WHEN p.lossless = 1 THEN 'lossless' WHEN p.lossless = 0 THEN 'lossy' ELSE 'unknown' END AS q,
+                        '', '', {SUMS} FROM plays p WHERE {w} GROUP BY q ORDER BY {ord}"
+            ),
+            _ => bail!("places: by zone, speaker, source, medium or quality"),
+        };
+        let c = self.conn.lock();
+        let mut st = c.prepare(&sql)?;
+        let rows = st.query_map(rusqlite::params_from_iter(args.iter()), |r| {
+            let key: String = r.get::<_, Option<String>>(0)?.unwrap_or_default();
+            let label: String = r.get::<_, Option<String>>(1)?.filter(|l| !l.is_empty()).unwrap_or_else(|| key.clone());
+            Ok(Row {
+                label: match by {
+                    "quality" => match key.as_str() { "hires" => "Hi-res", "lossless" => "Lossless", "lossy" => "Lossy", _ => "Unknown" }.to_string(),
+                    "source" => match key.as_str() { "library" => "Library", "radio" => "Radio", "input" => "Live inputs", "stream" => "Streaming", k => k }.to_string(),
+                    "medium" if key.is_empty() => "No medium".into(),
+                    _ => label,
+                },
+                key,
+                sub: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                plays: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                time_ms: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                album_id: None,
+                track_id: None,
+                artist_id: None,
+                art_url: None,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Totals: plays, time, skips, how many artists/albums/tracks, sessions (a pause of more
+    /// than 30 minutes starts a new one), the longest session, day streaks.
+    pub fn report_summary(&self, scope: &Scope) -> Result<Value> {
+        let (w, args) = scope.sql();
+        let c = self.conn.lock();
+        let (plays, time, skips, artists, albums, tracks, first, last): (i64, i64, i64, i64, i64, i64, Option<i64>, Option<i64>) = c.query_row(
+            &format!(
+                "SELECT COALESCE(SUM(p.counted), 0), COALESCE(SUM(p.played_ms), 0), COALESCE(SUM(p.skipped), 0),
+                        COUNT(DISTINCT CASE WHEN p.counted = 1 AND trim(p.artist) != '' THEN lower(trim(p.artist)) END),
+                        COUNT(DISTINCT CASE WHEN p.counted = 1 AND trim(p.album) != '' AND p.kind != 'radio' THEN lower(trim(p.album)) || char(31) || lower(trim(COALESCE(NULLIF(p.album_artist, ''), p.artist))) END),
+                        COUNT(DISTINCT CASE WHEN p.counted = 1 THEN COALESCE(CAST(p.track_id AS TEXT), lower(p.title) || char(31) || lower(p.artist)) END),
+                        MIN(p.started), MAX(p.started)
+                   FROM plays p WHERE {w}"
+            ),
+            rusqlite::params_from_iter(args.iter()),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+        )?;
+        // sessions: plays in time order, a gap over 30 minutes starts a new one
+        let spans: Vec<(i64, i64)> = {
+            let mut st = c.prepare(&format!("SELECT p.started, COALESCE(p.ended, p.started + p.played_ms) FROM plays p WHERE {w} ORDER BY p.started"))?;
+            let r = st.query_map(rusqlite::params_from_iter(args.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        let mut sessions = 0;
+        let mut longest = (0i64, 0i64, 0i64); // (length ms, start, end)
+        let mut cur: Option<(i64, i64)> = None;
+        for (s, e) in spans {
+            match cur {
+                Some((cs, ce)) if s - ce <= 30 * 60_000 => cur = Some((cs, ce.max(e))),
+                _ => {
+                    if let Some((cs, ce)) = cur {
+                        if ce - cs > longest.0 {
+                            longest = (ce - cs, cs, ce);
+                        }
+                    }
+                    sessions += 1;
+                    cur = Some((s, e));
+                }
+            }
+        }
+        if let Some((cs, ce)) = cur {
+            if ce - cs > longest.0 {
+                longest = (ce - cs, cs, ce);
+            }
+        }
+        // day streaks (local days with a counted play)
+        let days: Vec<String> = {
+            let mut st = c.prepare(&format!("SELECT DISTINCT strftime('%Y-%m-%d', {LOCAL}) FROM plays p WHERE {w} AND p.counted = 1 ORDER BY 1"))?;
+            let r = st.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        let parsed: Vec<chrono::NaiveDate> = days.iter().filter_map(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).collect();
+        let (mut best, mut run) = (0, 0);
+        for (i, d) in parsed.iter().enumerate() {
+            run = if i > 0 && (*d - parsed[i - 1]).num_days() == 1 { run + 1 } else { 1 };
+            best = best.max(run);
+        }
+        let today = chrono::Local::now().date_naive();
+        let current = match parsed.last() {
+            Some(l) if (today - *l).num_days() <= 1 => run,
+            _ => 0,
+        };
+        Ok(json!({
+            "plays": plays, "time_ms": time, "skips": skips,
+            "artists": artists, "albums": albums, "tracks": tracks,
+            "days": days.len(), "sessions": sessions,
+            "longest_session": { "ms": longest.0, "start": longest.1, "end": longest.2 },
+            "streak": { "longest": best, "current": current },
+            "first": first, "last": last,
+        }))
+    }
+}
+
+/// A named period ("week", "month", "year", "all") ending now, in local time: (from, to) in ms.
+pub fn period(name: &str) -> Result<(Option<i64>, Option<i64>)> {
+    use chrono::{Datelike, Local, TimeZone};
+    let now = Local::now();
+    let start = |d: chrono::NaiveDate| Local.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().map(|t| t.timestamp_millis());
+    let today = now.date_naive();
+    Ok(match name {
+        "all" => (None, None),
+        "today" => (start(today), None),
+        "week" => (start(today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64)), None),
+        "month" => (start(today.with_day(1).unwrap()), None),
+        "year" => (start(chrono::NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap()), None),
+        "7d" => (Some(now.timestamp_millis() - 7 * 86_400_000), None),
+        "30d" => (Some(now.timestamp_millis() - 30 * 86_400_000), None),
+        "365d" => (Some(now.timestamp_millis() - 365 * 86_400_000), None),
+        _ => bail!("period: today, week, month, year, 7d, 30d, 365d or all"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_periods() {
+        let now = chrono::Utc::now().timestamp_millis();
+        assert_eq!(period("all").unwrap(), (None, None));
+        for p in ["today", "week", "month", "year", "7d", "30d", "365d"] {
+            let (from, to) = period(p).unwrap();
+            assert!(from.is_some_and(|f| f <= now) && to.is_none(), "{p}");
+        }
+        assert!(period("7d").unwrap().0.unwrap() < period("today").unwrap().0.unwrap() + 1, "7 days reach back further than today's start");
+        assert!(period("decade").is_err());
+    }
+}

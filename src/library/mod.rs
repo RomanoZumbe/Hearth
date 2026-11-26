@@ -6,6 +6,7 @@ pub mod edits;
 pub mod writeback;
 pub mod history;
 pub mod plays;
+pub mod reports;
 pub mod tags;
 pub mod analysis;
 pub mod query;

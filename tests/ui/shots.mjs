@@ -421,6 +421,54 @@ await fetch(`${BASE}/api/eq/assignments?album_id=${coverAlbum.id}&output_id=${en
   skm.destroy();
 }
 
+// Reports: a month of varied plays written into the database, then Overview, Time and Places
+if (process.env.REPORTS_DB) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const outsR = await (await fetch(`${BASE}/api/outputs`)).json();
+  const albumsR = await (await fetch(`${BASE}/api/albums`)).json();
+  const libR = [];
+  for (const a of albumsR) for (const t of (await (await fetch(`${BASE}/api/albums/${a.id}`)).json()).tracks) libR.push({ ...t, album: a.title, album_id: a.id, album_artist: a.artist });
+  const dbR = new DatabaseSync(process.env.REPORTS_DB);
+  const insR = dbR.prepare(`INSERT INTO plays(kind, started, ended, played_ms, counted, skipped, track_id, title, artist, album, album_artist, album_id, duration_ms, zone_id, zone_name, outputs, lossless, rate, bits, medium, input_id, input_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const zonesR = [[outsR[0].id, outsR[0].name], [outsR[1]?.id || outsR[0].id, outsR[1]?.name || outsR[0].name]];
+  for (let day = 120; day >= 0; day--) {
+    if (rnd() < 0.3) continue;
+    let t = new Date(); t.setHours(0, 0, 0, 0); t = t.getTime() - day * 86400000 + (7 + Math.floor(rnd() * 15)) * 3600000;
+    for (let i = 0, n = 2 + Math.floor(rnd() * 10); i < n; i++) {
+      const z = zonesR[Math.floor(rnd() * 2)];
+      const r = rnd(), played = [20000, 90000, 180000, 240000][Math.floor(rnd() * 4)], counted = played >= 30000 ? 1 : 0;
+      const outs = JSON.stringify([{ id: z[0], name: z[1], kind: "null" }]);
+      if (r < 0.65) {
+        const tr = libR[Math.floor(rnd() * libR.length)];
+        insR.run("library", t, t + played, played, counted, 1 - counted, tr.id, tr.title, tr.artist, tr.album, tr.album_artist, tr.album_id, 300000, z[0], z[1], outs, 1, tr.sample_rate || 44100, tr.bit_depth || 16, null, null, null);
+      } else if (r < 0.85) {
+        insR.run("radio", t, t + played, played, counted, 1 - counted, null, `Song ${Math.floor(rnd() * 20)}`, ["DJ Aurora", "Night Shift"][Math.floor(rnd() * 2)], "Hearth FM", "", null, null, z[0], z[1], outs, 0, null, null, null, null, null);
+      } else {
+        const m = ["vinyl", "cassette", "reel"][Math.floor(rnd() * 3)];
+        insR.run("input", t, t + played * 3, played * 3, 1, 0, null, m[0].toUpperCase() + m.slice(1), "", "Line in", "", null, null, z[0], z[1], outs, null, null, null, m, "local", "Line in");
+      }
+      t += played + Math.floor(rnd() * 900000);
+    }
+  }
+  dbR.close();
+  const repProbe = (sel) => `async () => { ${H}
+    for (let i = 0; i < 40 && !document.querySelector("${sel}"); i++) await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 400));
+    const cards = [...document.querySelectorAll(".viz-card, .stat-tile, .report-filters")].map((c) => box(c));
+    return { found: !!document.querySelector("${sel}"), cards: cards.length, inside: cards.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth,
+      error: document.querySelector(".reports .empty")?.textContent || null };
+  }`;
+  for (const [tab, sel] of [["overview", ".time-bars"], ["time", ".heatmap"], ["places", ".viz-ring"], ["top", ".rank-bars"]]) {
+    for (const [w2, h2] of [[1280, 900], [390, 844]]) {
+      m = await page(`reports-${tab}-${w2}x${h2}`, `${BASE}/#/history/${tab}`, w2, h2, repProbe(sel), 2500);
+      check(`Reports ${tab} (${w2}×${h2}): its charts drawn, every card inside the screen`, m?.found && m.cards >= 2 && m.inside && !m.hscroll && !m.error, m);
+    }
+  }
+}
+
 // History (Recently played): rows inside the screen on a desktop and a phone
 {
   const zh = (await (await fetch(`${BASE}/api/zones`)).json())[0];

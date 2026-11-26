@@ -104,6 +104,11 @@ check("a group plays as one, with both speakers", gp and sorted(o["id"] for o in
 ctl(g["id"], "stop")
 call("POST", f"/api/zones/{g['id']}/ungroup")
 time.sleep(0.8)
+# the group's play belongs to both speakers: filtering by the second one's own zone finds it too
+z2n = next(z for z in get("/api/zones") if z["outputs"][0]["id"] == outs[1]["id"])
+check("filtered by the second speaker's zone: the group's play is there too", wait(lambda: any(e["id"] == gp["id"] for e in get(f"/api/plays?zone={z2n['id']}&limit=50"))), [e["zone_name"] for e in get(f"/api/plays?zone={z2n['id']}&limit=50")])
+z1n = next(z for z in get("/api/zones") if z["outputs"][0]["id"] == outs[0]["id"])
+check("…and by the first one's", any(e["id"] == gp["id"] for e in get(f"/api/plays?zone={z1n['id']}&limit=50")))
 
 # radio: a play per song title ("Artist - Title" from the stream)
 z1 = next(z for z in get("/api/zones") if z["outputs"][0]["id"] == outs[0]["id"])

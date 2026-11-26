@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/inputs/{id}/media", axum::routing::put(input_media_put))
         .route("/api/inputs/{id}/medium", axum::routing::put(input_medium_put))
         .route("/api/plays/settings", get(plays_settings).put(plays_settings_put))
+        .route("/api/reports/{kind}", get(report))
         .route("/api/plays/{id}", get(play_get).delete(play_delete))
         .route("/api/plays/{id}/art", get(play_art))
         .route("/api/history/settings", get(history_settings).put(history_settings_put))
@@ -490,6 +491,55 @@ async fn input_recognition_put(State(s): State<AppState>, Path(id): Path<String>
     recognition_get(State(s)).await
 }
 
+// ---------- reports over the listening history ----------
+#[derive(Deserialize)]
+struct ReportQuery {
+    /// today, week, month, year, 7d, 30d, 365d, all (default); `from`/`to` (ms) instead.
+    period: Option<String>,
+    from: Option<i64>,
+    to: Option<i64>,
+    zone: Option<String>,
+    /// Plays on this speaker (alone or in a group).
+    output: Option<String>,
+    kind: Option<String>,
+    medium: Option<String>,
+    /// top: artist, album, track, genre, tag:<category>; time: hour_weekday, day, week, month;
+    /// places: zone, speaker, source, medium, quality.
+    by: Option<String>,
+    /// plays (default) or time.
+    measure: Option<String>,
+    limit: Option<usize>,
+}
+
+/// `GET /api/reports/{top|time|places|summary}`.
+async fn report(State(s): State<AppState>, Path(kind): Path<String>, Query(q): Query<ReportQuery>) -> ApiResult<Value> {
+    let bad = |e: anyhow::Error| ApiError(StatusCode::BAD_REQUEST, e.to_string());
+    let (mut from, mut to) = crate::library::reports::period(q.period.as_deref().unwrap_or("all")).map_err(bad)?;
+    if q.from.is_some() || q.to.is_some() {
+        (from, to) = (q.from, q.to);
+    }
+    let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
+    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium };
+    let measure = q.measure.unwrap_or_else(|| "plays".into());
+    if measure != "plays" && measure != "time" {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "measure: plays or time".into()));
+    }
+    let lib = s.lib.clone();
+    let by = q.by;
+    let limit = q.limit.unwrap_or(25);
+    let out = blocking(move || {
+        Ok(match kind.as_str() {
+            "top" => json!({ "rows": lib.report_top(&scope, by.as_deref().unwrap_or("artist"), &measure, limit)?, "from": from, "to": to }),
+            "time" => { let mut v = lib.report_time(&scope, by.as_deref().unwrap_or("hour_weekday"))?; v["from"] = json!(from); v["to"] = json!(to); v }
+            "places" => json!({ "rows": lib.report_places(&scope, by.as_deref().unwrap_or("zone"), &measure)?, "from": from, "to": to }),
+            "summary" => { let mut v = lib.report_summary(&scope)?; v["from"] = json!(from); v["to"] = json!(to); v }
+            _ => anyhow::bail!("reports: top, time, places or summary"),
+        })
+    })
+    .await?;
+    Ok(Json(out))
+}
+
 // ---------- physical media on inputs ----------
 /// Every medium, and what each input has (its default, the media it may have).
 async fn media_list() -> ApiResult<Value> {
@@ -531,6 +581,8 @@ async fn input_medium_put(Path(id): Path<String>, Json(b): Json<CurrentMedium>) 
 #[derive(Deserialize)]
 struct PlaysQuery {
     kind: Option<String>,
+    /// Plays on this speaker (alone or in a group).
+    output: Option<String>,
     medium: Option<String>,
     zone: Option<String>,
     input: Option<String>,
@@ -545,7 +597,9 @@ struct PlaysQuery {
 /// Plays newest first; `before` (a start time) pages back; `counted=true` leaves skips out.
 async fn plays_list(State(s): State<AppState>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
     let lib = s.lib.clone();
-    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, input: q.input, medium: q.medium, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
+    // a zone means its speakers: plays on them alone or in any group
+    let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
+    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, outputs, input: q.input, medium: q.medium, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
     Ok(Json(json!(blocking(move || lib.plays(&f, q.limit.unwrap_or(50))).await?)))
 }
 

@@ -321,7 +321,7 @@ suite_layoutshots() {
     fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
     export $(cover_env); server basic "null_outputs = 2" "endpoint_port = 19377"
     for v in $(cover_env); do unset "${v%%=*}"; done
-    HEARTH_EP_PORT=19377 run node tests/ui/shots.mjs "$WORK/logs"
+    HEARTH_EP_PORT=19377 REPORTS_DB="$WORK/$SUITE-$$.db" run node tests/ui/shots.mjs "$WORK/logs"
 }
 suite_inputsviewgui() { server basic "null_outputs = 1"; run node tests/ui/inputsview.mjs web; }
 suite_npcolorsgui() { server basic "null_outputs = 1"; run node tests/ui/npcolors.mjs web; }
@@ -413,6 +413,11 @@ suite_media() {
 }
 suite_mediagui() { HEARTH_CAPTURE_CMD="$TONE" server basic "null_outputs = 1" "capture = true"; run node tests/ui/media.mjs web; }
 suite_upnextgui() { server basic "null_outputs = 1"; run node tests/ui/upnext.mjs web; }
+suite_reports() {
+    export TZ=UTC; server basic "null_outputs = 1"; unset TZ
+    TZ=UTC run python3 tests/api/reports.py "$WORK/$SUITE-$$.db"
+}
+suite_reportsgui() { server basic "null_outputs = 1"; export REPORTS_DB="$WORK/$SUITE-$$.db"; run node tests/ui/reports.mjs web; unset REPORTS_DB; }
 cover_env() { echo "HEARTH_MB_API=http://127.0.0.1:18610/mb HEARTH_COVER_CAA=http://127.0.0.1:18610/caa HEARTH_COVER_ITUNES=http://127.0.0.1:18610/itunes HEARTH_COVER_DEEZER=http://127.0.0.1:18610/deezer HEARTH_COVER_DISCOGS=http://127.0.0.1:18610/discogs"; }
 suite_covers() {
     : > "$WORK/covers-fake.log"
@@ -445,7 +450,7 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"
