@@ -26,15 +26,34 @@ struct Current {
 }
 
 /// Identity and details of what a zone plays (None: nothing to record).
-fn describe(z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
+fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     let np = z.now_playing.as_ref()?;
-    if z.external.is_some() || np.stream_url.as_deref().is_some_and(|u| u.starts_with("capture:")) {
-        return None; // streaming on Sonos (a later phase) / live inputs (recorded per input)
+    if z.external.is_some() {
+        return None; // streaming on Sonos (a later phase)
     }
     let outputs = serde_json::Value::Array(
         z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect(),
     );
     let base = PlayStart { zone_id: Some(z.id.clone()), zone_name: z.name.clone(), outputs, started: chrono::Utc::now().timestamp_millis(), ..Default::default() };
+    if let Some(input) = np.stream_url.as_deref().and_then(|u| u.strip_prefix("capture:")) {
+        // a live input: its tracks are recorded per input when something recognises them (the
+        // source's own reports, AcoustID); otherwise one play for the session, per medium
+        if z.recognized.is_some() || crate::acoustid::active_for(lib, input) {
+            return None;
+        }
+        let medium = z.medium.clone();
+        let key = format!("input:{input}:{}", medium.as_ref().map_or("", |m| m.id.as_str()));
+        return Some((key, PlayStart {
+            kind: "input".into(),
+            title: medium.as_ref().map_or_else(|| np.title.clone(), |m| m.name.clone()),
+            album: np.title.clone(),
+            source: Some("session".into()),
+            input_id: Some(input.to_string()),
+            input_name: Some(np.title.clone()),
+            medium: medium.map(|m| m.id),
+            ..base
+        }));
+    }
     match np.source.as_deref() {
         Some("radio") => {
             // a song title from the stream ("Artist - Title"), else the station itself
@@ -106,7 +125,7 @@ impl Tracker {
 
     fn on_zone(&mut self, z: &ZoneSnapshot) {
         let playing = z.state == PlayState::Playing;
-        let desc = if z.state == PlayState::Stopped { None } else { describe(z) };
+        let desc = if z.state == PlayState::Stopped { None } else { describe(&self.lib, z) };
         let Some((key, mut start)) = desc else {
             self.close(&z.id);
             return;

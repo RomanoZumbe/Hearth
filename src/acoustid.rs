@@ -37,6 +37,15 @@ fn min_track_ms() -> i64 {
 fn verify_ms() -> i64 {
     30_000 / scale()
 }
+/// On vinyl and tape, a pause at least this long is a side being turned.
+fn side_gap_ms() -> i64 {
+    8_000 / scale()
+}
+
+/// After a pause of `gap_ms`: expect the release's next track? Not after a side was turned.
+pub fn expect_next_after(gap_ms: Option<i64>, medium: Option<&crate::media::Medium>) -> bool {
+    !(medium.is_some_and(crate::media::has_sides) && gap_ms.is_none_or(|g| g >= side_gap_ms()))
+}
 
 // ---------- settings ----------
 
@@ -108,6 +117,11 @@ pub fn set_input_on(lib: &Library, input_id: &str, on: bool) -> Result<()> {
     lib.set_meta_value("recognize_off", Some(&serde_json::to_string(&off)?))
 }
 
+/// Does AcoustID listen on this input (a key, fpcalc, and not switched off for it)?
+pub fn active_for(lib: &Library, input_id: &str) -> bool {
+    key(lib).is_some() && fpcalc_available() && !settings(lib).off.iter().any(|x| x == input_id)
+}
+
 fn fpcalc_path() -> String {
     std::env::var("HEARTH_FPCALC").unwrap_or_else(|_| "fpcalc".into())
 }
@@ -131,8 +145,8 @@ pub fn fpcalc_available() -> bool {
 /// What the level says.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Boundary {
-    /// Loud audio began (after silence, or at the start).
-    Start { at_ms: i64 },
+    /// Loud audio began (after silence, or at the start); `gap_ms`: the silence before it.
+    Start { at_ms: i64, gap_ms: Option<i64> },
     /// Silence long enough after a long enough loud part: the track ended at `at_ms`.
     End { at_ms: i64, length_ms: i64 },
 }
@@ -147,22 +161,30 @@ pub struct Segmenter {
     last_loud: i64,
     quiet_since: Option<i64>,
     ended: bool,
+    heard_any: bool,
+    /// End of the loud part before the current silence (for the gap).
+    last_before: i64,
 }
 
 impl Segmenter {
     pub fn new(silence_db: f64, silence_ms: i64, min_track_ms: i64) -> Self {
-        Self { silence_db, silence_ms, min_track_ms, loud_since: None, last_loud: 0, quiet_since: None, ended: true }
+        Self { silence_db, silence_ms, min_track_ms, loud_since: None, last_loud: 0, quiet_since: None, ended: true, heard_any: false, last_before: 0 }
     }
 
     /// One window's level at time `t_ms` (its start).
     pub fn feed(&mut self, t_ms: i64, db: f64) -> Option<Boundary> {
         if db >= self.silence_db {
             self.quiet_since = None;
+            if !self.ended {
+                self.last_before = t_ms + WINDOW_MS;
+            }
             self.last_loud = t_ms + WINDOW_MS;
             if self.ended {
                 self.ended = false;
                 self.loud_since = Some(t_ms);
-                return Some(Boundary::Start { at_ms: t_ms });
+                let gap = self.heard_any.then(|| t_ms - self.last_before);
+                self.heard_any = true;
+                return Some(Boundary::Start { at_ms: t_ms, gap_ms: gap });
             }
             return None;
         }
@@ -249,6 +271,24 @@ fn credit(v: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The best match in an AcoustID lookup answer (score at least 0.5, with a recording); among a
+/// recording's releases, one on the format `prefer` ("vinyl", "cassette", …) is taken first.
+pub fn best_match_for(v: &Value, prefer: Option<&str>) -> Result<Option<Match>> {
+    let Some(mut m) = best_match(v)? else { return Ok(None) };
+    if let Some(fmt) = prefer {
+        let rec = v["results"].as_array().into_iter().flatten().flat_map(|r| r["recordings"].as_array().into_iter().flatten()).find(|r| r["id"].as_str() == Some(m.recording_id.as_str()));
+        if let Some(rel) = rec.and_then(|r| r["releases"].as_array()).and_then(|rels| {
+            rels.iter().find(|rel| rel["mediums"].as_array().into_iter().flatten().any(|md| md["format"].as_str().is_some_and(|f| f.to_lowercase().contains(fmt))))
+        }) {
+            if let (Some(id), Some(medium)) = (rel["id"].as_str(), rel["mediums"].as_array().and_then(|a| a.first())) {
+                let track = medium["tracks"].as_array().and_then(|t| t.first());
+                m.release = Some((id.to_string(), rel["title"].as_str().unwrap_or("").to_string(), medium["position"].as_i64().unwrap_or(1), track.and_then(|t| t["position"].as_i64()).unwrap_or(0)));
+            }
+        }
+    }
+    Ok(Some(m))
+}
+
 /// The best match in an AcoustID lookup answer (score at least 0.5, with a recording).
 pub fn best_match(v: &Value) -> Result<Option<Match>> {
     if v["status"].as_str() == Some("error") {
@@ -297,7 +337,7 @@ fn fingerprint(pcm: &[i16], rate: u32, channels: u16) -> Result<String> {
 }
 
 /// Look a fingerprint up (at most 3 requests a second, as AcoustID asks).
-fn lookup(key: &str, fp: &str, duration_s: i64) -> Result<Option<Match>> {
+fn lookup(key: &str, fp: &str, duration_s: i64, prefer: Option<&str>) -> Result<Option<Match>> {
     static LAST: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
     {
         let mut l = LAST.lock();
@@ -320,7 +360,7 @@ fn lookup(key: &str, fp: &str, duration_s: i64) -> Result<Option<Match>> {
             ("fingerprint", fp),
         ])?;
     let v: Value = serde_json::from_str(&res.body_mut().with_config().limit(4 << 20).read_to_string()?)?;
-    best_match(&v)
+    best_match_for(&v, prefer)
 }
 
 // ---------- the recognizer per input ----------
@@ -384,9 +424,14 @@ impl Recognizer {
             return;
         }
         match b {
-            Boundary::Start { .. } => {
+            Boundary::Start { gap_ms, .. } => {
                 self.pcm.clear();
                 self.track_start_wall = now_ms();
+                let medium = crate::media::current(&self.id);
+                if !expect_next_after(gap_ms, medium.as_ref()) && self.following.is_some() {
+                    tracing::info!("a side was turned on {}: listening afresh", self.id);
+                    self.following = None;
+                }
                 match self.following.as_ref().and_then(|f| f.next().cloned().map(|n| (n, f.album.clone(), f.art_url.clone()))) {
                     Some((next, album, art_url)) => {
                         self.set_listening(false);
@@ -427,7 +472,8 @@ impl Recognizer {
     fn identify_ended(&mut self, length_ms: i64, ended: i64) {
         let Some(key) = self.key() else { return };
         let started = self.track_start_wall;
-        let m = fingerprint(&self.pcm, self.rate, self.channels).and_then(|fp| lookup(&key, &fp, (length_ms + 500) / 1000));
+        let prefer = crate::media::current(&self.id).and_then(|m| crate::media::format_hint(&m));
+        let m = fingerprint(&self.pcm, self.rate, self.channels).and_then(|fp| lookup(&key, &fp, (length_ms + 500) / 1000, prefer));
         match m {
             Ok(Some(m)) => {
                 let (album, art) = match &m.release {
@@ -457,7 +503,8 @@ impl Recognizer {
         }
         let Some(key) = self.key() else { return };
         let length = exp.length_ms.unwrap_or(verify_ms());
-        let found = fingerprint(&self.pcm, self.rate, self.channels).and_then(|fp| lookup(&key, &fp, (length + 500) / 1000));
+        let prefer = crate::media::current(&self.id).and_then(|m| crate::media::format_hint(&m));
+        let found = fingerprint(&self.pcm, self.rate, self.channels).and_then(|fp| lookup(&key, &fp, (length + 500) / 1000, prefer));
         match found {
             Ok(Some(m)) if confirms(&exp, &m) => {
                 self.expected = Some((exp, true));
@@ -578,9 +625,9 @@ mod tests {
         let mut s = Segmenter::new(-50.0, 1000, 5000);
         let b = run_seg(&mut s, &[(-20.0, 6000), (-70.0, 1500), (-18.0, 7000), (-90.0, 1200)]);
         assert_eq!(b, vec![
-            Boundary::Start { at_ms: 0 },
+            Boundary::Start { at_ms: 0, gap_ms: None },
             Boundary::End { at_ms: 6000, length_ms: 6000 },
-            Boundary::Start { at_ms: 7500 },
+            Boundary::Start { at_ms: 7500, gap_ms: Some(1500) },
             Boundary::End { at_ms: 14500, length_ms: 7000 },
         ]);
     }
@@ -590,14 +637,36 @@ mod tests {
         let mut s = Segmenter::new(-50.0, 1000, 5000);
         // a 0.6 s dip and a quiet (−45 dBFS) passage stay one track
         let b = run_seg(&mut s, &[(-20.0, 3000), (-70.0, 600), (-45.0, 3000), (-20.0, 2000), (-70.0, 1000)]);
-        assert_eq!(b, vec![Boundary::Start { at_ms: 0 }, Boundary::End { at_ms: 8600, length_ms: 8600 }]);
+        assert_eq!(b, vec![Boundary::Start { at_ms: 0, gap_ms: None }, Boundary::End { at_ms: 8600, length_ms: 8600 }]);
     }
 
     #[test]
     fn a_click_is_not_a_track() {
         let mut s = Segmenter::new(-50.0, 1000, 5000);
         let b = run_seg(&mut s, &[(-70.0, 2000), (-10.0, 300), (-70.0, 2000)]);
-        assert_eq!(b, vec![Boundary::Start { at_ms: 2000 }], "a start, but no end for a 0.3 s noise");
+        assert_eq!(b, vec![Boundary::Start { at_ms: 2000, gap_ms: None }], "a start, but no end for a 0.3 s noise");
+    }
+
+    #[test]
+    fn a_turned_side_isnt_the_next_track() {
+        let m = |id: &str| crate::media::Medium { id: id.into(), name: id.into(), icon: "album".into(), own: false };
+        assert!(expect_next_after(Some(1500), Some(&m("vinyl"))), "a short pause between tracks of a side");
+        assert!(!expect_next_after(Some(20_000), Some(&m("vinyl"))), "the record turned over");
+        assert!(!expect_next_after(Some(9_000), Some(&m("cassette"))), "the tape flipped");
+        assert!(expect_next_after(Some(20_000), Some(&m("cd"))), "a CD has no sides");
+        assert!(expect_next_after(Some(20_000), None), "nothing known about the medium");
+        let mut s = Segmenter::new(-50.0, 1000, 1000);
+        let b = run_seg(&mut s, &[(-20.0, 3000), (-80.0, 12_000), (-20.0, 2000)]);
+        assert!(matches!(b[2], Boundary::Start { gap_ms: Some(12_000), .. }), "{b:?}");
+    }
+
+    #[test]
+    fn the_medium_s_format_is_preferred() {
+        let v: Value = serde_json::from_str(r#"{"status":"ok","results":[{"score":0.9,"recordings":[{"id":"r","title":"T","artists":[{"name":"A"}],
+            "releases":[{"id":"cd-rel","title":"LP (CD)","mediums":[{"format":"CD","position":1,"tracks":[{"position":3}]}]},
+                        {"id":"vinyl-rel","title":"LP","mediums":[{"format":"12\" Vinyl","position":2,"tracks":[{"position":1}]}]}]}]}]}"#).unwrap();
+        assert_eq!(best_match_for(&v, None).unwrap().unwrap().release.unwrap().0, "cd-rel");
+        assert_eq!(best_match_for(&v, Some("vinyl")).unwrap().unwrap().release, Some(("vinyl-rel".into(), "LP".into(), 2, 1)));
     }
 
     #[test]

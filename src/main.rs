@@ -126,6 +126,10 @@ async fn main() -> Result<()> {
         let zones = zones.clone();
         hearth::recognize::init(Box::new(move |input| zones.input_meta_changed(input)));
     }
+    {
+        let zones = zones.clone();
+        hearth::media::init(lib.clone(), Box::new(move |input| zones.input_meta_changed(input)));
+    }
     hearth::acoustid::start(lib.clone());
     hearth::plays::start(lib.clone(), zones.clone(), events.clone());
     {
@@ -146,6 +150,7 @@ async fn main() -> Result<()> {
                     lib.heard_start(&hearth::library::history::Started {
                         input_id: &input_id, input_name: &name, zones: &zone_names, title: &title, artist: &artist, album: &album,
                         source: &source, player: player.as_deref(), mbid: mbid.as_deref(), at,
+                        medium: hearth::media::current(&input_id).map(|m| m.id).as_deref(),
                     }).map(|_| ())
                 }
                 H::Art { input_id, hash, mime, data } => lib.heard_art(&input_id, hash, mime, &data),

@@ -43,7 +43,7 @@ svg = data.decode()
 check("icons served sanitised as SVG", code == 200 and h.get("content-type") == "image/svg+xml" and svg.startswith('<svg xmlns="http://www.w3.org/2000/svg">') and "<!--" not in svg, (code, h.get("content-type"), svg[:80]))
 check("…with the theme's symbols and colour classes", svg.count("<symbol ") == 14 and 'class="a1"' in svg and 'class="f2 soft"' in svg, svg.count("<symbol "))
 code, _, data = get("/icons/lucide.svg")
-check("Lucide sprite shipped with the web app", code == 200 and data.count(b"<symbol ") == 60)
+check("Lucide sprite shipped with the web app", code == 200 and data.count(b"<symbol ") == 62)
 code, _, data = get("/icons/LICENSE-lucide")
 check("…with its licence", code == 200 and b"ISC" in data)
 

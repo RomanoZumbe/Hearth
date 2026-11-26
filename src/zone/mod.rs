@@ -297,6 +297,12 @@ pub struct ZoneSnapshot {
     /// What plays on the live input this zone plays, as its source says (see `crate::recognize`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recognized: Option<crate::recognize::Shown>,
+    /// The live input this zone plays, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// What plays on that live input (vinyl, cassette, …; see `crate::media`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medium: Option<crate::media::Medium>,
     /// Every output is a Sonos speaker, so TIDAL/Spotify can play here.
     pub streaming: bool,
     /// The user gave this zone a name of its own.
@@ -347,6 +353,8 @@ impl ZoneState {
             external: self.external.as_ref().map(|e| e.label.clone()),
             live_title: self.live_title.clone(),
             recognized: self.input_id().and_then(crate::recognize::get),
+            medium: self.input_id().and_then(crate::media::current),
+            input: self.input_id().map(str::to_string),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
             sleep: self.sleep,

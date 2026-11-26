@@ -832,9 +832,95 @@ let liveInputs = [];
 async function loadInputs() {
   try { liveInputs = await api("/inputs"); } catch { liveInputs = []; }
 }
-function playInput(inp) {
+// ---------- physical media on inputs (vinyl, cassette, …) ----------
+let MEDIA = { media: [], inputs: {}, icons: [] };
+async function loadMedia() { try { MEDIA = await api("/media"); } catch { /* older server */ } return MEDIA; }
+const mediumById = (id) => MEDIA.media.find((m) => m.id === id);
+/// The media an input may have (all of them when none are chosen).
+const inputMedia = (id) => { const c = MEDIA.inputs[id]; return c?.allowed?.length ? c.allowed.map(mediumById).filter(Boolean) : MEDIA.media; };
+const inputDefaultMedium = (id) => mediumById(MEDIA.inputs[id]?.default);
+const mediumIcon = (m) => icon(m?.icon || "album");
+/// A medium chip; with `onclick` a button.
+function mediumChip(m, cls = "", onclick = null) {
+  return h(onclick ? "button" : "span", { class: `medium-chip ${cls}`, title: m ? `${m.name}${onclick ? " (change)" : ""}` : "Choose what plays here", onclick }, mediumIcon(m), h("span", { class: "ellipsis" }, m ? m.name : "Medium"));
+}
+/// Choose a medium (for playing, or to change it while it plays).
+function mediumPicker(anchor, inputId, current, onPick) {
+  popover(anchor, (pop) => {
+    pop.classList.add("medium-pop");
+    pop.append(h("div", { class: "ph" }, "What's playing?"),
+      h("div", { class: "medium-choices" }, inputMedia(inputId).map((m) => h("button", { class: `medium-choice${current?.id === m.id ? " on" : ""}`, "data-medium": m.id,
+        onclick: () => { closePopover(); onPick(m); } }, mediumIcon(m), m.name))));
+    placePopover(pop, anchor);
+  });
+}
+function playInput(inp, anchor = null) {
   const z = needZone();
-  if (z) attempt(() => post(`/zones/${z.id}/input`, { id: inp.id }), `Playing ${inp.name} on ${z.name}`);
+  if (!z) return;
+  const start = (m) => attempt(() => post(`/zones/${z.id}/input`, { id: inp.id, ...(m ? { medium: m.id } : {}) }), `Playing ${m ? `${m.name} on ` : ""}${inp.name} in ${z.name}`);
+  const choices = MEDIA.inputs[inp.id]?.allowed || [];
+  if (choices.length > 1 && anchor) mediumPicker(anchor, inp.id, inputDefaultMedium(inp.id), start);
+  else start(null);
+}
+/// An input's media settings: what plays now (when playing), its default, the media it has.
+function inputMediaPopover(anchor, inp) {
+  popover(anchor, (pop) => {
+    pop.classList.add("medium-pop");
+    const cfg = MEDIA.inputs[inp.id] || { default: null, allowed: [] };
+    const allowed = new Set(cfg.allowed);
+    const save = async (next) => {
+      const r = await attempt(() => api(`/inputs/${encodeURIComponent(inp.id)}/media`, { method: "PUT", body: next }), "Saved");
+      if (r) { MEDIA = r; closePopover(); render(); }
+    };
+    const playing = sortedZones().some((z) => z.input === inp.id);
+    const def = h("select", { class: "select small", "aria-label": "Default medium" }, h("option", { value: "" }, "None"),
+      (cfg.allowed.length ? cfg.allowed.map(mediumById).filter(Boolean) : MEDIA.media).map((m) => h("option", { value: m.id, selected: cfg.default === m.id }, m.name)));
+    def.addEventListener("change", () => save({ default: def.value || null, allowed: cfg.allowed }));
+    pop.append(...[
+      playing ? h("div", { class: "ph" }, "Playing now") : null,
+      playing ? h("div", { class: "medium-choices" }, inputMedia(inp.id).map((m) => h("button", { class: "medium-choice", "data-medium": m.id, onclick: async () => {
+        closePopover();
+        await attempt(() => api(`/inputs/${encodeURIComponent(inp.id)}/medium`, { method: "PUT", body: { medium: m.id } }), `Now: ${m.name}`);
+      } }, mediumIcon(m), m.name))) : null,
+      h("div", { class: "ph" }, "Default"), h("div", { style: { padding: "2px 10px 6px" } }, def),
+      h("div", { class: "ph" }, "Media on this input"),
+      h("div", { class: "medium-allowed" }, MEDIA.media.map((m) => {
+        const cb = h("input", { type: "checkbox", checked: allowed.has(m.id), "data-medium": m.id });
+        cb.addEventListener("change", () => {
+          const next = MEDIA.media.map((x) => x.id).filter((id) => (id === m.id ? cb.checked : allowed.has(id)));
+          save({ default: cfg.default && (next.length === 0 || next.includes(cfg.default)) ? cfg.default : (next[0] || null), allowed: next });
+        });
+        return h("label", { class: "medium-opt" }, cb, mediumIcon(m), m.name);
+      })),
+      h("div", { class: "pfoot" }, h("span", { class: "small muted grow" }, "None ticked: any medium."), h("button", { class: "btn ghost small", onclick: () => { closePopover(); ownMediaModal(); } }, "Your own media…")),
+    ].filter(Boolean));
+    placePopover(pop, anchor);
+  });
+}
+/// Your own media: add (name, icon) and delete.
+function ownMediaModal() {
+  modal((panel) => {
+    const draw = () => {
+      const name = h("input", { class: "rename-input", placeholder: "e.g. Lathe cut, Acetate", maxlength: 40, "aria-label": "Name" });
+      let ic = MEDIA.icons[0] || "album";
+      const icons = h("div", { class: "medium-icons", role: "radiogroup", "aria-label": "Icon" }, MEDIA.icons.map((i) => h("button", { type: "button", class: `te-icon${i === ic ? " on" : ""}`, "data-icon": i, role: "radio", "aria-checked": String(i === ic),
+        onclick: (e) => { ic = i; for (const b of icons.children) { b.classList.toggle("on", b === e.currentTarget); b.setAttribute("aria-checked", String(b === e.currentTarget)); } } }, icon(i))));
+      const own = MEDIA.media.filter((m) => m.own);
+      panel.replaceChildren(h("button", { class: "icon-btn modal-x", title: "Close (Esc)", onclick: closeModal }, icon("x")), h("h2", {}, "Your own media"),
+        h("p", { class: "small muted", style: { marginTop: 0 } }, "Besides vinyl, reel-to-reel, cassette, CD, MiniDisc, DAT, 8-track, shellac and tuner."),
+        own.length ? h("div", { class: "device-list" }, own.map((m) => h("div", { class: "device-row", "data-medium": m.id }, mediumIcon(m), h("div", { class: "grow" }, m.name),
+          h("button", { class: "btn ghost small danger", onclick: async () => {
+            if (!window.confirm(`Delete “${m.name}”? Inputs using it forget it.`)) return;
+            if (await attempt(() => api(`/media/${encodeURIComponent(m.id)}`, { method: "DELETE" }).then(() => true), "Deleted")) { await loadMedia(); draw(); render(); }
+          } }, icon("x"), "Delete")))) : h("p", { class: "muted small" }, "None yet."),
+        h("div", { class: "ph", style: { paddingLeft: 0 } }, "Add one"), h("div", { class: "te-row" }, name), icons,
+        h("div", { class: "cv-actions" }, h("span", { class: "spacer" }), h("button", { class: "btn primary", onclick: async () => {
+          if (!name.value.trim()) return;
+          if (await attempt(() => post("/media", { name: name.value.trim(), icon: ic }), "Added")) { await loadMedia(); draw(); render(); }
+        } }, "Add")));
+    };
+    draw();
+  }, "meta-edit own-media");
 }
 /** "96 kHz · 24-bit" for an audio input, nothing for system audio (always 48 kHz/16-bit). */
 const inputQuality = (inp) => (inp.kind === "input" && inp.rate ? [fmtRate(inp.rate), inp.bits ? `${inp.bits}-bit` : null, inp.channels === 1 ? "mono" : null].filter(Boolean).join(" · ") : "");
@@ -849,10 +935,11 @@ function inputList() {
     const meta = blocked
       ? `Can't play on ${z.name}: that's the device it comes from`
       : [`Live from ${inp.device}`, inputQuality(inp), inp.active ? `playing in ${inp.listeners} zone${inp.listeners === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
-    const play = () => { if (!blocked) playInput(inp); };
+    const play = (e) => { if (!blocked) playInput(inp, e?.currentTarget?.querySelector?.(".sbody") || e?.currentTarget || null); };
     return h("li", { tabindex: 0, class: blocked ? "disabled" : "", "data-input": inp.id, onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
       h("div", { class: "art input-art" }, icon(inp.kind === "input" ? "mic" : "speaker")),
       h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name, recDot(inp)), h("div", { class: "sm ellipsis" }, meta)),
+      mediumChip(inputDefaultMedium(inp.id), "input-medium", (e) => { e.stopPropagation(); inputMediaPopover(e.currentTarget, inp); }),
       acoustid ? (() => {
         const on = !recogSettings.off.includes(inp.id);
         return h("button", { class: `icon-btn sm recog-toggle${on ? " on" : ""}`, "aria-pressed": String(on),
@@ -863,7 +950,7 @@ function inputList() {
             if (r) { recogSettings = r; render(); }
           } }, icon("wave"));
       })() : null,
-      h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); play(); } }, icon("play")));
+      h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); if (!blocked) playInput(inp, e.currentTarget); } }, icon("play")));
   }));
 }
 
@@ -880,7 +967,7 @@ function liveInputsSection() {
 /// Live inputs: what devices play (system audio) and audio inputs (line in, turntable,
 /// microphones), each playable in the current zone.
 async function renderInputs(_arg, token) {
-  await Promise.all([loadInputs(), loadRecognition()]);
+  await Promise.all([loadInputs(), loadRecognition(), loadMedia()]);
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Inputs")),
@@ -892,7 +979,7 @@ async function renderInputs(_arg, token) {
 }
 
 // ---------- History: everything played ("Recently played") ----------
-const PLAYS = { box: null, filter: { kind: "", zone: "", counted: false }, list: [], more: true };
+const PLAYS = { box: null, filter: { kind: "", zone: "", counted: false, medium: "" }, list: [], more: true };
 const PLAY_KINDS = [["", "All"], ["library", "Library"], ["radio", "Radio"], ["input", "Inputs"], ["stream", "Streaming"]];
 const playKindIcon = (k) => ({ library: "album", radio: "radio", input: "mic", stream: "wave" }[k] || "album");
 function playDayLabel(ms) {
@@ -910,7 +997,8 @@ function playRow(p) {
     onclick: () => { if (p.album_id) location.hash = `#/album/${p.album_id}`; } },
   cover,
   h("span", { class: "play-text" },
-    h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null),
+    h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null,
+      p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null),
     h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "))),
   h("span", { class: "play-when small muted" },
     h("span", {}, new Date(p.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), " · ", len),
@@ -927,6 +1015,7 @@ async function loadPlays(reset = false, older = false) {
   if (f.kind) q.set("kind", f.kind);
   if (f.zone) q.set("zone", f.zone);
   if (f.counted) q.set("counted", "true");
+  if (f.medium) q.set("medium", f.medium);
   if (older && PLAYS.list.length) q.set("before", PLAYS.list[PLAYS.list.length - 1].started);
   const got = await api(`/plays?${q}`).catch(() => []);
   PLAYS.list = older ? [...PLAYS.list, ...got] : got;
@@ -953,7 +1042,7 @@ function drawPlays() {
   ].filter(Boolean));
 }
 async function renderHistory(_arg, token) {
-  const settings = await api("/plays/settings").catch(() => ({ paused: false, days: 0 }));
+  const [settings] = await Promise.all([api("/plays/settings").catch(() => ({ paused: false, days: 0 })), loadMedia()]);
   if (stale(token)) return;
   const seg = h("div", { class: "seg plays-kind", role: "group", "aria-label": "Kind" }, PLAY_KINDS.map(([v, l]) =>
     h("button", { class: PLAYS.filter.kind === v ? "on" : "", "data-value": v, "aria-pressed": String(PLAYS.filter.kind === v), onclick: (e) => {
@@ -964,6 +1053,9 @@ async function renderHistory(_arg, token) {
   const zone = h("select", { class: "select small", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
     sortedZones().map((z) => h("option", { value: z.id, selected: PLAYS.filter.zone === z.id }, z.name)));
   zone.addEventListener("change", () => { PLAYS.filter.zone = zone.value; loadPlays(true); });
+  const medium = h("select", { class: "select small", "aria-label": "Medium" }, h("option", { value: "" }, "All media"),
+    MEDIA.media.map((m) => h("option", { value: m.id, selected: PLAYS.filter.medium === m.id }, m.name)));
+  medium.addEventListener("change", () => { PLAYS.filter.medium = medium.value; loadPlays(true); });
   const counted = h("input", { type: "checkbox", checked: PLAYS.filter.counted, "aria-label": "Counted plays only" });
   counted.addEventListener("change", () => { PLAYS.filter.counted = counted.checked; loadPlays(true); });
   const pause = h("input", { type: "checkbox", checked: !settings.paused, "aria-label": "Record what is played" });
@@ -975,7 +1067,7 @@ async function renderHistory(_arg, token) {
     h("div", { class: "view-head" }, h("h1", {}, "History"), h("span", { class: "spacer" }),
       h("label", { class: "small history-rec" }, h("span", { class: "switch" }, pause, h("span", { class: "track" })), "Record"),
       h("label", { class: "small muted history-keep" }, "Keep ", keep)),
-    h("div", { class: "plays-tools" }, seg, zone, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
+    h("div", { class: "plays-tools" }, seg, zone, medium, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
     PLAYS.box);
   loadPlays(true);
 }
@@ -1948,11 +2040,13 @@ function renderPlayer() {
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
   const live = np && isLive(np);
+  const medChip = live && z.medium && z.input ? mediumChip(z.medium, "in-bar", (e) => { e.stopPropagation(); const id = z.input; if (id) mediumPicker(e.currentTarget, id, z.medium, (m) => attempt(() => api(`/inputs/${encodeURIComponent(id)}/medium`, { method: "PUT", body: { medium: m.id } }))); }) : null;
   if (live && np.listening) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist, " ", h("span", { class: "rec-mini rec-listening", title: "Recognising the track with AcoustID" }, "Listening…"));
   else if (live && np.recognized) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", [np.artist, np.album].filter(Boolean).join(" · "), " ", recChip(np.recognized, "rec-mini"));
   else if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
+  if (medChip) P.sub.append(" ", medChip);
   const playing = z?.state === "playing";
   P.play.replaceChildren(icon(playing ? "pause" : "play"));
   P.play.disabled = !z || !z.queue.length;
@@ -3753,6 +3847,10 @@ function renderNow() {
   const eqOn = z.outputs.some((o) => S.outputs.find((x) => x.id === o.id)?.eq_active);
   const quality = [
     live ? h("span", { class: "live-pill" }, "LIVE") : null,
+    live && z.medium && z.input ? mediumChip(z.medium, "np-chip np-medium", (e) => {
+      const id = z.input;
+      if (id) mediumPicker(e.currentTarget, id, z.medium, (m) => attempt(() => api(`/inputs/${encodeURIComponent(id)}/medium`, { method: "PUT", body: { medium: m.id } })));
+    }) : null,
     np.recognized ? recChip(np.recognized) : null,
     np.listening ? h("span", { class: "np-chip rec-chip rec-listening", title: "Recognising the track with AcoustID: known once it has ended, then the next ones as they start" }, "Listening…") : null,
     z.external ? h("span", { class: "np-chip" }, z.external) : null,
@@ -3935,6 +4033,12 @@ function npOnZoneChange() {
   const z = currentZone(), np = shownItem(z);
   const key = np ? `${z.id}|${z.index}|${np.title}|${np.art_url || ""}` : `${z?.id}|none`;
   if (key !== NP.key || !NP.ui) return renderNow();
+  // the queue changed but not the track (something added, moved, removed): redraw "Up next"
+  if (npSide() === "next" && npNextKey(z) !== NP.nextKey) {
+    const old = NP.ui.root.querySelector(".np-side");
+    const fresh = npSidePanel(z, np);
+    if (old && fresh) old.replaceWith(fresh);
+  }
   const btn = NP.ui.root.querySelector(".np-controls .play");
   if (btn) btn.replaceChildren(icon(z.state === "playing" ? "pause" : "play"));
   const a = NP.ui.root.querySelector(".np-artist");
@@ -4046,8 +4150,12 @@ function npSpectrumStep(dt) {
 
 /// Now Playing's right side on wide screens (CSS shows it only there): up next, the album's
 /// tracks, a clock, or small VU meters.
+/// What "Up next" shows (to notice queue changes that don't change the track).
+const npNextKey = (z) => z ? z.queue.slice((z.index ?? -1) + 1, (z.index ?? -1) + 1 + npNextCount()).map((q) => `${q.track_id}|${q.title}`).join("\n") : "";
+
 function npSidePanel(z, np) {
   const side = npSide();
+  NP.nextKey = npNextKey(z);
   NP.ui.clock = null; NP.ui.sideVu = null;
   if (side === "none") return null;
   const box = h("aside", { class: `np-side np-side-${side}`, "aria-label": NP_SIDES.find(([k]) => k === side)[1] });
@@ -7767,6 +7875,7 @@ async function kioskLogin() {
 
 const boot = () => {
   applyNpColors();
+  loadMedia();
   loadCoverVersions();
   if (KIOSK) kioskStart();
   render();

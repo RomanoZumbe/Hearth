@@ -122,6 +122,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/inputs/{id}/recognition", axum::routing::put(input_recognition_put))
         .route("/api/history", get(history_list).delete(history_clear))
         .route("/api/plays", get(plays_list).delete(plays_delete_range))
+        .route("/api/media", get(media_list).post(media_add))
+        .route("/api/media/{id}", axum::routing::delete(media_remove))
+        .route("/api/inputs/{id}/media", axum::routing::put(input_media_put))
+        .route("/api/inputs/{id}/medium", axum::routing::put(input_medium_put))
         .route("/api/plays/settings", get(plays_settings).put(plays_settings_put))
         .route("/api/plays/{id}", get(play_get).delete(play_delete))
         .route("/api/plays/{id}/art", get(play_art))
@@ -486,10 +490,48 @@ async fn input_recognition_put(State(s): State<AppState>, Path(id): Path<String>
     recognition_get(State(s)).await
 }
 
+// ---------- physical media on inputs ----------
+/// Every medium, and what each input has (its default, the media it may have).
+async fn media_list() -> ApiResult<Value> {
+    Ok(Json(json!({ "media": crate::media::all(), "inputs": crate::media::inputs(), "icons": crate::media::ICONS })))
+}
+
+#[derive(Deserialize)]
+struct MediumBody {
+    name: String,
+    icon: String,
+}
+
+async fn media_add(Json(b): Json<MediumBody>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::media::add(&b.name, &b.icon).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?)))
+}
+
+async fn media_remove(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    if crate::media::remove(&id)? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("one of your media with that id")) }
+}
+
+async fn input_media_put(Path(id): Path<String>, Json(b): Json<crate::media::InputMedia>) -> ApiResult<Value> {
+    crate::media::set_input(&id, b).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    media_list().await
+}
+
+#[derive(Deserialize)]
+struct CurrentMedium {
+    /// null: back to the input's default.
+    medium: Option<String>,
+}
+
+/// What plays on an input now (changed while it plays).
+async fn input_medium_put(Path(id): Path<String>, Json(b): Json<CurrentMedium>) -> ApiResult<Value> {
+    crate::media::set_current(&id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "medium": crate::media::current(&id) })))
+}
+
 // ---------- plays (the listening history of everything) ----------
 #[derive(Deserialize)]
 struct PlaysQuery {
     kind: Option<String>,
+    medium: Option<String>,
     zone: Option<String>,
     input: Option<String>,
     #[serde(default)]
@@ -503,7 +545,7 @@ struct PlaysQuery {
 /// Plays newest first; `before` (a start time) pages back; `counted=true` leaves skips out.
 async fn plays_list(State(s): State<AppState>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
     let lib = s.lib.clone();
-    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, input: q.input, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
+    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, input: q.input, medium: q.medium, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
     Ok(Json(json!(blocking(move || lib.plays(&f, q.limit.unwrap_or(50))).await?)))
 }
 
@@ -2147,6 +2189,8 @@ fn input_entry(id: &str) -> ApiResult<Value> {
 #[derive(Deserialize)]
 struct InputBody {
     id: String,
+    /// What plays on it (vinyl, cassette, …); its default when absent.
+    medium: Option<String>,
 }
 
 async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, Json(b): Json<InputBody>) -> Result<StatusCode, ApiError> {
@@ -2154,6 +2198,7 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, Json(b)
     let snap = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
     let outputs: Vec<_> = snap.outputs.iter().filter_map(|o| s.zones.output(&o.id)).collect();
     crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
+    crate::media::set_current(&src.id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let item = input_item(&src);
     s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)

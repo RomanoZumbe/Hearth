@@ -396,6 +396,31 @@ await fetch(`${BASE}/api/eq/assignments?album_id=${coverAlbum.id}&output_id=${en
   sk.destroy();
 }
 
+// Inputs: the medium chip fits in each input row (a phone too)
+{
+  // a phone-like input (this test server has no audio inputs of its own)
+  const netm = await import("node:net");
+  const frm = (ty, payload) => { const b = Buffer.from(payload); const hd = Buffer.alloc(5); hd.writeUInt32LE(b.length + 1, 0); hd.writeUInt8(ty, 4); return Buffer.concat([hd, b]); };
+  const skm = netm.connect(+(process.env.HEARTH_EP_PORT || 19377), "127.0.0.1");
+  await new Promise((r) => skm.once("connect", r));
+  skm.on("data", () => {});
+  skm.write(frm(1, JSON.stringify({ protocol: 1, id: "shots-media", name: "Turntable corner with a long name", version: "t", playback: false, capture: true })));
+  await new Promise((r) => setTimeout(r, 600));
+  const inpList = await (await fetch(`${BASE}/api/inputs`)).json();
+  if (inpList[0]) await fetch(`${BASE}/api/inputs/${encodeURIComponent(inpList[0].id)}/media`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ default: "reel", allowed: ["reel", "cassette"] }) });
+  const medProbe = `async () => { ${H}
+    for (let i = 0; i < 30 && !document.querySelector(".input-medium"); i++) await new Promise((r) => setTimeout(r, 100));
+    const rows = [...document.querySelectorAll(".live-inputs li")];
+    const parts = rows.flatMap((r) => [...r.children].map((c) => box(c)));
+    return { rows: rows.length, chips: document.querySelectorAll(".input-medium").length, inside: parts.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+  }`;
+  for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+    m = await page(`inputs-media-${w2}x${h2}`, `${BASE}/#/inputs`, w2, h2, medProbe, 2500);
+    check(`Inputs (${w2}×${h2}): each row with its medium chip, all inside the screen`, m?.rows >= 1 && m.chips === m.rows && m.inside && !m.hscroll, m);
+  }
+  skm.destroy();
+}
+
 // History (Recently played): rows inside the screen on a desktop and a phone
 {
   const zh = (await (await fetch(`${BASE}/api/zones`)).json())[0];

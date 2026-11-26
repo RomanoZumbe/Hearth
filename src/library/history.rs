@@ -44,6 +44,7 @@ pub struct Started<'a> {
     pub source: &'a str,
     pub player: Option<&'a str>,
     pub mbid: Option<&'a str>,
+    pub medium: Option<&'a str>,
     pub at: i64,
 }
 
@@ -93,9 +94,9 @@ impl Library {
         let c = self.conn.lock();
         close_open(&c, s.input_id, s.at)?;
         c.execute(
-            "INSERT INTO plays(kind, started, title, artist, album, mbid, zone_name, input_id, input_name, source, player)
-             VALUES ('input', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![s.at, s.title, s.artist, s.album, s.mbid, s.zones, s.input_id, s.input_name, s.source, s.player],
+            "INSERT INTO plays(kind, started, title, artist, album, mbid, zone_name, input_id, input_name, source, player, medium)
+             VALUES ('input', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![s.at, s.title, s.artist, s.album, s.mbid, s.zones, s.input_id, s.input_name, s.source, s.player, s.medium],
         )?;
         Ok(c.last_insert_rowid())
     }
@@ -127,7 +128,7 @@ impl Library {
         let limit = limit.clamp(1, 500) as i64;
         let before = before.unwrap_or(i64::MAX);
         let mut st = c.prepare(&format!(
-            "SELECT {COLS} FROM plays WHERE kind = 'input' AND (?1 IS NULL OR input_id = ?1) AND started < ?2 ORDER BY started DESC, id DESC LIMIT ?3"
+            "SELECT {COLS} FROM plays WHERE kind = 'input' AND COALESCE(source, '') != 'session' AND (?1 IS NULL OR input_id = ?1) AND started < ?2 ORDER BY started DESC, id DESC LIMIT ?3"
         ))?;
         let r = st.query_map(params![input, before, limit], row)?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
@@ -198,7 +199,7 @@ mod tests {
     }
 
     fn start(l: &Library, input: &str, title: &str, at: i64) {
-        l.heard_start(&Started { input_id: input, input_name: "In", zones: "Z", title, artist: "A", album: "B", source: "test", player: None, mbid: None, at }).unwrap();
+        l.heard_start(&Started { input_id: input, input_name: "In", zones: "Z", title, artist: "A", album: "B", source: "test", player: None, mbid: None, medium: None, at }).unwrap();
     }
 
     #[test]

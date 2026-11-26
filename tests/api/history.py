@@ -104,7 +104,8 @@ one = get(q)[1]
 st, _ = call("DELETE", f"/api/history/{one['id']}")
 check("one entry deleted", st == 204 and len(get(q)) == 6 and call("GET", f"/api/history/{one['id']}")[0] == 404, st)
 st, r = call("DELETE", q)
-check("all of an input deleted; the other input keeps its own", st == 200 and r["deleted"] == 6 and get(q) == [] and len(get(f"/api/history?input={urllib.request.quote(iid2)}")) == 1, r)
+# (besides the 6 tracks, the gaps with nothing reported were recorded as listening sessions)
+check("all of an input deleted; the other input keeps its own", st == 200 and r["deleted"] >= 6 and get(q) == [] and len(get(f"/api/history?input={urllib.request.quote(iid2)}")) == 1, r)
 st, _ = call("DELETE", "/api/history")
 check("deleting everything needs an input named", st == 400, st)
 
