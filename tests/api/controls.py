@@ -38,6 +38,7 @@ def api(path, body=None, method=None):
 
 
 def wait(cond, timeout=8):
+    timeout *= int(os.environ.get("HEARTH_SLOW", "1"))  # emulated (qemu) builds are slower
     end = time.time() + timeout
     while time.time() < end:
         try:

@@ -1400,3 +1400,28 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
 .recog-toggle.on { opacity: 1; color: var(--accent); }
 .acoustid-fpcalc { color: var(--accent-2, #c44); }
 .acoustid-fpcalc.ok { color: var(--text-2); }
+
+/* History: Recently played */
+.plays-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 14px; }
+.plays-counted { display: inline-flex; gap: 6px; align-items: center; }
+.history-rec { display: inline-flex; gap: 8px; align-items: center; margin-right: 10px; }
+.play-day { margin-bottom: 18px; }
+.play-day-head { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 6px; flex-wrap: wrap; }
+.play-day-head .spacer { flex: 1; }
+.play-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.play-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) minmax(0, auto) auto; gap: 10px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); cursor: pointer; min-width: 0; }
+.play-row:first-child { border-top: 0; }
+.play-row:hover { background: var(--bg-sunk); }
+.play-row .art { width: 40px; height: 40px; border-radius: 4px; }
+.play-row.skipped { opacity: .55; }
+.play-row.now .play-title::after { content: "●"; color: var(--accent); margin-left: 6px; font-size: 9px; vertical-align: middle; }
+.play-text { display: flex; flex-direction: column; min-width: 0; }
+.play-title { font-weight: 600; }
+.play-tag { margin-left: 6px; font-size: 10px; font-weight: 600; padding: 0 6px; border-radius: var(--radius-pill); background: var(--bg-sunk); color: var(--text-2); vertical-align: middle; }
+.play-when { display: flex; flex-direction: column; align-items: flex-end; text-align: right; min-width: 0; max-width: 220px; }
+.play-when svg { width: 12px; height: 12px; vertical-align: -2px; margin-right: 4px; }
+.play-del { opacity: 0; }
+.play-row:hover .play-del, .play-row:focus-within .play-del { opacity: 1; }
+@media (hover: none) { .play-del { opacity: .7; } }
+@media (max-width: 600px) { .play-row { grid-template-columns: 40px minmax(0, 1fr) auto; } .play-when { grid-column: 2; grid-row: 2; align-items: flex-start; text-align: left; flex-direction: row; gap: 6px; max-width: none; } .play-del { grid-row: 1 / span 2; grid-column: 3; } }
+.plays-more { margin-top: 4px; }

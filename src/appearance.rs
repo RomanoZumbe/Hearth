@@ -61,7 +61,7 @@ fn valid_theme_ref(s: &str) -> bool {
 }
 
 /// Layout slots and their item ids (the web app's registry, `LAYOUT_SLOTS` in app.js).
-const NAV: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "queue", "zones", "eq", "settings"];
+const NAV: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "history", "queue", "zones", "eq", "settings"];
 const PLAYER: &[&str] = &["cover", "shuffle", "repeat", "signal", "zone", "volume"];
 const CARD: &[&str] = &["title", "artist", "year", "tracks", "length"];
 const TRACKS: &[&str] = &["num", "artist", "quality", "tags", "dur"];
@@ -74,7 +74,7 @@ const ZONE_WIDTHS: &[&str] = &["auto", "narrow", "wide"];
 const ZONE_PANEL: &[&str] = &["playing", "cover", "volume", "speakers", "actions", "all"];
 /// The selected zone's actions in the panel.
 const ZONE_ACTIONS: &[&str] = &["group", "transfer", "ungroup", "sleep", "edit", "eq"];
-const START: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "queue", "zones", "now"];
+const START: &[&str] = &["albums", "artists", "search", "radio", "inputs", "playlists", "tags", "history", "queue", "zones", "now"];
 pub const PRESETS: &[&str] = &["classic", "minimal", "power", "cover-wall"];
 
 /// Ids from `allowed` in `v` (an array), in order, without duplicates; unknown ids are dropped.

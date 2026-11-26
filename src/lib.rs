@@ -30,6 +30,7 @@ pub mod mbfill;
 pub mod recognize;
 pub mod mpd;
 pub mod output;
+pub mod plays;
 pub mod replaygain;
 pub mod services;
 pub mod settings;

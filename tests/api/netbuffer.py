@@ -107,7 +107,7 @@ time.sleep(2)
 z = zs()
 check("play next: current track keeps playing to its end", z["now_playing"]["title"] == "Tone 1" and z["position_ms"] > 85_000, (z["now_playing"]["title"], z["position_ms"]))
 check("play next: lands right after the current track", wait(lambda: zs()["index"] == 1 and zs()["now_playing"]["title"] == "Tone 3", 10), (zs()["index"], zs()["now_playing"]["title"]))
-check("play next: fresh stream at the track boundary", events().count("stream_open") > opens)
+check("play next: fresh stream at the track boundary", wait(lambda: events().count("stream_open") > opens, 5))
 check("play next: queue order", [q["title"] for q in zs()["queue"]] == ["Tone 1", "Tone 3", "Tone 2", "Tone 3"], [q["title"] for q in zs()["queue"]])
 
 near_end_of_first()

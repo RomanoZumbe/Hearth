@@ -33,12 +33,12 @@ check("presets offered", ["classic", "minimal", "power", "cover-wall"].every((p)
 
 // sidebar: order and visibility
 row("nav", "queue").querySelector('button[title="Move up"]').click(); await sleep(250);
-check("Move up reorders the sidebar", navIds().indexOf("queue") === navIds().indexOf("tags") - 1, navIds().join());
+check("Move up reorders the sidebar", navIds().indexOf("queue") === navIds().indexOf("history") - 1, navIds().join());
 await toggle("nav", "radio");
 check("hiding a link", !navIds().includes("radio") && $('#nav a[data-route="radio"]').hidden);
 check("Settings can't be hidden", row("nav", "settings").querySelector("input").disabled);
 let d = await profile();
-check("saved to the profile", d.layout.nav.hidden.includes("radio") && d.layout.nav.order.indexOf("queue") < d.layout.nav.order.indexOf("tags"), JSON.stringify(d.layout.nav));
+check("saved to the profile", d.layout.nav.hidden.includes("radio") && d.layout.nav.order.indexOf("queue") < d.layout.nav.order.indexOf("history"), JSON.stringify(d.layout.nav));
 
 // phone bar: up to five, rest under More
 for (const id of ["albums", "search", "queue", "zones", "settings"]) { $(`.layout-chips .chip-toggle[data-item="${id}"]`).click(); await sleep(150); }
@@ -125,10 +125,10 @@ check("layout from another device applies live", await until(() => !navIds().inc
 // reset
 await go("#/settings/layout"); await sleep(400);
 [...$$("button")].find((b) => text(b) === "Reset to Hearth's layout").click(); await sleep(400);
-check("reset: everything back", navIds().length === 11 && $("#player").dataset.hide === "" && JSON.stringify((await profile()).layout) === "{}", navIds().join());
+check("reset: everything back", navIds().length === 12 && $("#player").dataset.hide === "" && JSON.stringify((await profile()).layout) === "{}", navIds().join());
 // nothing chosen for phones, eleven links: the first five in the bar, the rest under More
 const extra = $$("#nav a.nav-extra").map((a) => a.dataset.route);
-check("…phones: the first five, the rest under More", !!$("#nav-more") && extra.join() === "playlists,tags,queue,zones,eq,settings", extra.join());
+check("…phones: the first five, the rest under More", !!$("#nav-more") && extra.join() === "playlists,tags,history,queue,zones,eq,settings", extra.join());
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));

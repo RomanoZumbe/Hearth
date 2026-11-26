@@ -121,6 +121,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/recognition", get(recognition_get).put(recognition_put))
         .route("/api/inputs/{id}/recognition", axum::routing::put(input_recognition_put))
         .route("/api/history", get(history_list).delete(history_clear))
+        .route("/api/plays", get(plays_list).delete(plays_delete_range))
+        .route("/api/plays/settings", get(plays_settings).put(plays_settings_put))
+        .route("/api/plays/{id}", get(play_get).delete(play_delete))
+        .route("/api/plays/{id}/art", get(play_art))
         .route("/api/history/settings", get(history_settings).put(history_settings_put))
         .route("/api/history/{id}", get(history_get).delete(history_delete))
         .route("/api/history/{id}/art", get(history_art))
@@ -480,6 +484,77 @@ async fn input_recognition_put(State(s): State<AppState>, Path(id): Path<String>
         crate::recognize::set_listening(&id, false);
     }
     recognition_get(State(s)).await
+}
+
+// ---------- plays (the listening history of everything) ----------
+#[derive(Deserialize)]
+struct PlaysQuery {
+    kind: Option<String>,
+    zone: Option<String>,
+    input: Option<String>,
+    #[serde(default)]
+    counted: bool,
+    before: Option<i64>,
+    from: Option<i64>,
+    to: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// Plays newest first; `before` (a start time) pages back; `counted=true` leaves skips out.
+async fn plays_list(State(s): State<AppState>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let f = crate::library::plays::PlayFilter { kind: q.kind, zone: q.zone, input: q.input, counted_only: q.counted, before: q.before, from: q.from, to: q.to };
+    Ok(Json(json!(blocking(move || lib.plays(&f, q.limit.unwrap_or(50))).await?)))
+}
+
+async fn play_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.play(id)?.ok_or_else(|| not_found("play"))?)))
+}
+
+async fn play_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let (data, mime) = blocking(move || lib.play_cover(id)).await?.ok_or_else(|| not_found("cover"))?;
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400".into())], data).into_response())
+}
+
+async fn play_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    if s.lib.plays_delete(Some(id), None)? == 0 {
+        return Err(not_found("play"));
+    }
+    let _ = s.events.send(Event::PlaysChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete the plays that started in [from, to) (a day, a range).
+async fn plays_delete_range(State(s): State<AppState>, Query(q): Query<PlaysQuery>) -> ApiResult<Value> {
+    let (Some(a), Some(b)) = (q.from, q.to) else {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "give a range: ?from=…&to=… (ms)".into()));
+    };
+    let n = s.lib.plays_delete(None, Some((a, b)))?;
+    let _ = s.events.send(Event::PlaysChanged);
+    Ok(Json(json!({ "deleted": n })))
+}
+
+async fn plays_settings(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!({ "paused": s.lib.plays_paused(), "days": s.lib.history_days() })))
+}
+
+#[derive(Deserialize)]
+struct PlaysSettings {
+    paused: Option<bool>,
+    days: Option<i64>,
+}
+
+/// Pause or resume the history; how long it is kept (days, 0: everything).
+async fn plays_settings_put(State(s): State<AppState>, Json(b): Json<PlaysSettings>) -> ApiResult<Value> {
+    if let Some(p) = b.paused {
+        s.lib.set_plays_paused(p)?;
+    }
+    if let Some(d) = b.days {
+        s.lib.set_history_days(d)?;
+    }
+    let _ = s.events.send(Event::PlaysChanged);
+    plays_settings(State(s)).await
 }
 
 // ---------- listening history ----------

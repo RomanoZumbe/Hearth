@@ -5,6 +5,7 @@ pub mod covers;
 pub mod edits;
 pub mod writeback;
 pub mod history;
+pub mod plays;
 pub mod tags;
 pub mod analysis;
 pub mod query;
@@ -297,7 +298,7 @@ impl Library {
         tags::migrate(&conn, version)?;
         covers::migrate(&conn)?;
         edits::migrate(&conn)?;
-        history::migrate(&conn)?;
+        plays::migrate(&conn)?;
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '4')", [])?;
         Ok(Self { conn: Mutex::new(conn), music_dirs })
     }

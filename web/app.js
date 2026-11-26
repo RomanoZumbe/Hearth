@@ -692,6 +692,9 @@ function onEvent(m) {
     case "meta_changed":
       onMetaChanged(m.albums, m.moved);
       break;
+    case "plays_changed":
+      if (route().name === "history" && PLAYS.box?.isConnected) { clearTimeout(PLAYS.t); PLAYS.t = setTimeout(() => loadPlays(true), 400); }
+      break;
     case "history_changed":
       if (route().name === "inputs" && HIST.box?.isConnected) { clearTimeout(HIST.t); HIST.t = setTimeout(drawHistory, 300); }
       break;
@@ -886,6 +889,95 @@ async function renderInputs(_arg, token) {
     h("div", { class: "live-inputs" }, liveInputsSection()),
     historySection(),
   );
+}
+
+// ---------- History: everything played ("Recently played") ----------
+const PLAYS = { box: null, filter: { kind: "", zone: "", counted: false }, list: [], more: true };
+const PLAY_KINDS = [["", "All"], ["library", "Library"], ["radio", "Radio"], ["input", "Inputs"], ["stream", "Streaming"]];
+const playKindIcon = (k) => ({ library: "album", radio: "radio", input: "mic", stream: "wave" }[k] || "album");
+function playDayLabel(ms) {
+  const d = new Date(ms), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+const dayStart = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+function playRow(p) {
+  const cover = p.art_url ? urlArt(p.art_url, p.album || p.title) : art(null, p.album || p.title);
+  const len = p.ended ? fmtTime(p.played_ms) : "playing";
+  const where = [p.zone_name || p.input_name, p.kind === "radio" ? p.source : null].filter(Boolean).join(" · ");
+  const row = h("div", { class: `play-row${p.skipped ? " skipped" : ""}${p.ended ? "" : " now"}`, "data-play": p.id, "data-kind": p.kind, tabindex: 0,
+    onclick: () => { if (p.album_id) location.hash = `#/album/${p.album_id}`; } },
+  cover,
+  h("span", { class: "play-text" },
+    h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null),
+    h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "))),
+  h("span", { class: "play-when small muted" },
+    h("span", {}, new Date(p.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), " · ", len),
+    h("span", { class: "ellipsis" }, icon(playKindIcon(p.kind)), where)),
+  h("button", { class: "icon-btn sm play-del", title: "Remove from the history", "aria-label": "Remove from the history", onclick: async (e) => {
+    e.stopPropagation();
+    if (await attempt(() => api(`/plays/${p.id}`, { method: "DELETE" }).then(() => true), "Removed from the history")) loadPlays(true);
+  } }, icon("x")));
+  return row;
+}
+async function loadPlays(reset = false, older = false) {
+  const f = PLAYS.filter;
+  const q = new URLSearchParams({ limit: "60" });
+  if (f.kind) q.set("kind", f.kind);
+  if (f.zone) q.set("zone", f.zone);
+  if (f.counted) q.set("counted", "true");
+  if (older && PLAYS.list.length) q.set("before", PLAYS.list[PLAYS.list.length - 1].started);
+  const got = await api(`/plays?${q}`).catch(() => []);
+  PLAYS.list = older ? [...PLAYS.list, ...got] : got;
+  PLAYS.more = got.length >= 60;
+  drawPlays();
+}
+function drawPlays() {
+  const box = PLAYS.box;
+  if (!box) return;
+  const days = new Map();
+  for (const p of PLAYS.list) { const d = dayStart(p.started); if (!days.has(d)) days.set(d, []); days.get(d).push(p); }
+  box.replaceChildren(...[
+    PLAYS.list.length ? null : h("div", { class: "empty" }, h("h2", {}, "Nothing played yet"), h("p", { class: "muted" }, "What you listen to in Hearth shows up here: albums, radio, live inputs.")),
+    ...[...days].map(([d, list]) => h("section", { class: "play-day", "data-day": d },
+      h("div", { class: "play-day-head" }, h("span", { class: "section-title", style: { margin: 0 } }, playDayLabel(d)),
+        h("span", { class: "small muted" }, `${list.filter((p) => p.counted).length} played · ${fmtLong(list.reduce((a, p) => a + p.played_ms, 0))}`),
+        h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost small", title: "Remove this day from the history", onclick: async () => {
+          if (!window.confirm(`Remove everything played on ${playDayLabel(d)} from the history?`)) return;
+          if (await attempt(() => api(`/plays?from=${d}&to=${d + 86400000}`, { method: "DELETE" }), "Day removed")) loadPlays(true);
+        } }, "Remove day")),
+      h("div", { class: "play-list" }, list.map(playRow)))),
+    PLAYS.more && PLAYS.list.length ? h("button", { class: "btn ghost small plays-more", onclick: () => loadPlays(false, true) }, "Show more") : null,
+  ].filter(Boolean));
+}
+async function renderHistory(_arg, token) {
+  const settings = await api("/plays/settings").catch(() => ({ paused: false, days: 0 }));
+  if (stale(token)) return;
+  const seg = h("div", { class: "seg plays-kind", role: "group", "aria-label": "Kind" }, PLAY_KINDS.map(([v, l]) =>
+    h("button", { class: PLAYS.filter.kind === v ? "on" : "", "data-value": v, "aria-pressed": String(PLAYS.filter.kind === v), onclick: (e) => {
+      PLAYS.filter.kind = v;
+      for (const b of e.currentTarget.parentNode.children) { b.classList.toggle("on", b === e.currentTarget); b.setAttribute("aria-pressed", String(b === e.currentTarget)); }
+      loadPlays(true);
+    } }, l)));
+  const zone = h("select", { class: "select small", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
+    sortedZones().map((z) => h("option", { value: z.id, selected: PLAYS.filter.zone === z.id }, z.name)));
+  zone.addEventListener("change", () => { PLAYS.filter.zone = zone.value; loadPlays(true); });
+  const counted = h("input", { type: "checkbox", checked: PLAYS.filter.counted, "aria-label": "Counted plays only" });
+  counted.addEventListener("change", () => { PLAYS.filter.counted = counted.checked; loadPlays(true); });
+  const pause = h("input", { type: "checkbox", checked: !settings.paused, "aria-label": "Record what is played" });
+  pause.addEventListener("change", () => attempt(() => api("/plays/settings", { method: "PUT", body: { paused: !pause.checked } }), pause.checked ? "History on" : "History paused"));
+  const keep = h("select", { class: "select small", "aria-label": "Keep the history for" }, KEEP.map(([d, l]) => h("option", { value: d, selected: d === settings.days }, l)));
+  keep.addEventListener("change", () => attempt(() => api("/plays/settings", { method: "PUT", body: { days: +keep.value } }), "Saved").then(() => loadPlays(true)));
+  PLAYS.box = h("div", { class: "plays" });
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "History"), h("span", { class: "spacer" }),
+      h("label", { class: "small history-rec" }, h("span", { class: "switch" }, pause, h("span", { class: "track" })), "Record"),
+      h("label", { class: "small muted history-keep" }, "Keep ", keep)),
+    h("div", { class: "plays-tools" }, seg, zone, h("label", { class: "small plays-counted" }, counted, " Counted plays only")),
+    PLAYS.box);
+  loadPlays(true);
 }
 
 // ---------- listening history ("Recently heard") ----------
@@ -1965,7 +2057,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -6666,7 +6758,7 @@ function iconSection(themes) {
 // Slots and their items; the server checks the same ids (crate::appearance). A layout stores
 // only what differs from the defaults: nav {order, hidden}, "nav.mobile" (up to 5 ids; none =
 // all items), player / card / tracks / now (lists of visible items), start (first page).
-const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
+const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["history", "History"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
 const LAYOUT_SLOTS = {
   player: { label: "Player bar", help: "Controls next to play/pause and the seek bar.", items: [["cover", "Cover"], ["shuffle", "Shuffle"], ["repeat", "Repeat"], ["signal", "Signal path (format and quality)"], ["zone", "Zone button"], ["volume", "Volume"]] },
   card: { label: "Album cards", help: "The lines under each cover.", items: [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["tracks", "Number of tracks"], ["length", "Length"]], off: ["tracks", "length"] },
@@ -6675,7 +6767,7 @@ const LAYOUT_SLOTS = {
   zonepanel: { label: "Zone panel", help: "The panel the zone control opens: what it shows for each zone, and how (below).", items: [["playing", "What plays there"], ["cover", "Album cover instead of the zone icon"], ["volume", "Volume slider"], ["speakers", "Volume per speaker (groups)"], ["actions", "Actions of the selected zone (which ones: below)"], ["all", "\u201cAll zones\u201d link"]], off: ["cover"] },
   now: { label: "Now Playing", help: "Parts of the Now Playing view.", items: [["background", "Artist picture behind it"], ["glow", "Glow around the cover"], ["quality", "Format and quality chips"], ["waveform", "Waveform seek bar"], ["spectrum", "Spectrum"]] },
 };
-const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
+const START_PAGES = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["history", "History"], ["queue", "Queue"], ["zones", "Zones"], ["now", "Now Playing"]];
 const LAYOUT_PRESETS = [
   ["classic", "Classic", "Hearth as it comes.", {}],
   ["minimal", "Minimal", "Fewer controls and links, covers with titles only.",
@@ -6742,7 +6834,7 @@ function openNavMore(anchor) {
   popover(anchor, (pop) => {
     pop.append(h("div", { class: "ph" }, "More"),
       ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)).map((id) =>
-        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", playlists: "list", tags: "tag", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
   });
 }
 

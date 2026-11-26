@@ -1,0 +1,203 @@
+//! The play tracker: follows the zones' events (it never touches the player) and records what
+//! is heard in `plays` (see `library::plays`): library tracks, internet radio (one play per song
+//! title, or per session as the station) and Hearth's own streaming services. A play opens
+//! when an item starts playing, adds up only the time actually heard while the zone plays
+//! (pauses and seeks don't count), and closes when the item changes or playback stops. Live
+//! inputs are recorded by the recognition store's history (one entry per input).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::events::{Event, EventTx};
+use crate::library::plays::PlayStart;
+use crate::library::Library;
+use crate::zone::{PlayState, ZoneSnapshot};
+
+/// What is being played in a zone right now.
+struct Current {
+    id: i64,
+    key: String,
+    heard_ms: i64,
+    last: Instant,
+    playing: bool,
+    last_pos: u64,
+    saved: Instant,
+}
+
+/// Identity and details of what a zone plays (None: nothing to record).
+fn describe(z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
+    let np = z.now_playing.as_ref()?;
+    if z.external.is_some() || np.stream_url.as_deref().is_some_and(|u| u.starts_with("capture:")) {
+        return None; // streaming on Sonos (a later phase) / live inputs (recorded per input)
+    }
+    let outputs = serde_json::Value::Array(
+        z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect(),
+    );
+    let base = PlayStart { zone_id: Some(z.id.clone()), zone_name: z.name.clone(), outputs, started: chrono::Utc::now().timestamp_millis(), ..Default::default() };
+    match np.source.as_deref() {
+        Some("radio") => {
+            // a song title from the stream ("Artist - Title"), else the station itself
+            let station = np.title.clone();
+            let (artist, title) = match z.live_title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                Some(t) => match t.split_once(" - ") {
+                    Some((a, b)) if !a.trim().is_empty() && !b.trim().is_empty() => (a.trim().to_string(), b.trim().to_string()),
+                    _ => (String::new(), t.to_string()),
+                },
+                None => (String::new(), station.clone()),
+            };
+            let key = format!("radio:{}:{}:{}", z.index.unwrap_or(0), station, z.live_title.as_deref().unwrap_or(""));
+            Some((key, PlayStart { kind: "radio".into(), title, artist, album: station.clone(), source: Some(station), art_url: np.art_url.clone(), ..base }))
+        }
+        Some(svc) => {
+            let key = format!("stream:{}:{}:{}", z.index.unwrap_or(0), svc, np.title);
+            Some((key, PlayStart {
+                kind: "stream".into(),
+                title: np.title.clone(),
+                artist: np.artist.clone(),
+                album: np.album.clone(),
+                duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
+                source: Some(svc.to_string()),
+                art_url: np.art_url.clone(),
+                ..base
+            }))
+        }
+        None if np.track_id > 0 => {
+            let key = format!("lib:{}:{}", z.index.unwrap_or(0), np.track_id);
+            Some((key, PlayStart {
+                kind: "library".into(),
+                track_id: Some(np.track_id),
+                path: Some(np.path.to_string_lossy().into_owned()),
+                title: np.title.clone(),
+                artist: np.artist.clone(),
+                album: np.album.clone(),
+                album_id: (np.album_id > 0).then_some(np.album_id),
+                duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
+                ..base
+            }))
+        }
+        None => None,
+    }
+}
+
+struct Tracker {
+    lib: Arc<Library>,
+    events: EventTx,
+    zones: HashMap<String, Current>,
+}
+
+impl Tracker {
+    fn tick(c: &mut Current) {
+        let now = Instant::now();
+        if c.playing {
+            // events come at least every few seconds while playing; a long silence isn't heard time
+            c.heard_ms += now.duration_since(c.last).min(Duration::from_secs(5)).as_millis() as i64;
+        }
+        c.last = now;
+    }
+
+    fn close(&mut self, zone: &str) {
+        if let Some(mut c) = self.zones.remove(zone) {
+            Self::tick(&mut c);
+            let _ = self.lib.play_close(c.id, chrono::Utc::now().timestamp_millis(), c.heard_ms);
+            let _ = self.events.send(Event::PlaysChanged);
+        }
+    }
+
+    fn on_zone(&mut self, z: &ZoneSnapshot) {
+        let playing = z.state == PlayState::Playing;
+        let desc = if z.state == PlayState::Stopped { None } else { describe(z) };
+        let Some((key, mut start)) = desc else {
+            self.close(&z.id);
+            return;
+        };
+        if let Some(c) = self.zones.get_mut(&z.id) {
+            if c.key == key {
+                Self::tick(c);
+                c.playing = playing;
+                return;
+            }
+        }
+        self.close(&z.id);
+        // a new item opens a play once it actually plays
+        if !playing || self.lib.plays_paused() {
+            return;
+        }
+        if let Some(tid) = start.track_id {
+            if let Ok(Some(t)) = self.lib.track(tid) {
+                start.album_artist = t.album_artist.clone();
+                start.lossless = t.codec.as_deref().map(hearth_core::signal::is_lossless_codec);
+                start.codec = t.codec.clone();
+                start.rate = t.sample_rate;
+                start.bits = t.bit_depth;
+            }
+        } else if let Some(s) = z.stream.as_ref() {
+            start.rate = Some(s.sample_rate as i64);
+        }
+        if let Ok(id) = self.lib.play_open(&start) {
+            self.zones.insert(z.id.clone(), Current { id, key, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now() });
+            let _ = self.events.send(Event::PlaysChanged);
+        }
+    }
+
+    fn on_position(&mut self, zone: &str, pos: u64) {
+        let restart = match self.zones.get_mut(zone) {
+            Some(c) => {
+                Self::tick(c);
+                // the same track again from the start (repeat one, or "previous" at its start)
+                let again = c.last_pos > 15_000 && pos < 3_000;
+                c.last_pos = pos;
+                again
+            }
+            None => false,
+        };
+        if restart {
+            self.close(zone); // the caller opens it again as a new play
+        }
+    }
+
+    /// Every second: open plays note what was heard (kept if the server stops).
+    fn heartbeat(&mut self) {
+        for c in self.zones.values_mut() {
+            Self::tick(c);
+            if c.saved.elapsed() >= Duration::from_secs(10) {
+                c.saved = Instant::now();
+                let _ = self.lib.play_progress(c.id, c.heard_ms);
+            }
+        }
+    }
+}
+
+/// Start the tracker (plays left open by a previous run are closed first).
+pub fn start(lib: Arc<Library>, zones: Arc<crate::zone::ZoneManager>, events: EventTx) {
+    let _ = lib.close_open_plays();
+    let mut rx = events.subscribe();
+    let mut t = Tracker { lib, events: events.clone(), zones: HashMap::new() };
+    tokio::spawn(async move {
+        // zones already playing when the server (re)starts
+        for z in zones.snapshots() {
+            t.on_zone(&z);
+        }
+        let mut beat = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            tokio::select! {
+                ev = rx.recv() => match ev {
+                    Ok(Event::ZoneChanged { zone }) => t.on_zone(&zone),
+                    Ok(Event::Position { zone_id, position_ms }) => {
+                        t.on_position(&zone_id, position_ms);
+                        if !t.zones.contains_key(&zone_id) {
+                            if let Some(z) = zones.snapshot(&zone_id) {
+                                t.on_zone(&z);
+                            }
+                        }
+                    }
+                    Ok(Event::ZoneRemoved { zone_id }) => t.close(&zone_id),
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
+                _ = beat.tick() => t.heartbeat(),
+            }
+        }
+    });
+}

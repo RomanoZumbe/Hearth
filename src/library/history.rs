@@ -1,41 +1,17 @@
-//! Listening history of live inputs: every track a source reported (a PC's player, a phone, later
-//! AcoustID), with when it started and ended. A track that continues stays one entry; it is
-//! closed when another starts or nothing plays any more. Covers are kept once each (by hash).
+//! Listening history of live inputs ("Recently heard"): every track a source reported (a PC's
+//! player, a phone, AcoustID), with when it started and ended. Kept in `plays` (kind 'input',
+//! see `plays.rs`) since the listening plan, so there is one history; a track that continues
+//! stays one entry, closed when another starts or nothing plays any more. Covers are kept once
+//! each (by hash).
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
+use super::plays::counts;
 use super::Library;
 
-pub(super) fn migrate(c: &Connection) -> rusqlite::Result<()> {
-    c.execute_batch(
-        "CREATE TABLE IF NOT EXISTS heard (
-             id         INTEGER PRIMARY KEY,
-             input_id   TEXT NOT NULL,
-             input_name TEXT NOT NULL,
-             zones      TEXT NOT NULL,      -- zone names playing it, ', '-joined
-             title      TEXT NOT NULL,
-             artist     TEXT NOT NULL,
-             album      TEXT NOT NULL,
-             mbid       TEXT,               -- MusicBrainz recording id, when known
-             source     TEXT NOT NULL,
-             player     TEXT,
-             art        INTEGER,            -- heard_art.hash
-             started    INTEGER NOT NULL,   -- ms
-             ended      INTEGER             -- ms; NULL while it plays
-         );
-         CREATE INDEX IF NOT EXISTS heard_input ON heard(input_id, started);
-         CREATE INDEX IF NOT EXISTS heard_started ON heard(started);
-         CREATE TABLE IF NOT EXISTS heard_art (
-             hash INTEGER PRIMARY KEY,
-             mime TEXT NOT NULL,
-             data BLOB NOT NULL
-         );",
-    )
-}
-
-/// One entry of the history.
+/// One entry of an input's history.
 #[derive(Debug, Clone, Serialize)]
 pub struct Heard {
     pub id: i64,
@@ -71,19 +47,21 @@ pub struct Started<'a> {
     pub at: i64,
 }
 
+const COLS: &str = "id, input_id, input_name, zone_name, title, artist, album, mbid, source, player, art, started, ended";
+
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Heard> {
     let id: i64 = r.get(0)?;
     let art: Option<i64> = r.get(10)?;
     Ok(Heard {
         id,
-        input_id: r.get(1)?,
-        input_name: r.get(2)?,
+        input_id: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+        input_name: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
         zones: r.get(3)?,
         title: r.get(4)?,
         artist: r.get(5)?,
         album: r.get(6)?,
         mbid: r.get(7)?,
-        source: r.get(8)?,
+        source: r.get::<_, Option<String>>(8)?.unwrap_or_default(),
         player: r.get(9)?,
         art_url: art.map(|h| format!("/api/history/{id}/art?v={:x}", h as u64)),
         started: r.get(11)?,
@@ -91,29 +69,46 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Heard> {
     })
 }
 
-const COLS: &str = "id, input_id, input_name, zones, title, artist, album, mbid, source, player, art, started, ended";
+/// Close what an input played (heard until `at`).
+fn close_open(c: &rusqlite::Connection, input_id: &str, at: i64) -> rusqlite::Result<()> {
+    let open: Vec<(i64, i64)> = {
+        let mut st = c.prepare("SELECT id, started FROM plays WHERE kind = 'input' AND input_id = ?1 AND ended IS NULL")?;
+        let r = st.query_map([input_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        r.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, started) in open {
+        let played = (at - started).max(0);
+        let counted = counts(played, None);
+        c.execute("UPDATE plays SET ended = ?2, played_ms = ?3, counted = ?4, skipped = ?5 WHERE id = ?1", params![id, at.max(started), played, counted, !counted])?;
+    }
+    Ok(())
+}
 
 impl Library {
     /// Close what an input was playing (at `at`), then start a new entry. Returns its id.
     pub fn heard_start(&self, s: &Started<'_>) -> Result<i64> {
+        if self.plays_paused() {
+            return Ok(0);
+        }
         let c = self.conn.lock();
-        c.execute("UPDATE heard SET ended = ?2 WHERE input_id = ?1 AND ended IS NULL", params![s.input_id, s.at])?;
+        close_open(&c, s.input_id, s.at)?;
         c.execute(
-            "INSERT INTO heard(input_id, input_name, zones, title, artist, album, source, player, mbid, started) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![s.input_id, s.input_name, s.zones, s.title, s.artist, s.album, s.source, s.player, s.mbid, s.at],
+            "INSERT INTO plays(kind, started, title, artist, album, mbid, zone_name, input_id, input_name, source, player)
+             VALUES ('input', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![s.at, s.title, s.artist, s.album, s.mbid, s.zones, s.input_id, s.input_name, s.source, s.player],
         )?;
         Ok(c.last_insert_rowid())
     }
 
     /// The input's open entry was a wrong guess.
     pub fn heard_discard(&self, input_id: &str) -> Result<()> {
-        self.conn.lock().execute("DELETE FROM heard WHERE input_id = ?1 AND ended IS NULL", [input_id])?;
+        self.conn.lock().execute("DELETE FROM plays WHERE kind = 'input' AND input_id = ?1 AND ended IS NULL", [input_id])?;
         Ok(())
     }
 
     /// Nothing plays on the input any more.
     pub fn heard_end(&self, input_id: &str, at: i64) -> Result<()> {
-        self.conn.lock().execute("UPDATE heard SET ended = ?2 WHERE input_id = ?1 AND ended IS NULL", params![input_id, at])?;
+        close_open(&self.conn.lock(), input_id, at)?;
         Ok(())
     }
 
@@ -122,7 +117,7 @@ impl Library {
         let c = self.conn.lock();
         let h = hash as i64;
         c.execute("INSERT OR IGNORE INTO heard_art(hash, mime, data) VALUES (?1, ?2, ?3)", params![h, mime, data])?;
-        c.execute("UPDATE heard SET art = ?2 WHERE input_id = ?1 AND ended IS NULL", params![input_id, h])?;
+        c.execute("UPDATE plays SET art = ?2 WHERE kind = 'input' AND input_id = ?1 AND ended IS NULL", params![input_id, h])?;
         Ok(())
     }
 
@@ -132,7 +127,7 @@ impl Library {
         let limit = limit.clamp(1, 500) as i64;
         let before = before.unwrap_or(i64::MAX);
         let mut st = c.prepare(&format!(
-            "SELECT {COLS} FROM heard WHERE (?1 IS NULL OR input_id = ?1) AND started < ?2 ORDER BY started DESC, id DESC LIMIT ?3"
+            "SELECT {COLS} FROM plays WHERE kind = 'input' AND (?1 IS NULL OR input_id = ?1) AND started < ?2 ORDER BY started DESC, id DESC LIMIT ?3"
         ))?;
         let r = st.query_map(params![input, before, limit], row)?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
@@ -140,43 +135,40 @@ impl Library {
 
     pub fn heard_one(&self, id: i64) -> Result<Option<Heard>> {
         let c = self.conn.lock();
-        Ok(c.query_row(&format!("SELECT {COLS} FROM heard WHERE id = ?1"), [id], row).optional()?)
+        Ok(c.query_row(&format!("SELECT {COLS} FROM plays WHERE id = ?1 AND kind = 'input'"), [id], row).optional()?)
     }
 
     pub fn heard_cover(&self, id: i64) -> Result<Option<(Vec<u8>, String)>> {
-        let c = self.conn.lock();
-        Ok(c.query_row("SELECT a.data, a.mime FROM heard h JOIN heard_art a ON a.hash = h.art WHERE h.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?)
+        self.play_cover(id)
     }
 
     /// Delete one entry, or every entry of an input. Returns how many.
     pub fn heard_delete(&self, id: Option<i64>, input: Option<&str>) -> Result<usize> {
         let c = self.conn.lock();
         let n = match (id, input) {
-            (Some(id), _) => c.execute("DELETE FROM heard WHERE id = ?1", [id])?,
-            (None, Some(i)) => c.execute("DELETE FROM heard WHERE input_id = ?1", [i])?,
+            (Some(id), _) => c.execute("DELETE FROM plays WHERE id = ?1 AND kind = 'input'", [id])?,
+            (None, Some(i)) => c.execute("DELETE FROM plays WHERE kind = 'input' AND input_id = ?1", [i])?,
             (None, None) => 0,
         };
-        c.execute("DELETE FROM heard_art WHERE hash NOT IN (SELECT art FROM heard WHERE art IS NOT NULL)", [])?;
+        c.execute("DELETE FROM heard_art WHERE hash NOT IN (SELECT art FROM plays WHERE art IS NOT NULL)", [])?;
         Ok(n)
     }
 
-    /// Keep this many days (0: everything).
+    /// Keep this many days (0: everything). Covers every kind of play.
     pub fn history_days(&self) -> i64 {
-        let c = self.conn.lock();
-        c.query_row("SELECT value FROM meta WHERE key = 'history_days'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+        self.meta_value("history_days").and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 
     pub fn set_history_days(&self, days: i64) -> Result<()> {
         if !(0..=36500).contains(&days) {
             anyhow::bail!("days: 0 (keep everything) to 36500");
         }
-        self.conn.lock().execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('history_days', ?1)", [days.to_string()])?;
+        self.set_meta_value("history_days", Some(&days.to_string()))?;
         self.prune_history()?;
         Ok(())
     }
 
-    /// Drop entries older than the retention (if one is set).
+    /// Drop plays older than the retention (if one is set).
     pub fn prune_history(&self) -> Result<usize> {
         let days = self.history_days();
         if days <= 0 {
@@ -184,16 +176,16 @@ impl Library {
         }
         let cutoff = chrono::Utc::now().timestamp_millis() - days * 86_400_000;
         let c = self.conn.lock();
-        let n = c.execute("DELETE FROM heard WHERE started < ?1 AND ended IS NOT NULL", [cutoff])?;
-        c.execute("DELETE FROM heard_art WHERE hash NOT IN (SELECT art FROM heard WHERE art IS NOT NULL)", [])?;
+        let n = c.execute("DELETE FROM plays WHERE started < ?1 AND ended IS NOT NULL", [cutoff])?;
+        c.execute("DELETE FROM heard_art WHERE hash NOT IN (SELECT art FROM plays WHERE art IS NOT NULL)", [])?;
         Ok(n)
     }
 
-    /// At startup: entries still open belong to a session that ended with the server; when is
-    /// unknown, so they end where they started (shown without a length).
+    /// At startup: input entries still open belong to a session that ended with the server;
+    /// when is unknown, so they end where they started (shown without a length).
     pub fn close_open_history(&self) -> Result<()> {
-        self.conn.lock().execute("UPDATE heard SET ended = started WHERE ended IS NULL", [])?;
-        Ok(())
+        self.conn.lock().execute("UPDATE plays SET ended = started, skipped = 1, counted = 0 WHERE kind = 'input' AND ended IS NULL", [])?;
+        self.close_open_plays()
     }
 }
 
@@ -236,6 +228,6 @@ mod tests {
         assert_eq!(l.heard_cover(h[0].id).unwrap().unwrap().0, b"pic");
         l.heard_delete(None, Some("i")).unwrap();
         let c = l.conn.lock();
-        assert_eq!(c.query_row("SELECT COUNT(*) FROM heard_art", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM heard_art", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "covers nobody uses are gone");
     }
 }

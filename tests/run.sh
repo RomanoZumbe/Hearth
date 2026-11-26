@@ -30,9 +30,16 @@ FAKE_PIDS=""
 URL=""
 
 # server LIBRARY [extra toml lines...]
+# Is something (your own Hearth, another program) already listening on this port?
+port_taken() { python3 -c "import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try: s.bind(('127.0.0.1', $1))
+except OSError: sys.exit(0)
+sys.exit(1)"; }
+
 server() {
     lib=$1; shift
     PORT=$((PORT + 1))
+    while port_taken "$PORT"; do PORT=$((PORT + 1)); done
     URL="http://127.0.0.1:$PORT"
     cfg="$WORK/$SUITE.toml"
     printf '%s\n' "$@" > "$cfg"
@@ -44,7 +51,8 @@ server() {
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
     SERVER_PID=$!
-    for _ in $(seq 1 50); do
+    # HEARTH_SLOW: emulated (qemu) builds start and answer more slowly
+    for _ in $(seq 1 $((50 * ${HEARTH_SLOW:-1}))); do
         curl -sf "$URL/api/status" > /dev/null 2>&1 && break
         sleep 0.2
     done
@@ -56,6 +64,10 @@ fake() { "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & FAKE_PI
 cleanup() {
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2> /dev/null
     for p in $FAKE_PIDS; do kill "$p" 2> /dev/null; done
+    # wait until they have really gone (an emulated server takes a while to let go of its ports)
+    for p in $SERVER_PID $FAKE_PIDS; do
+        for _ in $(seq 1 50); do kill -0 "$p" 2> /dev/null || break; sleep 0.1; done
+    done
     SERVER_PID=""; FAKE_PIDS=""
     sleep 0.3
 }
@@ -253,18 +265,20 @@ suite_bridgeprog() { server basic "null_outputs = 1" "endpoint_port = 19355"; HE
 # The Raspberry Pi builds (tools/build_arm64.sh) under qemu-user: the bridge program suite with
 # the arm64 bridge, and an API suite against the arm64 server.
 ARM64="$ROOT/target/arm64"
-suite_bridgearm64() {
+suite_bridgearm64() { export HEARTH_SLOW=4;
     server basic "null_outputs = 1" "endpoint_port = 19363"
     HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" HEARTH_EP_PORT=19363 run python3 tests/api/bridgeprog.py "$WORK"
+    unset HEARTH_SLOW
 }
-suite_bridgeupdatearm64() { b="$WORK/bridge-builds-arm-$$"; server basic "null_outputs = 1" "endpoint_port = 19368" "bridge_builds = \"$b\""; HEARTH_EP_PORT=19368 HEARTH_BUILDS="$b" HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/bridgeupdate.py "$WORK"; }
-suite_controlsarm64() { server basic "null_outputs = 1" "endpoint_port = 19370"; HEARTH_EP_PORT=19370 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/controls.py "$WORK"; }
-suite_kioskarm64() { server basic "null_outputs = 1" "endpoint_port = 19365" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19365 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/kiosk.py "$WORK"; }
-suite_serverarm64() {
+suite_bridgeupdatearm64() { export HEARTH_SLOW=4; b="$WORK/bridge-builds-arm-$$"; server basic "null_outputs = 1" "endpoint_port = 19368" "bridge_builds = \"$b\""; HEARTH_EP_PORT=19368 HEARTH_BUILDS="$b" HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/bridgeupdate.py "$WORK"; unset HEARTH_SLOW; }
+suite_controlsarm64() { export HEARTH_SLOW=4; server basic "null_outputs = 1" "endpoint_port = 19370"; HEARTH_EP_PORT=19370 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/controls.py "$WORK"; unset HEARTH_SLOW; }
+suite_kioskarm64() { export HEARTH_SLOW=4; server basic "null_outputs = 1" "endpoint_port = 19365" 'access_key = "kiosk-key-1"'; HEARTH_KEY=kiosk-key-1 HEARTH_EP_PORT=19365 HEARTH_BRIDGE_BIN="$ARM64/qemu/hearth-bridge" run python3 tests/api/kiosk.py "$WORK"; unset HEARTH_SLOW; }
+suite_serverarm64() { export HEARTH_SLOW=4;
     BIN_NATIVE=$BIN; BIN="$ARM64/qemu/hearth"
     server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/info\"]"
     run python3 tests/api/query.py
     BIN=$BIN_NATIVE
+    unset HEARTH_SLOW
 }
 # Card mixers (fake ones in files) for Hearth's volume: the server's own card and a bridge's.
 suite_volume()   {
@@ -385,6 +399,12 @@ suite_acoustidgui() {
     for v in $(cover_env) HEARTH_ACOUSTID_API=x HEARTH_FPCALC=x HEARTH_FAKE_FPCALC_LOG=x HEARTH_RECOGNIZE_SCALE=x; do unset "${v%%=*}"; done
     run node tests/ui/acoustid.mjs web
 }
+suite_plays() {
+    fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
+    export HEARTH_PLAYS_SCALE=10; server basic "null_outputs = 2"; unset HEARTH_PLAYS_SCALE
+    run python3 tests/api/plays.py
+}
+suite_playsgui() { export HEARTH_PLAYS_SCALE=10; server basic "null_outputs = 1"; unset HEARTH_PLAYS_SCALE; run node tests/ui/plays.mjs web; }
 cover_env() { echo "HEARTH_MB_API=http://127.0.0.1:18610/mb HEARTH_COVER_CAA=http://127.0.0.1:18610/caa HEARTH_COVER_ITUNES=http://127.0.0.1:18610/itunes HEARTH_COVER_DEEZER=http://127.0.0.1:18610/deezer HEARTH_COVER_DISCOGS=http://127.0.0.1:18610/discogs"; }
 suite_covers() {
     : > "$WORK/covers-fake.log"
@@ -417,7 +437,7 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

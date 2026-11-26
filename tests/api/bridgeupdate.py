@@ -49,6 +49,7 @@ def code(path, body=None):
 
 
 def wait(cond, timeout=10):
+    timeout *= int(os.environ.get("HEARTH_SLOW", "1"))  # emulated (qemu) builds are slower
     end = time.time() + timeout
     while time.time() < end:
         try:

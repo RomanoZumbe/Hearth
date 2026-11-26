@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 
 const BASE = process.env.HEARTH_URL || "http://127.0.0.1:9350";
 const OUT = process.argv[2] || ".";
-const PORT = 9400 + (process.pid % 500);
+const PORT = 29400 + (process.pid % 500); // well away from the ports the test servers use
 let failures = 0;
 const check = (name, cond, info = "") => {
   if (!cond) failures++;
@@ -394,6 +394,25 @@ await fetch(`${BASE}/api/eq/assignments?album_id=${coverAlbum.id}&output_id=${en
   }
   await fetch(`${BASE}/api/zones/${z0.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
   sk.destroy();
+}
+
+// History (Recently played): rows inside the screen on a desktop and a phone
+{
+  const zh = (await (await fetch(`${BASE}/api/zones`)).json())[0];
+  await fetch(`${BASE}/api/zones/${zh.id}/queue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ album_id: coverAlbum.id, mode: "replace" }) });
+  await new Promise((r) => setTimeout(r, 2500));
+  await fetch(`${BASE}/api/zones/${zh.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "next" }) });
+  await new Promise((r) => setTimeout(r, 1500));
+  await fetch(`${BASE}/api/zones/${zh.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+  const playsProbe = `async () => { ${H}
+    for (let i = 0; i < 30 && document.querySelectorAll(".play-row").length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    const rows = [...document.querySelectorAll(".play-row, .play-day-head, .plays-tools, .view-head")].map((r) => box(r));
+    return { rows: document.querySelectorAll(".play-row").length, inside: rows.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth };
+  }`;
+  for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+    m = await page(`plays-${w2}x${h2}`, `${BASE}/#/history`, w2, h2, playsProbe, 2500);
+    check(`History (${w2}×${h2}): plays, day heads and filters inside the screen`, m?.rows >= 2 && m.inside && !m.hscroll, m);
+  }
 }
 
 // tag extras: the tag page with its picture, description and links; the overview's tiles;
