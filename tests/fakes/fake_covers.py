@@ -51,13 +51,17 @@ class H(BaseHTTPRequestHandler):
                  "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "CD", "track-count": 3}]},
                 {"id": "rel-2", "title": "First Light", "date": "2020", "country": "XW", "track-count": 4,
                  "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "Digital Media", "track-count": 4}]}]})
+        if p == "/mb/release/rel-tones":
+            tr = lambda n, t: {"position": n, "number": str(n), "title": t, "length": 6000}
+            return self.send(200, {"id": "rel-tones", "title": "Tones LP", "date": "2020", "artist-credit": [{"name": "Tone Band", "joinphrase": ""}],
+                                   "media": [{"position": 1, "format": "CD", "tracks": [tr(1, "Song One"), tr(2, "Song Two"), tr(3, "Song Three")]}]})
         if p == "/mb/release/rel-1":
             tr = lambda n, t, a=None: {"position": n, "number": str(n), "title": t, "length": 4000,
                                        **({"artist-credit": [{"name": a, "joinphrase": ""}]} if a else {})}
             return self.send(200, {"id": "rel-1", "title": "First Light (Deluxe)", "date": "2021-03-01",
                                    "artist-credit": [{"name": "Test Band", "joinphrase": ""}],
                                    "media": [{"position": 1, "format": "CD", "tracks": [tr(1, "Sunrise"), tr(2, "Midday", "Test Band feat. Guest"), tr(3, "Sunset")]}]})
-        if p.startswith("/caa/release-group/"):
+        if p.startswith("/caa/release-group/") or p.startswith("/caa/release/"):
             _, _, _, rg, size = p.split("/")
             return self.send(200, png(f"caa-{rg}-{size}"), "image/png")
         if p == "/itunes/search":
@@ -81,6 +85,25 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"results": [{"title": f"Discogs Artist - Discogs Album {i}", "year": "1987", "thumb": f"{B}/img/discogs{i}-t.png",
                                                 "cover_image": f"{B}/img/discogs{i}-full.png"} for i in (1, 2, 2)]})  # the duplicate is dropped
         self.send(404, {})
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        body = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+        form = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
+        with open(LOG, "a") as f:
+            f.write(json.dumps({"path": u.path, "form": form, "ua": self.headers.get("User-Agent")}) + "\n")
+        if u.path != "/acoustid/v2/lookup":
+            return self.send(404, {})
+        if form.get("client") != "test-key":
+            return self.send(400, {"status": "error", "error": {"code": 4, "message": "invalid API key"}})
+        rel = lambda rid, title, pos: [{"id": rid, "title": title, "mediums": [{"position": 1, "track_count": 3, "tracks": [{"position": pos}]}]}]
+        known = {
+            "fp-440": {"id": "rec-1", "title": "Song One", "artists": [{"name": "Tone Band"}], "releases": rel("rel-tones", "Tones LP", 1)},
+            "fp-660": {"id": "rec-2", "title": "Song Two", "artists": [{"name": "Tone Band"}], "releases": rel("rel-tones", "Tones LP", 2)},
+            "fp-880": {"id": "rec-9", "title": "Other Song", "artists": [{"name": "Someone Else"}], "releases": rel("rel-other", "Elsewhere", 5)},
+        }
+        r = known.get(form.get("fingerprint", ""))
+        return self.send(200, {"status": "ok", "results": [{"id": "x", "score": 0.95, "recordings": [r]}] if r else []})
 
     def log_message(self, *a):
         pass

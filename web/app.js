@@ -813,6 +813,7 @@ const isLive = (item) => item.source === "radio" || item.source === "capture";
 function shownItem(z) {
   const np = z?.now_playing, rec = z?.recognized;
   if (!np || !rec || !isLive(np)) return np;
+  if (rec.listening) return { ...np, listening: true };
   return { ...np, title: rec.title, artist: rec.artist || np.title, album: rec.album || "", album_id: 0, track_id: 0, art_url: rec.art_url || null, duration_ms: rec.duration_ms || 0, recognized: rec };
 }
 /// Where a recognised track is now (from its source's last report).
@@ -835,8 +836,11 @@ function playInput(inp) {
 /** "96 kHz · 24-bit" for an audio input, nothing for system audio (always 48 kHz/16-bit). */
 const inputQuality = (inp) => (inp.kind === "input" && inp.rate ? [fmtRate(inp.rate), inp.bits ? `${inp.bits}-bit` : null, inp.channels === 1 ? "mono" : null].filter(Boolean).join(" · ") : "");
 const recDot = (inp) => (inp.active ? h("span", { class: "rec-dot", title: "Recording now", role: "img", "aria-label": "Recording now" }) : null);
+let recogSettings = null;
+async function loadRecognition() { try { recogSettings = await api("/recognition"); } catch { recogSettings = null; } }
 function inputList() {
   const z = currentZone();
+  const acoustid = recogSettings?.key && recogSettings?.fpcalc;
   return h("ul", { class: "station-list" }, liveInputs.map((inp) => {
     const blocked = z && inp.blocked_zones.includes(z.id);
     const meta = blocked
@@ -846,6 +850,16 @@ function inputList() {
     return h("li", { tabindex: 0, class: blocked ? "disabled" : "", "data-input": inp.id, onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
       h("div", { class: "art input-art" }, icon(inp.kind === "input" ? "mic" : "speaker")),
       h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name, recDot(inp)), h("div", { class: "sm ellipsis" }, meta)),
+      acoustid ? (() => {
+        const on = !recogSettings.off.includes(inp.id);
+        return h("button", { class: `icon-btn sm recog-toggle${on ? " on" : ""}`, "aria-pressed": String(on),
+          title: on ? "Recognising tracks with AcoustID (click to stop for this input)" : "Not recognising tracks here (click to recognise them with AcoustID)",
+          onclick: async (e) => {
+            e.stopPropagation();
+            const r = await attempt(() => api(`/inputs/${encodeURIComponent(inp.id)}/recognition`, { method: "PUT", body: { on: !on } }), on ? "Recognition off for this input" : "Recognising tracks on this input");
+            if (r) { recogSettings = r; render(); }
+          } }, icon("wave"));
+      })() : null,
       h("button", { class: "icon-btn sm", title: blocked ? "Pick another zone" : "Play", disabled: blocked, onclick: (e) => { e.stopPropagation(); play(); } }, icon("play")));
   }));
 }
@@ -863,7 +877,7 @@ function liveInputsSection() {
 /// Live inputs: what devices play (system audio) and audio inputs (line in, turntable,
 /// microphones), each playable in the current zone.
 async function renderInputs(_arg, token) {
-  await loadInputs();
+  await Promise.all([loadInputs(), loadRecognition()]);
   if (stale(token)) return;
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Inputs")),
@@ -1842,7 +1856,8 @@ function renderPlayer() {
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
   const live = np && isLive(np);
-  if (live && np.recognized) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", [np.artist, np.album].filter(Boolean).join(" · "), " ", recChip(np.recognized, "rec-mini"));
+  if (live && np.listening) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist, " ", h("span", { class: "rec-mini rec-listening", title: "Recognising the track with AcoustID" }, "Listening…"));
+  else if (live && np.recognized) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", [np.artist, np.album].filter(Boolean).join(" · "), " ", recChip(np.recognized, "rec-mini"));
   else if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
   else if (np) P.sub.append([np.artist, np.album].filter(Boolean).join(" · "));
@@ -3647,6 +3662,7 @@ function renderNow() {
   const quality = [
     live ? h("span", { class: "live-pill" }, "LIVE") : null,
     np.recognized ? recChip(np.recognized) : null,
+    np.listening ? h("span", { class: "np-chip rec-chip rec-listening", title: "Recognising the track with AcoustID: known once it has ended, then the next ones as they start" }, "Listening…") : null,
     z.external ? h("span", { class: "np-chip" }, z.external) : null,
     s && z.signal_path?.quality
       ? h("button", { class: `np-chip sp sp-${z.signal_path.quality}`, type: "button", title: "Signal path", onclick: (e) => openSignalPath(e.currentTarget, z.id) },
@@ -4915,6 +4931,33 @@ function coverModal(album, cover, done) {
   }, "cover-edit");
 }
 
+/// Settings → Streaming: AcoustID, to recognise what plays on line inputs (turntable, CD).
+function acoustidSettings() {
+  const box = h("div", { class: "settings-group", id: "acoustid" });
+  const draw = async () => {
+    const st = await api("/recognition").catch(() => null);
+    if (!st) return box.replaceChildren();
+    const input = h("input", { class: "rename-input", type: "password", autocomplete: "off", placeholder: st.key ? "A key is saved" : "Your AcoustID API key", "aria-label": "AcoustID API key" });
+    const save = async (body, msg) => { if (await attempt(() => api("/recognition", { method: "PUT", body }), msg)) draw(); };
+    const db = h("input", { class: "rename-input", type: "number", min: -80, max: -20, step: 1, value: st.silence_db, style: { width: "80px" }, "aria-label": "Silence threshold (dBFS)" });
+    const ms = h("input", { class: "rename-input", type: "number", min: 300, max: 10000, step: 100, value: st.silence_ms, style: { width: "90px" }, "aria-label": "Silence length (ms)" });
+    box.replaceChildren(...[
+      h("h3", {}, "AcoustID (recognising records and CDs)"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } },
+        "Recognises what plays on an audio input (a turntable, a CD player) by a fingerprint of the sound, with your own free key from acoustid.org (Register an application). Only the fingerprint and the track's length are sent. A track is known once it has ended; after that the next tracks of the same record show as they start."),
+      h("div", { class: `small acoustid-fpcalc${st.fpcalc ? " ok" : ""}` }, st.fpcalc ? "fpcalc (Chromaprint) found." : "fpcalc isn't installed on the server: install Chromaprint's tools (Gentoo: media-libs/chromaprint[tools]; Debian: libchromaprint-tools)."),
+      h("div", { class: "te-row", style: { marginTop: "8px" } }, input,
+        h("button", { class: "btn small primary", onclick: () => { if (input.value.trim()) save({ key: input.value.trim() }, "AcoustID key saved"); } }, "Save"),
+        st.key ? h("button", { class: "btn ghost small", onclick: () => save({ key: null }, "AcoustID key removed") }, "Remove") : null),
+      h("div", { class: "te-row small", style: { marginTop: "8px" } }, "A new track starts after silence below", db, "dBFS lasting", ms, "ms",
+        h("button", { class: "btn ghost small", onclick: () => save({ silence_db: +db.value, silence_ms: +ms.value }, "Saved") }, "Save")),
+      st.key && st.fpcalc ? h("p", { class: "muted small" }, "On for every input; switch it off per input in the Inputs view.") : null,
+    ].filter(Boolean));
+  };
+  draw();
+  return box;
+}
+
 /// Settings → Streaming: the Discogs token for the cover search (never shown again once saved).
 function discogsSettings() {
   const box = h("div", { class: "settings-group", id: "discogs" });
@@ -5660,7 +5703,7 @@ function settingsEqPresets() {
 function settingsStreaming() {
   const box = h("div", { class: "settings-group", id: "services" });
   renderServicesSettings(box);
-  return [box, discogsSettings()];
+  return [box, discogsSettings(), acoustidSettings()];
 }
 
 function settingsSonos() {

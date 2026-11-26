@@ -90,6 +90,9 @@ pub struct Source {
     pub loop_rule: LoopRule,
     backend: Box<dyn Backend>,
     subs: Mutex<Vec<Sender<Captured>>>,
+    /// Passive listeners (track recognition): they get the audio while someone else listens, but
+    /// never keep the capture running; they end when it stops.
+    taps: Mutex<Vec<Sender<Captured>>>,
     running: AtomicBool,
 }
 
@@ -125,7 +128,7 @@ impl Source {
         loop_rule: LoopRule,
         backend: Box<dyn Backend>,
     ) -> Arc<Self> {
-        Arc::new(Self { id, name, device, kind, format, bits, loop_rule, backend, subs: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
+        Arc::new(Self { id, name, device, kind, format, bits, loop_rule, backend, subs: Mutex::new(Vec::new()), taps: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
     }
 
     pub fn info(&self) -> SourceInfo {
@@ -160,6 +163,22 @@ impl Source {
         Ok(rx)
     }
 
+    /// Listen along passively while the capture runs (`None` when it doesn't). The receiver sees
+    /// the end of the stream when the capture stops.
+    pub fn tap(&self) -> Option<Receiver<Captured>> {
+        if !self.running.load(Ordering::SeqCst) {
+            return None;
+        }
+        let (tx, rx) = bounded(BACKLOG * 4);
+        self.taps.lock().push(tx);
+        Some(rx)
+    }
+
+    /// Someone listens along passively.
+    pub fn tapped(&self) -> bool {
+        !self.taps.lock().is_empty()
+    }
+
     /// Hand captured audio (interleaved, in [`Source::format`]) that just arrived to every
     /// listener. Stops the capture once nobody listens any more.
     pub fn publish(&self, chunk: &[f32]) {
@@ -177,6 +196,14 @@ impl Source {
             }
             Err(TrySendError::Disconnected(_)) => false,
         });
+        {
+            let mut taps = self.taps.lock();
+            if subs.is_empty() {
+                taps.clear();
+            } else {
+                taps.retain(|tx| !matches!(tx.try_send(Captured { at, samples: chunk.to_vec() }), Err(TrySendError::Disconnected(_))));
+            }
+        }
         if subs.is_empty() && self.running.swap(false, Ordering::SeqCst) {
             drop(subs);
             tracing::info!("capture stopped: {} (no listeners)", self.name);
@@ -188,6 +215,7 @@ impl Source {
     /// The capture died or the device went away: listeners see the end of the stream.
     pub fn ended(&self) {
         self.subs.lock().clear();
+        self.taps.lock().clear();
         if self.running.swap(false, Ordering::SeqCst) {
             tracing::info!("capture ended: {}", self.name);
             notify();

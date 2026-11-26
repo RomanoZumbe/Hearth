@@ -140,6 +140,20 @@ impl Library {
         .optional()?)
     }
 
+    /// A small setting kept in the library (`meta` table).
+    pub fn meta_value(&self, key: &str) -> Option<String> {
+        self.conn.lock().query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok()
+    }
+
+    pub fn set_meta_value(&self, key: &str, value: Option<&str>) -> Result<()> {
+        let c = self.conn.lock();
+        match value {
+            Some(v) => c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?1, ?2)", params![key, v])?,
+            None => c.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
     /// The Discogs token for the cover search (set in Settings), if any.
     pub fn discogs_token(&self) -> Option<String> {
         let c = self.conn.lock();

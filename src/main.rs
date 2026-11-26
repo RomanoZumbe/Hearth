@@ -126,6 +126,7 @@ async fn main() -> Result<()> {
         let zones = zones.clone();
         hearth::recognize::init(Box::new(move |input| zones.input_meta_changed(input)));
     }
+    hearth::acoustid::start(lib.clone());
     {
         // the listening history of live inputs
         let (lib, zones, ev) = (lib.clone(), zones.clone(), events.clone());
@@ -134,20 +135,21 @@ async fn main() -> Result<()> {
         hearth::recognize::on_history(Box::new(move |e| {
             use hearth::recognize::HistoryEvent as H;
             let input = match &e {
-                H::Started { input_id, .. } | H::Art { input_id, .. } | H::Ended { input_id, .. } => input_id.clone(),
+                H::Started { input_id, .. } | H::Art { input_id, .. } | H::Ended { input_id, .. } | H::Discard { input_id } => input_id.clone(),
             };
             let r = match e {
-                H::Started { input_id, title, artist, album, source, player, at } => {
+                H::Started { input_id, title, artist, album, source, player, mbid, at } => {
                     let name = hearth::capture::get(&input_id).map(|s| s.name.clone()).unwrap_or_else(|| input_id.clone());
                     let zone_names = zones.zones_playing_input(&input_id).join(", ");
                     let _ = lib.prune_history();
                     lib.heard_start(&hearth::library::history::Started {
                         input_id: &input_id, input_name: &name, zones: &zone_names, title: &title, artist: &artist, album: &album,
-                        source: &source, player: player.as_deref(), at,
+                        source: &source, player: player.as_deref(), mbid: mbid.as_deref(), at,
                     }).map(|_| ())
                 }
                 H::Art { input_id, hash, mime, data } => lib.heard_art(&input_id, hash, mime, &data),
                 H::Ended { input_id, at } => lib.heard_end(&input_id, at),
+                H::Discard { input_id } => lib.heard_discard(&input_id),
             };
             match r {
                 Ok(()) => {

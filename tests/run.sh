@@ -367,6 +367,24 @@ suite_appmediagui() { server basic "null_outputs = 1"; run node tests/ui/appmedi
 suite_recognizephone() { server basic "null_outputs = 1" "endpoint_port = 19374"; HEARTH_EP_PORT=19374 run python3 tests/api/recognizephone.py; }
 suite_history() { server basic "null_outputs = 1" "endpoint_port = 19375"; HEARTH_EP_PORT=19375 run python3 tests/api/history.py; }
 suite_historygui() { server basic "null_outputs = 1" "endpoint_port = 19376"; HEARTH_EP_PORT=19376 run node tests/ui/history.mjs web; }
+suite_acoustid() {
+    : > "$WORK/covers-fake.log"; : > "$WORK/fpcalc.log"
+    fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    record="ffmpeg -loglevel quiet -re -f lavfi -i \"aevalsrc='0.3*(lt(mod(t,22.5),6)*sin(2*PI*440*t)+between(mod(t,22.5),7.5,13.5)*sin(2*PI*660*t)+between(mod(t,22.5),15,21)*sin(2*PI*880*t))':s=48000:c=stereo\" -ac 2 -f s16le -"
+    export $(cover_env) HEARTH_ACOUSTID_API=http://127.0.0.1:18610/acoustid HEARTH_FPCALC="$ROOT/tests/fakes/fake_fpcalc.py" HEARTH_FAKE_FPCALC_LOG="$WORK/fpcalc.log" HEARTH_RECOGNIZE_SCALE=20
+    HEARTH_CAPTURE_CMD="$record" server basic "null_outputs = 1" "capture = true"
+    for v in $(cover_env) HEARTH_ACOUSTID_API=x HEARTH_FPCALC=x HEARTH_FAKE_FPCALC_LOG=x HEARTH_RECOGNIZE_SCALE=x; do unset "${v%%=*}"; done
+    run python3 tests/api/acoustid.py "$WORK/covers-fake.log" "$WORK/fpcalc.log"
+}
+suite_acoustidgui() {
+    : > "$WORK/covers-fake.log"; : > "$WORK/fpcalc.log"
+    fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    record="ffmpeg -loglevel quiet -re -f lavfi -i \"aevalsrc='0.3*(lt(mod(t,22.5),6)*sin(2*PI*440*t)+between(mod(t,22.5),7.5,13.5)*sin(2*PI*660*t)+between(mod(t,22.5),15,21)*sin(2*PI*880*t))':s=48000:c=stereo\" -ac 2 -f s16le -"
+    export $(cover_env) HEARTH_ACOUSTID_API=http://127.0.0.1:18610/acoustid HEARTH_FPCALC="$ROOT/tests/fakes/fake_fpcalc.py" HEARTH_FAKE_FPCALC_LOG="$WORK/fpcalc.log" HEARTH_RECOGNIZE_SCALE=20
+    HEARTH_CAPTURE_CMD="$record" server basic "null_outputs = 1" "capture = true"
+    for v in $(cover_env) HEARTH_ACOUSTID_API=x HEARTH_FPCALC=x HEARTH_FAKE_FPCALC_LOG=x HEARTH_RECOGNIZE_SCALE=x; do unset "${v%%=*}"; done
+    run node tests/ui/acoustid.mjs web
+}
 cover_env() { echo "HEARTH_MB_API=http://127.0.0.1:18610/mb HEARTH_COVER_CAA=http://127.0.0.1:18610/caa HEARTH_COVER_ITUNES=http://127.0.0.1:18610/itunes HEARTH_COVER_DEEZER=http://127.0.0.1:18610/deezer HEARTH_COVER_DISCOGS=http://127.0.0.1:18610/discogs"; }
 suite_covers() {
     : > "$WORK/covers-fake.log"
@@ -399,7 +417,7 @@ suite_wavegui()  {
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

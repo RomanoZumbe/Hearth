@@ -118,6 +118,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/albums/{id}/cover/pick", post(album_cover_pick))
         .route("/api/covers/versions", get(cover_versions))
         .route("/api/inputs/{id}/art", get(input_art))
+        .route("/api/recognition", get(recognition_get).put(recognition_put))
+        .route("/api/inputs/{id}/recognition", axum::routing::put(input_recognition_put))
         .route("/api/history", get(history_list).delete(history_clear))
         .route("/api/history/settings", get(history_settings).put(history_settings_put))
         .route("/api/history/{id}", get(history_get).delete(history_delete))
@@ -441,6 +443,43 @@ async fn album_meta_patch(State(s): State<AppState>, Path(id): Path<i64>, Json(b
     let mut r = apply_edits(&s, changes).await?;
     r["album_id"] = r["tracks"][ids[0].to_string()].clone();
     Ok(Json(r))
+}
+
+// ---------- AcoustID recognition settings ----------
+async fn recognition_get(State(s): State<AppState>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || Ok(crate::acoustid::settings(&lib))).await?)))
+}
+
+#[derive(Deserialize)]
+struct RecognitionBody {
+    /// The AcoustID API key (null removes it); never sent back.
+    #[serde(default, deserialize_with = "double_option")]
+    key: Option<Option<String>>,
+    silence_db: Option<f64>,
+    silence_ms: Option<i64>,
+}
+
+async fn recognition_put(State(s): State<AppState>, Json(b): Json<RecognitionBody>) -> ApiResult<Value> {
+    if let Some(k) = &b.key {
+        crate::acoustid::set_key(&s.lib, k.as_deref())?;
+    }
+    crate::acoustid::set_silence(&s.lib, b.silence_db, b.silence_ms)?;
+    recognition_get(State(s)).await
+}
+
+#[derive(Deserialize)]
+struct OnBody {
+    on: bool,
+}
+
+/// Switch recognition (AcoustID) on or off for one input.
+async fn input_recognition_put(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<OnBody>) -> ApiResult<Value> {
+    crate::acoustid::set_input_on(&s.lib, &id, b.on)?;
+    if !b.on {
+        crate::recognize::set_listening(&id, false);
+    }
+    recognition_get(State(s)).await
 }
 
 // ---------- listening history ----------

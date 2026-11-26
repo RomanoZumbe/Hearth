@@ -32,6 +32,9 @@ pub struct Shown {
     pub art_url: Option<String>,
     /// Since when this track is shown (ms).
     pub since_ms: i64,
+    /// Nothing known yet: the track is being listened to (AcoustID).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub listening: bool,
 }
 
 struct Entry {
@@ -46,7 +49,9 @@ type Notify = Box<dyn Fn(&str) + Send + Sync>;
 
 /// What the listening history learns (see `crate::library::history`).
 pub enum HistoryEvent {
-    Started { input_id: String, title: String, artist: String, album: String, source: String, player: Option<String>, at: i64 },
+    Started { input_id: String, title: String, artist: String, album: String, source: String, player: Option<String>, mbid: Option<String>, at: i64 },
+    /// The open entry was a wrong guess: remove it.
+    Discard { input_id: String },
     Art { input_id: String, hash: u64, mime: &'static str, data: Vec<u8> },
     Ended { input_id: String, at: i64 },
 }
@@ -68,6 +73,7 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 static STORE: Mutex<Option<HashMap<String, Entry>>> = Mutex::new(None);
+static LISTENING: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
 static ART_CACHE: Mutex<VecDeque<(String, Vec<u8>, &'static str)>> = Mutex::new(VecDeque::new());
 static NOTIFY: OnceLock<Notify> = OnceLock::new();
 const MAX_ART: usize = 512 * 1024;
@@ -150,6 +156,7 @@ pub fn set(input_id: &str, m: InputMeta) {
         art: None,
         source: m.source.map(|s| clip(&s)).filter(|s| !s.is_empty()),
         player: m.player.map(|s| clip(&s)).filter(|s| !s.is_empty()),
+        mbid: m.mbid.filter(|s| s.len() <= 64),
     };
     // the cover: sent along, or fetched from its address (cached)
     let sent_art = m
@@ -192,6 +199,7 @@ pub fn set(input_id: &str, m: InputMeta) {
                 album: meta.album.clone(),
                 source: meta.source.clone().unwrap_or_else(|| "source".into()),
                 player: meta.player.clone(),
+                mbid: meta.mbid.clone(),
                 at: since_ms,
             });
         }
@@ -240,7 +248,23 @@ pub fn set(input_id: &str, m: InputMeta) {
 /// What an input plays now, if a source said so and it hasn't run out.
 pub fn get(input_id: &str) -> Option<Shown> {
     let st = STORE.lock();
-    let e = st.as_ref()?.get(input_id).filter(|e| !expired(e))?;
+    let Some(e) = st.as_ref().and_then(|m| m.get(input_id)).filter(|e| !expired(e)) else {
+        drop(st);
+        let listening = LISTENING.lock().as_ref().is_some_and(|l| l.contains(input_id));
+        return listening.then(|| Shown {
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            duration_ms: None,
+            position_ms: None,
+            playing: true,
+            source: "acoustid".into(),
+            player: None,
+            art_url: None,
+            since_ms: now_ms(),
+            listening: true,
+        });
+    };
     let m = &e.meta;
     let position = m.position_ms.map(|p| {
         let p = p + if m.playing { e.updated.elapsed().as_millis() as u64 } else { 0 };
@@ -257,7 +281,53 @@ pub fn get(input_id: &str) -> Option<Shown> {
         player: m.player.clone(),
         art_url: e.art.as_ref().map(|_| format!("/api/inputs/{}/art?v={:x}", crate::metadata::enc(input_id), e.art_v)),
         since_ms: e.since_ms,
+        listening: false,
     })
+}
+
+/// "Listening…": a track plays on the input but isn't known yet (AcoustID is waiting for it).
+pub fn set_listening(input_id: &str, on: bool) {
+    let changed = {
+        let mut l = LISTENING.lock();
+        let set = l.get_or_insert_with(Default::default);
+        if on { set.insert(input_id.to_string()) } else { set.remove(input_id) }
+    };
+    if changed {
+        notify(input_id);
+    }
+}
+
+/// A source itself reports what plays (a PC's player, a phone): it wins over AcoustID.
+pub fn reported_by_source(input_id: &str) -> bool {
+    STORE.lock().as_ref().and_then(|m| m.get(input_id)).is_some_and(|e| !expired(e) && e.meta.source.as_deref() != Some("acoustid"))
+}
+
+/// What AcoustID shows now was a wrong guess: take it back (and out of the history).
+pub fn discard(input_id: &str) {
+    let removed = STORE.lock().as_mut().and_then(|m| m.remove(input_id)).is_some();
+    if removed {
+        history(HistoryEvent::Discard { input_id: input_id.to_string() });
+        notify(input_id);
+    }
+}
+
+/// A track that was recognised after it ended goes into the history with its real times.
+#[allow(clippy::too_many_arguments)]
+pub fn record_past(input_id: &str, title: &str, artist: &str, album: &str, mbid: Option<&str>, art: Option<(Vec<u8>, &'static str)>, started: i64, ended: i64) {
+    history(HistoryEvent::Started {
+        input_id: input_id.to_string(),
+        title: title.to_string(),
+        artist: artist.to_string(),
+        album: album.to_string(),
+        source: "acoustid".into(),
+        player: None,
+        mbid: mbid.map(str::to_string),
+        at: started,
+    });
+    if let Some((d, t)) = art {
+        history(HistoryEvent::Art { input_id: input_id.to_string(), hash: hash(&d), mime: t, data: d });
+    }
+    history(HistoryEvent::Ended { input_id: input_id.to_string(), at: ended });
 }
 
 /// The cover of what an input plays.

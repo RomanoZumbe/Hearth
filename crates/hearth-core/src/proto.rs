@@ -169,6 +169,9 @@ pub struct InputMeta {
     /// The playing app ("Spotify", "Firefox").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player: Option<String>,
+    /// MusicBrainz recording id, when known (AcoustID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mbid: Option<String>,
 }
 
 fn is_zero(v: &i32) -> bool {

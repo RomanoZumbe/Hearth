@@ -741,6 +741,7 @@ fn watch_media(sh: &Arc<Shared>) {
                         art,
                         source: Some("mpris".into()),
                         player: Some(t.player),
+                        mbid: None,
                     }
                 }
                 None => proto::InputMeta { dev: "system".into(), ..Default::default() },

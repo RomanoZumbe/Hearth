@@ -67,6 +67,7 @@ pub struct Started<'a> {
     pub album: &'a str,
     pub source: &'a str,
     pub player: Option<&'a str>,
+    pub mbid: Option<&'a str>,
     pub at: i64,
 }
 
@@ -98,10 +99,16 @@ impl Library {
         let c = self.conn.lock();
         c.execute("UPDATE heard SET ended = ?2 WHERE input_id = ?1 AND ended IS NULL", params![s.input_id, s.at])?;
         c.execute(
-            "INSERT INTO heard(input_id, input_name, zones, title, artist, album, source, player, started) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![s.input_id, s.input_name, s.zones, s.title, s.artist, s.album, s.source, s.player, s.at],
+            "INSERT INTO heard(input_id, input_name, zones, title, artist, album, source, player, mbid, started) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![s.input_id, s.input_name, s.zones, s.title, s.artist, s.album, s.source, s.player, s.mbid, s.at],
         )?;
         Ok(c.last_insert_rowid())
+    }
+
+    /// The input's open entry was a wrong guess.
+    pub fn heard_discard(&self, input_id: &str) -> Result<()> {
+        self.conn.lock().execute("DELETE FROM heard WHERE input_id = ?1 AND ended IS NULL", [input_id])?;
+        Ok(())
     }
 
     /// Nothing plays on the input any more.
@@ -199,7 +206,7 @@ mod tests {
     }
 
     fn start(l: &Library, input: &str, title: &str, at: i64) {
-        l.heard_start(&Started { input_id: input, input_name: "In", zones: "Z", title, artist: "A", album: "B", source: "test", player: None, at }).unwrap();
+        l.heard_start(&Started { input_id: input, input_name: "In", zones: "Z", title, artist: "A", album: "B", source: "test", player: None, mbid: None, at }).unwrap();
     }
 
     #[test]

@@ -1392,3 +1392,11 @@ tr.me-will-reset .me-cell { opacity: .5; text-decoration: line-through; }
 .heard-facts dt { color: var(--text-2); }
 .heard-facts dd { margin: 0; }
 @media (max-width: 600px) { .heard-detail { flex-direction: column; } .heard-detail .heard-big { width: 100%; height: auto; aspect-ratio: 1; } }
+
+/* AcoustID */
+.rec-listening { color: var(--accent); }
+.rec-mini.rec-listening { background: var(--accent-soft); }
+.recog-toggle { opacity: .45; }
+.recog-toggle.on { opacity: 1; color: var(--accent); }
+.acoustid-fpcalc { color: var(--accent-2, #c44); }
+.acoustid-fpcalc.ok { color: var(--text-2); }
