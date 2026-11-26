@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–5 done (2026-11-26); phases 6–11 planned.
+Status: phases 0–6 done (2026-11-26); phases 7–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -242,6 +242,21 @@ users together. Separately, the current queue can be saved as a playlist.
      your favourites by shared tags and genres, and new additions to the library by artists
      you like.
    - **Tests:** API and UI per user.
+
+   **Done (2026-11-26), as built:**
+   - Favourites have a person column (0: the household's: guests, devices, servers without
+     accounts). The household's from before accounts are copied once to the first admin (at
+     setup, or at startup for servers that had an admin already). "is:fav" searches mean your
+     own.
+   - `/api/me/prefs` (zone, appearance profile), shown in `/api/me`: a device follows whoever
+     is logged in (not kiosk screens); choosing a zone or profile saves it for them.
+   - Recently played per person comes from phase 4 (History "me") and the For you row.
+   - `/api/foryou` and the start page (Albums, people logged in): recently played; played a lot
+     (three plays) but not in 30 days; more like your favourites (albums of artists you don't
+     know sharing genres and tags with your favourites and five most played artists, at most
+     two per artist, with the artist they're like); new from artists you like (albums added
+     after the library's first scan, in the last 30 days). Albums get `added_at` when the scan
+     adds them.
 
 7. **Zone permissions and limits.**
    - **Per user (or role):** which zones they may control (others are view-only), a maximum

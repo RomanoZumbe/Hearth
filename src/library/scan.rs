@@ -179,7 +179,7 @@ fn artist_id(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<i64> {
 fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>, set_year: bool) -> rusqlite::Result<i64> {
     let aid = artist_id(tx, &m.album_artist)?;
     tx.execute(
-        "INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?1, ?2, ?3)",
+        "INSERT OR IGNORE INTO albums(title, artist_id, year, added_at) VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER))",
         params![m.album, aid, m.year],
     )?;
     let id: i64 =
@@ -223,7 +223,7 @@ fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let va = artist_id(tx, "Various Artists")?;
-        tx.execute("INSERT OR IGNORE INTO albums(title, artist_id, year) VALUES (?1, ?2, ?3)", params![title, va, year])?;
+        tx.execute("INSERT OR IGNORE INTO albums(title, artist_id, year, added_at) VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER))", params![title, va, year])?;
         let target: i64 =
             tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![title, va], |r| r.get(0))?;
         for (track_id, _, _) in &tracks {

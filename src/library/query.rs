@@ -273,6 +273,8 @@ pub enum Target {
 pub struct Ctx {
     /// (normalized name, id) of tag categories.
     pub categories: Vec<(String, i64)>,
+    /// Whose favourites "is:fav" means (0: the household's).
+    pub fav_user: i64,
 }
 
 pub fn norm_field(s: &str) -> String {
@@ -500,9 +502,13 @@ impl Ctx {
                     .to_string()
             }
             "is" => match value.to_lowercase().as_str() {
-                "fav" | "favourite" | "favorite" | "liked" => "(t.path IN (SELECT key FROM favorites WHERE kind = 'track')
-                    OR lower(trim(ar.name)) || char(31) || lower(trim(al.title)) IN (SELECT key FROM favorites WHERE kind = 'album'))"
-                    .to_string(),
+                "fav" | "favourite" | "favorite" | "liked" => {
+                    params.push(SqlValue::Integer(self.fav_user));
+                    params.push(SqlValue::Integer(self.fav_user));
+                    "(t.path IN (SELECT key FROM favorites WHERE kind = 'track' AND user_id = ?)
+                    OR lower(trim(ar.name)) || char(31) || lower(trim(al.title)) IN (SELECT key FROM favorites WHERE kind = 'album' AND user_id = ?))"
+                        .to_string()
+                }
                 "hires" | "hi-res" => "(t.bit_depth > 16 OR t.sample_rate > 48000)".to_string(),
                 "lossless" => "(t.codec IN ('Flac', 'Wav', 'Aiff', 'WavPack', 'Ape') OR (t.codec = 'Mp4' AND t.bit_depth IS NOT NULL))".to_string(),
                 "lossy" => "(t.codec IN ('Mpeg', 'Vorbis', 'Opus', 'Aac') OR (t.codec = 'Mp4' AND t.bit_depth IS NULL))".to_string(),
@@ -552,7 +558,7 @@ mod tests {
         assert!(parse("a OR").unwrap_err().message.contains("early"));
         assert!(parse("year:").unwrap_err().message.contains("needs a value"));
         assert!(parse("a)").is_err());
-        let ctx = Ctx { categories: vec![("genre".into(), 1)] };
+        let ctx = Ctx { categories: vec![("genre".into(), 1)], fav_user: 0 };
         let mut p = Vec::new();
         assert!(ctx.compile(&parse("colour:red").unwrap().unwrap(), Target::Track, &mut p).unwrap_err().to_string().contains("unknown field"));
         assert!(ctx.compile(&parse("year:abc").unwrap().unwrap(), Target::Track, &mut p).is_err());
@@ -595,11 +601,16 @@ impl Library {
         let c = self.conn.lock();
         let mut st = c.prepare("SELECT name, id FROM tag_categories")?;
         let r = st.query_map([], |r| Ok((norm_field(&r.get::<_, String>(0)?), r.get(1)?)))?;
-        Ok(Ctx { categories: r.collect::<rusqlite::Result<_>>()? })
+        Ok(Ctx { categories: r.collect::<rusqlite::Result<_>>()?, fav_user: 0 })
     }
 
     /// Run a query: matching tracks (up to `limit`), their albums and artists, and playlists.
     pub fn run_query(&self, q: &str, limit: u32) -> Result<std::result::Result<QueryResult, ParseError>> {
+        self.run_query_for(q, limit, 0)
+    }
+
+    /// The same, with "is:fav" meaning this person's favourites.
+    pub fn run_query_for(&self, q: &str, limit: u32, fav_user: i64) -> Result<std::result::Result<QueryResult, ParseError>> {
         let ast = match parse(q) {
             Ok(Some(a)) => a,
             Ok(None) => {
@@ -607,7 +618,7 @@ impl Library {
             }
             Err(e) => return Ok(Err(e)),
         };
-        let ctx = self.query_ctx()?;
+        let ctx = Ctx { fav_user, ..self.query_ctx()? };
         let mut params = Vec::new();
         let sql = match ctx.compile(&ast, Target::Track, &mut params) {
             Ok(s) => s,
@@ -665,12 +676,16 @@ impl Library {
 
     /// Ids of all tracks matching a query (for playing a search), capped at `max`.
     pub fn query_track_ids(&self, q: &str, max: u32) -> Result<Vec<i64>> {
+        self.query_track_ids_for(q, max, 0)
+    }
+
+    pub fn query_track_ids_for(&self, q: &str, max: u32, fav_user: i64) -> Result<Vec<i64>> {
         let ast = match parse(q) {
             Ok(Some(a)) => a,
             Ok(None) => return Ok(Vec::new()),
             Err(e) => bail!("{e}"),
         };
-        let ctx = self.query_ctx()?;
+        let ctx = Ctx { fav_user, ..self.query_ctx()? };
         let mut params = Vec::new();
         let sql = ctx.compile(&ast, Target::Track, &mut params)?;
         let c = self.conn.lock();

@@ -2,6 +2,7 @@
 
 pub mod collections;
 pub mod covers;
+pub mod foryou;
 pub mod edits;
 pub mod writeback;
 pub mod history;
@@ -117,7 +118,8 @@ CREATE TABLE IF NOT EXISTS favorites (
     kind     TEXT NOT NULL,     -- 'track' | 'album' | 'artist'
     key      TEXT NOT NULL,
     added_at INTEGER NOT NULL,
-    PRIMARY KEY (kind, key)
+    user_id  INTEGER NOT NULL DEFAULT 0,   -- whose (0: the household's: guests, before accounts)
+    PRIMARY KEY (kind, key, user_id)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -294,6 +296,21 @@ impl Library {
             let _ = conn.execute(&format!("ALTER TABLE playlist_tracks ADD COLUMN {col}"), []);
         }
         let _ = conn.execute("UPDATE playlist_tracks SET uid = rowid WHERE uid IS NULL", []);
+        // Multi-user phase 6: favourites per person. Older databases get the table rebuilt with
+        // a person column (their favourites become the household's, user 0).
+        let has_user: bool = conn.prepare("SELECT user_id FROM favorites LIMIT 0").is_ok();
+        if !has_user {
+            conn.execute_batch(
+                "BEGIN;
+                 CREATE TABLE favorites_v2 (kind TEXT NOT NULL, key TEXT NOT NULL, added_at INTEGER NOT NULL, user_id INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, key, user_id));
+                 INSERT INTO favorites_v2(kind, key, added_at, user_id) SELECT kind, key, added_at, 0 FROM favorites;
+                 DROP TABLE favorites;
+                 ALTER TABLE favorites_v2 RENAME TO favorites;
+                 COMMIT;",
+            )?;
+        }
+        // when an album came into the library ("new from artists you like"); NULL: before this
+        let _ = conn.execute("ALTER TABLE albums ADD COLUMN added_at INTEGER", []);
         // Schema v2 reads ReplayGain and multiple artists: re-read every file once.
         let version: i64 = conn
             .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get::<_, String>(0))

@@ -451,6 +451,7 @@ pub async fn setup(State(s): State<AppState>, Extension(who): Extension<Who>, he
     match r {
         Ok((u, t)) => {
             tracing::info!("first admin created ({}); logins are on", u.name);
+            migrate_favorites(&s.lib, s.zones.settings());
             logged_in(&u, &t, users::WEB_TTL)
         }
         Err(e) => e.into_response(),
@@ -475,11 +476,54 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "who": who.json(),
         "admin": who.is_admin(),
         "can": crate::permissions::abilities(settings, &who),
+        "prefs": who.user().map(|u| prefs_of(settings, u.id)),
         "voter": voter_key(&who, peer),
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,
     })))
+}
+
+// ---- what follows a person from device to device: their zone and appearance profile
+
+fn prefs_of(settings: &Settings, user: i64) -> Value {
+    settings.kv(&format!("prefs:{user}")).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_else(|| json!({}))
+}
+
+#[derive(Deserialize)]
+pub struct PrefsBody {
+    zone: Option<String>,
+    profile: Option<String>,
+}
+
+/// Remember the zone and appearance profile someone uses (a device follows whoever logs in).
+pub async fn me_prefs(State(s): State<AppState>, Extension(who): Extension<Who>, Json(b): Json<PrefsBody>) -> ApiResult<Value> {
+    let u = me_user(&who)?;
+    let settings = s.zones.settings();
+    let mut p = prefs_of(settings, u.id);
+    for (k, v) in [("zone", b.zone), ("profile", b.profile)] {
+        if let Some(v) = v.filter(|v| v.len() <= 200) {
+            p[k] = json!(v);
+        }
+    }
+    settings.set_kv(&format!("prefs:{}", u.id), &p.to_string())?;
+    Ok(Json(p))
+}
+
+/// Favourites became per person: the household's (from before accounts) are copied once to the
+/// first admin, so they stay theirs; guests keep seeing the household's.
+pub fn migrate_favorites(lib: &crate::library::Library, settings: &Settings) {
+    if settings.kv("favorites_per_person").is_some() {
+        return;
+    }
+    let Some(admin) = users::list(settings).ok().and_then(|l| l.into_iter().filter(|u| u.role == Role::Admin).min_by_key(|u| u.id)) else { return };
+    match lib.copy_favorites(0, admin.id) {
+        Ok(n) => {
+            tracing::info!("favourites are per person now: {n} copied to {}", admin.name);
+            let _ = settings.set_kv("favorites_per_person", "1");
+        }
+        Err(e) => tracing::warn!("copying favourites: {e:#}"),
+    }
 }
 
 #[derive(Deserialize)]

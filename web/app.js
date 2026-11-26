@@ -521,6 +521,11 @@ async function refreshMe() {
 async function loadMe() {
   if (!(await refreshMe())) return;
   if (ME.mode === "users" && !ME.who) showLogin();
+  // this device follows whoever is logged in: their zone and appearance profile
+  if (meUser() && !KIOSK && ME.prefs) {
+    if (ME.prefs.zone && (ME.prefs.zone !== S.zoneId || store.get("hearth.zone") !== ME.prefs.zone) && (!S.zones.size || S.zones.has(ME.prefs.zone))) { S.zoneId = ME.prefs.zone; store.set("hearth.zone", ME.prefs.zone); }
+    if (ME.prefs.profile && ME.prefs.profile !== profileId()) { store.set(PROFILE_KEY, ME.prefs.profile); if (AP.ready) followProfile(); }
+  }
   applyCaps();
   renderUserMenu();
   render();
@@ -1006,6 +1011,8 @@ function currentZone() {
 function selectZone(id) {
   S.zoneId = id;
   store.set("hearth.zone", id);
+  // a person's zone follows them to other devices (not a kiosk's)
+  if (meUser() && !KIOSK && ME.prefs?.zone !== id) { ME.prefs = { ...(ME.prefs || {}), zone: id }; api("/me/prefs", { method: "PUT", body: { zone: id } }).catch(() => {}); }
   renderPlayer();
   rerenderIfZoneDependent();
 }
@@ -3194,7 +3201,30 @@ async function renderAlbums(_arg, token) {
   };
   sel.addEventListener("change", draw);
   draw();
-  show(h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), gridSizeControl(), sel), grid);
+  const forYou = meUser() ? h("div", { class: "for-you" }) : null;
+  show(forYou, h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), gridSizeControl(), sel), grid);
+  if (forYou) fillForYou(forYou);
+}
+
+/// "For you" above the albums (people who are logged in): recently played, played a lot but not
+/// lately, more like your favourites, new from artists you like. Empty rows are left out.
+async function fillForYou(box) {
+  const r = await api("/foryou").catch(() => null);
+  if (!r || !box.isConnected) return;
+  const row = (key, title, list, sub) => list.length ? h("section", { class: "fy-row", "data-row": key },
+    h("div", { class: "section-title" }, title),
+    h("div", { class: "fy-cards" }, list.map((a) => {
+      const card = albumCard(a);
+      if (sub) card.append(h("div", { class: "small muted ellipsis fy-why" }, sub(a)));
+      return card;
+    }))) : null;
+  const rows = [
+    row("recent", "Recently played", r.recent),
+    row("lately", "Played a lot, not lately", r.lately),
+    row("like", "More like your favourites", r.like, (a) => `Like ${a.like}`),
+    row("new", "New from artists you like", r.new),
+  ].filter(Boolean);
+  box.replaceChildren(...(rows.length ? [h("h1", { class: "fy-title" }, "For you"), ...rows] : []));
 }
 
 // ---------- album ----------
@@ -8808,6 +8838,7 @@ function onProfileEvent(m) {
 
 async function switchProfile(id) {
   store.set(PROFILE_KEY, id);
+  if (meUser() && !KIOSK) { ME.prefs = { ...(ME.prefs || {}), profile: id }; api("/me/prefs", { method: "PUT", body: { profile: id } }).catch(() => {}); }
   if (id === "local") { if (AP.box?.isConnected) loadThemes(AP.box); return; }
   await followProfile();
   toast(`Appearance profile: ${currentProfile()?.name || id}`);

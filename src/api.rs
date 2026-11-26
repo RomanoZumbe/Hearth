@@ -55,6 +55,7 @@ pub fn start_scan(s: &AppState) -> bool {
         match result {
             Ok(st) => {
                 tracing::info!("scan finished: {st:?}");
+                s.lib.note_library_born(); // albums of the first scan aren't "new" (For you)
                 let _ = s.events.send(Event::ScanFinished {
                     added: st.added,
                     updated: st.updated,
@@ -242,6 +243,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tags/of/{kind}/{id}", get(item_tags).post(item_tag_add))
         .route("/api/tags/of/{kind}/{id}/{tag}", axum::routing::delete(item_tag_remove))
         .route("/api/favorites", get(favorites).post(favorite_add))
+        .route("/api/foryou", get(for_you))
         .route("/api/favorites/{kind}/{id}", axum::routing::delete(favorite_remove))
         .route("/api/artists/{id}/appearances", get(artist_appearances))
         .route("/api/app", get(app_info))
@@ -255,6 +257,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me/sessions/{id}", axum::routing::delete(crate::auth::me_session_end))
         .route("/api/me/tokens", post(crate::auth::me_token))
         .route("/api/me/device", post(crate::auth::me_device))
+        .route("/api/me/prefs", axum::routing::put(crate::auth::me_prefs))
         .route("/api/users", get(crate::auth::users_list).post(crate::auth::user_create))
         .route("/api/users/{id}", axum::routing::patch(crate::auth::user_update).delete(crate::auth::user_delete))
         .route("/api/users/{id}/sessions", get(crate::auth::user_sessions).delete(crate::auth::user_sessions_end))
@@ -1547,8 +1550,22 @@ async fn playlist_entry_move(State(s): State<AppState>, axum::Extension(who): ax
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn favorites(State(s): State<AppState>) -> ApiResult<Value> {
-    Ok(Json(json!(s.lib.favorites()?)))
+/// Whose favourites: a person's own; guests, devices and servers without accounts share the
+/// household's (0).
+fn fav_user(who: &crate::auth::Who) -> i64 {
+    who.user().map_or(0, |u| u.id)
+}
+
+async fn favorites(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    Ok(Json(json!(s.lib.favorites_of(fav_user(&who))?)))
+}
+
+/// "For you" on the start page (see `library::foryou`): a person's own, the household's for
+/// guests.
+async fn for_you(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    let user = who.user().map(|u| u.id);
+    Ok(Json(json!(blocking(move || lib.for_you(user)).await?)))
 }
 
 #[derive(Deserialize)]
@@ -1557,13 +1574,13 @@ struct FavoriteBody {
     id: i64,
 }
 
-async fn favorite_add(State(s): State<AppState>, Json(b): Json<FavoriteBody>) -> Result<StatusCode, ApiError> {
-    s.lib.set_favorite(&b.kind, b.id, true).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+async fn favorite_add(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<FavoriteBody>) -> Result<StatusCode, ApiError> {
+    s.lib.set_favorite_of(fav_user(&who), &b.kind, b.id, true).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn favorite_remove(State(s): State<AppState>, Path((kind, id)): Path<(String, i64)>) -> Result<StatusCode, ApiError> {
-    s.lib.set_favorite(&kind, id, false).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+async fn favorite_remove(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path((kind, id)): Path<(String, i64)>) -> Result<StatusCode, ApiError> {
+    s.lib.set_favorite_of(fav_user(&who), &kind, id, false).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1780,9 +1797,9 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
 }
 
 /// Advanced search (`library::query`). Plain words keep the simple search's artist/album lists.
-async fn query(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
+async fn query(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
     let text = q.q.unwrap_or_default();
-    match s.lib.run_query(&text, q.limit.unwrap_or(300).min(2000))? {
+    match s.lib.run_query_for(&text, q.limit.unwrap_or(300).min(2000), fav_user(&who))? {
         Ok(mut r) => {
             if r.plain && !text.trim().is_empty() {
                 r.artists = s.lib.artists(Some(text.trim()))?;
@@ -2668,7 +2685,7 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
         tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
     }
     if let Some(q) = b.query.as_deref() {
-        tracks.extend(s.lib.tracks_by_ids(&s.lib.query_track_ids(q, 5000)?)?);
+        tracks.extend(s.lib.tracks_by_ids(&s.lib.query_track_ids_for(q, 5000, fav_user(&who))?)?);
     }
     if let Some(tag) = b.tag_id {
         tracks.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?);

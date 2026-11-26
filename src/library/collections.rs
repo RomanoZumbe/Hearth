@@ -282,41 +282,56 @@ impl Library {
     }
 
     pub fn set_favorite(&self, kind: &str, id: i64, on: bool) -> Result<()> {
+        self.set_favorite_of(0, kind, id, on)
+    }
+
+    /// Mark or unmark a favourite of a person (`user` 0: the household's).
+    pub fn set_favorite_of(&self, user: i64, kind: &str, id: i64, on: bool) -> Result<()> {
         let key = self.favorite_key(kind, id)?;
         let c = self.conn.lock();
         if on {
-            c.execute("INSERT OR IGNORE INTO favorites(kind, key, added_at) VALUES (?1, ?2, ?3)", params![kind, key, now_secs()])?;
+            c.execute("INSERT OR IGNORE INTO favorites(kind, key, added_at, user_id) VALUES (?1, ?2, ?3, ?4)", params![kind, key, now_secs(), user])?;
         } else {
-            c.execute("DELETE FROM favorites WHERE kind = ?1 AND key = ?2", params![kind, key])?;
+            c.execute("DELETE FROM favorites WHERE kind = ?1 AND key = ?2 AND user_id = ?3", params![kind, key, user])?;
         }
         Ok(())
     }
 
+    /// Give a person a copy of someone's favourites (the household's to the first admin, once).
+    pub fn copy_favorites(&self, from: i64, to: i64) -> Result<usize> {
+        Ok(self.conn.lock().execute("INSERT OR IGNORE INTO favorites(kind, key, added_at, user_id) SELECT kind, key, added_at, ?2 FROM favorites WHERE user_id = ?1", params![from, to])?)
+    }
+
     pub fn favorites(&self) -> Result<Favorites> {
+        self.favorites_of(0)
+    }
+
+    /// A person's favourites (`user` 0: the household's).
+    pub fn favorites_of(&self, user: i64) -> Result<Favorites> {
         let c = self.conn.lock();
         let tracks = {
-            let sql = format!("{TRACK_SELECT} JOIN favorites f ON f.kind = 'track' AND f.key = t.path ORDER BY f.added_at DESC");
+            let sql = format!("{TRACK_SELECT} JOIN favorites f ON f.kind = 'track' AND f.key = t.path AND f.user_id = ?1 ORDER BY f.added_at DESC");
             let mut st = c.prepare(&sql)?;
-            let r = st.query_map([], row_track)?;
+            let r = st.query_map([user], row_track)?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
         let albums = {
             let sql = format!(
-                "{ALBUM_SELECT} JOIN favorites f ON f.kind = 'album'
+                "{ALBUM_SELECT} JOIN favorites f ON f.kind = 'album' AND f.user_id = ?1
                    AND f.key = lower(trim(ar.name)) || char(31) || lower(trim(al.title))
                  GROUP BY al.id ORDER BY MAX(f.added_at) DESC"
             );
             let mut st = c.prepare(&sql)?;
-            let r = st.query_map([], row_album)?;
+            let r = st.query_map([user], row_album)?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
         let artists = {
             let mut st = c.prepare(
                 "SELECT ar.id, ar.name, (SELECT COUNT(*) FROM albums al WHERE al.artist_id = ar.id)
-                 FROM artists ar JOIN favorites f ON f.kind = 'artist' AND f.key = lower(trim(ar.name))
+                 FROM artists ar JOIN favorites f ON f.kind = 'artist' AND f.key = lower(trim(ar.name)) AND f.user_id = ?1
                  ORDER BY f.added_at DESC",
             )?;
-            let r = st.query_map([], |r| Ok(super::Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? }))?;
+            let r = st.query_map([user], |r| Ok(super::Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? }))?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
         Ok(Favorites { tracks, albums, artists })

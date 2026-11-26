@@ -1676,3 +1676,10 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .party-n { width: 18px; text-align: right; flex: none; }
 .party-vote.on { color: var(--accent); border-color: var(--accent); }
 .party-vote svg { width: 14px; height: 14px; }
+
+/* For you (multi-user phase 6) */
+.fy-title { margin: 0 0 6px; }
+.fy-row { margin-bottom: 18px; }
+.fy-cards { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(140px, 160px); gap: calc(16px * var(--space)); overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.fy-cards .card { scroll-snap-align: start; }
+.fy-why { margin-top: 2px; }
