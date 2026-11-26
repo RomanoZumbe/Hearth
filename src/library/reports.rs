@@ -305,6 +305,97 @@ impl Library {
     }
 }
 
+impl Library {
+    /// The years with plays (local time), newest first.
+    pub fn report_years(&self) -> Result<Vec<i32>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!("SELECT DISTINCT CAST(strftime('%Y', {LOCAL}) AS INTEGER) FROM plays p ORDER BY 1 DESC"))?;
+        let r = st.query_map([], |r| r.get(0))?;
+        Ok(r.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Year in review: everything the story page shows, for one local calendar year (with the
+    /// usual filters in `scope`; its period is replaced by the year).
+    pub fn report_year(&self, scope: &Scope, year: i32) -> Result<Value> {
+        use chrono::{Local, NaiveDate, TimeZone};
+        let start = |y: i32| -> Result<i64> {
+            let d = NaiveDate::from_ymd_opt(y, 1, 1).ok_or_else(|| anyhow::anyhow!("year: out of range"))?;
+            Local.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().map(|t| t.timestamp_millis()).ok_or_else(|| anyhow::anyhow!("year: no local midnight"))
+        };
+        let (from, to) = (start(year)?, start(year + 1)?);
+        let sc = Scope { from: Some(from), to: Some(to), ..scope.clone() };
+        let prev_sc = Scope { from: Some(start(year - 1)?), to: Some(from), ..scope.clone() };
+        let summary = self.report_summary(&sc)?;
+        let prev = self.report_summary(&prev_sc)?;
+        let top = |by: &str, n| self.report_top(&sc, by, "plays", n);
+        let (artists, albums, tracks, genres) = (top("artist", 10)?, top("album", 10)?, top("track", 10)?, top("genre", 6)?);
+        // months, all twelve (empty ones too), and the busiest one
+        let mut months: Vec<Value> = (1..=12).map(|m| json!({ "key": format!("{year}-{m:02}"), "plays": 0, "time_ms": 0 })).collect();
+        if let Some(series) = self.report_time(&sc, "month")?["series"].as_array() {
+            for v in series {
+                if let Some(m) = v["key"].as_str().and_then(|k| k.get(5..7)).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m)) {
+                    months[m - 1] = v.clone();
+                }
+            }
+        }
+        let best = |vals: &[Value]| vals.iter().filter(|v| v["plays"].as_i64().unwrap_or(0) > 0).max_by_key(|v| (v["plays"].as_i64().unwrap_or(0), v["time_ms"].as_i64().unwrap_or(0))).cloned();
+        let top_month = best(&months);
+        let days = self.report_time(&sc, "day")?;
+        let top_day = best(days["series"].as_array().map(|a| a.as_slice()).unwrap_or(&[]));
+        // hours of the day (summed over weekdays), the busiest hour and weekday
+        let hw = self.report_time(&sc, "hour_weekday")?;
+        let grid = |k: &str| -> Vec<Vec<i64>> { serde_json::from_value(hw[k].clone()).unwrap_or_default() };
+        let (gp, gt) = (grid("plays"), grid("time_ms"));
+        let hours: Vec<Value> = (0..24).map(|h| json!({ "hour": h, "plays": gp.iter().map(|d| d[h]).sum::<i64>(), "time_ms": gt.iter().map(|d| d[h]).sum::<i64>() })).collect();
+        let weekdays: Vec<Value> = (0..7).map(|d| json!({ "weekday": d, "plays": gp.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0), "time_ms": gt.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0) })).collect();
+        let top_hour = best(&hours);
+        let top_weekday = best(&weekdays);
+        let zones = self.report_places(&sc, "zone", "plays")?;
+        // new to you: artists whose first counted play ever (with the same filters) is this year
+        let new_artists: Vec<Value> = {
+            let (w, args) = Scope { from: None, to: None, ..scope.clone() }.sql();
+            let c = self.conn.lock();
+            let sql = format!(
+                "SELECT g.name, g.first, g.n, (SELECT a.id FROM artists a WHERE lower(trim(a.name)) = g.k LIMIT 1) FROM (
+                   SELECT lower(trim(p.artist)) AS k, MIN(p.artist) AS name, MIN(p.started) AS first,
+                          SUM(CASE WHEN p.started >= ? AND p.started < ? THEN p.counted ELSE 0 END) AS n
+                     FROM plays p WHERE {w} AND p.counted = 1 AND trim(p.artist) != ''
+                    GROUP BY k HAVING first >= ? AND first < ?) g ORDER BY g.n DESC, g.first"
+            );
+            let mut all = vec![Sql::Integer(from), Sql::Integer(to)];
+            all.extend(args);
+            all.extend([Sql::Integer(from), Sql::Integer(to)]);
+            let mut st = c.prepare(&sql)?;
+            let r = st.query_map(rusqlite::params_from_iter(all.iter()), |r| {
+                let id: Option<i64> = r.get(3)?;
+                Ok(json!({ "label": r.get::<_, String>(0)?, "first": r.get::<_, i64>(1)?, "plays": r.get::<_, i64>(2)?, "artist_id": id,
+                           "art_url": id.map(|a| format!("/api/artists/{a}/image")) }))
+            })?;
+            r.collect::<rusqlite::Result<_>>()?
+        };
+        // the longest session: how many plays and who was on most
+        let ls = summary["longest_session"].clone();
+        let session = if ls["ms"].as_i64().unwrap_or(0) > 0 {
+            let s2 = Scope { from: ls["start"].as_i64(), to: ls["end"].as_i64().map(|e| e + 1), ..scope.clone() };
+            let n = self.report_summary(&s2)?["plays"].clone();
+            let who = self.report_top(&s2, "artist", "time", 1)?.into_iter().next().map(|r| r.label);
+            json!({ "ms": ls["ms"], "start": ls["start"], "end": ls["end"], "plays": n, "artist": who })
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "year": year, "from": from, "to": to,
+            "summary": summary, "previous": { "plays": prev["plays"], "time_ms": prev["time_ms"] },
+            "artists": artists, "albums": albums, "tracks": tracks, "genres": genres,
+            "new_artists": { "count": new_artists.len(), "rows": new_artists.into_iter().take(12).collect::<Vec<_>>() },
+            "months": months, "top_month": top_month, "top_day": top_day,
+            "hours": hours, "top_hour": top_hour, "weekdays": weekdays, "top_weekday": top_weekday,
+            "zones": zones.iter().take(6).collect::<Vec<_>>(), "top_zone": zones.first(),
+            "longest_session": session,
+        }))
+    }
+}
+
 /// A named period ("week", "month", "year", "all") ending now, in local time: (from, to) in ms.
 pub fn period(name: &str) -> Result<(Option<i64>, Option<i64>)> {
     use chrono::{Datelike, Local, TimeZone};

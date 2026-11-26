@@ -509,9 +509,11 @@ struct ReportQuery {
     /// plays (default) or time.
     measure: Option<String>,
     limit: Option<usize>,
+    /// year: which calendar year (default: this one).
+    year: Option<i32>,
 }
 
-/// `GET /api/reports/{top|time|places|summary}`.
+/// `GET /api/reports/{top|time|places|summary|year|years}`.
 async fn report(State(s): State<AppState>, Path(kind): Path<String>, Query(q): Query<ReportQuery>) -> ApiResult<Value> {
     let bad = |e: anyhow::Error| ApiError(StatusCode::BAD_REQUEST, e.to_string());
     let (mut from, mut to) = crate::library::reports::period(q.period.as_deref().unwrap_or("all")).map_err(bad)?;
@@ -527,13 +529,16 @@ async fn report(State(s): State<AppState>, Path(kind): Path<String>, Query(q): Q
     let lib = s.lib.clone();
     let by = q.by;
     let limit = q.limit.unwrap_or(25);
+    let year = q.year.unwrap_or_else(|| chrono::Datelike::year(&chrono::Local::now()));
     let out = blocking(move || {
         Ok(match kind.as_str() {
             "top" => json!({ "rows": lib.report_top(&scope, by.as_deref().unwrap_or("artist"), &measure, limit)?, "from": from, "to": to }),
             "time" => { let mut v = lib.report_time(&scope, by.as_deref().unwrap_or("hour_weekday"))?; v["from"] = json!(from); v["to"] = json!(to); v }
             "places" => json!({ "rows": lib.report_places(&scope, by.as_deref().unwrap_or("zone"), &measure)?, "from": from, "to": to }),
             "summary" => { let mut v = lib.report_summary(&scope)?; v["from"] = json!(from); v["to"] = json!(to); v }
-            _ => anyhow::bail!("reports: top, time, places or summary"),
+            "year" => lib.report_year(&scope, year)?,
+            "years" => json!({ "years": lib.report_years()? }),
+            _ => anyhow::bail!("reports: top, time, places, summary, year or years"),
         })
     })
     .await?;

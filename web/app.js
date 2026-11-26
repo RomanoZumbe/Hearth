@@ -1046,7 +1046,7 @@ function drawPlays() {
     PLAYS.more && PLAYS.list.length ? h("button", { class: "btn ghost small plays-more", onclick: () => loadPlays(false, true) }, "Show more") : null,
   ].filter(Boolean));
 }
-const HIST_TABS = [["played", "Played"], ["overview", "Overview"], ["top", "Top"], ["time", "Time"], ["places", "Places"]];
+const HIST_TABS = [["played", "Played"], ["overview", "Overview"], ["top", "Top"], ["time", "Time"], ["places", "Places"], ["year", "Year in review"]];
 /// A speaker select (filled in again when the speakers arrive; a reload draws before they do).
 function speakerSelect(value, onChange, label = "All speakers") {
   const sel = h("select", { class: "select small speaker-filter", "aria-label": "Speaker" });
@@ -1060,7 +1060,9 @@ function speakerSelect(value, onChange, label = "All speakers") {
 }
 function refreshSpeakerSelects() { for (const s of document.querySelectorAll(".speaker-filter")) s.fill?.(); }
 async function renderHistory(arg, token) {
-  const tab = HIST_TABS.some(([k]) => k === arg) ? arg : "played";
+  const [first, sub] = (arg || "").split("/");
+  const tab = HIST_TABS.some(([k]) => k === first) ? first : "played";
+  if (tab === "year") return renderYear(sub, token);
   if (tab !== "played") return renderReports(tab, token);
   const [settings] = await Promise.all([api("/plays/settings").catch(() => ({ paused: false, days: 0 })), loadMedia()]);
   if (stale(token)) return;
@@ -1205,7 +1207,7 @@ function statTiles(cur, prev) {
 }
 
 /// Vertical bars over time (one series, the theme's accent): a bar per day, week or month.
-function timeBars(series, by, onPick) {
+function timeBars(series, by, onPick, hiKey) {
   if (!series.length) return vizEmpty();
   const W = Math.max(860, series.length * 14), H = 220, pad = { l: 44, r: 6, t: 10, b: 22 };
   const vals = series.map(repValue), max = Math.max(1, ...vals);
@@ -1225,7 +1227,7 @@ function timeBars(series, by, onPick) {
     const tip = `${by === "week" ? "Week of " : ""}${label(s.key)}${by === "day" ? "" : ""}: ${fmtCount(s.plays)} play${s.plays === 1 ? "" : "s"} · ${fmtHours(s.time_ms)}`;
     const hit = svgEl("rect", { x: pad.l + i * bw, y: pad.t, width: bw, height: ih, class: "viz-hit", "data-tip": tip, "data-key": s.key, tabindex: 0 });
     hit.addEventListener("click", () => onPick?.(s.key));
-    g.append(svgEl("path", { d, class: "viz-bar" }), hit);
+    g.append(svgEl("path", { d, class: `viz-bar${s.key === hiKey ? " hi" : ""}` }), hit);
     if (i % every === 0) g.append(svgEl("text", { x: pad.l + i * bw + bw / 2, y: H - 6, class: "viz-axis", "text-anchor": "middle" }, [document.createTextNode(label(s.key))]));
   });
   return withTips(h("div", { class: "viz-scroll" }, g));
@@ -1239,7 +1241,7 @@ function rankBars(rows, opts = {}) {
     const href = opts.href?.(r);
     const tag = href ? "a" : "div";
     return h("li", {}, h(tag, { class: "rank-row", href, "data-tip": `${r.label}${r.sub ? ` — ${r.sub}` : ""}: ${fmtCount(r.plays)} play${r.plays === 1 ? "" : "s"} · ${fmtHours(r.time_ms)}` },
-      h("span", { class: "rank-n" }, i + 1),
+      h("span", { class: "rank-n" }, i + (opts.start || 1)),
       opts.art ? (r.art_url ? urlArt(r.art_url, r.label, "rank-art") : art(null, r.label, "rank-art")) : null,
       h("span", { class: "rank-text" }, h("span", { class: "ellipsis rank-label" }, r.label), r.sub ? h("span", { class: "ellipsis small muted" }, r.sub) : null,
         h("span", { class: "rank-track" }, (() => { const b = h("span", { class: "rank-bar" }); b.style.width = repValue(r) > 0 ? `${Math.max(2, (repValue(r) / max) * 100)}%` : "0"; return b; })())),
@@ -1351,6 +1353,108 @@ function reportFilters(tab, redraw) {
 function showDay(key) {
   PLAYS.dayFrom = new Date(`${key}T00:00:00`).getTime();
   location.hash = "#/history/played";
+}
+
+// ---------- year in review: one calendar year told as a story ----------
+const monthName = (key) => new Date(`${key}-01T00:00:00`).toLocaleDateString([], { month: "long" });
+const dayName = (key) => new Date(`${key}T00:00:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+const WEEKDAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const duration = (ms) => { const m = Math.round(ms / 60000), hh = Math.floor(m / 60); return hh ? `${hh} h ${m % 60} min` : `${m} min`; };
+
+/// Plays per hour of the day as a strip of bars, the busiest one strong.
+function hourStrip(hours, top) {
+  const max = Math.max(1, ...hours.map((x) => x.plays));
+  return withTips(h("div", { class: "yr-hours", role: "img", "aria-label": "Plays per hour of the day" }, hours.map((x) => {
+    const b = h("span", { class: `yr-hour${top && x.hour === top.hour ? " hi" : ""}`, "data-tip": `${String(x.hour).padStart(2, "0")}:00–${String((x.hour + 1) % 24).padStart(2, "0")}:00: ${fmtCount(x.plays)} plays · ${fmtHours(x.time_ms)}`, tabindex: 0 },
+      h("span", { class: "yr-hour-bar" }), h("span", { class: "yr-hour-label" }, x.hour % 6 === 0 ? String(x.hour).padStart(2, "0") : ""));
+    b.firstChild.style.height = `${x.plays ? Math.max(4, (x.plays / max) * 100) : 0}%`;
+    return b;
+  })));
+}
+
+function yearStory(y) {
+  const sm = y.summary;
+  // only what was really played (an artist heard only in skips has no place in a top ten)
+  for (const k of ["artists", "albums", "tracks", "genres"]) y[k] = (y[k] || []).filter((r) => r.plays > 0);
+  const chapter = (cls, kicker, title, ...body) => h("section", { class: `yr-chapter ${cls}` }, kicker ? h("div", { class: "yr-kicker" }, kicker) : null, title ? h("h2", { class: "yr-title" }, title) : null, ...body.filter(Boolean));
+  const big = (t) => h("strong", { class: "yr-big" }, t);
+  const prevP = y.previous?.time_ms || 0;
+  const change = prevP ? Math.round(((sm.time_ms - prevP) / prevP) * 100) : null;
+  const parts = [];
+  // the year in one number
+  parts.push(chapter("yr-hero-ch", null, null,
+    h("div", { class: "yr-hero" }, String(y.year)),
+    h("p", { class: "yr-lead" }, "You listened for ", big(fmtHours(sm.time_ms)), "."),
+    h("p", { class: "yr-text" }, `${fmtCount(sm.plays)} plays on ${fmtCount(sm.days)} day${sm.days === 1 ? "" : "s"}: ${fmtCount(sm.artists)} artists, ${fmtCount(sm.albums)} albums, ${fmtCount(sm.tracks)} different tracks.`),
+    change == null ? null : h("p", { class: "yr-text muted" }, change === 0 ? `As much as in ${y.year - 1}.` : `${Math.abs(change)}% ${change > 0 ? "more" : "less"} than in ${y.year - 1}.`),
+    sm.streak?.longest > 1 ? h("p", { class: "yr-text muted" }, `Your longest run: ${sm.streak.longest} days in a row with music.`) : null));
+  // artists
+  const a1 = y.artists[0];
+  if (a1) {
+    const pic = a1.art_url ? urlArt(a1.art_url, a1.label, "yr-star-art") : art(null, a1.label, "yr-star-art");
+    parts.push(chapter("yr-artists", "Artist of the year", null,
+      h(a1.artist_id ? "a" : "div", { class: "yr-star", href: a1.artist_id ? `#/artist/${a1.artist_id}` : null }, pic,
+        h("div", {}, h("div", { class: "yr-star-name" }, a1.label), h("div", { class: "yr-text muted" }, `${fmtCount(a1.plays)} plays · ${fmtHours(a1.time_ms)}`))),
+      y.artists.length > 1 ? h("h3", { class: "yr-sub" }, "And the rest of your top ten") : null,
+      y.artists.length > 1 ? rankBars(y.artists.slice(1), { art: true, href: (r) => (r.artist_id ? `#/artist/${r.artist_id}` : null), start: 2 }) : null));
+  }
+  // albums
+  const albums = y.albums.filter((r) => r.album_id);
+  if (albums.length) {
+    parts.push(chapter("yr-albums", "Albums on repeat", albums[0].label,
+      h("div", { class: "yr-covers" }, albums.slice(0, 5).map((r, i) => h("a", { class: "yr-cover", href: `#/album/${r.album_id}`, "data-tip": `${r.label} — ${r.sub}: ${fmtCount(r.plays)} plays` },
+        urlArt(r.art_url, r.label, "yr-cover-art"), h("span", { class: "yr-cover-n" }, i + 1), h("span", { class: "ellipsis yr-cover-t" }, r.label), h("span", { class: "ellipsis small muted" }, r.sub))))));
+  }
+  // tracks
+  if (y.tracks.length) parts.push(chapter("yr-tracks", "Songs of the year", y.tracks[0].label, rankBars(y.tracks, { art: true, href: (r) => (r.album_id ? `#/album/${r.album_id}` : null) })));
+  // genres
+  if (y.genres.length) parts.push(chapter("yr-genres", "Your sound", `Mostly ${y.genres[0].label}`, ring(y.genres, "Genres", "year-genre")));
+  // new to you
+  if (y.new_artists.count) {
+    parts.push(chapter("yr-new", "New to you", h("span", {}, "You discovered ", big(fmtCount(y.new_artists.count)), ` new artist${y.new_artists.count === 1 ? "" : "s"}.`),
+      h("div", { class: "yr-new-list" }, y.new_artists.rows.map((r) => h(r.artist_id ? "a" : "span", { class: "yr-chip", href: r.artist_id ? `#/artist/${r.artist_id}` : null, "data-tip": `First heard ${new Date(r.first).toLocaleDateString([], { day: "numeric", month: "long" })} · ${fmtCount(r.plays)} plays` },
+        r.art_url ? urlArt(r.art_url, r.label, "yr-chip-art") : art(null, r.label, "yr-chip-art"), h("span", { class: "ellipsis" }, r.label))))));
+  }
+  // months
+  if (y.top_month) {
+    parts.push(chapter("yr-months", "Month by month", h("span", {}, big(monthName(y.top_month.key)), " was your biggest month."),
+      h("p", { class: "yr-text muted" }, `${fmtCount(y.top_month.plays)} plays · ${fmtHours(y.top_month.time_ms)}`),
+      timeBars(y.months, "month", null, y.top_month.key)));
+  }
+  // the busiest day and when you listen
+  if (y.top_day) parts.push(chapter("yr-day", "Your busiest day", dayName(y.top_day.key), h("p", { class: "yr-text muted" }, `${fmtCount(y.top_day.plays)} plays · ${fmtHours(y.top_day.time_ms)}`)));
+  if (y.top_hour) {
+    parts.push(chapter("yr-when", "When you listen", h("span", {}, "Most often around ", big(`${String(y.top_hour.hour).padStart(2, "0")}:00`), "."),
+      hourStrip(y.hours, y.top_hour),
+      y.top_weekday ? h("p", { class: "yr-text muted" }, `${WEEKDAYS[y.top_weekday.weekday]} are for music: ${fmtCount(y.top_weekday.plays)} plays.`) : null));
+  }
+  // the longest session
+  const ls = y.longest_session;
+  if (ls) {
+    parts.push(chapter("yr-session", "The longest session", h("span", {}, big(duration(ls.ms)), " without a break."),
+      h("p", { class: "yr-text muted" }, `${new Date(ls.start).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}, ${hhmm(ls.start)}–${hhmm(ls.end)}: ${fmtCount(ls.plays)} plays${ls.artist ? `, mostly ${ls.artist}` : ""}.`)));
+  }
+  // the favourite place
+  if (y.top_zone) parts.push(chapter("yr-zone", "Your favourite place", y.top_zone.label, y.zones.length > 1 ? ring(y.zones, "Zones", "year-zone") : null));
+  return parts;
+}
+
+async function renderYear(sub, token) {
+  const [{ years }] = await Promise.all([api("/reports/years").catch(() => ({ years: [] })), loadMedia()]);
+  if (stale(token)) return;
+  const year = Number(sub) || years[0] || new Date().getFullYear();
+  const picker = years.length ? h("div", { class: "seg yr-picker", role: "group", "aria-label": "Year" }, years.map((yy) => h("a", { class: yy === year ? "on" : "", href: `#/history/year/${yy}`, "aria-pressed": String(yy === year) }, String(yy)))) : null;
+  const box = h("div", { class: "yr" }, h("div", { class: "viz-loading muted small" }, "Working it out…"));
+  show(h("div", { class: "view-head" }, h("h1", {}, "History")), historyTabs("year"), picker, box);
+  let y;
+  try { y = await api(`/reports/year?year=${year}`); } catch (e) { box.replaceChildren(h("div", { class: "empty" }, `Couldn't work it out: ${e.message}`)); return; }
+  if (stale(token)) return;
+  if (!y.summary.plays && !y.summary.time_ms) { box.replaceChildren(h("div", { class: "empty" }, h("h2", {}, `Nothing recorded in ${year}`), h("p", { class: "muted" }, "Hearth tells the story of a year once you've listened in it."))); return; }
+  // the story counts plays (whatever the reports' Plays/Time switch says)
+  const saved = REP.measure;
+  REP.measure = "plays";
+  try { box.replaceChildren(...yearStory(y)); } finally { REP.measure = saved; }
 }
 
 async function renderReports(tab, token) {
@@ -5956,6 +6060,10 @@ function alarmEditor(alarm, ctx, done) {
 }
 
 // ---------- queue ----------
+/// The queue rows' covers, kept between redraws (the page redraws on every zone event, about
+/// once a second while playing; new images each time would reload and flicker). Keyed by cover,
+/// several rows of one album each keep their own element.
+let Q_ARTS = new Map();
 function renderQueue() {
   const z = currentZone();
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
@@ -5970,17 +6078,27 @@ function renderQueue() {
   if (!z.queue.length) return show(head, h("div", { class: "empty" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
   const list = h("ol", { class: "queue-list" });
+  const pool = new Map([...Q_ARTS].map(([k, v]) => [k, [...v]]));
+  const kept = new Map();
+  const rowArt = (q) => {
+    const key = q.art_url || `album:${q.album_id || ""}:${coverV.get(q.album_id) ?? ""}:${q.album || q.title}`;
+    const a = pool.get(key)?.shift() || itemArt(q);
+    if (!kept.has(key)) kept.set(key, []);
+    kept.get(key).push(a);
+    return a;
+  };
   z.queue.forEach((q, i) => {
     const cls = i === z.index ? "current" : z.index != null && i < z.index ? "played" : "";
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
       onkeydown: (e) => { if (e.key === "Enter") control("jump", { index: i }); } },
-    itemArt(q),
+    rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
     z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
+  Q_ARTS = kept;
   const scrollTop = view().scrollTop;
   show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
     z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);

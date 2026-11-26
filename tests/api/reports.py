@@ -199,4 +199,40 @@ for path in ["/api/reports/nope", "/api/reports/top?by=colour", "/api/reports/ti
     st, _ = call("GET", path)
     check(f"refused: {path.split('/api/reports/')[1]}", st == 400, st)
 
+# ---- year in review (phase 4); a few plays in December 2024 first: DJ A was heard before 2025
+old = [dict(kind="radio", title="Old song", artist="DJ A", album="Hearth FM", album_artist="", zone_id="zone-1", zone_name="Living room", outputs=json.dumps(ZONES[0][2]),
+            started=int(dt.datetime(2024, 12, 20, 20, i, tzinfo=UTC).timestamp() * 1000), played_ms=120_000, counted=1, skipped=0) for i in range(3)]
+for p in old:
+    p["ended"] = p["started"] + p["played_ms"]
+c = sqlite3.connect(DB, timeout=30)
+c.executemany(f"INSERT INTO plays({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [[p.get(k) for k in cols] for p in old])
+c.commit()
+c.close()
+check("years with plays, newest first", get("/api/reports/years")["years"] == [2025, 2024], get("/api/reports/years"))
+yr = get("/api/reports/year?year=2025")
+check("year: its totals are the year's", yr["year"] == 2025 and yr["summary"]["plays"] == len(counted) and yr["summary"]["time_ms"] == sum(p["played_ms"] for p in plays), yr["summary"])
+check("…compared with the year before", yr["previous"]["plays"] == 3 and yr["previous"]["time_ms"] == 360_000, yr["previous"])
+d = agg(lambda p: p["artist"].strip().lower() or None, plays)
+check("…top artists (ten)", [x["key"] for x in yr["artists"]] == [k for k, _ in top(d, 10)], yr["artists"][:3])
+check("…top albums, tracks, genres", len(yr["albums"]) >= 1 and len(yr["tracks"]) == 10 and any(g["label"] == "Ambient" for g in yr["genres"]))
+arts = {p["artist"].strip().lower() for p in counted if p["artist"].strip()}
+check("…new to you: every artist first heard in 2025 (not DJ A)", yr["new_artists"]["count"] == len(arts - {"dj a"}) and all(r["label"] != "DJ A" for r in yr["new_artists"]["rows"]), yr["new_artists"])
+nr = yr["new_artists"]["rows"]
+check("…new artists ranked by their plays that year", [r["plays"] for r in nr] == sorted([r["plays"] for r in nr], reverse=True) and nr[0]["plays"] == d[nr[0]["label"].strip().lower()][0], nr[:3])
+check("…all twelve months", [m["key"] for m in yr["months"]] == [f"2025-{i:02}" for i in range(1, 13)] and [m["plays"] for m in yr["months"]] == [em.get(f"2025-{i:02}", [0])[0] for i in range(1, 13)])
+bm = max(em.items(), key=lambda kv: (kv[1][0], kv[1][1]))
+check("…the busiest month", yr["top_month"]["key"] == bm[0] and yr["top_month"]["plays"] == bm[1][0], (yr["top_month"], bm))
+bd = max(ed.items(), key=lambda kv: (kv[1][0], kv[1][1]))
+check("…the busiest day", yr["top_day"]["plays"] == bd[1][0], (yr["top_day"], bd))
+eh = [sum(exp[d][h] for d in range(7)) for h in range(24)]
+check("…plays per hour of the day and the busiest hour", [x["plays"] for x in yr["hours"]] == eh and yr["top_hour"]["plays"] == max(eh) and eh[yr["top_hour"]["hour"]] == max(eh), (yr["top_hour"], eh))
+check("…the busiest weekday", yr["top_weekday"]["plays"] == max(sum(r) for r in exp), yr["top_weekday"])
+zc = agg(lambda p: "+".join(sorted(o["id"] for o in json.loads(p["outputs"]))), plays)
+check("…favourite zone", yr["top_zone"]["key"] == max(zc.items(), key=lambda kv: (kv[1][0], kv[1][1]))[0], (yr["top_zone"], dict(zc)))
+ls = yr["longest_session"]
+inside = [p for p in plays if ls["start"] <= p["started"] <= ls["end"]]
+check("…the longest session: its length, plays and main artist", ls["ms"] == longest and ls["plays"] == sum(p["counted"] for p in inside), (ls, longest))
+check("a year without plays is empty, not an error", get("/api/reports/year?year=2019")["summary"]["plays"] == 0 and get("/api/reports/year?year=2019")["top_month"] is None)
+check("…filters work for the year too", get("/api/reports/year?year=2025&kind=radio")["summary"]["plays"] == sum(p["counted"] for p in plays if p["kind"] == "radio"))
+
 print(json.dumps({"failures": fail, "ok": ok}, separators=(",", ":")))

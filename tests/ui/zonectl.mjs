@@ -149,6 +149,15 @@ check("Zones page: a playing zone shows its cover", !!zArt);
 await post(`/outputs/${zones.find((z) => z.id === z2.id)?.outputs[0].id}/volume`, { volume: 43 });
 await sleep(700);
 check("…the page redrew (volume) but kept the same cover element (no flicker)", !!zArt && zArt.isConnected && zcard()?.querySelector(".zone-np .art") === zArt);
+// the Queue page: the same for its rows
+await go("#/queue"); await sleep(700);
+const qArts = [...$$(".queue-list li .art")];
+const qText = $(".queue-list") && text($(".queue-list"));
+check("Queue page: rows with covers", qArts.length > 0, $$(".queue-list li").length);
+for (const z of zones.filter((z) => z.id === z1.id || z.id === z2.id)) await post(`/outputs/${z.outputs[0].id}/volume`, { volume: 44 });
+await sleep(800);
+const qNow = [...$$(".queue-list li .art")];
+check("…the page redrew but kept every cover element (no flicker)", qArts.length > 0 && qNow.length === qArts.length && qNow.every((a, i) => a === qArts[i]) && text($(".queue-list")) === qText);
 await go("#/"); await sleep(300);
 
 await post(`/zones/${z2.id}/control`, { action: "stop" });

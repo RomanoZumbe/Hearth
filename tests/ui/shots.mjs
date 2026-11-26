@@ -457,16 +457,19 @@ if (process.env.REPORTS_DB) {
   const repProbe = (sel) => `async () => { ${H}
     for (let i = 0; i < 40 && !document.querySelector("${sel}"); i++) await new Promise((r) => setTimeout(r, 150));
     await new Promise((r) => setTimeout(r, 400));
-    const cards = [...document.querySelectorAll(".viz-card, .stat-tile, .report-filters")].map((c) => box(c));
+    const cards = [...document.querySelectorAll(".viz-card, .stat-tile, .report-filters, .yr-chapter, .yr-cover, .yr-chip")].map((c) => box(c));
     return { found: !!document.querySelector("${sel}"), cards: cards.length, inside: cards.every((b) => b.l >= -1 && b.r <= innerWidth + 1), hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth,
       error: document.querySelector(".reports .empty")?.textContent || null };
   }`;
-  for (const [tab, sel] of [["overview", ".time-bars"], ["time", ".heatmap"], ["places", ".viz-ring"], ["top", ".rank-bars"]]) {
+  for (const [tab, sel] of [["overview", ".time-bars"], ["time", ".heatmap"], ["places", ".viz-ring"], ["top", ".rank-bars"], ["year", ".yr-hours"]]) {
     for (const [w2, h2] of [[1280, 900], [390, 844]]) {
       m = await page(`reports-${tab}-${w2}x${h2}`, `${BASE}/#/history/${tab}`, w2, h2, repProbe(sel), 2500);
       check(`Reports ${tab} (${w2}×${h2}): its charts drawn, every card inside the screen`, m?.found && m.cards >= 2 && m.inside && !m.hscroll && !m.error, m);
     }
   }
+  // the whole story in one tall picture (to look at)
+  m = await page("reports-year-tall", `${BASE}/#/history/year`, 1280, 5200, repProbe(".yr-hours"), 2500);
+  check("Reports year (tall): every chapter inside the screen", m?.found && m.inside && !m.hscroll, m);
 }
 
 // History (Recently played): rows inside the screen on a desktop and a phone

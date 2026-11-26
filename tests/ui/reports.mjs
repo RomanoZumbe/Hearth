@@ -42,7 +42,7 @@ await sleep(1000);
 w.localStorage.setItem("hearth.reports", JSON.stringify({ period: "month" }));
 await go("#/history/overview"); await sleep(1200);
 const tiles = () => Object.fromEntries([...$$(".stat-tile")].map((t) => [t.dataset.stat, text(t.querySelector(".stat-value"))]));
-check("History has report tabs: Played, Overview, Top, Time, Places", [...$$(".history-tabs a")].map((a) => text(a)).join() === "Played,Overview,Top,Time,Places");
+check("History has report tabs: Played, Overview, Top, Time, Places, Year in review", [...$$(".history-tabs a")].map((a) => text(a)).join() === "Played,Overview,Top,Time,Places,Year in review");
 check("Overview: tiles with plays (counted), listening time, artists, days", await until(() => tiles().plays === "6" && tiles().artists === "2"), JSON.stringify(tiles()) + " | " + text($(".reports") || { textContent: "none" }).slice(0, 300));
 check("…listening time adds everything heard (skips too)", /h|min/.test(tiles().time));
 check("…the change from the period before (nothing then)", [...$$(".stat-delta")].every((d) => !/▲|▼/.test(text(d))));
