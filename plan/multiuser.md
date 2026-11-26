@@ -1,0 +1,260 @@
+# Plan: multi-user mode
+
+Status: **planned** (2026-11-26).
+
+## Context
+You want people to log in with their own accounts. They can add to playlists and queues at the
+same time. Roles decide what each person may do. Statistics are kept per user and about the
+users together. Separately, the current queue can be saved as a playlist.
+
+**Your decisions (2026-11-26):**
+- **Accounts:** admins create them. The first start creates an admin.
+  - People log in with a password.
+  - On shared screens (a tablet, a Pi kiosk) they switch quickly with a 4–6 digit PIN.
+- **Without logging in:** a guest is a listener, on the home network only. Admins can switch
+  guests off.
+  - Devices (Pi kiosks, bridges, phones as speakers, the Android app's speaker) keep working
+    with device tokens.
+- **Playlists** have an owner and are private, shared (others can play them) or collaborative
+  (others can add to them and reorder them, as their role allows). Existing playlists become
+  shared, owned by the admin.
+- **Roles:**
+  - **Admins** change everything: metadata, covers, settings, EQ, tags, users.
+  - **Users** add to and reorder playlists and queues.
+  - **Listeners** only add.
+  - Once a playlist or queue plays, **only admins replace it** with something new; users and
+    listeners can pause.
+- **Extras (all four of my ideas):**
+  - party mode with requests, including your **auto-approve** switch (everything goes in
+    until it's switched off);
+  - per-user favourites, profiles and "For you";
+  - zone permissions and limits;
+  - activity and avatars.
+- **Added the same day:** per-user album and track EQ, shared listening sessions, and an
+  admin change log with undo.
+
+**Already in place:**
+- **Access today:** an optional shared access key (`access_key`), remembered in an HttpOnly
+  cookie; kiosk tokens for bridges; stream addresses stay open for renderers (Sonos can't log
+  in).
+- **Appearance profiles** are per device, not per person.
+- **Queue and playlist edits** address items by position (`move from → to`, `remove index`),
+  which goes wrong when two people edit at once.
+- **Clients that can't log in:** the MPD protocol server, UPnP/DLNA control, Snapcast.
+- **The listening plan** has an optional "per person" phase (5). Users replace it: plays are
+  attributed to users.
+
+## Roles and what they may do (defaults; admins can adjust the matrix)
+
+| | Admin | User | Listener / guest |
+|---|---|---|---|
+| Play when the zone is idle | ✓ | ✓ | ✓ *(assumed; otherwise listeners could never start music)* |
+| Replace what's playing (play an album/playlist now, clear the queue) | ✓ | – | – |
+| Add to the queue (end, or next) | ✓ | ✓ | ✓ (in party mode: as a request) |
+| Reorder or remove queue items | ✓ | ✓ (also others' items) | own items only |
+| Pause and resume | ✓ | ✓ | ✓ |
+| Skip, seek, volume | ✓ | ✓ | – (volume within their zone limits, if set) |
+| Group zones, transfer playback | ✓ | ✓ | – |
+| Own playlists: create, edit; save the queue as a playlist | ✓ | ✓ | – |
+| Add to collaborative playlists | ✓ | ✓ | ✓ |
+| Favourites, own appearance profile | ✓ | ✓ | ✓ (guests: per device) |
+| Metadata, covers, tags, write to files | ✓ | – | – |
+| EQ (speakers, albums/tracks), settings, devices, bridges, users | ✓ | – | – |
+| Delete history, see others' statistics | ✓ | own only | own only |
+
+## How it fits together
+- **Users:**
+  - **Data:** a `users` table with name, role, avatar, password hash (Argon2id), optional
+    PIN hash, created and last seen; and a `sessions` table, revocable. Sessions use an
+    HttpOnly cookie; scripts can use API tokens.
+  - **Login:** wrong passwords are slowed down and limited per address.
+  - **Transport:** HTTPS is recommended; the TLS listener exists and the login page points
+    to it.
+- **Upgrading an existing Hearth:**
+  - Until the first admin is created, everything works as today (open, or with the shared
+    key).
+  - The setup page creates the admin. The old shared key becomes the device key for bridges
+    and kiosks.
+- **Devices:**
+  - Bridges, Pi kiosks and endpoint speakers have device tokens, as the kiosk token works
+    today. A kiosk shows a quick user switch (PIN); without it, it's a guest.
+  - **The Android app** logs in like a browser (the WebView shares the cookie). Its speaker
+    and phone sharing use a device token.
+  - **Protocol clients:**
+    - The MPD protocol and UPnP control are guests or a role chosen per protocol in Settings.
+    - Stream addresses stay open (random, short-lived).
+- **Guests** are allowed only from private addresses (home network ranges) and only while
+  guests are on.
+- **Checking permissions:** one check per API route, by role and the zone's limits, so
+  nothing depends on the web app hiding buttons. The web app hides or disables what a role
+  can't do, with a short hint ("only admins can change covers").
+- **Collaboration:**
+  - Queue items and playlist entries get stable ids, an "added by" and an "added at".
+  - Edits address items by id ("move item X after item Y"), so two people editing at once
+    don't clash.
+  - Every change is announced to all clients, which update live.
+- **Statistics:**
+  - Plays (listening plan) get a `user_id`: whoever added or started the item. A live input
+    or radio counts for whoever started it.
+  - Reports can filter by user. There is also a "users" report comparing them.
+
+## Phases (each committed when you say so)
+
+0. **Save the queue as a playlist** (independent of users; small).
+   - "Save as playlist…" in the queue view and the zone panel: a new playlist, or added to
+     an existing one; radio and inputs in the queue are left out (with a note).
+   - **Tests:** API and UI.
+
+1. **Accounts and login.**
+   - **Server:** `users` and `sessions`, Argon2id password hashing, the first-admin setup,
+     login, logout, PIN quick switch, `/api/me`, device tokens for bridges, kiosks and
+     endpoints, guests (private addresses, switchable), and the move from the shared key.
+   - **Web:**
+     - a login page and the setup page;
+     - the user menu (avatar, switch user, log out);
+     - **Settings → Users** for admins: add, role, reset password or PIN, revoke sessions,
+       disable a user.
+   - **Android app:** login in the WebView; device tokens for the speaker and phone
+     sharing.
+   - **Tests:**
+     - API: setup, login, wrong passwords slowed down, sessions, PINs, device tokens,
+       guests on and off, guests from a public address refused;
+     - an old install with a shared key upgrades;
+     - UI suites.
+
+2. **Permissions everywhere.**
+   - The role matrix on every API route.
+   - **Playback rules:** replacing what plays is for admins; pausing is for everyone;
+     adding goes in as allowed.
+   - The web app hides or disables what a role can't do, with hints. **Settings → Users →
+     Permissions** lets admins adjust the matrix.
+   - **Tests:** every route against every role (a table-driven API suite), the playback
+     rules on silent outputs, and the UI per role.
+
+3. **Collaborative queue and playlists.**
+   - Item ids, "added by" and "added at" in queues and playlists; edits by id with conflict
+     checks; live updates.
+   - Playlist owners, and private, shared or collaborative playlists.
+   - **Tests:** two clients editing the same queue or playlist at once (no lost or doubled
+     items), ownership rules, live updates in two jsdom clients.
+
+4. **Statistics per user and about the users** (after the listening plan's reports).
+   - `user_id` on plays. Reports, Time patterns and the year in review can be filtered by
+     user ("me" by default; admins can pick anyone).
+   - A **Users** report:
+     - who listens how much;
+     - top artists per user side by side;
+     - shared favourites;
+     - a taste overlap between two users;
+     - who adds what to shared queues.
+   - The listening plan's phase 5 ("per person") is replaced by this.
+   - **Tests:** the fixture with plays by several users; exact numbers per user and
+     overall.
+
+5. **Party mode and requests.**
+   - **Per zone:** additions by listeners (and users, if chosen) go into a **requests** lane
+     after what's playing.
+   - **Fairness:** requests take turns between people, so nobody fills the queue alone.
+   - Everyone can vote a request up.
+   - **Auto-approve** (your addition) puts every request straight into the queue until it's
+     switched off. Without it, admins (and users, if allowed) approve or skip.
+   - **Tests:** fairness order, votes, approving, auto-approve on and off, the roles.
+
+6. **Per-user favourites and profiles.**
+   - Favourites, appearance profile, default zone and recently played per user. A device
+     follows whoever is logged in; guests keep the device's own.
+   - **"For you"** on the start page: albums you played a lot but not lately, artists like
+     your favourites by shared tags and genres, and new additions to the library by artists
+     you like.
+   - **Tests:** API and UI per user.
+
+7. **Zone permissions and limits.**
+   - **Per user (or role):** which zones they may control (others are view-only), a maximum
+     volume per zone, and quiet hours (e.g. the kids' room after 20:00: volume capped, no
+     playing).
+   - **Tests:** the limits on silent outputs; refusals with clear messages.
+
+8. **Activity and avatars.**
+   - Avatars (uploaded or initials with a colour) on queue items and playlist entries
+     ("added by").
+   - An **activity feed:** who added, skipped, approved or changed what (admins see all,
+     others their own and shared queues).
+   - Notifications when your song is up next: in the browser, and as an Android
+     notification.
+   - **Tests:** API and UI.
+
+9. **Per-user album and track EQ** (added 2026-11-26).
+   - **Who may set them:** users (not only admins) set their own EQ for an album or track
+     on a speaker, as the metadata plan's EQ assignments, but owned by the user. Admins'
+     assignments stay the household's.
+   - **Which one applies, in order:**
+     1. the user's own track EQ;
+     2. the user's own album EQ;
+     3. the household's track EQ;
+     4. the household's album EQ;
+     5. the speaker's own EQ, with *add* or *replace* as set.
+   - **Whose EQ that is:** the user who started the playback (or whose item it is in a
+     shared queue). In a shared listening session (phase 10) the host's.
+   - **Where it shows:** the EQ window and the Equalizer page offer "for me" or "for
+     everyone" (admins). Chips and the quality chain name whose EQ applies ("EQ · album ·
+     Anna's Warm").
+   - **Tests:** the order of precedence (player unit tests and levels at the fake speaker),
+     the owner rules per role, and the UI.
+
+10. **Shared listening sessions** (added 2026-11-26).
+    - **Joining:** people join a zone's session ("I'm listening here") from the player bar,
+      the zone panel or a kiosk (PIN). A session ends when the zone stops for a while.
+      People drop out after some idle time or when they join another zone.
+    - **Statistics:** a play counts for everyone in the session, not only the one who
+      started it. The reports can tell "started" and "listened along" apart.
+    - **Party mode:** fairness only rotates between people who are there.
+    - **Where it shows:** the session's avatars in Now Playing and the zone panel.
+    - **Tests:** joining and leaving, idle drop-out, plays counted for each member, the
+      fairness with members.
+
+11. **Admin change log** (added 2026-11-26).
+    - **What's logged:** every change an admin (or a user with rights) makes: metadata,
+      covers, tags, EQ, settings, devices, users, permissions, history deletions. Each entry
+      has who, when, what, and the values before and after.
+    - **Where:** Settings → Change log, filterable by person, kind and time, with links to
+      what changed. It's kept for a set time (default one year).
+    - **Undo:** changes the log can reverse:
+      - metadata and album edits;
+      - covers (the previous one is kept);
+      - tags;
+      - EQ assignments and presets;
+      - settings;
+      - playlist deletions (kept for 30 days).
+
+      Bulk edits (the multi-edit window, Write to files excluded) undo as one step. Undo
+      refuses with a clear message when something changed since.
+    - **Tests:** each kind logged with before and after values; undo for each undoable
+      kind; bulk undo; a refused undo after a later change.
+
+## Further ideas (not planned)
+- **Continue here:** on the device or zone you're at, one tap picks up your own last queue
+  (also hours after it stopped), without knowing which zone it was in; a kiosk offers
+  "Continue from Living room" when you switch to your user. Mostly transfer with a per-user
+  memory and a handier entry point; worthwhile once accounts exist.
+- **Kids' profile:** a listener role with a curated library (only albums with a tag, e.g.
+  "Kids") and limits by default.
+
+## Order
+- Phase 0 can come at any time.
+- Phases 1–3 make the multi-user core.
+- Phase 4 needs the listening plan's reports (its phases 2–4) and replaces its phase 5.
+- Phases 5–8 build on 1–3.
+- Phase 9 needs 1–2.
+- Phase 10 goes well with 5 (party mode) and 4 (statistics).
+- Phase 11 needs 1–2 and is best done before the other phases add more admin actions.
+
+## Verification
+- Every phase: its suites, the full `tests/run.sh`, the server rebuilt and restarted.
+- **Security:**
+  - passwords only as Argon2id hashes;
+  - sessions revocable;
+  - guest and role checks on the server, never only in the web app;
+  - a table-driven suite trying every route as every role.
+- **Silent playback only:** the virtual outputs; the real speakers are never touched.
+- **Upgrading:** an existing install (open, or with a shared key) keeps working until the first
+  admin is created.
