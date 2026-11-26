@@ -4,6 +4,7 @@
 # Local runtime state
 hearth.db
 hearth.db-*
+/staging/
 *.log
 
 # Personal config (copy hearth.example.toml to hearth.toml)
