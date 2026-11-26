@@ -253,6 +253,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices", get(crate::auth::devices_list).post(crate::auth::device_create))
         .route("/api/devices/{id}", axum::routing::delete(crate::auth::device_delete))
         .route("/api/settings/access", get(crate::auth::access_get).put(crate::auth::access_put))
+        .route("/api/permissions", get(permissions_get).put(permissions_put))
         .route("/stream/{file}", get(stream))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
         .with_state(state)
@@ -2062,8 +2063,10 @@ struct PlayServiceBody {
 async fn zone_play_service(
     State(s): State<AppState>,
     Path(zone): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(b): Json<PlayServiceBody>,
 ) -> Result<StatusCode, ApiError> {
+    may_play(&s, &who, &zone, true)?;
     let service = service_of(&b.service)?;
     let provider = s.services.get(service)?;
     let zones = s.zones.clone();
@@ -2125,8 +2128,10 @@ async fn radio_remove(State(s): State<AppState>, Path(uuid): Path<String>) -> Re
 async fn zone_radio(
     State(s): State<AppState>,
     Path(zone): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(st): Json<crate::services::radio::Station>,
 ) -> Result<StatusCode, ApiError> {
+    may_play(&s, &who, &zone, true)?;
     let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)
@@ -2332,7 +2337,8 @@ struct InputBody {
     medium: Option<String>,
 }
 
-async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, Json(b): Json<InputBody>) -> Result<StatusCode, ApiError> {
+async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<InputBody>) -> Result<StatusCode, ApiError> {
+    may_play(&s, &who, &zone, true)?;
     let src = crate::capture::get(&b.id).ok_or_else(|| not_found("live input"))?;
     let snap = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
     let outputs: Vec<_> = snap.outputs.iter().filter_map(|o| s.zones.output(&o.id)).collect();
@@ -2380,7 +2386,30 @@ struct QueueBody {
     start: usize,
 }
 
-async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<QueueBody>) -> ApiResult<Value> {
+/// The permissions matrix: the abilities (with their names), what users and listeners may do.
+async fn permissions_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    let caps: Vec<Value> = crate::permissions::CAPS.iter().map(|(c, name, _)| json!({ "id": c, "name": name })).collect();
+    Ok(Json(json!({ "caps": caps, "matrix": crate::permissions::matrix(s.zones.settings()), "defaults": crate::permissions::Matrix::default() })))
+}
+
+async fn permissions_put(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(m): Json<crate::permissions::Matrix>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    crate::permissions::set_matrix(s.zones.settings(), m)?;
+    permissions_get(State(s), axum::Extension(who)).await
+}
+
+/// Playing something in a zone: in an idle zone that's playing, in a busy one replacing; adding
+/// to the queue is its own ability (multi-user: only admins replace by default).
+fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> Result<(), ApiError> {
+    use crate::permissions::Cap;
+    let idle = s.zones.snapshot(zone).map(|z| z.state == crate::zone::PlayState::Stopped || z.queue.is_empty()).unwrap_or(true);
+    let cap = if !replace { Cap::Add } else if idle { Cap::Play } else { Cap::Replace };
+    crate::permissions::require(s.zones.settings(), who, cap)
+}
+
+async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<QueueBody>) -> ApiResult<Value> {
+    may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
     let mut tracks = Vec::new();
     if let Some(album) = b.album_id {
         tracks.extend(s.lib.album_tracks(album)?);
@@ -2409,7 +2438,10 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, Json(b): 
     Ok(Json(json!({ "queued": n })))
 }
 
-async fn zone_clear(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn zone_clear(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> Result<StatusCode, ApiError> {
+    // clearing what plays is replacing it; an idle queue is only tidied
+    let idle = s.zones.snapshot(&id).map(|z| z.state == crate::zone::PlayState::Stopped).unwrap_or(true);
+    crate::permissions::require(s.zones.settings(), &who, if idle { crate::permissions::Cap::Reorder } else { crate::permissions::Cap::Replace })?;
     s.zones.send(&id, Cmd::Clear)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2458,7 +2490,12 @@ enum Control {
     Volume { volume: u32 },
 }
 
-async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, Json(c): Json<Control>) -> Result<StatusCode, ApiError> {
+async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(c): Json<Control>) -> Result<StatusCode, ApiError> {
+    let cap = match c {
+        Control::Play | Control::Pause | Control::PlayPause | Control::Stop => crate::permissions::Cap::Pause,
+        _ => crate::permissions::Cap::Control,
+    };
+    crate::permissions::require(s.zones.settings(), &who, cap)?;
     let cmd = match c {
         Control::Play => Cmd::Play,
         Control::Pause => Cmd::Pause,

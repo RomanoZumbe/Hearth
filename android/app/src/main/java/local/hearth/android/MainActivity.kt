@@ -126,13 +126,26 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
     }
 
-    /** Once a day: is a newer app build on the server? (`/api/app`, from the APK it was built with) */
-    private fun checkForUpdate() {
+    /**
+     * Is a newer app build on the server? (`/api/app`, from the APK it was built with.) On its
+     * own once a day; `manual` (Settings → App → Check for updates) at once, and the result goes
+     * back to the page (`window.hearthUpdateResult({state, version})`: "available", "current"
+     * or "failed").
+     */
+    private fun checkForUpdate(manual: Boolean = false) {
         val server = Prefs.server(this) ?: return
         val p = Prefs.of(this)
         val today = System.currentTimeMillis() / 86_400_000
-        if (p.getLong("update_checked", 0) == today) return
-        p.edit().putLong("update_checked", today).apply()
+        if (!manual) {
+            if (p.getLong("update_checked", 0) == today) return
+            p.edit().putLong("update_checked", today).apply()
+        }
+        val report = { state: String, version: String ->
+            if (manual) runOnUiThread {
+                val json = org.json.JSONObject().put("state", state).put("version", version).toString()
+                web?.evaluateJavascript("window.hearthUpdateResult && window.hearthUpdateResult($json)", null)
+            }
+        }
         thread(name = "update-check") {
             val info = runCatching {
                 val c = okhttp3.OkHttpClient()
@@ -140,9 +153,11 @@ class MainActivity : ComponentActivity() {
                     Prefs.accessKey(this@MainActivity)?.let { header("Authorization", "Bearer $it") }
                 }.build()
                 c.newCall(req).execute().use { r -> if (r.isSuccessful) org.json.JSONObject(r.body!!.string()) else null }
-            }.getOrNull() ?: return@thread
+            }.getOrNull()
+            if (info == null) { report("failed", ""); return@thread }
             val mine = packageManager.getPackageInfo(packageName, 0).longVersionCode
-            if (info.optLong("version_code") <= mine) return@thread
+            if (info.optLong("version_code") <= mine) { report("current", info.optString("version_name")); return@thread }
+            report("available", info.optString("version_name"))
             runOnUiThread {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Update available")
@@ -271,6 +286,10 @@ class MainActivity : ComponentActivity() {
             Prefs.setDeviceToken(this@MainActivity, token)
             runOnUiThread { EndpointService.sync(this@MainActivity) }
         }
+
+        /** Settings → App → Check for updates: look now (the answer comes back to the page). */
+        @JavascriptInterface
+        fun checkForUpdates() = runOnUiThread { checkForUpdate(manual = true) }
 
         @JavascriptInterface
         fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"

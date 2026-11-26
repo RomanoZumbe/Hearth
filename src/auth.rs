@@ -267,6 +267,14 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         let msg = if users { "please log in" } else { "access key required" };
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg, "auth": true, "users": users }))).into_response();
     }
+    // what the route needs (by its pattern; see crate::permissions)
+    if let Some(mp) = req.extensions().get::<axum::extract::MatchedPath>() {
+        if let crate::permissions::Need::Cap(cap) = crate::permissions::route_need(req.method(), mp.as_str()) {
+            if !crate::permissions::allowed(s.zones.settings(), &who, cap) {
+                return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::permissions::refusal(cap), "need": cap }))).into_response();
+            }
+        }
+    }
     req.extensions_mut().insert(who);
     next.run(req).await
 }
@@ -454,6 +462,7 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "setup": !any,
         "who": who.json(),
         "admin": who.is_admin(),
+        "can": crate::permissions::abilities(settings, &who),
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,

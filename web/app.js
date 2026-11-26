@@ -493,6 +493,18 @@ function showLogin(message) {
 /// whether they're an admin, and what the login page offers (guests here, the PIN people).
 const ME = { mode: "open", setup: true, who: null, admin: true, guests: false, guest_here: false, pin_users: [] };
 const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
+/// What this person may do (multi-user phase 2; before /api/me answers, or on an open server,
+/// everything). Elements marked `data-need="<ability>"` are hidden without it, those marked
+/// `data-need-off` are shown dimmed and can't be used.
+const can = (cap) => !Array.isArray(ME.can) || ME.can.includes(cap);
+const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "settings", "users"];
+function applyCaps() {
+  let st = document.getElementById("caps-style");
+  if (!st) { st = document.createElement("style"); st.id = "caps-style"; document.head.append(st); }
+  const missing = CAP_NAMES.filter((c) => !can(c));
+  st.textContent = missing.map((c) => `[data-need~="${c}"] { display: none !important; } [data-need-off~="${c}"] { opacity: .35 !important; pointer-events: none !important; }`).join("\n");
+  document.documentElement.classList.toggle("limited", missing.length > 0);
+}
 const initialsOf = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 function avatar(u, cls = "") {
   if (!u) return h("span", { class: `avatar guest ${cls}`, "aria-hidden": "true" }, icon("artist"));
@@ -509,8 +521,9 @@ async function refreshMe() {
 async function loadMe() {
   if (!(await refreshMe())) return;
   if (ME.mode === "users" && !ME.who) showLogin();
+  applyCaps();
   renderUserMenu();
-  if (route().name === "settings") renderSettings();
+  render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
 /// After logging in: inside the Android app, the app's own services (speaker, media controls)
@@ -618,7 +631,7 @@ function renderUserMenu() {
 }
 
 const ROLES = [["admin", "Admin"], ["user", "User"], ["listener", "Listener"]];
-const ROLE_HELP = "Admins change everything; users add to and reorder playlists and queues; listeners only add. (What each role may do comes in the next step; for now only managing people is limited to admins.)";
+const ROLE_HELP = "Admins change everything; users add to and reorder playlists and queues; listeners only add. What each role may do is set under Permissions below.";
 const SESSION_KIND = { web: "Browser", pin: "PIN switch", api: "API token" };
 const secs = (s) => (s ? ago(s * 1000) : "never");
 const field = (label, input) => h("label", {}, h("span", {}, label), input);
@@ -765,6 +778,7 @@ function settingsUsers() {
       h("form", { class: "people-form add-person", onsubmit: add },
         field("Name", nName), field("Role", nRole), field("Password (at least 6 characters)", nPw), field("PIN (optional)", nPin),
         h("button", { class: "btn primary", type: "submit" }, "Add"))),
+    permissionsEditor(),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Device tokens"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
@@ -773,6 +787,38 @@ function settingsUsers() {
       h("form", { class: "rename-row add-device", style: { marginTop: "10px", maxWidth: "520px" }, onsubmit: addDevice }, dLabel, h("button", { class: "btn primary small", type: "submit" }, "Add device")),
       devToken));
   load().catch((e) => toast(e.message, true));
+  return box;
+}
+
+/// Settings → Users → Permissions: what users and listeners may do (admins: everything).
+/// Guests are listeners; devices (bridges, kiosk screens, the app's speaker) act as users.
+function permissionsEditor() {
+  const box = h("div", { class: "settings-group permissions" }, h("div", { class: "section-title" }, "Permissions"));
+  const body = h("div", {}, h("div", { class: "muted small" }, "Loading…"));
+  box.append(h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+    "Admins may do everything. Guests (not logged in) count as listeners; speakers, bridges and kiosk screens count as users. A role that may not replace what's playing adds to the queue instead."), body);
+  const draw = (r) => {
+    const m = { user: new Set(r.matrix.user), listener: new Set(r.matrix.listener) };
+    const save = async () => {
+      const nr = await attempt(() => api("/permissions", { method: "PUT", body: { user: [...m.user], listener: [...m.listener] } }), "Permissions saved");
+      if (nr) draw(nr);
+    };
+    const cell = (role, cap) => {
+      const cb = h("input", { type: "checkbox", checked: m[role].has(cap.id), "aria-label": `${role === "user" ? "Users" : "Listeners"}: ${cap.name}`, "data-role": role, "data-cap": cap.id });
+      cb.addEventListener("change", () => { cb.checked ? m[role].add(cap.id) : m[role].delete(cap.id); save(); });
+      return h("td", { class: "pm-cell" }, cb);
+    };
+    const same = JSON.stringify([...m.user].sort()) === JSON.stringify([...r.defaults.user].sort()) && JSON.stringify([...m.listener].sort()) === JSON.stringify([...r.defaults.listener].sort());
+    body.replaceChildren(
+      h("table", { class: "pm-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Admins"), h("th", {}, "Users"), h("th", {}, "Listeners"))),
+        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c))))),
+      same ? null : h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "reset-permissions", onclick: async () => {
+        const nr = await attempt(() => api("/permissions", { method: "PUT", body: r.defaults }), "Back to the defaults");
+        if (nr) draw(nr);
+      } }, "Back to the defaults"));
+  };
+  api("/permissions").then(draw).catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
   return box;
 }
 
@@ -1172,7 +1218,13 @@ const control = (action, extra = {}) => {
 };
 function queue(body, msg) {
   const z = needZone();
-  if (z) attempt(() => post(`/zones/${z.id}/queue`, body), msg?.replace("%z", z.name));
+  if (!z) return;
+  const busy = z.state !== "stopped" && z.queue.length > 0;
+  if ((body.mode || "replace") === "replace" && busy && !can("replace") && can("add")) {
+    const { start, ...rest } = body;
+    return attempt(() => post(`/zones/${z.id}/queue`, { ...rest, mode: "append" }), "Added to the queue (only admins replace what's playing)");
+  }
+  attempt(() => post(`/zones/${z.id}/queue`, body), msg?.replace("%z", z.name));
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
 function playService(service, kind, id, start = 0) {
@@ -1377,7 +1429,7 @@ function playRow(p) {
   h("span", { class: "play-when small muted" },
     h("span", {}, new Date(p.started).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), " · ", len),
     h("span", { class: "ellipsis" }, icon(playKindIcon(p.kind)), where)),
-  h("button", { class: "icon-btn sm play-del", title: "Remove from the history", "aria-label": "Remove from the history", onclick: async (e) => {
+  h("button", { class: "icon-btn sm play-del", "data-need": "history", title: "Remove from the history", "aria-label": "Remove from the history", onclick: async (e) => {
     e.stopPropagation();
     if (await attempt(() => api(`/plays/${p.id}`, { method: "DELETE" }).then(() => true), "Removed from the history")) loadPlays(true);
   } }, icon("x")));
@@ -1409,7 +1461,7 @@ function drawPlays() {
       h("div", { class: "play-day-head" }, h("span", { class: "section-title", style: { margin: 0 } }, playDayLabel(d)),
         h("span", { class: "small muted" }, `${list.filter((p) => p.counted).length} played · ${fmtLong(list.reduce((a, p) => a + p.played_ms, 0))}`),
         h("span", { class: "spacer" }),
-        h("button", { class: "btn ghost small", title: "Remove this day from the history", onclick: async () => {
+        h("button", { class: "btn ghost small", "data-need": "history", title: "Remove this day from the history", onclick: async () => {
           if (!window.confirm(`Remove everything played on ${playDayLabel(d)} from the history?`)) return;
           if (await attempt(() => api(`/plays?from=${d}&to=${d + 86400000}`, { method: "DELETE" }), "Day removed")) loadPlays(true);
         } }, "Remove day")),
@@ -1923,7 +1975,7 @@ function heardDetail(e) {
           h("dt", {}, "From"), h("dd", {}, e.player ? `${e.player} (${recLabel({ source: e.source })})` : recLabel({ source: e.source }))),
         h("div", { class: "te-row", style: { marginTop: "10px" } },
           h("a", { class: "btn ghost small", href: mb, target: "_blank", rel: "noopener noreferrer" }, icon("search"), e.mbid ? "On MusicBrainz" : "Look it up on MusicBrainz"),
-          h("button", { class: "btn ghost small danger", onclick: async () => {
+          h("button", { class: "btn ghost small danger", "data-need": "history", onclick: async () => {
             if (await attempt(() => api(`/history/${e.id}`, { method: "DELETE" }).then(() => true), "Removed from the history")) { closeModal(); drawHistory(); }
           } }, icon("x"), "Delete")))));
   }, "heard-modal");
@@ -1948,7 +2000,7 @@ async function drawHistory() {
     groups.size ? null : h("p", { class: "muted small" }, "Tracks heard on your inputs show up here: what a computer's media player or a phone plays while its sound is shared."),
     ...[...groups].map(([id, entries]) => h("div", { class: "history-group", "data-input": id },
       h("div", { class: "history-group-head" }, h("span", { class: "ellipsis", style: { fontWeight: 600 } }, entries[0].input_name), h("span", { class: "spacer" }),
-        h("button", { class: "btn ghost small", title: `Clear the history of ${entries[0].input_name}`, onclick: async () => {
+        h("button", { class: "btn ghost small", "data-need": "history", title: `Clear the history of ${entries[0].input_name}`, onclick: async () => {
           if (!window.confirm(`Clear everything heard on ${entries[0].input_name}?`)) return;
           if (await attempt(() => api(`/history?input=${encodeURIComponent(id)}`, { method: "DELETE" }), "History cleared")) { HIST.more.delete(id); drawHistory(); }
         } }, "Clear")),
@@ -2266,13 +2318,13 @@ function zpList() {
             : h("span", { class: "zp-spacer" })),
         open && P_.has("speakers") && !compact ? h("div", { class: "zp-outputs" }, z.outputs.map((o) => outputRow(o, z))) : null,
         sel && P_.has("actions") && acts.size ? zpActionLabels(h("div", { class: "zp-actions" },
-          acts.has("group") ? h("button", { class: "btn ghost small", "data-action": "group", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group") : null,
-          acts.has("transfer") ? h("button", { class: "btn ghost small", "data-action": "transfer", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer") : null,
-          multi && acts.has("ungroup") ? h("button", { class: "btn ghost small", "data-action": "ungroup", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
-          acts.has("save") ? h("button", { class: "btn ghost small", "data-action": "save", disabled: !z.queue.some((q) => q.track_id > 0), title: z.queue.length ? "Save the queue as a playlist" : "Nothing queued", onclick: () => zpMode("save", z.id) }, icon("list"), "Save queue") : null,
-          acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
-          acts.has("edit") ? h("button", { class: "btn ghost small", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
-          acts.has("eq") ? h("a", { class: "btn ghost small", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
+          acts.has("group") ? h("button", { class: "btn ghost small", "data-need": "zones", "data-action": "group", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group") : null,
+          acts.has("transfer") ? h("button", { class: "btn ghost small", "data-need": "zones", "data-action": "transfer", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer") : null,
+          multi && acts.has("ungroup") ? h("button", { class: "btn ghost small", "data-need": "zones", "data-action": "ungroup", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+          acts.has("save") ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save", disabled: !z.queue.some((q) => q.track_id > 0), title: z.queue.length ? "Save the queue as a playlist" : "Nothing queued", onclick: () => zpMode("save", z.id) }, icon("list"), "Save queue") : null,
+          acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-need": "control", "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
+          acts.has("edit") ? h("button", { class: "btn ghost small", "data-need": "settings", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
+          acts.has("eq") ? h("a", { class: "btn ghost small", "data-need": "settings", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
   });
   return [
@@ -2728,20 +2780,20 @@ function buildPlayer() {
   P.art = h("div", { class: "art" });
   P.title = h("div", { class: "np-t ellipsis", title: "Now playing", onclick: () => { if (currentZone()?.now_playing) location.hash = "#/now"; } });
   P.sub = h("div", { class: "np-s ellipsis" });
-  P.play = h("button", { class: "play", title: "Play/Pause (space)", onclick: () => control("play_pause") }, icon("play"));
-  P.prev = h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev"));
-  P.next = h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next"));
-  P.shuffle = h("button", { class: "icon-btn sm p-shuffle", title: "Shuffle", onclick: () => {
+  P.play = h("button", { "data-need-off": "pause", class: "play", title: "Play/Pause (space)", onclick: () => control("play_pause") }, icon("play"));
+  P.prev = h("button", { "data-need-off": "control", class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev"));
+  P.next = h("button", { "data-need-off": "control", class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next"));
+  P.shuffle = h("button", { "data-need-off": "control", class: "icon-btn sm p-shuffle", title: "Shuffle", onclick: () => {
     const z = currentZone(); if (z) control("shuffle", { enabled: !z.shuffle });
   } }, icon("shuffle"));
-  P.repeat = h("button", { class: "icon-btn sm p-repeat", title: "Repeat", onclick: () => {
+  P.repeat = h("button", { "data-need-off": "control", class: "icon-btn sm p-repeat", title: "Repeat", onclick: () => {
     const z = currentZone(); if (!z) return;
     control("repeat", { mode: { off: "all", all: "one", one: "off" }[z.repeat] });
   } }, icon("repeat"));
   P.repeatOne = h("span", { class: "small p-repeat", style: { marginLeft: "-8px", fontWeight: 700, color: "var(--accent)" } });
   P.cur = h("span", {}, "0:00");
   P.dur = h("span", {}, "0:00");
-  P.seek = h("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Seek" });
+  P.seek = h("input", { "data-need-off": "control", type: "range", min: 0, max: 1000, value: 0, "aria-label": "Seek" });
   P.seeking = false;
   P.seek.addEventListener("input", () => {
     P.seeking = true;
@@ -2758,7 +2810,7 @@ function buildPlayer() {
   P.zoneCtl = h("div", { class: "zone-ctl" });
   P.volIcon = h("button", { class: "icon-btn sm", title: "Volume per output" }, icon("volume"));
   P.volIcon.addEventListener("click", (e) => { const z = currentZone(); if (z) volumePopover(e.currentTarget, z); });
-  P.vol = h("input", { type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
+  P.vol = h("input", { "data-need-off": "control", type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
   P.vol.addEventListener("input", () => {
     setRangeFill(P.vol);
     const z = currentZone();
@@ -3019,7 +3071,7 @@ function streamingAlbumCard(a) {
   const card = cardShell(`${a.service}:${a.id}`, a.title, href);
   const cover = urlArt(a.cover, a.title);
   const linked = isLinkedAlbum(a.service, a.id);
-  const add = h("button", { class: `add-fab${linked ? " on" : ""}`, title: linked ? "In your library (click to remove)" : "Add to library",
+  const add = h("button", { class: `add-fab${linked ? " on" : ""}`, "data-need": "library", title: linked ? "In your library (click to remove)" : "Add to library",
     onclick: async (e) => {
       e.stopPropagation();
       await toggleLinkAlbum(a.service, a.id, a.title);
@@ -3130,7 +3182,7 @@ async function renderStreamingAlbum(svc, id, token) {
       h("td", {}, h("div", { class: "title" }, t.title), t.artist !== album.artist ? h("div", { class: "sub" }, t.artist) : null),
       h("td", { class: "dur" }, fmtTime(t.duration_ms))));
   });
-  const linkBtn = h("button", { class: "btn" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add to library");
+  const linkBtn = h("button", { class: "btn", "data-need": "library" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add to library");
   linkBtn.addEventListener("click", async () => {
     await toggleLinkAlbum(svc, album.id, album.title);
     const on = isLinkedAlbum(svc, album.id);
@@ -3193,7 +3245,7 @@ async function renderAlbum(id, token) {
     rowActions(
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
-      h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
+      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
       eqTrackButton(t),
@@ -3208,7 +3260,7 @@ async function renderAlbum(id, token) {
       headBg(artMissing.has(`album:${album.id}`) ? null : albumArtUrl(album.id), album.title),
       (() => {
         const a = art(album.id, album.title, "clickable"); a.title = "Album details"; a.addEventListener("click", () => openAlbumDetail(album.id));
-        a.append(h("button", { class: "cover-change", title: "Change cover…", "aria-label": "Change cover", onclick: (e) => { e.stopPropagation(); coverModal(album, cover, render); } }, icon("pencil")));
+        a.append(h("button", { class: "cover-change", "data-need": "metadata", title: "Change cover…", "aria-label": "Change cover", onclick: (e) => { e.stopPropagation(); coverModal(album, cover, render); } }, icon("pencil")));
         return a;
       })(),
       h("div", { class: "album-meta" },
@@ -3221,22 +3273,22 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
           h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue"),
-          h("button", { class: "btn ghost", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
+          h("button", { class: "btn ghost", "data-need": "playlists", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
-          h("button", { class: "btn ghost album-edit-btn", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
+          h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
           h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ")),
         albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
           title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
           icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.label}`))) : null,
         Object.keys(edits).length ? h("div", { class: "small muted edits-note", style: { marginTop: "10px" } },
           `${plural(Object.keys(edits).length, "track")} edited in Hearth (your files are unchanged). `,
-          h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
+          h("a", { href: "#", "data-need": "metadata", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
         cover?.custom
           ? h("div", { class: "small muted cover-note", style: { marginTop: "10px" } }, `Your own cover${COVER_FROM[cover.source] ? ` (from ${COVER_FROM[cover.source]})` : ""}. `,
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); coverModal(album, cover, render); } }, "Change"), " · ",
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); restoreCover(album.id); } }, "Restore original"), " · ",
-            h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…"))
+            h("a", { href: "#", "data-need": "metadata", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…"))
           : online_art
           ? h("div", { class: "small muted", style: { marginTop: "10px" } }, "Cover from the Cover Art Archive. ",
             h("a", { href: "#", style: { color: "var(--accent)" }, onclick: (e) => {
@@ -3290,7 +3342,7 @@ async function renderArtists(_arg, token) {
 async function renderStreamingArtist(svc, id, token) {
   const [{ artist, albums, linked }] = await Promise.all([api(`/services/${svc}/artists/${encodeURIComponent(id)}`), loadLinked()]);
   if (stale(token)) return;
-  const linkBtn = h("button", { class: "btn" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add artist to library");
+  const linkBtn = h("button", { class: "btn", "data-need": "library" }, icon(linked ? "check" : "plus"), linked ? "In your library" : "Add artist to library");
   linkBtn.addEventListener("click", async () => {
     await toggleLinkArtist(svc, artist.id, artist.name);
     const on = isLinkedArtist(svc, artist.id);
@@ -3333,7 +3385,7 @@ async function renderArtist(id, token) {
         const a = artistArt(albums[0].artist_id, name, "clickable");
         a.title = "About the artist";
         a.addEventListener("click", () => openArtistDetail(albums[0].artist_id, name));
-        a.append(h("button", { class: "cover-change", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(albums[0].artist_id, name); } }, icon("pencil")));
+        a.append(h("button", { class: "cover-change", "data-need": "metadata", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(albums[0].artist_id, name); } }, icon("pencil")));
         return a;
       })(),
       h("div", { style: { minWidth: 0 } },
@@ -3367,7 +3419,7 @@ async function renderGuestArtist(id, token) {
   const picture = artistArt(a.id, a.name, "clickable");
   picture.title = "About the artist";
   picture.addEventListener("click", () => openArtistDetail(a.id, a.name));
-  picture.append(h("button", { class: "cover-change", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(a.id, a.name); } }, icon("pencil")));
+  picture.append(h("button", { class: "cover-change", "data-need": "metadata", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(a.id, a.name); } }, icon("pencil")));
   show(
     h("div", { class: "artist-hero guest-artist" }, picture,
       h("div", { style: { minWidth: 0 } },
@@ -3667,7 +3719,7 @@ async function loadFavStations() {
 function stationList(stations) {
   return h("ul", { class: "station-list" }, stations.map((st) => {
     const fav = favStations.some((f) => f.uuid === st.uuid);
-    const heart = h("button", { class: `icon-btn sm${fav ? " fav-on" : ""}`, title: fav ? "Remove from favourites" : "Add to favourites" }, icon(fav ? "heart-fill" : "heart"));
+    const heart = h("button", { class: `icon-btn sm${fav ? " fav-on" : ""}`, "data-need": "library", title: fav ? "Remove from favourites" : "Add to favourites" }, icon(fav ? "heart-fill" : "heart"));
     heart.addEventListener("click", async (e) => {
       e.stopPropagation();
       const on = favStations.some((f) => f.uuid === st.uuid);
@@ -5115,7 +5167,7 @@ async function loadFavs() {
 const isFav = (kind, id) => S.favs[kind].has(id);
 /// Heart toggle; `big` renders a labelled button instead of an icon.
 function favButton(kind, id, big = false) {
-  const b = h("button", { class: big ? "btn ghost fav-btn" : "icon-btn sm fav-btn" });
+  const b = h("button", { class: big ? "btn ghost fav-btn" : "icon-btn sm fav-btn", "data-need": "favorites" });
   const paint = () => {
     const on = isFav(kind, id);
     b.classList.toggle("fav-on", on);
@@ -5208,7 +5260,7 @@ function saveQueuePicker(anchor, z) {
 async function renderPlaylists(_arg, token) {
   const [pls, favs] = await Promise.all([api("/playlists"), loadFavs()]);
   if (stale(token)) return;
-  const newBtn = h("button", { class: "btn primary small", onclick: async () => {
+  const newBtn = h("button", { class: "btn primary small", "data-need": "playlists", onclick: async () => {
     const name = window.prompt("Playlist name");
     if (!name?.trim()) return;
     const r = await attempt(() => post("/playlists", { name: name.trim() }));
@@ -5240,7 +5292,7 @@ function trackRow(t, i, onPlay, opts = {}) {
     rowActions(
       favButton("track", t.id),
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
-      h("button", { class: "icon-btn sm", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
+      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
       t.album_id ? eqTrackButton(t) : null,
@@ -5261,7 +5313,7 @@ async function renderPlaylist(id, token) {
     number: i + 1, showAlbum: true,
     extra: (tr) => [
       trackTagButton(tr, () => refreshPlTags()),
-      h("button", { class: "icon-btn sm", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
+      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
     ],
   }));
   show(
@@ -5275,11 +5327,11 @@ async function renderPlaylist(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !tracks.length, onclick: () => queue({ playlist_id: p.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !tracks.length, onclick: () => playNext({ playlist_id: p.id }) }, icon("next-up"), "Play next"),
-          h("button", { class: "btn ghost", onclick: async () => {
+          h("button", { class: "btn ghost", "data-need": "playlists", onclick: async () => {
             const name = window.prompt("Rename playlist", p.name);
             if (name?.trim() && name.trim() !== p.name) { await attempt(() => api(`/playlists/${p.id}`, { method: "PATCH", body: { name: name.trim() } })); reload(); }
           } }, icon("pencil"), "Rename"),
-          h("button", { class: "btn ghost", onclick: async () => {
+          h("button", { class: "btn ghost", "data-need": "playlists", onclick: async () => {
             if (!window.confirm(`Delete the playlist “${p.name}”? The music itself stays.`)) return;
             await attempt(() => api(`/playlists/${p.id}`, { method: "DELETE" }), "Playlist deleted");
             location.hash = "#/playlists";
@@ -5287,8 +5339,8 @@ async function renderPlaylist(id, token) {
     tracks.length ? h("table", { class: "tracks pl-tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
   // drag to reorder: a grip at the start of each row
   const tbody = view().querySelector(".pl-tracks tbody");
-  if (tbody) {
-    for (const [i, tr] of [...tbody.children].entries()) tr.prepend(h("td", { class: "drag-cell" }, dragHandle(tracks[i]?.title || "track")));
+  if (tbody && can("playlists")) {
+    for (const [i, tr] of [...tbody.children].entries()) tr.prepend(h("td", { class: "drag-cell", "data-need": "playlists" }, dragHandle(tracks[i]?.title || "track")));
     dragSort(tbody, "tr", async (from, to) => { await attempt(() => post(`/playlists/${p.id}/move`, { from, to })); reload(); }, `playlist:${p.id}`);
   }
   markPlayingTracks();
@@ -5451,7 +5503,7 @@ function tagEditModal(t, done) {
 const META_LABEL = { title: "Title", artist: "Artist", album: "Album", album_artist: "Album artist", track_no: "Track", disc_no: "Disc", year: "Year", genre: "Genre" };
 const META_NUM = new Set(["track_no", "disc_no", "year"]);
 const metaStr = (v) => (v == null ? "" : String(v));
-const editInfoButton = (t) => h("button", { class: "icon-btn sm", title: "Edit info…", onclick: (e) => { e.stopPropagation(); trackEditModal(t.id); } }, icon("pencil"));
+const editInfoButton = (t) => h("button", { class: "icon-btn sm", "data-need": "metadata", title: "Edit info…", onclick: (e) => { e.stopPropagation(); trackEditModal(t.id); } }, icon("pencil"));
 
 /// Where an edit took the albums: follow a regrouped album, redraw pages that show them.
 function onMetaChanged(albums = [], moved = []) {
@@ -5642,7 +5694,7 @@ function syncSel() {
     h("button", { class: "btn small primary", onclick: () => multiEditModal(ids()) }, icon("pencil"), "Edit…"),
     h("button", { class: "btn ghost small", title: "Play next", onclick: () => playNext({ track_ids: ids() }) }, icon("next-up"), h("span", { class: "sel-label" }, "Play next")),
     h("button", { class: "btn ghost small", title: "Add to queue", onclick: () => addToQueue({ track_ids: ids() }) }, icon("plus"), h("span", { class: "sel-label" }, "Add to queue")),
-    h("button", { class: "btn ghost small", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
+    h("button", { class: "btn ghost small", "data-need": "playlists", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
     h("button", { class: "icon-btn sm", title: "Clear the selection", "aria-label": "Clear the selection", onclick: clearSel }, icon("x")));
   placeSelbar();
 }
@@ -6218,7 +6270,7 @@ function tagLine(kind, id, onChange) {
   const box = h("div", { class: "tag-line" });
   const fill = (r) => {
     box.replaceChildren(...groupedChips(r.tags),
-      h("button", { class: "tchip add", title: "Add or remove tags", onclick: (e) => tagEditor(e.currentTarget, kind, id, (nr) => { fill(nr); onChange?.(nr); }) },
+      h("button", { class: "tchip add", "data-need": "metadata", title: "Add or remove tags", onclick: (e) => tagEditor(e.currentTarget, kind, id, (nr) => { fill(nr); onChange?.(nr); }) },
         icon("tag"), r.tags.length ? "Edit" : "Add tags"));
   };
   fill({ tags: [] });
@@ -6238,7 +6290,7 @@ function fillTrackTags(r, skip = []) {
 }
 
 function trackTagButton(t, onChange) {
-  return h("button", { class: "icon-btn sm", title: "Tags", onclick: (e) => { e.stopPropagation(); tagEditor(e.currentTarget, "track", t.id, onChange); } }, icon("tag"));
+  return h("button", { class: "icon-btn sm", "data-need": "metadata", title: "Tags", onclick: (e) => { e.stopPropagation(); tagEditor(e.currentTarget, "track", t.id, onChange); } }, icon("tag"));
 }
 
 async function renderTags(_arg, token) {
@@ -6261,7 +6313,7 @@ async function renderTags(_arg, token) {
         h("img", { src: tagImageUrl(t), alt: "", loading: "lazy" }), h("span", { class: "tag-tile-name ellipsis" }, tagIconId(t) ? symbolIcon(tagIconId(t)) : null, t.name), h("span", { class: "n" }, tagCount(t))))) : null,
       h("div", { class: "tag-cloud" }, sorted(l.filter((t) => !t.image_at)).map((t) => tagChip(t, { count: tagCount(t) }))))));
   };
-  const newBtn = h("button", { class: "btn small", onclick: async () => {
+  const newBtn = h("button", { class: "btn small", "data-need": "metadata", onclick: async () => {
     const name = window.prompt("New tag");
     if (!name?.trim()) return;
     const r = await attempt(() => post("/tags", { name: name.trim(), category_id: f === "all" ? undefined : +f }));
@@ -6298,7 +6350,7 @@ async function renderTag(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !t.tracks, onclick: () => queue({ tag_id: t.id, mode: "append" }) }, icon("plus"), "Add to queue"),
-          h("button", { class: "btn ghost", onclick: () => tagEditModal(t, reload) }, icon("pencil"), "Edit"))))),
+          h("button", { class: "btn ghost", "data-need": "metadata", onclick: () => tagEditModal(t, reload) }, icon("pencil"), "Edit"))))),
     albums.length ? [h("div", { class: "section-title" }, "Albums"), h("div", { class: "grid" }, albums.map(albumCard))] : null,
     playlists.length ? [h("div", { class: "section-title" }, "Playlists"), h("div", { class: "pl-grid" }, playlists.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
       h("div", { class: "pl-icon" }, icon("list")), h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),
@@ -6578,8 +6630,8 @@ function renderQueue(fromEvent = false) {
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
-    z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
-    z.queue.length ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
+    z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
+    z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   if (!z.queue.length) return show(head, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
   const list = h("ol", { class: "queue-list queue-page" });
@@ -6596,16 +6648,16 @@ function renderQueue(fromEvent = false) {
     const cls = i === z.index ? "current" : z.index != null && i < z.index ? "played" : "";
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
       onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) control("jump", { index: i }); } },
-    z.external ? null : dragHandle(q.title),
+    z.external || !can("reorder") ? null : dragHandle(q.title),
     rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
-    z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
+    z.external ? null : h("button", { class: "icon-btn sm", "data-need": "reorder", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
   Q_ARTS = kept;
-  if (!z.external) dragSort(list, "li", (from, to) => attempt(() => post(`/zones/${z.id}/queue/move`, { from, to })), `queue:${z.id}`);
+  if (!z.external && can("reorder")) dragSort(list, "li", (from, to) => attempt(() => post(`/zones/${z.id}/queue/move`, { from, to })), `queue:${z.id}`);
   const keep = keepScroll();
   show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
     z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
@@ -6742,9 +6794,9 @@ function renderZones() {
         z.id === S.zoneId
           ? h("span", { class: "btn small", style: { background: "var(--accent-soft)", color: "var(--accent)", cursor: "default" } }, "Selected")
           : h("button", { class: "btn small", onclick: () => selectZone(z.id) }, "Select"),
-        h("button", { class: "btn ghost small", disabled: zones.length < 2 && z.outputs.length < 2, onclick: (e) => openZonePanel(e.currentTarget, "group", z.id) }, icon("link"), "Group"),
-        z.outputs.length > 1 ? h("button", { class: "btn ghost small", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
-        z.queue.length && zones.length > 1 ? h("button", { class: "btn ghost small", onclick: (e) => openZonePanel(e.currentTarget, "transfer", z.id) }, icon("move"), "Transfer") : null));
+        h("button", { class: "btn ghost small", "data-need": "zones", disabled: zones.length < 2 && z.outputs.length < 2, onclick: (e) => openZonePanel(e.currentTarget, "group", z.id) }, icon("link"), "Group"),
+        z.outputs.length > 1 ? h("button", { class: "btn ghost small", "data-need": "zones", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+        z.queue.length && zones.length > 1 ? h("button", { class: "btn ghost small", "data-need": "zones", onclick: (e) => openZonePanel(e.currentTarget, "transfer", z.id) }, icon("move"), "Transfer") : null));
   });
   // Re-rendering while a slider is being dragged would drop the drag; skip until released.
   if (view().querySelector('input[type="range"]:active')) return;
@@ -6786,9 +6838,10 @@ function renderSettings() {
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin ? [["users", "Users"]] : [])];
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => id !== "sonos" || hasSonos);
-  const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
+  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"]] : [])];
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings" };
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
+  const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();

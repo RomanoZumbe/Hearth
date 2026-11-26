@@ -1628,3 +1628,11 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .drag-on, .drag-on * { cursor: grabbing !important; user-select: none; }
 .queue-list li.dragging, .pl-tracks tr.dragging { background: var(--bg-raised); box-shadow: var(--shadow); opacity: .95; position: relative; z-index: 2; }
 .pl-tracks .drag-cell { width: 28px; padding-right: 0; }
+
+/* Settings → Users → Permissions */
+.pm-table { border-collapse: collapse; max-width: 720px; width: 100%; font-size: calc(13px * var(--font-scale)); }
+.pm-table th { text-align: center; font-weight: 600; color: var(--text-2); padding: 6px 8px; }
+.pm-table th:first-child, .pm-table td:first-child { text-align: left; }
+.pm-table td { padding: 6px 8px; border-top: 1px solid var(--line); }
+.pm-cell { text-align: center; width: 84px; }
+@media (max-width: 560px) { .pm-cell { width: 56px; } .pm-table th { font-size: 11px; } }

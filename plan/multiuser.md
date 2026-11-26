@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–1 done (2026-11-26); phases 2–11 planned.
+Status: phases 0–2 done (2026-11-26); phases 3–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -145,6 +145,22 @@ users together. Separately, the current queue can be saved as a playlist.
      Permissions** lets admins adjust the matrix.
    - **Tests:** every route against every role (a table-driven API suite), the playback
      rules on silent outputs, and the UI per role.
+
+   **Done (2026-11-26), as built:**
+   - `src/permissions.rs`: 15 abilities (play in an idle zone, replace, add, reorder, pause,
+     skip/seek/volume, zones, playlists, favourites, library, alarms, appearance, metadata,
+     history, settings) plus people and devices (admins only). The matrix for users and
+     listeners is in the settings table; Settings → Users → Permissions edits it.
+   - One check in the guard by the route's pattern; write routes not in the table need admin.
+     The playback routes decide in their handlers (idle zone: play; busy: replace; adding;
+     pause vs. skip; clearing a stopped queue is tidying).
+   - Guests are listeners; devices act as users, never as admins.
+   - The web app hides what a role lacks (`data-need`) and dims playback controls
+     (`data-need-off`); Play on a busy zone adds to the queue for roles that may not replace.
+   - Not needed after all: protocol roles. Hearth's MPD and UPnP code drives players as
+     outputs; there is no MPD server or UPnP renderer that clients log into.
+   - Listeners reordering or removing *their own* queue items needs "added by" (phase 3);
+     until then they may not reorder at all.
 
 3. **Collaborative queue and playlists.**
    - Item ids, "added by" and "added at" in queues and playlists; edits by id with conflict

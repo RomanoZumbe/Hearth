@@ -52,12 +52,12 @@
         <a href="#/history" data-route="history" title="History"><svg><use href="#i-clock"/></svg><span>History</span></a>
         <a href="#/queue" data-route="queue" title="Queue"><svg><use href="#i-queue"/></svg><span>Queue</span></a>
         <a href="#/zones" data-route="zones" title="Zones"><svg><use href="#i-speaker"/></svg><span>Zones</span></a>
-        <a href="#/eq" data-route="eq" title="EQ"><svg><use href="#i-eq"/></svg><span>EQ</span></a>
+        <a href="#/eq" data-route="eq" data-need="settings" title="EQ"><svg><use href="#i-eq"/></svg><span>EQ</span></a>
         <a href="#/settings" data-route="settings" title="Settings"><svg><use href="#i-gear"/></svg><span>Settings</span></a>
       </nav>
       <div class="sidebar-foot">
         <div id="lib-stats" class="muted small"></div>
-        <button id="rescan" class="btn ghost small">Rescan library</button>
+        <button id="rescan" class="btn ghost small" data-need="settings">Rescan library</button>
         <div id="conn" class="conn small" data-state="connecting">connecting…</div>
       </div>
     </aside>
