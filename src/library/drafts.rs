@@ -163,6 +163,22 @@ pub struct TrackEdit {
     pub mb_recording: Option<Option<String>>,
 }
 
+/// One part of a recording after editing (see `set_draft_parts`).
+#[derive(Debug, Clone)]
+pub struct PartRow {
+    pub id: Option<i64>,
+    pub start: i64,
+    pub end: i64,
+    pub file: String,
+    pub samples: i64,
+    pub rate: i64,
+    pub channels: i64,
+    pub bits: i64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub keep: Option<bool>,
+}
+
 /// `null` (clear) vs. absent (keep).
 pub fn double_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
@@ -345,6 +361,54 @@ impl Library {
             }
             if let Some(v) = &t.mb_recording {
                 tx.execute("UPDATE draft_tracks SET mb_recording = ?2 WHERE id = ?1", params![t.id, v.as_deref().map(|s| clean(s, 64))])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A recording's tracks after its parts were edited: `keep_ids` stay (with new ranges, files
+    /// and numbers), the other tracks go, `new` ones are added. All at once.
+    pub fn set_draft_parts(&self, draft: i64, rows: &[PartRow]) -> Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let ids: Vec<i64> = rows.iter().filter_map(|r| r.id).collect();
+        {
+            let mut st = tx.prepare("SELECT id FROM draft_tracks WHERE draft_id = ?1")?;
+            let have: Vec<i64> = st.query_map([draft], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for id in have.iter().filter(|h| !ids.contains(h)) {
+                tx.execute("DELETE FROM draft_tracks WHERE id = ?1", [id])?;
+            }
+            for id in &ids {
+                if !have.contains(id) {
+                    bail!("no such track in this draft");
+                }
+            }
+        }
+        for (i, r) in rows.iter().enumerate() {
+            match r.id {
+                Some(id) => {
+                    tx.execute(
+                        "UPDATE draft_tracks SET pos = ?2, number = ?3, file = ?4, samples = ?5, start_sample = ?6, end_sample = ?7 WHERE id = ?1",
+                        params![id, i as i64, i as i64 + 1, r.file, r.samples, r.start, r.end],
+                    )?;
+                    if let Some(t) = &r.title {
+                        tx.execute("UPDATE draft_tracks SET title = ?2 WHERE id = ?1", params![id, clean(t, 500)])?;
+                    }
+                    if let Some(a) = &r.artist {
+                        tx.execute("UPDATE draft_tracks SET artist = ?2 WHERE id = ?1", params![id, clean(a, 500)])?;
+                    }
+                    if let Some(k) = r.keep {
+                        tx.execute("UPDATE draft_tracks SET keep = ?2 WHERE id = ?1", params![id, k])?;
+                    }
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO draft_tracks(draft_id, pos, number, title, artist, file, rate, channels, bits, samples, keep, start_sample, end_sample)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                        params![draft, i as i64, i as i64 + 1, clean(r.title.as_deref().unwrap_or(""), 500), clean(r.artist.as_deref().unwrap_or(""), 500), r.file, r.rate, r.channels, r.bits, r.samples, r.keep.unwrap_or(true), r.start, r.end],
+                    )?;
+                }
             }
         }
         tx.commit()?;

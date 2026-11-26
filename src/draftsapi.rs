@@ -34,6 +34,11 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/drafts/{id}/tracks/{track}/audio", get(audio))
         .route("/api/drafts/{id}/musicbrainz", post(musicbrainz))
         .route("/api/drafts/{id}/import", post(import))
+        .route("/api/drafts/{id}/waveform", get(waveform))
+        .route("/api/drafts/{id}/parts", axum::routing::put(parts_put))
+        .route("/api/drafts/{id}/trim", get(trim))
+        .route("/api/drafts/{id}/session/audio", get(session_audio))
+        .route("/api/drafts/{id}/play", post(play))
         .route("/api/settings/import", get(settings_get).put(settings_put))
         .route("/api/inputs/{id}/record", post(record_start).delete(record_stop))
         .route("/api/recordings", get(recordings))
@@ -257,6 +262,110 @@ async fn rec_settings_get(State(s): State<AppState>) -> ApiResult<Value> {
 async fn rec_settings_put(State(s): State<AppState>, Json(b): Json<crate::recorder::RecSettings>) -> ApiResult<Value> {
     let settings = s.zones.settings().clone();
     Ok(Json(json!(blocking(move || crate::recorder::set_settings(&settings, b)).await?)))
+}
+
+#[derive(Deserialize)]
+struct WaveQuery {
+    from: Option<u64>,
+    to: Option<u64>,
+    n: Option<usize>,
+}
+
+async fn waveform(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<WaveQuery>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!(blocking(move || {
+        let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
+        drafts::waveform(&d, q.from, q.to, q.n.unwrap_or(1200))
+    }).await?)))
+}
+
+#[derive(Deserialize)]
+struct PartsBody {
+    parts: Vec<drafts::PartEdit>,
+}
+
+async fn parts_put(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PartsBody>) -> ApiResult<Value> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        drafts::set_parts(&s2.lib, id, &b.parts)?;
+        shown(&s2, id)
+    }).await?;
+    changed(&s);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct TrimQuery {
+    pad_ms: Option<u64>,
+}
+
+async fn trim(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<TrimQuery>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    Ok(Json(json!({ "parts": blocking(move || {
+        let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
+        drafts::trimmed(&lib, &d, q.pad_ms.unwrap_or(200).min(5000))
+    }).await? })))
+}
+
+async fn session_audio(State(s): State<AppState>, Path(id): Path<i64>, req: axum::extract::Request) -> Result<Response, ApiError> {
+    let lib = s.lib.clone();
+    let path = blocking(move || {
+        let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
+        drafts::session_path(&d).ok_or_else(|| anyhow::anyhow!("no such recording for this draft"))
+    }).await?;
+    let res = tower_http::services::ServeFile::new_with_mime(path, &"audio/flac".parse().unwrap())
+        .try_call(req)
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(res.map(axum::body::Body::new).into_response())
+}
+
+#[derive(Deserialize)]
+struct PlayBody {
+    zone: String,
+    /// The track to start with (the first kept one when absent).
+    track: Option<i64>,
+    #[serde(default)]
+    position_ms: u64,
+}
+
+/// Preview a draft in a zone: its kept tracks, from a track and position. Not listening history.
+async fn play(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Path(id): Path<i64>, Json(b): Json<PlayBody>) -> Result<StatusCode, ApiError> {
+    crate::api::may_play(&s, &who, &b.zone, true)?;
+    let lib = s.lib.clone();
+    let d = blocking(move || lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))).await?;
+    let dir = drafts::draft_dir(id);
+    let (album_artist, _) = drafts::album_artist_of(&d);
+    let kept: Vec<_> = d.tracks.iter().filter(|t| t.keep || Some(t.id) == b.track).collect();
+    let start = b.track.and_then(|t| kept.iter().position(|x| x.id == t)).unwrap_or(0);
+    let items: Vec<crate::zone::QueueItem> = kept
+        .iter()
+        .map(|t| crate::zone::QueueItem {
+            track_id: 0,
+            title: if t.title.trim().is_empty() { format!("Track {}", t.number.unwrap_or(t.pos + 1)) } else { t.title.clone() },
+            artist: if t.artist.trim().is_empty() { album_artist.clone() } else { t.artist.clone() },
+            album: if d.album.trim().is_empty() { "Review".into() } else { d.album.clone() },
+            album_id: 0,
+            duration_ms: t.duration_ms,
+            path: dir.join(&t.file),
+            art_url: d.cover.then(|| format!("/api/drafts/{id}/cover?v={}", d.cover_v)),
+            source: Some("draft".into()),
+            stream_url: None,
+            replaygain: None,
+            rg_measured: false,
+            uid: 0,
+            added_by: None,
+            added_by_name: None,
+            added_at: None,
+        })
+        .collect();
+    if items.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "no tracks to play".into()));
+    }
+    let mut items = items;
+    crate::api::added_by(&mut items, &who);
+    s.zones.send(&b.zone, crate::zone::Cmd::SetQueue { items, start, position_ms: b.position_ms, play: true })?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn test_draft(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(b): Json<drafts::TestDraft>) -> ApiResult<Value> {

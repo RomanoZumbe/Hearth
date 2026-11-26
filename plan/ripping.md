@@ -1,6 +1,6 @@
 # Plan: CD ripping and recording, with a review inbox
 
-Status: **phases 1–2 done (2026-11-26)**; phase 3 (the recording editor) next, then 4–6 (ripping).
+Status: **phases 1–3 done (2026-11-26): recording is complete**; phases 4–6 (ripping) planned.
 
 ## Context
 You want two ways to bring new music into the library:
@@ -235,6 +235,24 @@ you correct metadata and pictures before they go into the music folder as `Artis
    - preview from any point.
    - **Tests:** API (cuts applied to the files exactly) and UI; drag in the real browser
      (layout suite).
+   - **Done, as built:**
+     - Server: `drafts::levels` (peaks per 10 ms, kept as `levels.bin`), `waveform` (any range,
+       any number of steps), `set_parts` (the whole list of parts at once: moved, split, merged,
+       deleted or trimmed; names kept by track id; only changed parts cut again; unused files
+       removed), `trimmed` (silence trimming, proposed only).
+     - Routes: `GET …/waveform`, `PUT …/parts`, `GET …/trim`, `GET …/session/audio`,
+       `POST …/play` (a draft's kept tracks in a zone, from a track and position; source
+       "draft", not listening history).
+     - Web: the waveform in SVG with the parts; cuts, labels and the playhead in HTML on top
+       (drag with the mouse or touch, or focus and use the arrow keys: 0.1 s, with Shift 1 s);
+       two parts that touch share one cut. Split at the playhead, merge with the next part,
+       delete a part, trim silence, Undo, Save cuts; zoom in around the playhead. Listen from
+       the playhead (the session file in the browser) or play in the zone.
+     - "Incomplete edges" are the tracks marked by phase 2 (not kept by default); the editor
+       shows them dimmed.
+     - Test drafts can be made like recordings (`session: true`, gaps, tail).
+     - Suites `draftedit` (API, 26 checks), `drafteditgui`, the waveform and a mouse drag in
+       `layoutshots`.
 
 4. **Ripping on the server.**
    - **The rip:** drive watch; TOC and the MusicBrainz disc ID; cd-paranoia with progress;

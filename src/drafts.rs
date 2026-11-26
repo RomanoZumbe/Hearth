@@ -12,6 +12,7 @@
 //!   the files up.
 //! - **Space:** writing and importing refuse when the disk would get too full.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -618,6 +619,210 @@ pub fn discard(lib: &Library, id: i64) -> Result<bool> {
     Ok(gone)
 }
 
+// ---------- recordings: levels, waveform, parts (phase 3) ----------
+
+/// Level buckets are this long (ms).
+pub const LEVEL_MS: u64 = 10;
+
+/// A recording's session file.
+pub fn session_path(d: &Draft) -> Option<PathBuf> {
+    d.extra.get("session").and_then(|v| v.as_str()).map(|f| draft_dir(d.id).join(f)).filter(|p| p.exists())
+}
+
+fn peak(v: i32, scale: f64) -> i8 {
+    (v as f64 * scale).round().clamp(-127.0, 127.0) as i8
+}
+
+/// The session's peaks per 10 ms (min and max of all channels, as −127..127), worked out once
+/// and kept next to it (`levels.bin`).
+pub fn levels(d: &Draft) -> Result<(u32, u64, Vec<(i8, i8)>)> {
+    let session = session_path(d).ok_or_else(|| anyhow!("this draft has no recording to edit"))?;
+    let (rate, channels, bits, total, _) = hearth_core::flacfile::read_streaminfo(&session)?;
+    let per = (rate as usize * LEVEL_MS as usize / 1000).max(1);
+    let cache = draft_dir(d.id).join("levels.bin");
+    if let Ok(b) = std::fs::read(&cache) {
+        if b.len() as u64 == total.div_ceil(per as u64) * 2 {
+            return Ok((rate, total, b.chunks_exact(2).map(|c| (c[0] as i8, c[1] as i8)).collect()));
+        }
+    }
+    let scale = 127.0 / (1i64 << (bits - 1)) as f64;
+    let mut out: Vec<(i8, i8)> = Vec::with_capacity((total as usize).div_ceil(per));
+    let (mut lo, mut hi, mut n) = (i32::MAX, i32::MIN, 0usize);
+    decode_each(&session, |buf| {
+        for frame in buf.chunks_exact(channels) {
+            for v in frame {
+                lo = lo.min(*v);
+                hi = hi.max(*v);
+            }
+            n += 1;
+            if n == per {
+                out.push((peak(lo, scale), peak(hi, scale)));
+                (lo, hi, n) = (i32::MAX, i32::MIN, 0);
+            }
+        }
+        Ok(())
+    })?;
+    if n > 0 {
+        out.push((peak(lo, scale), peak(hi, scale)));
+    }
+    let bytes: Vec<u8> = out.iter().flat_map(|(a, b)| [*a as u8, *b as u8]).collect();
+    let _ = std::fs::write(&cache, bytes);
+    Ok((rate, total, out))
+}
+
+#[derive(Debug, Serialize)]
+pub struct Waveform {
+    pub rate: u32,
+    /// Samples per channel in the session.
+    pub samples: u64,
+    pub from: u64,
+    pub to: u64,
+    /// Peaks (min, max as −127..127) in `n` equal steps from `from` to `to`.
+    pub peaks: Vec<(i8, i8)>,
+}
+
+pub fn waveform(d: &Draft, from: Option<u64>, to: Option<u64>, n: usize) -> Result<Waveform> {
+    let (rate, total, lv) = levels(d)?;
+    let per = (rate as u64 * LEVEL_MS / 1000).max(1);
+    let from = from.unwrap_or(0).min(total);
+    let to = to.unwrap_or(total).clamp(from, total);
+    let n = n.clamp(1, 8000);
+    let mut peaks = Vec::with_capacity(n);
+    for i in 0..n as u64 {
+        let a = from + (to - from) * i / n as u64;
+        let b = (from + (to - from) * (i + 1) / n as u64).max(a + 1);
+        let ba = ((a / per) as usize).min(lv.len());
+        let bb = (b.div_ceil(per) as usize).clamp(ba, lv.len());
+        let (mut lo, mut hi) = (0i8, 0i8);
+        for (x, y) in &lv[ba..bb] {
+            lo = lo.min(*x);
+            hi = hi.max(*y);
+        }
+        peaks.push((lo, hi));
+    }
+    Ok(Waveform { rate, samples: total, from, to, peaks })
+}
+
+/// A part as the editor sends it: an existing track (its id) or a new one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartEdit {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub start: u64,
+    pub end: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<bool>,
+}
+
+/// Set a recording's parts: cut points moved, added or removed, parts deleted or trimmed. Only
+/// parts whose range changed are cut again from the session.
+pub fn set_parts(lib: &Library, id: i64, parts: &[PartEdit]) -> Result<()> {
+    let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
+    if matches!(d.state.as_str(), "recording" | "ripping") {
+        bail!("wait until the recording has stopped");
+    }
+    let session = session_path(&d).ok_or_else(|| anyhow!("this draft has no recording to edit"))?;
+    let (rate, channels, bits, total, _) = hearth_core::flacfile::read_streaminfo(&session)?;
+    ensure!(!parts.is_empty(), "keep at least one part (or discard the draft)");
+    ensure!(parts.len() <= 500, "too many parts");
+    for p in parts {
+        ensure!(p.end <= total && p.start < p.end, "a part lies outside the recording");
+        ensure!(p.end - p.start >= rate as u64 / 2, "a part is shorter than half a second");
+    }
+    ensure!(parts.windows(2).all(|w| w[0].end <= w[1].start), "the parts overlap or are out of order");
+    let mut seen = std::collections::HashSet::new();
+    ensure!(parts.iter().filter_map(|p| p.id).all(|i| seen.insert(i)), "a track is named twice");
+    let dir = draft_dir(id);
+    let by_id: HashMap<i64, &crate::library::drafts::DraftTrack> = d.tracks.iter().map(|t| (t.id, t)).collect();
+    let mut used: std::collections::HashSet<String> = d.tracks.iter().map(|t| t.file.clone()).collect();
+    let mut next = 1;
+    let mut fresh = || loop {
+        let f = format!("{next:03}.flac");
+        next += 1;
+        if used.insert(f.clone()) {
+            return f;
+        }
+    };
+    // parts whose range didn't change keep their file; the others are cut again
+    let mut files: Vec<(String, i64)> = Vec::new();
+    let mut todo: Vec<(usize, String)> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let same = p.id.and_then(|i| by_id.get(&i)).filter(|t| t.start_sample == Some(p.start as i64) && t.end_sample == Some(p.end as i64) && dir.join(&t.file).exists());
+        match same {
+            Some(t) => files.push((t.file.clone(), t.samples)),
+            None => {
+                let f = fresh();
+                todo.push((i, f.clone()));
+                files.push((f, 0));
+            }
+        }
+    }
+    if !todo.is_empty() {
+        let ranges: Vec<(u64, u64)> = todo.iter().map(|(i, _)| (parts[*i].start, parts[*i].end)).collect();
+        let names: Vec<String> = todo.iter().map(|(_, f)| f.clone()).collect();
+        let done = cut(&session, &ranges, &dir, &names)?;
+        for ((i, _), n) in todo.iter().zip(done) {
+            files[*i].1 = n as i64;
+        }
+    }
+    let rows: Vec<crate::library::drafts::PartRow> = parts
+        .iter()
+        .zip(&files)
+        .map(|(p, (f, n))| crate::library::drafts::PartRow {
+            id: p.id,
+            start: p.start as i64,
+            end: p.end as i64,
+            file: f.clone(),
+            samples: *n,
+            rate: rate as i64,
+            channels: channels as i64,
+            bits: bits as i64,
+            title: p.title.clone(),
+            artist: p.artist.clone(),
+            keep: p.keep,
+        })
+        .collect();
+    lib.set_draft_parts(id, &rows)?;
+    // files no track uses any more
+    let still: std::collections::HashSet<&String> = files.iter().map(|(f, _)| f).collect();
+    for t in &d.tracks {
+        if !still.contains(&t.file) {
+            let _ = std::fs::remove_file(dir.join(&t.file));
+        }
+    }
+    Ok(())
+}
+
+/// Each part without the silence at its start and end (`pad_ms` of it kept), by the silence
+/// threshold. Not saved: the editor shows it first.
+pub fn trimmed(lib: &Library, d: &Draft, pad_ms: u64) -> Result<Vec<PartEdit>> {
+    let (rate, total, lv) = levels(d)?;
+    let per = (rate as u64 * LEVEL_MS / 1000).max(1);
+    let db = crate::acoustid::settings(lib).silence_db;
+    let floor = (127.0 * 10f64.powf(db / 20.0)).max(1.0);
+    let loud = |b: usize| lv.get(b).is_some_and(|(lo, hi)| (*lo as f64).abs().max(*hi as f64) > floor);
+    let pad = rate as u64 * pad_ms / 1000;
+    Ok(d.tracks
+        .iter()
+        .filter_map(|t| {
+            let (s, e) = (t.start_sample? as u64, t.end_sample? as u64);
+            let (bs, be) = ((s / per) as usize, (e / per) as usize);
+            let first = (bs..be).find(|b| loud(*b));
+            let last = (bs..be).rev().find(|b| loud(*b));
+            let (ns, ne) = match (first, last) {
+                (Some(a), Some(b)) => (((a as u64) * per).saturating_sub(pad).max(s), ((b as u64 + 1) * per + pad).min(e).min(total)),
+                _ => (s, e),
+            };
+            let ok = ne > ns && ne - ns >= rate as u64 / 2;
+            Some(PartEdit { id: Some(t.id), start: if ok { ns } else { s }, end: if ok { ne } else { e }, title: None, artist: None, keep: None })
+        })
+        .collect())
+}
+
 // ---------- test drafts ----------
 
 #[derive(Debug, Deserialize)]
@@ -632,6 +837,9 @@ pub struct TestTrack {
     pub freq: f64,
     #[serde(default)]
     pub incomplete: bool,
+    /// Silence before it (seconds), in a session draft.
+    #[serde(default)]
+    pub gap: f64,
 }
 
 fn one() -> f64 {
@@ -670,6 +878,12 @@ pub struct TestDraft {
     #[serde(default = "two")]
     pub channels: usize,
     pub tracks: Vec<TestTrack>,
+    /// Made like a recording: one session file (tones with their gaps, then `tail` seconds of
+    /// silence), the tracks cut from it.
+    #[serde(default)]
+    pub session: bool,
+    #[serde(default)]
+    pub tail: f64,
 }
 
 pub fn tone(seconds: f64, freq: f64, rate: u32, channels: usize, bits: u32) -> Vec<i32> {
@@ -691,6 +905,43 @@ pub fn make_test_draft(lib: &Library, t: TestDraft) -> Result<i64> {
         year: t.year,
         ..Default::default()
     })?;
+    if t.session {
+        let dir = draft_dir(id);
+        std::fs::create_dir_all(&dir)?;
+        let silence = |s: f64| vec![0i32; (s * t.rate as f64).round() as usize * t.channels];
+        let mut all: Vec<i32> = Vec::new();
+        let mut ranges = Vec::new();
+        for tr in &t.tracks {
+            all.extend(silence(tr.gap));
+            let s = (all.len() / t.channels) as u64;
+            all.extend(tone(tr.seconds, tr.freq, t.rate, t.channels, t.bits));
+            ranges.push((s, (all.len() / t.channels) as u64));
+        }
+        all.extend(silence(t.tail));
+        let mut w = hearth_core::flacfile::Writer::create(&dir.join("session.flac"), t.rate, t.channels, t.bits, &Default::default(), Some((all.len() / t.channels) as u64))?;
+        w.push(&all)?;
+        w.finish()?;
+        let names: Vec<String> = (1..=ranges.len()).map(|i| format!("{i:03}.flac")).collect();
+        let samples = cut(&dir.join("session.flac"), &ranges, &dir, &names)?;
+        for (i, tr) in t.tracks.iter().enumerate() {
+            lib.add_draft_track(id, &NewTrack {
+                start_sample: Some(ranges[i].0 as i64),
+                end_sample: Some(ranges[i].1 as i64),
+                number: Some(i as i64 + 1),
+                title: tr.title.clone(),
+                artist: tr.artist.clone(),
+                incomplete: tr.incomplete,
+                file: names[i].clone(),
+                rate: t.rate as i64,
+                channels: t.channels as i64,
+                bits: t.bits as i64,
+                samples: samples[i] as i64,
+                ..Default::default()
+            })?;
+        }
+        lib.set_draft_extra(id, &serde_json::json!({ "session": "session.flac" }))?;
+        return Ok(id);
+    }
     for (i, tr) in t.tracks.iter().enumerate() {
         let samples = tone(tr.seconds, tr.freq, t.rate, t.channels, t.bits);
         write_track(lib, id, NewTrack { number: Some(i as i64 + 1), title: tr.title.clone(), artist: tr.artist.clone(), incomplete: tr.incomplete, ..Default::default() }, t.rate, t.channels, t.bits, &samples)?;

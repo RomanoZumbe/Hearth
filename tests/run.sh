@@ -409,6 +409,15 @@ PY
     HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -readrate_initial_burst 0 -i $src -f s16le -ac 2 -ar 48000 -" server basic "null_outputs = 1" "capture = true" "staging_dir = \"$staging\""
     run node tests/ui/recording.mjs web
 }
+suite_draftedit() {
+    staging="$WORK/staging-$SUITE-$$"
+    HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 1" "staging_dir = \"$staging\""
+    run python3 tests/api/draftedit.py "$staging"
+}
+suite_drafteditgui() {
+    HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 1" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    run node tests/ui/draftedit.mjs web
+}
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -525,7 +534,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

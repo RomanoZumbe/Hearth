@@ -2613,7 +2613,7 @@ async fn permissions_put(State(s): State<AppState>, axum::Extension(who): axum::
 
 /// Who queued these items, and when (multi-user: shown in the queue; a listener may reorder or
 /// remove what they queued themselves).
-fn added_by(items: &mut [QueueItem], who: &crate::auth::Who) {
+pub(crate) fn added_by(items: &mut [QueueItem], who: &crate::auth::Who) {
     let now = chrono::Utc::now().timestamp_millis();
     for q in items {
         if let Some(u) = who.user() {
@@ -2663,7 +2663,7 @@ async fn zone_move_item(State(s): State<AppState>, Path(id): Path<String>, axum:
 
 /// Playing something in a zone: in an idle zone that's playing, in a busy one replacing; adding
 /// to the queue is its own ability (multi-user: only admins replace by default).
-fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> Result<(), ApiError> {
+pub(crate) fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> Result<(), ApiError> {
     use crate::permissions::Cap;
     let idle = s.zones.snapshot(zone).map(|z| z.state == crate::zone::PlayState::Stopped || z.queue.is_empty()).unwrap_or(true);
     let cap = if !replace { Cap::Add } else if idle { Cap::Play } else { Cap::Replace };

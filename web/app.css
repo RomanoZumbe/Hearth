@@ -1749,3 +1749,26 @@ html.nav-collapsed .nav-badge { position: absolute; top: 2px; right: 2px; margin
 @media (prefers-reduced-motion: reduce) { .rec-light { animation: none; } }
 .rec-slot.in-bar .rec-btn { width: 24px; height: 24px; }
 .rv-live { color: #e5484d; font-weight: 600; }
+
+/* ---------- the recording editor (waveform and cuts) ---------- */
+.rv-rec { margin-bottom: 14px; }
+.rv-rec-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.rv-wave-box { position: relative; height: 140px; border-radius: var(--radius-sm); background: var(--bg-sunk); border: 1px solid var(--line); overflow: hidden; touch-action: none; }
+.rv-wave { display: block; width: 100%; height: 100%; cursor: text; }
+.rv-wave:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rv-peaks { stroke: var(--text-2); stroke-width: 1; vector-effect: non-scaling-stroke; fill: none; pointer-events: none; }
+.rv-part { fill: var(--accent); fill-opacity: .10; stroke: none; }
+.rv-part:nth-of-type(even) { fill-opacity: .18; }
+.rv-part.sel { fill-opacity: .32; }
+.rv-part.off { fill: var(--text-3); fill-opacity: .12; }
+.rv-over { position: absolute; inset: 0; pointer-events: none; }
+.rv-cut { position: absolute; top: 0; bottom: 0; width: 14px; transform: translateX(-50%); cursor: ew-resize; pointer-events: auto; touch-action: none; }
+.rv-cut::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.rv-cut::after { content: ""; position: absolute; left: 2px; top: 50%; width: 10px; height: 22px; margin-top: -11px; border-radius: 4px; background: var(--accent); }
+.rv-cut:hover::before, .rv-cut:hover::after, .rv-cut:focus-visible::before, .rv-cut:focus-visible::after { background: var(--text); }
+.rv-cut:focus-visible { outline: none; }
+.rv-part-label { position: absolute; top: 4px; padding-left: 6px; font-size: 11px; color: var(--text); }
+.rv-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #e5484d; }
+.rv-head { font-variant-numeric: tabular-nums; min-width: 44px; }
+.rv-zoom-out { font-weight: 700; }
+.rv-rec.dirty .rv-wave-box { border-color: var(--accent); }

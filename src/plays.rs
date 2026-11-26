@@ -68,6 +68,8 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
         }));
     }
     match np.source.as_deref() {
+        // previewing a draft in Review isn't listening history
+        Some("draft") => None,
         Some("radio") => {
             // a song title from the stream ("Artist - Title"), else the station itself
             let station = np.title.clone();

@@ -6432,6 +6432,7 @@ async function renderDraft(id, token) {
       d.problem ? h("span", { class: "rv-problem" }, ` · ${d.problem}`) : null,
       d.extra?.stopped ? h("span", {}, ` · stopped: ${d.extra.stopped}`) : null),
     h("div", { class: "rv-editor" }, coverBox, h("div", { class: "grow", style: { minWidth: 0 } }, panelFields, target)),
+    d.extra?.session && !busy ? [h("div", { class: "section-title" }, "Recording"), recEditor(d, (nd) => { d = nd; drawTracks(); drawTarget(); })] : null,
     h("div", { class: "section-title" }, "Tracks ", duration),
     h("table", { class: "tracks rv-tracks" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "#"), h("th", {}, "Disc"), h("th", {}, "Title"), h("th", {}, "Artist"), h("th", {}, ""), h("th", {}, ""))), tbody),
     audio,
@@ -6441,6 +6442,180 @@ async function renderDraft(id, token) {
     h("div", { class: "rv-actions" }, h("button", { class: "btn ghost", "data-action": "discard", onclick: discard }, icon("x"), "Discard"), h("span", { class: "spacer" }),
       h("button", { class: "btn primary", "data-action": "import", disabled: busy, onclick: () => doImport() }, "Import into the library")));
   drawTarget();
+}
+
+/// A recording's parts on its waveform (ripping plan, phase 3): move a cut (drag it, or focus it
+/// and use the arrow keys), split at the playhead, merge with the next part, delete a part, trim
+/// silence; listen from the playhead here or in the zone. Nothing changes until Save cuts.
+function recEditor(draft, onSaved) {
+  const id = draft.id;
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const fromTracks = (d) => d.tracks.filter((t) => t.start_sample != null).map((t) => ({ id: t.id, start: t.start_sample, end: t.end_sample, title: t.title, keep: t.keep }));
+  const st = { rate: 44100, total: 1, from: 0, to: 1, peaks: [], parts: fromTracks(draft), saved: JSON.stringify(fromTracks(draft)), sel: null, head: 0 };
+  const box = h("div", { class: "rv-rec" });
+  const svg = svgEl("svg", { class: "rv-wave", viewBox: "0 0 1000 100", preserveAspectRatio: "none", role: "slider", tabindex: "0", "aria-label": "Playhead", "aria-valuemin": "0" });
+  const headLabel = h("span", { class: "small muted rv-head" });
+  const over = h("div", { class: "rv-over" });
+  const status = h("span", { class: "small muted rv-rec-status", role: "status" });
+  const audio = h("audio", { preload: "none", class: "rv-audio rv-session-audio" });
+  const secs = (n) => n / st.rate;
+  const x = (n) => ((n - st.from) / Math.max(1, st.to - st.from)) * 1000;
+  const sampleAt = (clientX) => { const r = svg.getBoundingClientRect(); return Math.round(st.from + ((clientX - r.left) / Math.max(1, r.width)) * (st.to - st.from)); };
+  const dirty = () => JSON.stringify(st.parts) !== st.saved;
+  const minLen = () => Math.round(st.rate / 2);
+  const draw = () => {
+    svg.replaceChildren();
+    const n = st.peaks.length;
+    let d = "";
+    st.peaks.forEach(([lo, hi], i) => { const px = (i + 0.5) * (1000 / n); d += `M${px.toFixed(1)} ${(50 - (hi / 127) * 48).toFixed(1)}V${(50 - (lo / 127) * 48 + 0.5).toFixed(1)}`; });
+    st.parts.forEach((p, i) => {
+      const r = svgEl("rect", { class: `rv-part${st.sel === i ? " sel" : ""}${p.keep === false ? " off" : ""}`, x: x(p.start), y: 0, width: Math.max(0.5, x(p.end) - x(p.start)), height: 100, "data-part": i });
+      r.addEventListener("pointerdown", (e) => { e.stopPropagation(); st.sel = i; st.head = sampleAt(e.clientX) || p.start; sync(); });
+      svg.append(r);
+    });
+    svg.append(svgEl("path", { class: "rv-peaks", d }));
+    // labels, cuts and the playhead are HTML on top (the SVG is stretched)
+    over.replaceChildren();
+    const pct = (n) => `${(x(n) / 10).toFixed(3)}%`;
+    st.parts.forEach((p, i) => {
+      if (p.end < st.from || p.start > st.to) return;
+      const lab = h("span", { class: "rv-part-label ellipsis", style: { left: pct(Math.max(p.start, st.from)), width: `${Math.max(0, (x(Math.min(p.end, st.to)) - x(Math.max(p.start, st.from))) / 10).toFixed(3)}%` } }, `${i + 1}${p.title ? ` ${p.title}` : ""}`);
+      over.append(lab);
+    });
+    st.parts.forEach((p, i) => {
+      for (const edge of ["start", "end"]) {
+        const prev = st.parts[i - 1];
+        if (edge === "start" && prev && prev.end === p.start) continue; // one handle for a shared cut
+        if (p[edge] < st.from || p[edge] > st.to) continue;
+        const hnd = h("span", { class: "rv-cut", style: { left: pct(p[edge]) }, tabindex: "0", role: "slider", "data-part": i, "data-edge": edge,
+          "aria-label": `${edge === "start" ? "Start" : "End"} of part ${i + 1}`, "aria-valuenow": secs(p[edge]).toFixed(2), title: `${edge === "start" ? "Start" : "Cut"} at ${fmtTime(secs(p[edge]) * 1000)}: drag, or arrow keys` });
+        hnd.addEventListener("pointerdown", (e) => startDrag(e, i, edge));
+        hnd.addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          moveEdge(i, edge, Math.round((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1) * st.rate));
+          sync();
+          over.querySelector(`.rv-cut[data-part="${i}"][data-edge="${edge}"]`)?.focus();
+        });
+        over.append(hnd);
+      }
+    });
+    if (st.head >= st.from && st.head <= st.to) over.append(h("span", { class: "rv-playhead", style: { left: pct(st.head) } }));
+    svg.setAttribute("aria-valuemax", secs(st.total).toFixed(2));
+    svg.setAttribute("aria-valuenow", secs(st.head).toFixed(2));
+  };
+  // move one edge, and the neighbour's when they share the cut; never past the neighbours
+  const moveEdge = (i, edge, delta) => {
+    const p = st.parts[i], prev = st.parts[i - 1], next = st.parts[i + 1];
+    if (edge === "end") {
+      const shared = next && next.start === p.end;
+      const max = shared ? next.end - minLen() : next ? next.start : st.total;
+      p.end = Math.max(p.start + minLen(), Math.min(max, p.end + delta));
+      if (shared) next.start = p.end;
+    } else {
+      const min = prev ? prev.end : 0;
+      p.start = Math.min(p.end - minLen(), Math.max(min, p.start + delta));
+    }
+  };
+  const startDrag = (e, i, edge) => {
+    e.preventDefault(); e.stopPropagation();
+    const at0 = st.parts[i][edge], x0 = sampleAt(e.clientX);
+    const move = (ev) => { moveEdge(i, edge, sampleAt(ev.clientX) - x0 - (st.parts[i][edge] - at0)); draw(); paintButtons(); };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); sync(); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  svg.addEventListener("pointerdown", (e) => { st.head = Math.max(0, Math.min(st.total, sampleAt(e.clientX))); st.sel = partAt(st.head); seekAudio(); sync(); });
+  svg.addEventListener("keydown", (e) => {
+    if (e.target !== svg || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    st.head = Math.max(0, Math.min(st.total, st.head + Math.round((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1) * st.rate)));
+    st.sel = partAt(st.head); seekAudio(); sync();
+  });
+  const partAt = (n) => { const i = st.parts.findIndex((p) => n >= p.start && n < p.end); return i < 0 ? null : i; };
+  // listening from the playhead
+  const play = h("button", { class: "btn small", "data-action": "listen", onclick: () => {
+    if (!audio.src) audio.src = `/api/drafts/${id}/session/audio`;
+    if (!audio.paused) return audio.pause();
+    seekAudio(); audio.play().catch(() => {});
+  } }, icon("play"), "Listen");
+  const seekAudio = () => { if (audio.src) try { audio.currentTime = secs(st.head); } catch { /* not loaded */ } };
+  audio.addEventListener("timeupdate", () => { if (!audio.paused) { st.head = Math.round(audio.currentTime * st.rate); draw(); headLabel.textContent = fmtTime(secs(st.head) * 1000); } });
+  audio.addEventListener("play", () => play.replaceChildren(icon("pause"), "Pause"));
+  audio.addEventListener("pause", () => play.replaceChildren(icon("play"), "Listen"));
+  const inZone = h("button", { class: "btn ghost small", "data-action": "play-zone", onclick: async () => {
+    const z = currentZone(); if (!z) return toast("Pick a zone first", true);
+    const i = partAt(st.head), p = i == null ? null : st.parts[i];
+    await attempt(() => post(`/drafts/${id}/play`, { zone: z.id, track: p?.id, position_ms: p ? Math.round(secs(st.head - p.start) * 1000) : 0 }), `Playing in ${z.name}`);
+  } }, icon("speaker"), "Play in the zone");
+  // editing
+  const split = h("button", { class: "btn ghost small", "data-action": "split", onclick: () => {
+    const i = partAt(st.head); if (i == null) return;
+    const p = st.parts[i];
+    if (st.head - p.start < minLen() || p.end - st.head < minLen()) return toast("Too close to the part's edge to split", true);
+    st.parts.splice(i + 1, 0, { start: st.head, end: p.end, title: "", keep: p.keep });
+    p.end = st.head; st.sel = i + 1; sync();
+  } }, "Split at playhead");
+  const merge = h("button", { class: "btn ghost small", "data-action": "merge", onclick: () => {
+    const i = st.sel; if (i == null || i + 1 >= st.parts.length) return;
+    st.parts[i].end = st.parts[i + 1].end; st.parts.splice(i + 1, 1); sync();
+  } }, "Merge with next");
+  const del = h("button", { class: "btn ghost small", "data-action": "delete-part", onclick: () => {
+    if (st.sel == null || st.parts.length < 2) return;
+    st.parts.splice(st.sel, 1); st.sel = null; sync();
+  } }, "Delete part");
+  const trim = h("button", { class: "btn ghost small", "data-action": "trim", onclick: async () => {
+    if (dirty()) return toast("Save or undo your changes first", true);
+    let r; try { r = await api(`/drafts/${id}/trim`); } catch (e) { return toast(`Couldn't trim: ${e.message}`, true); }
+    const by = new Map(r.parts.map((p) => [p.id, p]));
+    let n = 0;
+    for (const p of st.parts) { const t = by.get(p.id); if (t && (t.start !== p.start || t.end !== p.end)) { p.start = t.start; p.end = t.end; n++; } }
+    status.textContent = n ? `Silence trimmed from ${n} part${n === 1 ? "" : "s"}: check, then save.` : "No silence to trim.";
+    sync();
+  } }, "Trim silence");
+  const undo = h("button", { class: "btn ghost small", "data-action": "undo", onclick: () => { st.parts = JSON.parse(st.saved); st.sel = null; sync(); } }, "Undo");
+  const save = h("button", { class: "btn primary small", "data-action": "save-cuts", onclick: async () => {
+    save.disabled = true; status.textContent = "Cutting…";
+    try {
+      const d = await api(`/drafts/${id}/parts`, { method: "PUT", body: { parts: st.parts.map((p) => ({ ...(p.id ? { id: p.id } : { title: p.title || "" }), start: p.start, end: p.end })) } });
+      st.parts = fromTracks(d); st.saved = JSON.stringify(st.parts);
+      status.textContent = "Saved."; onSaved(d); sync();
+    } catch (e) { status.textContent = ""; toast(`Couldn't save the cuts: ${e.message}`, true); paintButtons(); }
+  } }, "Save cuts");
+  // zoom around the playhead
+  const load = async () => {
+    try {
+      const w = await api(`/drafts/${id}/waveform?from=${st.from}&to=${st.to}&n=1000`);
+      Object.assign(st, { rate: w.rate, total: w.samples, from: w.from, to: w.to, peaks: w.peaks });
+      draw(); paintButtons();
+    } catch (e) { box.replaceChildren(h("p", { class: "small muted" }, `No waveform: ${e.message}`)); }
+  };
+  const zoom = (f) => {
+    const span = Math.min(st.total, Math.max(st.rate * 2, Math.round((st.to - st.from) * f)));
+    const from = Math.max(0, Math.min(st.total - span, Math.round(st.head - span / 2)));
+    st.from = from; st.to = from + span; load();
+  };
+  const zIn = h("button", { class: "icon-btn sm", title: "Zoom in", "aria-label": "Zoom in", "data-action": "zoom-in", onclick: () => zoom(0.25) }, icon("plus"));
+  const zOut = h("button", { class: "icon-btn sm rv-zoom-out", title: "Zoom out", "aria-label": "Zoom out", "data-action": "zoom-out", onclick: () => { st.from = 0; st.to = st.total; load(); } }, "–");
+  const paintButtons = () => {
+    const i = partAt(st.head), changed = dirty();
+    split.disabled = i == null;
+    merge.disabled = st.sel == null || st.sel + 1 >= st.parts.length;
+    del.disabled = st.sel == null || st.parts.length < 2;
+    save.disabled = !changed; undo.disabled = !changed;
+    box.classList.toggle("dirty", changed);
+    headLabel.textContent = fmtTime(secs(st.head) * 1000);
+  };
+  const sync = () => { draw(); paintButtons(); };
+  box.append(
+    h("div", { class: "rv-rec-bar" }, play, headLabel, h("span", { class: "spacer" }), zIn, zOut, inZone),
+    h("div", { class: "rv-wave-box" }, svg, over),
+    h("div", { class: "rv-rec-bar" }, split, merge, del, trim, h("span", { class: "spacer" }), status, undo, save),
+    audio);
+  st.to = Number.MAX_SAFE_INTEGER;
+  load();
+  return box;
 }
 
 /// Settings → Import: when a recording stops by itself.

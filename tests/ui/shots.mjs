@@ -612,6 +612,32 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   m = await page(`review-draft-${w2}`, `${BASE}/#/review/${rvDraft.id}`, w2, h2, reviewProbe);
   check(`a draft's editor (${w2}px): fields and tracks fit, inputs usable`, m && m.inputs >= 13 && !m.hscroll && m.maxInput <= m.vw + 1 && m.minInputW >= 40 && m.table.r <= m.vw + 1, m);
 }
+// a recording's waveform (phase 3): fits the screen, and a cut drags with the mouse
+const rvRec = await api("/drafts/test", { session: true, tail: 1, album: "Cut with the mouse", tracks: [{ title: "One", gap: 0.5, seconds: 2, freq: 440 }, { title: "Two", gap: 1, seconds: 2, freq: 660 }] });
+const recProbe = `() => { ${H}
+  const wb = box(q(".rv-wave-box")), cuts = [...document.querySelectorAll(".rv-cut")].map(box), labels = [...document.querySelectorAll(".rv-part-label")].map(box);
+  const bars = [...document.querySelectorAll(".rv-rec-bar")].map(box);
+  return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, wave: wb, cuts: cuts.length, cutInBox: cuts.every((c) => c.l >= wb.l - 8 && c.r <= wb.r + 8 && c.h >= wb.h - 2),
+    minCutW: Math.min(99, ...cuts.map((c) => c.w)), labels: labels.length, maxBar: Math.max(0, ...bars.map((b) => b.r)), end: q('.rv-cut[data-part="0"][data-edge="end"]')?.getAttribute("aria-valuenow"),
+    dirty: !!q(".rv-rec.dirty"), peaks: (q(".rv-peaks")?.getAttribute("d") || "").length };
+}`;
+const dragCut = async (send, ev) => {
+  await ev(`document.querySelector(".rv-wave-box")?.scrollIntoView({ block: "center" })`);
+  await sleep(300);
+  const pts = await ev(`(() => { const c = document.querySelector('.rv-cut[data-part="0"][data-edge="end"]'); if (!c) return null; const r = c.getBoundingClientRect(), w = document.querySelector(".rv-wave-box").getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, dx: w.width * 0.5 / 6.5 }; })()`);
+  if (!pts) return;
+  const mouse = (type, x, buttons = 1) => send("Input.dispatchMouseEvent", { type, x, y: pts.y, button: "left", buttons, clickCount: 1 });
+  await mouse("mousePressed", pts.x);
+  for (let k = 1; k <= 8; k++) await mouse("mouseMoved", pts.x + (pts.dx * k) / 8);
+  await mouse("mouseReleased", pts.x + pts.dx, 0);
+  await sleep(200);
+};
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`review-recording-${w2}`, `${BASE}/#/review/${rvRec.id}`, w2, h2, recProbe, 3000, { before: dragCut });
+  check(`a recording's waveform (${w2}px): fits, cuts on it, big enough to grab, labels, the bars fit`, m && !m.hscroll && m.wave && m.wave.r <= m.vw + 1 && m.cuts === 4 && m.cutInBox && m.minCutW >= 12 && m.labels === 2 && m.maxBar <= m.vw + 1 && m.peaks > 1000, m);
+  check(`…dragging a cut with the mouse moves it (2.5 s → about 3 s) and offers Save (${w2}px)`, m && Math.abs(+m.end - 3.0) < 0.15 && m.dirty, m);
+}
 for (const d of (await api("/drafts")).drafts) await fetch(`${BASE}/api/drafts/${d.id}`, { method: "DELETE" });
 
 // people (multi-user phase 1), last: creating the admin turns logins on for this server
