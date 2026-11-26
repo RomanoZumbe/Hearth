@@ -249,6 +249,16 @@ impl Library {
     }
 
     /// Note how much of an open play was heard so far (kept if the server stops).
+    /// An open play learns better details of what it is (the speaker's own report of a track it
+    /// streams arrives a moment after the play opened).
+    pub fn play_set_meta(&self, id: i64, title: &str, artist: &str, album: &str, duration_ms: Option<i64>, art_url: Option<&str>) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE plays SET title = ?2, artist = ?3, album = ?4, duration_ms = COALESCE(?5, duration_ms), art_url = COALESCE(?6, art_url) WHERE id = ?1 AND ended IS NULL",
+            params![id, title, artist, album, duration_ms, art_url],
+        )?;
+        Ok(())
+    }
+
     pub fn play_progress(&self, id: i64, played_ms: i64) -> Result<()> {
         let d: Option<i64> = self.conn.lock().query_row("SELECT duration_ms FROM plays WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten();
         let counted = counts(played_ms, d);

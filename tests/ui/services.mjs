@@ -58,6 +58,19 @@ $$(".tracks tbody tr")[1].click(); await sleep(3500);
 let za = await api(`/zones/${ZA}`);
 check("TIDAL plays via Sonos", za.external === "TIDAL via Sonos" && za.state === "playing", `${za.external} ${za.state}`);
 check("player bar shows source", text($(".fmt")) === "TIDAL via Sonos" && text($(".np-t")).length > 0, text($(".fmt")));
+// ---- listening phase 6: the speaker's own report of the track; plays of kind "stream"
+za = await api(`/zones/${ZA}`);
+check("Now Playing shows what the speaker says it plays (title, artist, album, cover)", za.now_playing?.title === "Speaker Track 2" && za.now_playing.artist === "Speaker Artist" && za.now_playing.album === "Speaker Album"
+  && za.now_playing.art_url === "http://127.0.0.1:18501/getaa?s=1&u=x", JSON.stringify(za.now_playing));
+check("…in the player bar too", text($(".np-t")).includes("Speaker Track 2"), text($(".np-t")));
+let sp = await api("/plays?kind=stream");
+check("a stream play is recorded with the speaker's details", sp.length === 1 && sp[0].title === "Speaker Track 2" && sp[0].artist === "Speaker Artist" && sp[0].album === "Speaker Album" && sp[0].source === "tidal" && sp[0].kind === "stream"
+  && JSON.stringify(sp[0].outputs).includes("RINCON_FAKEA01400") && !sp[0].ended, JSON.stringify(sp));
+await control2("next"); await sleep(3500);
+sp = await api("/plays?kind=stream");
+check("the next track on the speaker: a new play; the one before closed and counted", sp.length === 2 && sp[0].title === "Speaker Track 3" && sp[1].title === "Speaker Track 2" && sp[1].ended && sp[1].counted, JSON.stringify(sp.map((p) => [p.title, p.ended, p.counted, p.played_ms])));
+check("…shown in the History list", (await (async () => { await go("#/history/played"); await sleep(800); return text($(".plays")); })()).includes("Speaker Track 3"));
+await go("#/album/tidal:100"); await sleep(600);
 // ---- artists
 await go("#/artists"); await sleep(600);
 const muse = $$(".artist-item").find((a) => text(a).includes("Muse") && text(a).includes("Spotify"));

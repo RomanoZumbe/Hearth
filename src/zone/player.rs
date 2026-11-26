@@ -889,6 +889,7 @@ impl Player {
         let (changed, position_ms) = {
             let mut st = self.state.lock();
             let before = (st.index, st.play_state);
+            let mut meta_changed = false;
             st.play_state = match info.transport.as_str() {
                 "PLAYING" | "TRANSITIONING" => PlayState::Playing,
                 "PAUSED_PLAYBACK" => PlayState::Paused,
@@ -920,13 +921,27 @@ impl Player {
                     if q.duration_ms == 0 {
                         q.duration_ms = info.duration_ms as i64;
                     }
-                    if q.art_url.is_none() {
+                    // What the speaker says it plays is the truth (a service may play something
+                    // else than what was queued: radio, an expanded single, a changed catalogue).
+                    let mut set = |field: &mut String, v: &Option<String>| {
+                        if let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                            if field != v {
+                                *field = v.to_string();
+                                meta_changed = true;
+                            }
+                        }
+                    };
+                    set(&mut q.title, &info.title);
+                    set(&mut q.artist, &info.artist);
+                    set(&mut q.album, &info.album);
+                    if info.art.is_some() && q.art_url != info.art {
                         q.art_url = info.art.clone();
+                        meta_changed = true;
                     }
                 }
             }
             st.position_ms = info.position_ms;
-            ((st.index, st.play_state) != before, st.position_ms)
+            ((st.index, st.play_state) != before || meta_changed, st.position_ms)
         };
         if changed {
             self.emit_zone();

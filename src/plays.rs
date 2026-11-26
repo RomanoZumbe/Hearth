@@ -18,6 +18,8 @@ use crate::zone::{PlayState, ZoneSnapshot};
 struct Current {
     id: i64,
     key: String,
+    /// title, artist, album as recorded (updated when better details arrive for the same item)
+    meta: (String, String, String),
     heard_ms: i64,
     last: Instant,
     playing: bool,
@@ -28,8 +30,10 @@ struct Current {
 /// Identity and details of what a zone plays (None: nothing to record).
 fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     let np = z.now_playing.as_ref()?;
-    if z.external.is_some() {
-        return None; // streaming on Sonos (a later phase)
+    // streaming on the speaker itself: Hearth shows "playing" as soon as it asked the speaker;
+    // a play opens once the speaker reports progress (its own report, not Hearth's hope)
+    if z.external.is_some() && z.position_ms == 0 {
+        return None;
     }
     let outputs = serde_json::Value::Array(
         z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect(),
@@ -69,7 +73,9 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
             Some((key, PlayStart { kind: "radio".into(), title, artist, album: station.clone(), source: Some(station), art_url: np.art_url.clone(), ..base }))
         }
         Some(svc) => {
-            let key = format!("stream:{}:{}:{}", z.index.unwrap_or(0), svc, np.title);
+            // streaming on the speaker itself (TIDAL/Spotify on Sonos): one play per queue position;
+            // the speaker's own report of the track arrives with the next poll and updates it
+            let key = if z.external.is_some() { format!("stream:{}:{}", z.index.unwrap_or(0), svc) } else { format!("stream:{}:{}:{}", z.index.unwrap_or(0), svc, np.title) };
             Some((key, PlayStart {
                 kind: "stream".into(),
                 title: np.title.clone(),
@@ -134,6 +140,12 @@ impl Tracker {
             if c.key == key {
                 Self::tick(c);
                 c.playing = playing;
+                let meta = (start.title.clone(), start.artist.clone(), start.album.clone());
+                if c.meta != meta {
+                    let _ = self.lib.play_set_meta(c.id, &meta.0, &meta.1, &meta.2, start.duration_ms, start.art_url.as_deref());
+                    c.meta = meta;
+                    let _ = self.events.send(Event::PlaysChanged);
+                }
                 return;
             }
         }
@@ -154,7 +166,8 @@ impl Tracker {
             start.rate = Some(s.sample_rate as i64);
         }
         if let Ok(id) = self.lib.play_open(&start) {
-            self.zones.insert(z.id.clone(), Current { id, key, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now() });
+            let meta = (start.title.clone(), start.artist.clone(), start.album.clone());
+            self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now() });
             let _ = self.events.send(Event::PlaysChanged);
         }
     }

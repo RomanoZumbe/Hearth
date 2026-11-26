@@ -1,6 +1,6 @@
 # Plan: listening history, reports and visualizations
 
-Status: **phases 1–4 done** (2026-11-26); phase 5 is covered by multi-user phase 4; phase 6 (streaming on Sonos) open. Builds on the recognition plan's history of live inputs.
+Status: **all phases done** (1–4 and 6; 2026-11-26); phase 5 is covered by multi-user phase 4. Builds on the recognition plan's history of live inputs.
 
 ## Context
 You want a history of everything listened to in Hearth, with reports and visualizations by

@@ -121,7 +121,7 @@ suite_services() {
     fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
     HEARTH_TIDAL_AUTH=http://127.0.0.1:18600/tidal/token HEARTH_TIDAL_API=http://127.0.0.1:18600/tidal/v2 \
     HEARTH_SPOTIFY_AUTH=http://127.0.0.1:18600/spotify/token HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
-    HEARTH_RADIO_API=http://127.0.0.1:18600/radio \
+    HEARTH_RADIO_API=http://127.0.0.1:18600/radio HEARTH_PLAYS_SCALE=100 \
         server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
     sleep 4 # Sonos discovery
     run node tests/ui/services.mjs web
