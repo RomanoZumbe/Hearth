@@ -57,7 +57,11 @@ const before = (await call(`/zones/${zone.id}`, { cookie: admin })).json.queue.l
 const after = (await call(`/zones/${zone.id}`, { cookie: admin })).json;
 check("Play on a busy zone adds to the queue instead, and says why", after.queue.length > before && after.queue[0].album === "Long Tones" && /only admins replace/.test(toastText()), [before, after.queue.length, toastText()]);
 await go("#/queue"); await sleep(600);
-check("the queue: no grips, no remove, no Clear", !$(".queue-list .drag-handle") && $$(".queue-list [title='Remove']").every(hidden) && ![...$$(".view-head button")].some((b) => text(b) === "Clear"));
+// (phase 3: what he queued himself he may move and remove; others' items not)
+const qItems = (await call(`/zones/${zone.id}`, { cookie: admin })).json.queue;
+const own = (i) => qItems[i]?.added_by_name === "Leo";
+check("the queue: grips and remove only on what he queued, no Clear", $$(".queue-list li").every((li, i) => !!li.querySelector(".drag-handle") === own(i) && !!li.querySelector("[title='Remove']") === own(i))
+  && qItems.some((q) => q.added_by_name === "Leo") && ![...$$(".view-head button")].some((b) => text(b) === "Clear"));
 await go("#/settings"); await sleep(500);
 check("Settings: only what a listener may use", tabs().join() === "This Browser,Account", tabs().join());
 

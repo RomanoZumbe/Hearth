@@ -1137,6 +1137,13 @@ function onEvent(m) {
       if (currentZone()?.now_playing?.track_id === m.track_id) { WF.cache.delete(m.track_id); drawPlayerWaveform(); }
       break;
     }
+    case "playlist_changed": {
+      // someone (here or elsewhere) changed a playlist: the page showing it follows
+      const r = route();
+      if (r.name === "playlist" && +r.arg === m.id && !DRAG.active) renderPlaylist(r.arg, ++renderToken);
+      else if (r.name === "playlists") render();
+      break;
+    }
     case "tags_changed":
       // Genres arrived from MusicBrainz: refresh the tag lists, but don't disturb other pages.
       tagsCache = null;
@@ -3245,7 +3252,7 @@ async function renderAlbum(id, token) {
     rowActions(
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
-      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
+      h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
       eqTrackButton(t),
@@ -3273,7 +3280,7 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
           h("button", { class: "btn", onclick: () => playNext({ album_id: album.id }) }, icon("next-up"), "Play next"),
           h("button", { class: "btn", onclick: () => addToQueue({ album_id: album.id }) }, icon("plus"), "Add to queue"),
-          h("button", { class: "btn ghost", "data-need": "playlists", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
+          h("button", { class: "btn ghost", "data-need": "add", onclick: (e) => playlistPicker(e.currentTarget, { album_id: album.id }) }, icon("list"), "Add to playlist"),
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
@@ -5200,8 +5207,8 @@ function playlistPicker(anchor, body) {
       if (r) await attempt(() => post(`/playlists/${r.id}/tracks`, body), `Added to ${name}`);
     };
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
-    pop.append(h("div", { class: "pfoot" }, input, h("button", { class: "btn primary small", onclick: create }, "Create")));
-    const pls = await api("/playlists").catch(() => []);
+    pop.append(h("div", { class: "pfoot", "data-need": "playlists" }, input, h("button", { class: "btn primary small", onclick: create }, "Create")));
+    const pls = (await api("/playlists").catch(() => [])).filter((p) => !p.can || p.can.add);
     list.replaceChildren(...(pls.length ? pls.map((p) => h("button", { class: "pi", onclick: async () => {
       closePopover();
       await attempt(() => post(`/playlists/${p.id}/tracks`, body), `Added to ${p.name}`);
@@ -5236,7 +5243,7 @@ function saveQueueBody(z, done) {
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
   const list = h("div", { class: "sq-list" }, h("div", { class: "pi muted" }, "Loading…"));
-  api("/playlists").catch(() => []).then((pls) => list.replaceChildren(...(pls.length
+  api("/playlists").catch(() => []).then((all) => all.filter((p) => !p.can || p.can.add)).then((pls) => list.replaceChildren(...(pls.length
     ? [h("div", { class: "zp-sub" }, "Or add to a playlist"), ...pls.map((p) => h("button", { class: "pi", "data-playlist": p.id, onclick: async () => {
       done();
       report(await attempt(() => post(`/playlists/${p.id}/tracks`, { from_zone: z.id })), p.name, "Added");
@@ -5269,7 +5276,9 @@ async function renderPlaylists(_arg, token) {
   const cards = pls.map((p) => h("a", { class: "pl-card", href: `#/playlist/${p.id}` },
     h("div", { class: "pl-icon" }, icon("list")),
     h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),
-      h("div", { class: "small muted" }, `${p.track_count} track${p.track_count === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`))));
+      h("div", { class: "small muted" }, `${p.track_count} track${p.track_count === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`,
+        ME.mode === "users" && p.owner_name && !p.mine ? ` · ${p.owner_name}'s` : ""),
+      p.visibility !== "shared" ? h("span", { class: `badge pl-vis pl-${p.visibility}` }, VIS_NAME[p.visibility]) : null)));
   const favTracks = favs?.tracks || [];
   show(
     h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }), newBtn),
@@ -5292,7 +5301,7 @@ function trackRow(t, i, onPlay, opts = {}) {
     rowActions(
       favButton("track", t.id),
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
-      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
+      h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
       t.album_id ? eqTrackButton(t) : null,
@@ -5301,11 +5310,16 @@ function trackRow(t, i, onPlay, opts = {}) {
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
 }
 
+const VIS_NAME = { private: "Private", shared: "Shared", collaborative: "Collaborative" };
+const VIS_HELP = { private: "Only you see it.", shared: "Others may play it.", collaborative: "Others may add to it (and reorder it, as their role allows)." };
 async function renderPlaylist(id, token) {
   const r = await api(`/playlists/${encodeURIComponent(id)}`).catch(() => null);
   if (stale(token)) return;
   if (!r) return show(h("div", { class: "empty" }, h("h2", {}, "Playlist not found")));
   const { playlist: p, tracks } = r;
+  const pc = p.can || { edit: true, add: true, reorder: true };
+  // an entry: everything for those who may reorder; else the ones they added themselves
+  const mayEntry = (t) => pc.reorder || (t.mine && pc.add);
   await loadFavs();
   const reload = () => renderPlaylist(id, ++renderToken);
   const refreshPlTags = () => api(`/tags/of/playlist/${p.id}`).then(fillTrackTags).catch(() => {});
@@ -5313,35 +5327,51 @@ async function renderPlaylist(id, token) {
     number: i + 1, showAlbum: true,
     extra: (tr) => [
       trackTagButton(tr, () => refreshPlTags()),
-      h("button", { class: "icon-btn sm", "data-need": "playlists", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
+      mayEntry(t) ? h("button", { class: "icon-btn sm", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/entries/${t.entry}`, { method: "DELETE" })); reload(); } }, icon("x")) : null,
     ],
   }));
+  if (ME.mode === "users") tracks.forEach((t, i) => {
+    if (t.added_by_name && body[i]) body[i].querySelector(".sub")?.append(h("span", { class: "q-by" }, ` · added by ${t.added_by_name}`));
+  });
   show(
     pageHead(h("div", { class: "album-head" },
       h("div", { class: "art pl-hero" }, icon("list")),
       h("div", { class: "album-meta" },
         h("div", { class: "kicker" }, "Playlist"),
         h("h1", {}, p.name),
-        h("div", { class: "facts" }, `${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`),
+        h("div", { class: "facts" }, `${tracks.length} track${tracks.length === 1 ? "" : "s"} · ${fmtLong(p.duration_ms)}`,
+          ME.mode === "users" ? ` · ${p.mine ? "yours" : p.owner_name ? `${p.owner_name}'s` : "the household's"}` : ""),
+        ME.mode === "users" ? (pc.edit
+          ? h("div", { class: "pl-visibility" }, h("div", { class: "seg", role: "group", "aria-label": "Who may use it" }, Object.entries(VIS_NAME).map(([k, l]) => h("button", { type: "button", class: p.visibility === k ? "on" : "", "data-vis": k,
+            onclick: async () => { if (await attempt(() => api(`/playlists/${p.id}`, { method: "PATCH", body: { visibility: k } }).then(() => true), `${l}: ${VIS_HELP[k].toLowerCase()}`)) reload(); } }, l))),
+            h("span", { class: "small muted" }, VIS_HELP[p.visibility]))
+          : h("div", { class: "small muted pl-visibility" }, `${VIS_NAME[p.visibility]}: ${VIS_HELP[p.visibility].toLowerCase()}`)) : null,
         tagLine("playlist", p.id, (r) => r.tracks && fillTrackTags(r)),
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !tracks.length, onclick: () => queue({ playlist_id: p.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !tracks.length, onclick: () => playNext({ playlist_id: p.id }) }, icon("next-up"), "Play next"),
-          h("button", { class: "btn ghost", "data-need": "playlists", onclick: async () => {
+          pc.edit ? h("button", { class: "btn ghost", onclick: async () => {
             const name = window.prompt("Rename playlist", p.name);
             if (name?.trim() && name.trim() !== p.name) { await attempt(() => api(`/playlists/${p.id}`, { method: "PATCH", body: { name: name.trim() } })); reload(); }
-          } }, icon("pencil"), "Rename"),
-          h("button", { class: "btn ghost", "data-need": "playlists", onclick: async () => {
+          } }, icon("pencil"), "Rename") : null,
+          pc.edit ? h("button", { class: "btn ghost", onclick: async () => {
             if (!window.confirm(`Delete the playlist “${p.name}”? The music itself stays.`)) return;
             await attempt(() => api(`/playlists/${p.id}`, { method: "DELETE" }), "Playlist deleted");
             location.hash = "#/playlists";
-          } }, icon("x"), "Delete"))))),
+          } }, icon("x"), "Delete") : null)))),
     tracks.length ? h("table", { class: "tracks pl-tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
   // drag to reorder: a grip at the start of each row
   const tbody = view().querySelector(".pl-tracks tbody");
-  if (tbody && can("playlists")) {
-    for (const [i, tr] of [...tbody.children].entries()) tr.prepend(h("td", { class: "drag-cell", "data-need": "playlists" }, dragHandle(tracks[i]?.title || "track")));
-    dragSort(tbody, "tr", async (from, to) => { await attempt(() => post(`/playlists/${p.id}/move`, { from, to })); reload(); }, `playlist:${p.id}`);
+  if (tbody && tracks.some(mayEntry)) {
+    for (const [i, tr] of [...tbody.children].entries()) tr.prepend(h("td", { class: "drag-cell" }, mayEntry(tracks[i]) ? dragHandle(tracks[i]?.title || "track") : null));
+    // by entry id ("after that one"): someone else's edit meanwhile can't misplace it
+    dragSort(tbody, "tr", async (from, to) => {
+      const ids = tracks.map((t) => t.entry);
+      const [moved] = ids.splice(from, 1);
+      ids.splice(to, 0, moved);
+      await attempt(() => post(`/playlists/${p.id}/move_entry`, { uid: moved, after: to > 0 ? ids[to - 1] : null }));
+      reload();
+    }, `playlist:${p.id}`);
   }
   markPlayingTracks();
 }
@@ -5694,7 +5724,7 @@ function syncSel() {
     h("button", { class: "btn small primary", onclick: () => multiEditModal(ids()) }, icon("pencil"), "Edit…"),
     h("button", { class: "btn ghost small", title: "Play next", onclick: () => playNext({ track_ids: ids() }) }, icon("next-up"), h("span", { class: "sel-label" }, "Play next")),
     h("button", { class: "btn ghost small", title: "Add to queue", onclick: () => addToQueue({ track_ids: ids() }) }, icon("plus"), h("span", { class: "sel-label" }, "Add to queue")),
-    h("button", { class: "btn ghost small", "data-need": "playlists", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
+    h("button", { class: "btn ghost small", "data-need": "add", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
     h("button", { class: "icon-btn sm", title: "Clear the selection", "aria-label": "Clear the selection", onclick: clearSel }, icon("x")));
   placeSelbar();
 }
@@ -6648,16 +6678,23 @@ function renderQueue(fromEvent = false) {
     const cls = i === z.index ? "current" : z.index != null && i < z.index ? "played" : "";
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
       onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) control("jump", { index: i }); } },
-    z.external || !can("reorder") ? null : dragHandle(q.title),
+    z.external || !mayEditItem(q) ? null : dragHandle(q.title),
     rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
-      h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
+      h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "),
+        ME.mode === "users" && q.added_by_name ? h("span", { class: "q-by", title: q.added_at ? `Added ${new Date(q.added_at).toLocaleString()}` : "" }, ` · added by ${q.added_by_name}`) : null)),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
-    z.external ? null : h("button", { class: "icon-btn sm", "data-need": "reorder", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
+    z.external || !mayEditItem(q) ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(q.uid ? `/zones/${z.id}/queue/item/${q.uid}` : `/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
   Q_ARTS = kept;
-  if (!z.external && can("reorder")) dragSort(list, "li", (from, to) => attempt(() => post(`/zones/${z.id}/queue/move`, { from, to })), `queue:${z.id}`);
+  // moves by item id ("after that one"), so someone else's edit meanwhile can't misplace it
+  if (!z.external && z.queue.some(mayEditItem)) dragSort(list, "li", (from, to) => {
+    const uids = z.queue.map((q) => q.uid);
+    const [moved] = uids.splice(from, 1);
+    uids.splice(to, 0, moved);
+    return attempt(() => post(`/zones/${z.id}/queue/move_item`, { uid: moved, after: to > 0 ? uids[to - 1] : null }));
+  }, `queue:${z.id}`);
   const keep = keepScroll();
   show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
     z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
@@ -6665,8 +6702,11 @@ function renderQueue(fromEvent = false) {
 }
 function queueSig(z) {
   if (!z) return "";
-  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.queue.map((q) => [q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, coverV.get(q.album_id)])]);
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
 }
+/// May this person reorder or remove this queue item? (everything with "reorder"; else what
+/// they queued themselves)
+const mayEditItem = (q) => can("reorder") || (meUser() && q.added_by === meUser().id);
 
 // ---------- drag to reorder (queue, playlists) ----------
 /// While a row is dragged, redraws wait (they would pull the row away from the finger).

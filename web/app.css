@@ -1636,3 +1636,8 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .pm-table td { padding: 6px 8px; border-top: 1px solid var(--line); }
 .pm-cell { text-align: center; width: 84px; }
 @media (max-width: 560px) { .pm-cell { width: 56px; } .pm-table th { font-size: 11px; } }
+
+/* collaborative queue and playlists (multi-user phase 3) */
+.q-by { color: var(--text-3); }
+.pl-vis { margin-left: 8px; flex: none; }
+.pl-visibility { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 2px; }

@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–2 done (2026-11-26); phases 3–11 planned.
+Status: phases 0–3 done (2026-11-26); phases 4–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -168,6 +168,21 @@ users together. Separately, the current queue can be saved as a playlist.
    - Playlist owners, and private, shared or collaborative playlists.
    - **Tests:** two clients editing the same queue or playlist at once (no lost or doubled
      items), ownership rules, live updates in two jsdom clients.
+
+   **Done (2026-11-26), as built:**
+   - Queue items have `uid` (time-seeded, unique across restarts), `added_by`,
+     `added_by_name`, `added_at`. New routes move and remove by id
+     (`/queue/move_item {uid, after}`, `/queue/item/{uid}`); the player looks the position up
+     when it applies the change. An item that's gone answers 409. Listeners may move and
+     remove what they queued.
+   - Playlists have `owner` (NULL: the household's, for playlists from before accounts) and
+     `visibility` (private, shared by default, collaborative). Entries have ids and who added
+     them; edits by id (`/entries/{uid}`, `/move_entry`) run in one transaction. Owners and
+     admins edit; admins don't see others' private playlists.
+   - Collaborative: anyone let in may add; those who may make playlists may reorder; everyone
+     may move and remove their own entries.
+   - Live: zone events carry the queue; `playlist_changed` reloads an open playlist or list.
+   - The old position-based routes stay for older clients (needing the reorder rights).
 
 4. **Statistics per user and about the users** (after the listening plan's reports).
    - `user_id` on plays. Reports, Time patterns and the year in review can be filtered by

@@ -1,6 +1,6 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
-mod collections;
+pub mod collections;
 pub mod covers;
 pub mod edits;
 pub mod writeback;
@@ -285,6 +285,15 @@ impl Library {
         for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {
             let _ = conn.execute(&format!("ALTER TABLE tracks ADD COLUMN {col}"), []);
         }
+        // Multi-user phase 3: playlists have an owner (NULL: the household's, as before) and a
+        // visibility; entries have a stable id and who added them, when.
+        for col in ["owner INTEGER", "visibility TEXT NOT NULL DEFAULT 'shared'"] {
+            let _ = conn.execute(&format!("ALTER TABLE playlists ADD COLUMN {col}"), []);
+        }
+        for col in ["uid INTEGER", "added_by INTEGER", "added_at INTEGER"] {
+            let _ = conn.execute(&format!("ALTER TABLE playlist_tracks ADD COLUMN {col}"), []);
+        }
+        let _ = conn.execute("UPDATE playlist_tracks SET uid = rowid WHERE uid IS NULL", []);
         // Schema v2 reads ReplayGain and multiple artists: re-read every file once.
         let version: i64 = conn
             .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get::<_, String>(0))

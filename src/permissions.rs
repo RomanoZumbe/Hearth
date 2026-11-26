@@ -191,10 +191,13 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     let cap = match p {
         // playback: handlers decide between playing, replacing and adding, or pausing and skipping
         "/api/zones/{id}/queue" | "/api/zones/{id}/radio" | "/api/zones/{id}/input" | "/api/zones/{id}/play_service" | "/api/zones/{id}/control" => return Dynamic,
+        // by item id: whoever queued it, or those who may reorder (the handler checks)
+        "/api/zones/{id}/queue/item/{uid}" | "/api/zones/{id}/queue/move_item" => return Dynamic,
         "/api/zones/{id}/queue/{index}" | "/api/zones/{id}/queue/move" => Reorder,
         "/api/zones/{id}/sleep" | "/api/outputs/{id}/volume" => Control,
         "/api/zones/{id}/group" | "/api/zones/{id}/ungroup" | "/api/zones/{id}/split" | "/api/zones/{id}/transfer" => Zones,
-        _ if p.starts_with("/api/playlists") => Playlists,
+        // playlists: owners, visibility and collaboration decide (the handlers check)
+        _ if p.starts_with("/api/playlists") => return Dynamic,
         _ if p.starts_with("/api/favorites") => Favorites,
         _ if p.starts_with("/api/library/linked") || p.starts_with("/api/radio/stations") => Library,
         "/api/media" | "/api/media/{id}" | "/api/inputs/{id}/media" | "/api/inputs/{id}/medium" => Library,

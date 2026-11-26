@@ -13,6 +13,35 @@ pub struct Playlist {
     pub track_count: i64,
     pub duration_ms: i64,
     pub updated_at: i64,
+    /// Who it belongs to (a user id); `None`: the household's (playlists from before accounts).
+    pub owner: Option<i64>,
+    /// "private" (only its owner), "shared" (others may play it) or "collaborative" (others may
+    /// add to it, and reorder it as their role allows).
+    pub visibility: String,
+}
+
+pub const VISIBILITIES: [&str; 3] = ["private", "shared", "collaborative"];
+
+/// One entry of a playlist: a stable id (kept through reordering), who added it and when.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub uid: i64,
+    pub track_id: Option<i64>,
+    pub path: String,
+    pub added_by: Option<i64>,
+    pub added_at: Option<i64>,
+}
+
+/// A playlist's entry with its track, as shown.
+#[derive(Debug, Clone, Serialize)]
+pub struct ShownEntry {
+    pub entry: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<i64>,
+    #[serde(flatten)]
+    pub track: Track,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,32 +57,50 @@ impl Library {
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let c = self.conn.lock();
         let mut st = c.prepare(
-            "SELECT p.id, p.name, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0), p.updated_at
+            "SELECT p.id, p.name, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0), p.updated_at, p.owner, p.visibility
              FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
              LEFT JOIN tracks t ON t.id = pt.track_id OR (pt.track_id IS NULL AND t.path = pt.path)
              GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
         )?;
         let rows = st.query_map([], |r| {
-            Ok(Playlist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, duration_ms: r.get(3)?, updated_at: r.get(4)? })
+            Ok(Playlist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, duration_ms: r.get(3)?, updated_at: r.get(4)?, owner: r.get(5)?, visibility: r.get(6)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn create_playlist(&self, name: &str, track_ids: &[i64]) -> Result<i64> {
+        self.create_playlist_by(name, track_ids, None, "shared")
+    }
+
+    /// A new playlist owned by `owner` (None: the household's), with its tracks added by them.
+    pub fn create_playlist_by(&self, name: &str, track_ids: &[i64], owner: Option<i64>, visibility: &str) -> Result<i64> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 120 {
             bail!("playlist name must be 1–120 characters");
         }
+        if !VISIBILITIES.contains(&visibility) {
+            bail!("visibility is private, shared or collaborative");
+        }
         let id = {
             let c = self.conn.lock();
             let now = now_secs();
-            c.execute("INSERT INTO playlists(name, created_at, updated_at) VALUES (?1, ?2, ?2)", params![name, now])?;
+            c.execute("INSERT INTO playlists(name, created_at, updated_at, owner, visibility) VALUES (?1, ?2, ?2, ?3, ?4)", params![name, now, owner, visibility])?;
             c.last_insert_rowid()
         };
         if !track_ids.is_empty() {
-            self.add_to_playlist(id, track_ids, None)?;
+            self.add_to_playlist_by(id, track_ids, None, owner)?;
         }
         Ok(id)
+    }
+
+    pub fn set_playlist_visibility(&self, id: i64, visibility: &str) -> Result<()> {
+        if !VISIBILITIES.contains(&visibility) {
+            bail!("visibility is private, shared or collaborative");
+        }
+        if self.conn.lock().execute("UPDATE playlists SET visibility = ?2, updated_at = ?3 WHERE id = ?1", params![id, visibility, now_secs()])? == 0 {
+            bail!("no such playlist");
+        }
+        Ok(())
     }
 
     pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
@@ -78,17 +125,22 @@ impl Library {
 
     /// Tracks of a playlist in order; entries whose track id changed (rescan) are found by path.
     pub fn playlist(&self, id: i64) -> Result<Option<(Playlist, Vec<Track>)>> {
+        Ok(self.playlist_entries(id)?.map(|(p, e)| (p, e.into_iter().map(|e| e.track).collect())))
+    }
+
+    /// A playlist's entries in order, each with its id, who added it and its track.
+    pub fn playlist_entries(&self, id: i64) -> Result<Option<(Playlist, Vec<ShownEntry>)>> {
         let Some(p) = self.playlists()?.into_iter().find(|p| p.id == id) else { return Ok(None) };
         let c = self.conn.lock();
-        let entries: Vec<(i64, Option<i64>, String)> = {
-            let mut st = c.prepare("SELECT pos, track_id, path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
-            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let entries: Vec<(i64, Option<i64>, String, i64, Option<i64>, Option<i64>)> = {
+            let mut st = c.prepare("SELECT pos, track_id, path, uid, added_by, added_at FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
+            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let by_id = format!("{TRACK_SELECT} WHERE t.id = ?1");
         let by_path = format!("{TRACK_SELECT} WHERE t.path = ?1");
         let mut tracks = Vec::new();
-        for (pos, tid, path) in entries {
+        for (pos, tid, path, uid, added_by, added_at) in entries {
             let t = match tid {
                 Some(tid) => c.query_row(&by_id, [tid], row_track).optional()?.filter(|t| t.path.to_string_lossy() == path),
                 None => None,
@@ -104,7 +156,7 @@ impl Library {
                 }
             };
             if let Some(t) = t {
-                tracks.push(t); // missing files are skipped (they come back if the file does)
+                tracks.push(ShownEntry { entry: uid, added_by, added_at, track: t }); // missing files are skipped (they come back if the file does)
             }
         }
         Ok(Some((p, tracks)))
@@ -112,6 +164,11 @@ impl Library {
 
     /// Insert tracks at `position` (default: the end).
     pub fn add_to_playlist(&self, id: i64, track_ids: &[i64], position: Option<usize>) -> Result<()> {
+        self.add_to_playlist_by(id, track_ids, position, None)
+    }
+
+    /// Insert tracks at `position` (default: the end), added by `by`.
+    pub fn add_to_playlist_by(&self, id: i64, track_ids: &[i64], position: Option<usize>, by: Option<i64>) -> Result<()> {
         let tracks = self.tracks_by_ids(track_ids)?;
         if tracks.len() != track_ids.len() {
             bail!("unknown track");
@@ -122,13 +179,17 @@ impl Library {
         if !exists {
             bail!("no such playlist");
         }
-        let mut rows: Vec<(Option<i64>, String)> = {
-            let mut st = tx.prepare("SELECT track_id, path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
-            let r = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            r.collect::<rusqlite::Result<_>>()?
-        };
+        let mut rows = read_entries(&tx, id)?;
         let at = position.unwrap_or(rows.len()).min(rows.len());
-        let new: Vec<(Option<i64>, String)> = tracks.iter().map(|t| (Some(t.id), t.path.to_string_lossy().into_owned())).collect();
+        let mut next = next_uid(&tx, id)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let new: Vec<Entry> = tracks
+            .iter()
+            .map(|t| {
+                next += 1;
+                Entry { uid: next, track_id: Some(t.id), path: t.path.to_string_lossy().into_owned(), added_by: by, added_at: Some(now) }
+            })
+            .collect();
         rows.splice(at..at, new);
         write_entries(&tx, id, &rows)?;
         tx.commit()?;
@@ -156,14 +217,45 @@ impl Library {
         })
     }
 
-    fn edit_entries(&self, id: i64, f: impl FnOnce(&mut Vec<(Option<i64>, String)>) -> Result<()>) -> Result<()> {
+    /// An entry by its id (None if it isn't in the playlist any more).
+    pub fn playlist_entry(&self, id: i64, uid: i64) -> Result<Option<Entry>> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
-        let mut rows: Vec<(Option<i64>, String)> = {
-            let mut st = tx.prepare("SELECT track_id, path FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
-            let r = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            r.collect::<rusqlite::Result<_>>()?
-        };
+        Ok(read_entries(&tx, id)?.into_iter().find(|e| e.uid == uid))
+    }
+
+    /// Remove an entry by its id (an error if it's gone: someone else removed it).
+    pub fn remove_entry(&self, id: i64, uid: i64) -> Result<()> {
+        self.edit_entries(id, |rows| {
+            let i = rows.iter().position(|e| e.uid == uid).ok_or_else(|| anyhow!(GONE))?;
+            rows.remove(i);
+            Ok(())
+        })
+    }
+
+    /// Move an entry after another one (`None`: to the top), both by id, in one transaction:
+    /// edits from several people at once don't lose or double anything.
+    pub fn move_entry(&self, id: i64, uid: i64, after: Option<i64>) -> Result<()> {
+        self.edit_entries(id, |rows| {
+            let i = rows.iter().position(|e| e.uid == uid).ok_or_else(|| anyhow!(GONE))?;
+            let e = rows.remove(i);
+            let at = match after {
+                None => 0,
+                Some(a) => rows.iter().position(|x| x.uid == a).map(|p| p + 1).ok_or_else(|| anyhow!("the entry to put it after isn't in the playlist any more"))?,
+            };
+            rows.insert(at, e);
+            Ok(())
+        })
+    }
+
+    fn edit_entries(&self, id: i64, f: impl FnOnce(&mut Vec<Entry>) -> Result<()>) -> Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let exists: bool = tx.query_row("SELECT 1 FROM playlists WHERE id = ?1", [id], |_| Ok(true)).optional()?.unwrap_or(false);
+        if !exists {
+            bail!("no such playlist");
+        }
+        let mut rows = read_entries(&tx, id)?;
         f(&mut rows)?;
         write_entries(&tx, id, &rows)?;
         tx.commit()?;
@@ -259,10 +351,26 @@ impl Library {
     }
 }
 
-fn write_entries(tx: &rusqlite::Transaction<'_>, id: i64, rows: &[(Option<i64>, String)]) -> Result<()> {
+/// What an edit of an entry someone else already removed says (the API turns it into 409).
+pub const GONE: &str = "that entry isn't in the playlist any more";
+
+fn read_entries(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<Vec<Entry>> {
+    let mut st = tx.prepare("SELECT uid, track_id, path, added_by, added_at FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
+    let r = st.query_map([id], |r| Ok(Entry { uid: r.get(0)?, track_id: r.get(1)?, path: r.get(2)?, added_by: r.get(3)?, added_at: r.get(4)? }))?;
+    Ok(r.collect::<rusqlite::Result<_>>()?)
+}
+
+fn next_uid(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<i64> {
+    Ok(tx.query_row("SELECT COALESCE(MAX(uid), 0) FROM playlist_tracks WHERE playlist_id = ?1", [id], |r| r.get(0))?)
+}
+
+fn write_entries(tx: &rusqlite::Transaction<'_>, id: i64, rows: &[Entry]) -> Result<()> {
     tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id])?;
-    for (pos, (tid, path)) in rows.iter().enumerate() {
-        tx.execute("INSERT INTO playlist_tracks(playlist_id, pos, track_id, path) VALUES (?1, ?2, ?3, ?4)", params![id, pos as i64, tid, path])?;
+    for (pos, e) in rows.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO playlist_tracks(playlist_id, pos, track_id, path, uid, added_by, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, pos as i64, e.track_id, e.path, e.uid, e.added_by, e.added_at],
+        )?;
     }
     tx.execute("UPDATE playlists SET updated_at = ?2 WHERE id = ?1", params![id, now_secs()])?;
     Ok(())

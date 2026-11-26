@@ -44,6 +44,26 @@ pub struct QueueItem {
     /// Live HTTP stream (internet radio) instead of a file.
     #[serde(skip)]
     pub stream_url: Option<String>,
+    /// Stable id of this entry in its queue (given when it is queued; kept across restarts), so
+    /// edits name the item, not its position, and two people editing at once don't clash.
+    #[serde(default)]
+    pub uid: u64,
+    /// Who queued it (multi-user): their user id and name, and when (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_at: Option<i64>,
+}
+
+/// A new, unique queue item id (time-seeded, so ids stay unique across restarts).
+pub fn new_uid() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seed = || (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(1)) << 10;
+    let _ = NEXT.compare_exchange(0, seed(), Ordering::SeqCst, Ordering::SeqCst);
+    NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
 impl QueueItem {
@@ -75,6 +95,10 @@ impl From<Track> for QueueItem {
             replaygain: t.replaygain,
             rg_measured: t.rg_measured,
             stream_url: None,
+            uid: 0,
+            added_by: None,
+            added_by_name: None,
+            added_at: None,
         }
     }
 }
@@ -111,6 +135,10 @@ pub enum Cmd {
     /// Move the item at `from` to `to` (playback goes on; audio decoded ahead is redone if the
     /// next track changed).
     Move { from: usize, to: usize },
+    /// Remove the item with this id (if it's still there).
+    RemoveItem(u64),
+    /// Move the item with this id after the one with id `after` (`None`: to the top).
+    MoveItem { uid: u64, after: Option<u64> },
     Clear,
     Play,
     Pause,

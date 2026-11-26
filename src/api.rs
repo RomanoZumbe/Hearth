@@ -201,6 +201,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/queue", post(zone_queue).delete(zone_clear))
         .route("/api/zones/{id}/queue/{index}", axum::routing::delete(zone_remove))
         .route("/api/zones/{id}/queue/move", post(zone_move))
+        .route("/api/zones/{id}/queue/item/{uid}", axum::routing::delete(zone_remove_item))
+        .route("/api/zones/{id}/queue/move_item", post(zone_move_item))
         .route("/api/zones/{id}/control", post(zone_control))
         .route("/api/zones/{id}/group", post(zone_group))
         .route("/api/zones/{id}/ungroup", post(zone_ungroup))
@@ -225,6 +227,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/playlists/{id}/tracks", post(playlist_add))
         .route("/api/playlists/{id}/tracks/{index}", axum::routing::delete(playlist_remove))
         .route("/api/playlists/{id}/move", post(playlist_move))
+        .route("/api/playlists/{id}/entries/{uid}", axum::routing::delete(playlist_entry_remove))
+        .route("/api/playlists/{id}/move_entry", post(playlist_entry_move))
         .route("/api/tags", get(tags_list).post(tag_create))
         .route("/api/tags/categories", get(categories_list).post(category_create))
         .route("/api/tags/categories/{id}", axum::routing::patch(category_update).delete(category_delete))
@@ -1247,8 +1251,72 @@ async fn alarm_test(State(s): State<AppState>, Path(id): Path<String>) -> Result
 
 // ---------- playlists & favourites ----------
 
-async fn playlists(State(s): State<AppState>) -> ApiResult<Value> {
-    Ok(Json(json!(s.lib.playlists()?)))
+/// What someone may do with a playlist (multi-user phase 3). Before there are users: anything.
+/// Private playlists are their owner's alone; shared ones others may play; collaborative ones
+/// anyone let in may add to, and those who may make playlists may reorder. Owners and admins
+/// edit (rename, delete, visibility, reorder anything).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+struct PlRights {
+    see: bool,
+    edit: bool,
+    add: bool,
+    reorder: bool,
+}
+
+fn pl_rights(s: &AppState, who: &crate::auth::Who, p: &crate::library::collections::Playlist) -> PlRights {
+    use crate::auth::Who;
+    if matches!(who, Who::Open | Who::Key) {
+        return PlRights { see: true, edit: true, add: true, reorder: true };
+    }
+    let settings = s.zones.settings();
+    let mine = who.user().is_some_and(|u| p.owner == Some(u.id));
+    let may_make = crate::permissions::allowed(settings, who, crate::permissions::Cap::Playlists);
+    let see = p.visibility != "private" || mine;
+    let edit = see && (mine || who.is_admin());
+    let collab = p.visibility == "collaborative";
+    PlRights { see, edit, add: see && (edit || collab), reorder: see && (edit || (collab && may_make)) }
+}
+
+fn user_names(s: &AppState) -> std::collections::HashMap<i64, String> {
+    crate::users::list(s.zones.settings()).unwrap_or_default().into_iter().map(|u| (u.id, u.name)).collect()
+}
+
+fn playlist_json(s: &AppState, who: &crate::auth::Who, p: &crate::library::collections::Playlist, names: &std::collections::HashMap<i64, String>) -> Value {
+    let r = pl_rights(s, who, p);
+    let mut v = json!(p);
+    v["owner_name"] = json!(p.owner.and_then(|o| names.get(&o)));
+    v["mine"] = json!(who.user().is_some_and(|u| p.owner == Some(u.id)));
+    v["can"] = json!(r);
+    v
+}
+
+/// A playlist someone may see (others' private ones don't exist for them).
+fn visible_playlist(s: &AppState, who: &crate::auth::Who, id: i64) -> Result<(crate::library::collections::Playlist, PlRights), ApiError> {
+    let p = s.lib.playlists()?.into_iter().find(|p| p.id == id).ok_or_else(|| not_found("playlist"))?;
+    let r = pl_rights(s, who, &p);
+    if !r.see {
+        return Err(not_found("playlist"));
+    }
+    Ok((p, r))
+}
+
+fn pl_refuse(what: &str) -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, format!("you may not {what} this playlist"))
+}
+
+fn pl_changed(s: &AppState, id: i64) {
+    let _ = s.events.send(Event::PlaylistChanged { id });
+}
+
+fn pl_gone(e: anyhow::Error) -> ApiError {
+    let msg = e.to_string();
+    if msg.contains("any more") { ApiError(StatusCode::CONFLICT, msg) } else { e.into() }
+}
+
+async fn playlists(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    let names = user_names(&s);
+    let list: Vec<Value> = s.lib.playlists()?.iter().filter(|p| pl_rights(&s, &who, p).see).map(|p| playlist_json(&s, &who, p, &names)).collect();
+    Ok(Json(json!(list)))
 }
 
 #[derive(Deserialize)]
@@ -1258,6 +1326,8 @@ struct PlaylistCreate {
     track_ids: Vec<i64>,
     /// Save this zone's queue as the playlist.
     from_zone: Option<String>,
+    /// "private", "shared" (default) or "collaborative".
+    visibility: Option<String>,
 }
 
 /// A zone's queue as library track ids, plus what can't go into a playlist (radio, inputs,
@@ -1278,7 +1348,8 @@ fn queue_tracks(s: &AppState, zone: &str) -> Result<(Vec<i64>, BTreeMap<String, 
     Ok((ids, left_out))
 }
 
-async fn playlist_create(State(s): State<AppState>, Json(b): Json<PlaylistCreate>) -> ApiResult<Value> {
+async fn playlist_create(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<PlaylistCreate>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Playlists)?;
     let mut ids = b.track_ids;
     let mut left_out = BTreeMap::new();
     if let Some(z) = b.from_zone {
@@ -1289,27 +1360,56 @@ async fn playlist_create(State(s): State<AppState>, Json(b): Json<PlaylistCreate
         ids.extend(q);
         left_out = l;
     }
-    let id = s.lib.create_playlist(&b.name, &ids).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let owner = who.user().map(|u| u.id);
+    let id = s.lib.create_playlist_by(&b.name, &ids, owner, b.visibility.as_deref().unwrap_or("shared")).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    pl_changed(&s, id);
     Ok(Json(json!({ "id": id, "added": ids.len(), "left_out": left_out })))
 }
 
-async fn playlist_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
-    let (p, tracks) = s.lib.playlist(id)?.ok_or_else(|| not_found("playlist"))?;
-    Ok(Json(json!({ "playlist": p, "tracks": tracks })))
+async fn playlist_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>) -> ApiResult<Value> {
+    visible_playlist(&s, &who, id)?;
+    let (p, entries) = s.lib.playlist_entries(id)?.ok_or_else(|| not_found("playlist"))?;
+    let names = user_names(&s);
+    let tracks: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            let mut v = json!(e);
+            v["added_by_name"] = json!(e.added_by.and_then(|u| names.get(&u)));
+            v["mine"] = json!(who.user().is_some_and(|u| e.added_by == Some(u.id)));
+            v
+        })
+        .collect();
+    Ok(Json(json!({ "playlist": playlist_json(&s, &who, &p, &names), "tracks": tracks })))
 }
 
 #[derive(Deserialize)]
-struct NameBody {
-    name: String,
+struct PlaylistPatch {
+    name: Option<String>,
+    visibility: Option<String>,
 }
 
-async fn playlist_rename(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<NameBody>) -> Result<StatusCode, ApiError> {
-    s.lib.rename_playlist(id, &b.name).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+async fn playlist_rename(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<PlaylistPatch>) -> Result<StatusCode, ApiError> {
+    let (_, r) = visible_playlist(&s, &who, id)?;
+    if !r.edit {
+        return Err(pl_refuse("change"));
+    }
+    if let Some(n) = &b.name {
+        s.lib.rename_playlist(id, n).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
+    if let Some(v) = &b.visibility {
+        s.lib.set_playlist_visibility(id, v).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
+    pl_changed(&s, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn playlist_delete(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+async fn playlist_delete(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    let (_, r) = visible_playlist(&s, &who, id)?;
+    if !r.edit {
+        return Err(pl_refuse("delete"));
+    }
     s.lib.delete_playlist(id)?;
+    pl_changed(&s, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1323,7 +1423,11 @@ struct PlaylistAdd {
     position: Option<usize>,
 }
 
-async fn playlist_add(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> ApiResult<Value> {
+async fn playlist_add(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> ApiResult<Value> {
+    let (_, r) = visible_playlist(&s, &who, id)?;
+    if !r.add {
+        return Err(pl_refuse("add to"));
+    }
     let mut ids = b.track_ids;
     let mut left_out = BTreeMap::new();
     if let Some(a) = b.album_id {
@@ -1337,12 +1441,19 @@ async fn playlist_add(State(s): State<AppState>, Path(id): Path<i64>, Json(b): J
         ids.extend(q);
         left_out = l;
     }
-    s.lib.add_to_playlist(id, &ids, b.position).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    s.lib.add_to_playlist_by(id, &ids, b.position, who.user().map(|u| u.id)).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    pl_changed(&s, id);
     Ok(Json(json!({ "added": ids.len(), "left_out": left_out })))
 }
 
-async fn playlist_remove(State(s): State<AppState>, Path((id, index)): Path<(i64, usize)>) -> Result<StatusCode, ApiError> {
+/// The old way, by position (kept for older clients): for those who may reorder the playlist.
+async fn playlist_remove(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path((id, index)): Path<(i64, usize)>) -> Result<StatusCode, ApiError> {
+    let (_, r) = visible_playlist(&s, &who, id)?;
+    if !r.reorder {
+        return Err(pl_refuse("change"));
+    }
     s.lib.remove_from_playlist(id, index).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    pl_changed(&s, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1352,8 +1463,42 @@ struct MoveBody {
     to: usize,
 }
 
-async fn playlist_move(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<MoveBody>) -> Result<StatusCode, ApiError> {
+async fn playlist_move(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<MoveBody>) -> Result<StatusCode, ApiError> {
+    let (_, r) = visible_playlist(&s, &who, id)?;
+    if !r.reorder {
+        return Err(pl_refuse("reorder"));
+    }
     s.lib.move_in_playlist(id, b.from, b.to).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    pl_changed(&s, id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// An entry may be changed by those who may reorder the playlist, or by whoever added it (if
+/// they may still add to it).
+fn entry_rights(s: &AppState, who: &crate::auth::Who, id: i64, uid: i64) -> Result<(), ApiError> {
+    let (_, r) = visible_playlist(s, who, id)?;
+    let e = s.lib.playlist_entry(id, uid)?.ok_or_else(|| ApiError(StatusCode::CONFLICT, crate::library::collections::GONE.into()))?;
+    let mine = who.user().is_some_and(|u| e.added_by == Some(u.id));
+    if r.reorder || (mine && r.add) { Ok(()) } else { Err(pl_refuse("change entries others added to")) }
+}
+
+async fn playlist_entry_remove(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path((id, uid)): Path<(i64, i64)>) -> Result<StatusCode, ApiError> {
+    entry_rights(&s, &who, id, uid)?;
+    s.lib.remove_entry(id, uid).map_err(pl_gone)?;
+    pl_changed(&s, id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct EntryMove {
+    uid: i64,
+    after: Option<i64>,
+}
+
+async fn playlist_entry_move(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<EntryMove>) -> Result<StatusCode, ApiError> {
+    entry_rights(&s, &who, id, b.uid)?;
+    s.lib.move_entry(id, b.uid, b.after).map_err(pl_gone)?;
+    pl_changed(&s, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2099,6 +2244,7 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         stream_url: None,
         replaygain: None,
             rg_measured: false,
+            uid: 0, added_by: None, added_by_name: None, added_at: None,
     }
 }
 
@@ -2133,7 +2279,7 @@ async fn zone_radio(
 ) -> Result<StatusCode, ApiError> {
     may_play(&s, &who, &zone, true)?;
     let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
-    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
+    s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -2160,6 +2306,7 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
         stream_url: Some(st.url.clone()),
         replaygain: None,
             rg_measured: false,
+            uid: 0, added_by: None, added_by_name: None, added_at: None,
     })
 }
 
@@ -2178,6 +2325,7 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         stream_url: Some(format!("capture:{}", src.id)),
         replaygain: None,
             rg_measured: false,
+            uid: 0, added_by: None, added_by_name: None, added_at: None,
     }
 }
 
@@ -2345,7 +2493,7 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, axum::E
     crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
     crate::media::set_current(&src.id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let item = input_item(&src);
-    s.zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
+    s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -2399,6 +2547,56 @@ async fn permissions_put(State(s): State<AppState>, axum::Extension(who): axum::
     permissions_get(State(s), axum::Extension(who)).await
 }
 
+/// Who queued these items, and when (multi-user: shown in the queue; a listener may reorder or
+/// remove what they queued themselves).
+fn added_by(items: &mut [QueueItem], who: &crate::auth::Who) {
+    let now = chrono::Utc::now().timestamp_millis();
+    for q in items {
+        if let Some(u) = who.user() {
+            q.added_by = Some(u.id);
+            q.added_by_name = Some(u.name.clone());
+        }
+        q.added_at = Some(now);
+    }
+}
+
+/// A queue item to change by its id: it must still be there (409 otherwise), and the change is
+/// for those who may reorder, or for whoever queued it.
+fn own_or_reorder(s: &AppState, who: &crate::auth::Who, zone: &str, uid: u64) -> Result<(), ApiError> {
+    let snap = s.zones.snapshot(zone).ok_or_else(|| not_found("zone"))?;
+    if snap.external.is_some() {
+        return Err(ApiError(StatusCode::CONFLICT, "the speakers play this queue themselves; it can't be changed here".into()));
+    }
+    let item = snap.queue.iter().find(|q| q.uid == uid).ok_or_else(|| ApiError(StatusCode::CONFLICT, "that item isn't in the queue any more".into()))?;
+    let mine = who.user().is_some_and(|u| item.added_by == Some(u.id));
+    if mine { Ok(()) } else { crate::permissions::require(s.zones.settings(), who, crate::permissions::Cap::Reorder) }
+}
+
+async fn zone_remove_item(State(s): State<AppState>, Path((id, uid)): Path<(String, u64)>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> Result<StatusCode, ApiError> {
+    own_or_reorder(&s, &who, &id, uid)?;
+    s.zones.send(&id, Cmd::RemoveItem(uid))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct MoveItem {
+    uid: u64,
+    /// Put it after this item (absent or null: at the top).
+    after: Option<u64>,
+}
+
+async fn zone_move_item(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<MoveItem>) -> Result<StatusCode, ApiError> {
+    own_or_reorder(&s, &who, &id, b.uid)?;
+    if let Some(a) = b.after {
+        let snap = s.zones.snapshot(&id).ok_or_else(|| not_found("zone"))?;
+        if !snap.queue.iter().any(|q| q.uid == a) {
+            return Err(ApiError(StatusCode::CONFLICT, "the item to put it after isn't in the queue any more".into()));
+        }
+    }
+    s.zones.send(&id, Cmd::MoveItem { uid: b.uid, after: b.after })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Playing something in a zone: in an idle zone that's playing, in a busy one replacing; adding
 /// to the queue is its own ability (multi-user: only admins replace by default).
 fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> Result<(), ApiError> {
@@ -2415,6 +2613,7 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
         tracks.extend(s.lib.album_tracks(album)?);
     }
     if let Some(pl) = b.playlist_id {
+        visible_playlist(&s, &who, pl)?;
         tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
     }
     if let Some(q) = b.query.as_deref() {
@@ -2427,7 +2626,8 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     if tracks.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "nothing to queue".into()));
     }
-    let items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
+    let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
+    added_by(&mut items, &who);
     let n = items.len();
     let cmd = match b.mode {
         QueueMode::Replace => Cmd::SetQueue { items, start: b.start, position_ms: 0, play: true },

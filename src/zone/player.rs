@@ -536,7 +536,8 @@ impl Player {
                 }
                 coordinator.send(ctl);
             }
-            Cmd::SetQueue { items, start, position_ms, play } => {
+            Cmd::SetQueue { mut items, start, position_ms, play } => {
+                stamp(&mut items);
                 let start = start.min(items.len().saturating_sub(1));
                 self.state.lock().queue = items;
                 if self.state.lock().queue.is_empty() {
@@ -551,7 +552,8 @@ impl Player {
                     st.position_ms = position_ms;
                 }
             }
-            Cmd::Append(items) => {
+            Cmd::Append(mut items) => {
+                stamp(&mut items);
                 let was_empty = {
                     let mut st = self.state.lock();
                     let e = st.queue.is_empty();
@@ -562,7 +564,8 @@ impl Player {
                     self.start_at(0, 0.0);
                 }
             }
-            Cmd::InsertNext(items) => {
+            Cmd::InsertNext(mut items) => {
+                stamp(&mut items);
                 let mut st = self.state.lock();
                 // Right after the track being heard (audio decoded ahead is redone if needed).
                 let at = st.index.or(self.decode_index).map(|i| i + 1).unwrap_or(0).min(st.queue.len());
@@ -574,6 +577,25 @@ impl Player {
             }
             Cmd::Remove(i) => self.remove(i),
             Cmd::Move { from, to } => self.move_item(from, to),
+            // by item id: the position is looked up now, so edits from several people at once
+            // land on the item they meant (one that's gone is left alone)
+            Cmd::RemoveItem(uid) => {
+                let i = self.state.lock().queue.iter().position(|q| q.uid == uid);
+                if let Some(i) = i {
+                    self.remove(i);
+                }
+            }
+            Cmd::MoveItem { uid, after } => {
+                let (from, at) = {
+                    let st = self.state.lock();
+                    (st.queue.iter().position(|q| q.uid == uid), after.map(|a| st.queue.iter().position(|q| q.uid == a)))
+                };
+                match (from, at) {
+                    (Some(from), None) => self.move_item(from, 0),
+                    (Some(from), Some(Some(a))) if a != from => self.move_item(from, if from < a { a } else { a + 1 }),
+                    _ => {}
+                }
+            }
             Cmd::Clear => {
                 self.stop();
                 let mut st = self.state.lock();
@@ -941,6 +963,7 @@ impl Player {
                         stream_url: None,
                         replaygain: None,
             rg_measured: false,
+            uid: super::new_uid(), added_by: None, added_by_name: None, added_at: None,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));
@@ -1850,6 +1873,13 @@ impl Player {
 }
 
 /// Fisher–Yates with a tiny xorshift seeded from the clock (no rand dependency needed).
+/// Give queue items that don't have one their id.
+fn stamp(items: &mut [QueueItem]) {
+    for q in items.iter_mut().filter(|q| q.uid == 0) {
+        q.uid = super::new_uid();
+    }
+}
+
 /// Where the item at `i` ends up when the item at `from` moves to `to`.
 fn moved_index(i: usize, from: usize, to: usize) -> usize {
     if i == from {

@@ -81,8 +81,9 @@ def need(method, path):
         return "dynamic"
     if method == "GET":
         return None
-    if path in ("/api/zones/{id}/queue", "/api/zones/{id}/radio", "/api/zones/{id}/input", "/api/zones/{id}/play_service", "/api/zones/{id}/control"):
-        return "dynamic"
+    if path in ("/api/zones/{id}/queue", "/api/zones/{id}/radio", "/api/zones/{id}/input", "/api/zones/{id}/play_service", "/api/zones/{id}/control",
+                "/api/zones/{id}/queue/item/{uid}", "/api/zones/{id}/queue/move_item") or path.startswith("/api/playlists"):
+        return "dynamic"  # (phase 3: owners, collaboration and "added by" decide; tests/api/collab.py)
     table = [
         (("/api/zones/{id}/queue/{index}", "/api/zones/{id}/queue/move"), "reorder"),
         (("/api/zones/{id}/sleep", "/api/outputs/{id}/volume"), "control"),
@@ -93,7 +94,7 @@ def need(method, path):
     for paths, cap in table:
         if path in paths:
             return cap
-    for prefix, cap in [("/api/playlists", "playlists"), ("/api/favorites", "favorites"), ("/api/library/linked", "library"), ("/api/radio/stations", "library"),
+    for prefix, cap in [("/api/favorites", "favorites"), ("/api/library/linked", "library"), ("/api/radio/stations", "library"),
                         ("/api/alarms", "alarms"), ("/api/appearance", "appearance"), ("/api/themes", "appearance"), ("/api/waves", "appearance"),
                         ("/api/tags", "metadata"), ("/api/tracks/", "metadata"), ("/api/plays", "history"), ("/api/history", "history")]:
         if path.startswith(prefix):

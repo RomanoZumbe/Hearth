@@ -34,6 +34,8 @@ pub enum Event {
     MetaChanged { albums: Vec<i64>, moved: Vec<(i64, i64)> },
     /// Tags changed in the background (genres looked up online).
     TagsChanged,
+    /// A playlist was created, changed or deleted (open pages reload it).
+    PlaylistChanged { id: i64 },
     /// A track's audio analysis (waveform, loudness) is available.
     AnalysisUpdated { track_id: i64 },
     /// An appearance profile was created or changed (devices on it apply it).
