@@ -1,6 +1,6 @@
 # Plan: covers, metadata editing, album/track EQ
 
-Status: **planned** (2026-11-25). Self-contained; comes before `plan/recognition.md` unless
+Status: **all phases done (1–6)** (2026-11-25). Self-contained; comes before `plan/recognition.md` unless
 you say otherwise.
 
 ## Context

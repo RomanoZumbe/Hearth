@@ -15,6 +15,10 @@ WORK=${HEARTH_TEST_DIR:-${TMPDIR:-/tmp}/hearth-tests}
 BIN="$ROOT/target/release/hearth"
 mkdir -p "$WORK/logs"
 cd "$ROOT"
+# Never the real desktop session: what media players play comes from a fake busctl, with no
+# players unless a suite sets some (servers capturing system audio ask it, see hearth_core::mpris).
+NO_MPRIS="$WORK/no-mpris.json"; echo '{"players": []}' > "$NO_MPRIS"
+export HEARTH_BUSCTL="$ROOT/tests/fakes/fake_busctl.py" HEARTH_FAKE_MPRIS="$NO_MPRIS"
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 PASSED=""; FAILED=""
@@ -450,8 +454,24 @@ suite_wavegui()  {
     server basic "null_outputs = 1" "themes_dir = \"$d\""; run node tests/ui/wave.mjs web
 }
 suite_login()    { server basic "null_outputs = 1" 'access_key = "test-key-123"'; HEARTH_TEST_KEY=test-key-123 run node tests/ui/login.mjs web; }
+# multi-user phase 1: accounts (an open server; this machine outside the home network; an old server with the shared key)
+suite_users()    { server basic "null_outputs = 1" "endpoint_port = 19378"; HEARTH_DB="$WORK/$SUITE-$$.db" HEARTH_EP_PORT=19378 run python3 tests/api/users.py main "$ROOT"; }
+suite_usersaway() { server basic "null_outputs = 1" "endpoint_port = 19379" 'guest_networks = ["10.99.0.0/16"]'; HEARTH_EP_PORT=19379 run python3 tests/api/users.py away "$ROOT"; }
+suite_usersupgrade() { server basic "null_outputs = 1" "endpoint_port = 19380" 'access_key = "old-key-77"'; HEARTH_TEST_KEY=old-key-77 HEARTH_EP_PORT=19380 run python3 tests/api/users.py upgrade "$ROOT"; }
+suite_usersgui() { server basic "null_outputs = 1"; run node tests/ui/users.mjs web; }
+# drag and drop in queues and playlists; artist pictures
+suite_reorder()  { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/reorder.py; }
+suite_reordergui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/reorder.mjs web; }
+# the server's own system audio shows what its desktop player plays (fake busctl, a tone as the capture)
+suite_localmedia() {
+    m="$WORK/localmedia-mpris.json"; echo '{"players": []}' > "$m"
+    export HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -f lavfi -i sine=frequency=440:sample_rate=48000 -ac 2 -f s16le -" HEARTH_BUSCTL="$ROOT/tests/fakes/fake_busctl.py" HEARTH_FAKE_MPRIS="$m"
+    server basic "null_outputs = 1" "capture = true"
+    unset HEARTH_CAPTURE_CMD
+    run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
+}
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

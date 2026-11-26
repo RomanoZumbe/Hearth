@@ -14,6 +14,12 @@ name = "Hearth"
 # Require a key for the web interface, the API and endpoints (absent/empty: open to the LAN).
 # Browsers ask once and keep a cookie; endpoints use --key or HEARTH_KEY.
 # access_key = "a long random string"
+# Accounts: create the first admin in Settings → Users; people then log in with their own
+# password (or a PIN on shared screens). The access key then only serves devices (bridges,
+# kiosks, endpoints), as do device tokens made in Settings → Users.
+# Guests (listeners who haven't logged in), the PIN, and endpoints without a token are allowed
+# from these networks (default: the private ranges and this machine).
+# guest_networks = ["192.168.178.0/24", "127.0.0.0/8"]
 # hearth-bridge, Android and browser endpoint connections (0 disables). Discovery answers on UDP 9332.
 endpoint_port = 9331
 # Delay from decode to playback. Raise it on Wi-Fi for endpoints.

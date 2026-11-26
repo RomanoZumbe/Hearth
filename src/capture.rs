@@ -423,6 +423,11 @@ impl Backend for LocalBackend {
         let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let generation = self.generation.clone();
         *self.child.lock() = Some(child);
+        // what this machine's media player plays (MPRIS), for zones playing its system audio
+        let (g2, id) = (generation.clone(), src.id.clone());
+        let _ = std::thread::Builder::new().name("media-info-local".into()).spawn(move || {
+            hearth_core::mpris::watch("system", || g2.load(Ordering::SeqCst) == my_gen, |m| crate::recognize::set(&id, m));
+        });
         std::thread::Builder::new().name("capture-local".into()).spawn(move || {
             read_chunks(stdout, |chunk| {
                 src.publish(chunk);

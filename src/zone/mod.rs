@@ -108,6 +108,9 @@ pub enum Cmd {
     Append(Vec<QueueItem>),
     InsertNext(Vec<QueueItem>),
     Remove(usize),
+    /// Move the item at `from` to `to` (playback goes on; audio decoded ahead is redone if the
+    /// next track changed).
+    Move { from: usize, to: usize },
     Clear,
     Play,
     Pause,

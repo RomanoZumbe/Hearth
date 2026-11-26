@@ -74,6 +74,7 @@ check("hearth may restart and shut down, nothing else", "NOPASSWD: /usr/bin/syst
 check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hearth-power") or "0440" in debugfs("stat /etc/sudoers.d/hearth-power"), debugfs("stat /etc/sudoers.d/hearth-power")[:300])
 check("sudo installed", exists("/usr/bin/sudo"))
 check("ir-keytable installed (IR remotes)", exists("/usr/bin/ir-keytable"))
+check("fpcalc installed (AcoustID recognition of inputs)", exists("/usr/bin/fpcalc"))
 # the server role
 check("server role: the web app and themes", exists("/opt/hearth/share/web/index.html") and exists("/opt/hearth/share/web/app.js") and exists("/opt/hearth/share/themes/dracula.toml"))
 check("…no personal themes from the build machine", "custom-" not in debugfs("ls /opt/hearth/share/themes"), debugfs("ls /opt/hearth/share/themes")[:400])

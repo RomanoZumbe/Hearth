@@ -69,7 +69,7 @@ pub fn start_scan(s: &AppState) -> bool {
     true
 }
 
-pub struct ApiError(StatusCode, String);
+pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -85,9 +85,9 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
-type ApiResult<T> = Result<Json<T>, ApiError>;
+pub(crate) type ApiResult<T> = Result<Json<T>, ApiError>;
 
-fn not_found(what: &str) -> ApiError {
+pub(crate) fn not_found(what: &str) -> ApiError {
     ApiError(StatusCode::NOT_FOUND, format!("no such {what}"))
 }
 
@@ -97,7 +97,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/library/stats", get(lib_stats))
         .route("/api/library/scan", post(lib_scan))
         .route("/api/artists", get(artists))
-        .route("/api/artists/{id}/image", get(artist_image).delete(artist_image_reject))
+        .route("/api/artists/{id}/image", get(artist_image).put(artist_image_put).delete(artist_image_reject).layer(axum::extract::DefaultBodyLimit::max(5 << 20)))
         .route("/api/themes", get(themes).post(theme_save))
         .route("/api/themes/import", post(theme_import))
         .route("/api/themes/{id}", axum::routing::delete(theme_delete))
@@ -199,6 +199,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}", get(zone))
         .route("/api/zones/{id}/queue", post(zone_queue).delete(zone_clear))
         .route("/api/zones/{id}/queue/{index}", axum::routing::delete(zone_remove))
+        .route("/api/zones/{id}/queue/move", post(zone_move))
         .route("/api/zones/{id}/control", post(zone_control))
         .route("/api/zones/{id}/group", post(zone_group))
         .route("/api/zones/{id}/ungroup", post(zone_ungroup))
@@ -239,18 +240,32 @@ pub fn router(state: AppState) -> Router {
         .route("/bridge/{arch}/hearth-bridge", get(bridge_build_file))
         .route("/api/login", post(crate::auth::login))
         .route("/api/logout", post(crate::auth::logout))
+        .route("/api/setup", post(crate::auth::setup))
+        .route("/api/me", get(crate::auth::me).patch(crate::auth::me_update))
+        .route("/api/me/sessions", get(crate::auth::me_sessions))
+        .route("/api/me/sessions/{id}", axum::routing::delete(crate::auth::me_session_end))
+        .route("/api/me/tokens", post(crate::auth::me_token))
+        .route("/api/me/device", post(crate::auth::me_device))
+        .route("/api/users", get(crate::auth::users_list).post(crate::auth::user_create))
+        .route("/api/users/{id}", axum::routing::patch(crate::auth::user_update).delete(crate::auth::user_delete))
+        .route("/api/users/{id}/sessions", get(crate::auth::user_sessions).delete(crate::auth::user_sessions_end))
+        .route("/api/devices", get(crate::auth::devices_list).post(crate::auth::device_create))
+        .route("/api/devices/{id}", axum::routing::delete(crate::auth::device_delete))
+        .route("/api/settings/access", get(crate::auth::access_get).put(crate::auth::access_put))
         .route("/stream/{file}", get(stream))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
         .with_state(state)
 }
 
-async fn status(State(s): State<AppState>, headers: axum::http::HeaderMap, uri: axum::http::Uri) -> ApiResult<Value> {
-    // Without the key: just enough for clients to recognise the server and ask for the key.
-    if !crate::auth::authorized(&s, &headers, uri.query()) {
-        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "authorized": false, "library": null, "https_port": s.https_port })));
+async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    let users = crate::users::any(s.zones.settings());
+    // Without the key or a login: just enough for clients to recognise the server and log in.
+    if matches!(who, crate::auth::Who::Nobody) {
+        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
     }
     Ok(Json(json!({
-        "auth": s.access_key.is_some(),
+        "auth": s.access_key.is_some() || users,
+        "users": users,
         "authorized": true,
         "name": "Hearth",
         "version": env!("CARGO_PKG_VERSION"),
@@ -816,11 +831,32 @@ async fn discogs_token_put(State(s): State<AppState>, Json(b): Json<DiscogsToken
     Ok(Json(json!({ "configured": s.lib.discogs_token().is_some() })))
 }
 
-async fn artist_image(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
+/// An artist's picture. The browser checks back each time (cheap: ETag → 304), so a new or
+/// removed picture shows at once.
+async fn artist_image(State(s): State<AppState>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
     let lib = s.lib.clone();
+    let version = { let lib = lib.clone(); blocking(move || lib.artist_image_version(id)).await? };
+    let etag = version.map(|v| format!("\"a{id}-{v}\""));
+    if let Some(e) = &etag {
+        if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(e.as_str()) {
+            return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, e.clone()), (header::CACHE_CONTROL, "no-cache".into())]).into_response());
+        }
+    }
     let img = blocking(move || lib.artist_image(id)).await?;
     let (data, mime) = img.ok_or_else(|| not_found("artist image"))?;
-    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
+    let mut res = ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache".into())], data).into_response();
+    if let Some(e) = etag.and_then(|e| axum::http::HeaderValue::from_str(&e).ok()) {
+        res.headers_mut().insert(header::ETAG, e);
+    }
+    Ok(res)
+}
+
+/// Upload a picture for an artist (JPEG, PNG or WebP; the web app scales big ones down).
+async fn artist_image_put(State(s): State<AppState>, Path(id): Path<i64>, body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
+    let lib = s.lib.clone();
+    blocking(move || lib.set_artist_image(id, &body)).await?;
+    let _ = s.events.send(Event::ArtUpdated { kind: "artist".into(), id });
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn album_art_reject(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
@@ -1883,7 +1919,7 @@ fn upnp_handle(s: &AppState) -> Result<Arc<crate::upnp::Handle>, ApiError> {
     s.upnp.clone().ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "network discovery is disabled (upnp = false)".into()))
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ApiError> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(Into::into)
 }
 
@@ -2374,6 +2410,25 @@ async fn zone_remove(
     Path((id, index)): Path<(String, usize)>,
 ) -> Result<StatusCode, ApiError> {
     s.zones.send(&id, Cmd::Remove(index))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct QueueMove {
+    from: usize,
+    to: usize,
+}
+
+/// Reorder the queue (drag and drop). Not for queues the speakers play from themselves.
+async fn zone_move(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<QueueMove>) -> Result<StatusCode, ApiError> {
+    let snap = s.zones.snapshot(&id).ok_or_else(|| not_found("zone"))?;
+    if snap.external.is_some() {
+        return Err(ApiError(StatusCode::CONFLICT, "the speakers play this queue themselves; it can't be reordered here".into()));
+    }
+    if b.from >= snap.queue.len() || b.to >= snap.queue.len() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "position out of range".into()));
+    }
+    s.zones.send(&id, Cmd::Move { from: b.from, to: b.to })?;
     Ok(StatusCode::NO_CONTENT)
 }
 

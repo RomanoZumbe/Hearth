@@ -1,6 +1,6 @@
 # Plan: what plays on live inputs (recognition and display)
 
-Status: **planned** (2026-11-25). Self-contained.
+Status: **all phases done (1–4)** (2026-11-25). Self-contained.
 
 ## Context
 You want Hearth to find out what music plays on every live input (line in, system sound of a

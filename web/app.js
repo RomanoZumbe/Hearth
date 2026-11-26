@@ -56,6 +56,7 @@ function artBox(kind, id, title, extraClass = "") {
   const box = h("div", {
     class: `art ${extraClass}`,
     "data-art": id != null ? `${kind}:${id}` : null,
+    "data-title": kind === "artist" ? title : null,
     style: { background: `linear-gradient(135deg, hsl(${hue} 45% 38%), hsl(${(hue + 40) % 360} 50% 22%))` },
   }, h("span", { class: "initials" }, initials(title)));
   if (id != null && !artMissing.has(`${kind}:${id}`)) attachImage(box, kind, id);
@@ -423,6 +424,7 @@ const BD = { key: null, front: 0 }; // ambient background: current cover, visibl
 
 /** New artwork arrived from the server: fill in matching placeholders already on screen. */
 function onArtUpdated(kind, id) {
+  if (kind === "artist" && !artMissing.has(`artist:${id}`)) return onArtistPictureChanged(id);
   const key = `${kind}:${id}`;
   artMissing.delete(key);
   for (const box of document.querySelectorAll(`.art[data-art="${key}"]`)) {
@@ -446,8 +448,9 @@ async function api(path, opts = {}) {
   }
   const res = await fetch(`/api${path}`, init);
   if (res.status === 401 && path !== "/login") {
+    try { if ((await res.clone().json()).users) ME.mode = "users"; } catch { /* not JSON */ }
     showLogin();
-    throw new Error("Access key required");
+    throw new Error(ME.mode === "users" ? "Please log in" : "Access key required");
   }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
@@ -459,8 +462,10 @@ async function api(path, opts = {}) {
 }
 const post = (path, body = {}) => api(path, { method: "POST", body });
 
-/// The server has an access key: ask for it once; it's then kept in an HttpOnly cookie.
+/// The server has an access key: ask for it once; it's then kept in an HttpOnly cookie. With
+/// users: the login page for people.
 function showLogin(message) {
+  if (ME.mode === "users") return showUserLogin({ message });
   if (document.querySelector(".login-screen")) return;
   const input = h("input", { type: "password", class: "rename-input", placeholder: "Access key", autocomplete: "current-password", "aria-label": "Access key" });
   const err = h("div", { class: "small", style: { color: "var(--danger)", minHeight: "1.4em" } }, message || "");
@@ -483,6 +488,371 @@ function showLogin(message) {
   document.body.append(h("div", { class: "login-screen" }, form));
   setTimeout(() => input.focus(), 0);
 }
+// ---------- people (multi-user plan phase 1) ----------
+/// Who this is (`/api/me`): the mode ("open", "key", "users"), the person, device or guest,
+/// whether they're an admin, and what the login page offers (guests here, the PIN people).
+const ME = { mode: "open", setup: true, who: null, admin: true, guests: false, guest_here: false, pin_users: [] };
+const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
+const initialsOf = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+function avatar(u, cls = "") {
+  if (!u) return h("span", { class: `avatar guest ${cls}`, "aria-hidden": "true" }, icon("artist"));
+  return h("span", { class: `avatar ${cls}`, style: { background: u.color }, "aria-hidden": "true" }, initialsOf(u.name));
+}
+async function refreshMe() {
+  try {
+    const r = await fetch("/api/me");
+    if (!r.ok) return false;
+    Object.assign(ME, await r.json());
+    return true;
+  } catch { return false; }
+}
+async function loadMe() {
+  if (!(await refreshMe())) return;
+  if (ME.mode === "users" && !ME.who) showLogin();
+  renderUserMenu();
+  if (route().name === "settings") renderSettings();
+}
+window.hearthMe = loadMe; // tests: what a reload would show
+/// After logging in: inside the Android app, the app's own services (speaker, media controls)
+/// get a device token of their own, then the page reloads as the new person.
+async function afterLogin() {
+  const app = window.HearthApp;
+  try {
+    if (app?.setDeviceToken && !app.hasDeviceToken?.()) {
+      const model = (navigator.userAgent.match(/Android[^;)]*;\s*([^;)]+)/) || [])[1];
+      const r = await post("/me/device", { label: `Android app${model ? ` (${model.trim()})` : ""}` });
+      app.setDeviceToken(r.token);
+    }
+    app?.loggedIn?.();
+  } catch { /* not in the app, or an old app */ }
+  location.reload();
+}
+async function logOut() {
+  await fetch("/api/logout", { method: "POST" });
+  location.reload();
+}
+
+/// The login page for people: name and password, or (on the home network, for those who have
+/// one) a PIN. `closable`: opened from the menu (a guest logging in, switching person).
+function showUserLogin({ message = "", closable = false, pin = false } = {}) {
+  if (document.querySelector(".login-screen")) return;
+  const pins = ME.pin_users || [];
+  let mode = pin && pins.length ? "pin" : "password";
+  let picked = pins.length === 1 ? pins[0] : null;
+  const err = h("div", { class: "small login-err", role: "alert" }, message);
+  const name = h("input", { class: "rename-input", name: "username", placeholder: "Name", autocomplete: "username", "aria-label": "Name" });
+  const pw = h("input", { type: "password", class: "rename-input", name: "password", placeholder: "Password", autocomplete: "current-password", "aria-label": "Password" });
+  const pinIn = h("input", { type: "password", class: "rename-input pin-input", inputmode: "numeric", maxlength: 6, autocomplete: "off", placeholder: "PIN", "aria-label": "PIN" });
+  const body = h("div", { class: "login-body", style: { display: "grid", gap: "10px" } });
+  const submitBtn = h("button", { class: "btn primary", type: "submit" }, "Log in");
+  const seg = pins.length ? h("div", { class: "seg", role: "group", "aria-label": "How to log in" },
+    [["password", "Password"], ["pin", "PIN"]].map(([k, l]) => h("button", { type: "button", "data-mode": k, onclick: () => { mode = k; err.textContent = ""; paint(); } }, l))) : null;
+  const paint = () => {
+    seg?.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    if (mode === "password") {
+      body.replaceChildren(name, pw);
+      submitBtn.textContent = "Log in";
+      setTimeout(() => (name.value ? pw : name).focus(), 0);
+    } else {
+      body.replaceChildren(
+        h("div", { class: "pin-people", role: "radiogroup", "aria-label": "Who are you?" }, pins.map((u) => h("button", { type: "button", class: `pin-person${picked?.id === u.id ? " on" : ""}`, role: "radio", "aria-checked": String(picked?.id === u.id), "data-user": u.id,
+          onclick: () => { picked = u; paint(); } }, avatar(u, "lg"), h("span", { class: "small" }, u.name)))),
+        pinIn);
+      submitBtn.textContent = "Switch";
+      setTimeout(() => (picked ? pinIn : body.querySelector(".pin-person"))?.focus(), 0);
+    }
+  };
+  const submit = async (e) => {
+    e?.preventDefault();
+    err.textContent = "";
+    const payload = mode === "pin" ? (picked ? { name: picked.name, pin: pinIn.value } : null) : { name: name.value.trim(), password: pw.value };
+    if (!payload) { err.textContent = "Pick who you are."; return; }
+    if (mode === "password" && (!payload.name || !payload.password)) { err.textContent = "Your name and password, please."; return; }
+    submitBtn.disabled = true;
+    const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).catch(() => null);
+    submitBtn.disabled = false;
+    if (r?.ok) return afterLogin();
+    let msg = "That didn't work.";
+    try { msg = (await r.json()).error || msg; } catch { /* not JSON */ }
+    err.textContent = msg.charAt(0).toUpperCase() + msg.slice(1) + (msg.endsWith(".") ? "" : ".");
+    (mode === "pin" ? pinIn : pw).select();
+  };
+  const close = () => screen.remove();
+  const form = h("form", { class: "login-card", onsubmit: submit },
+    h("svg", { class: "login-flame" }, h("use", { href: "#i-flame" })),
+    h("h1", {}, "Hearth"),
+    h("p", { class: "muted" }, closable && meUser() ? "Switch to someone else." : "Log in to Hearth."),
+    seg, body, err, submitBtn,
+    ME.guest_here && !meUser() ? h("button", { type: "button", class: "btn ghost", "data-action": "guest", onclick: close }, "Continue as guest") : null);
+  const screen = h("div", { class: "login-screen" }, form,
+    closable ? h("button", { type: "button", class: "icon-btn login-close", title: "Close", "aria-label": "Close", onclick: close }, icon("x")) : null);
+  document.body.append(screen);
+  paint();
+}
+
+/// The person in the top bar: their avatar and name; the menu has their account, switching
+/// person (PIN) and logging out. Only once there are users.
+function renderUserMenu() {
+  const btn = $("#user-btn");
+  if (!btn) return;
+  btn.hidden = ME.mode !== "users" || !ME.who;
+  if (btn.hidden) return;
+  const u = meUser();
+  const label = u ? u.name : ME.who.kind === "device" ? ME.who.label : "Guest";
+  btn.replaceChildren(avatar(u), h("span", { class: "ub-name ellipsis" }, label));
+  btn.title = u ? `${u.name} (${u.role})` : label;
+  btn.setAttribute("aria-label", `Account: ${label}`);
+  btn.onclick = () => popover(btn, (pop) => {
+    pop.classList.add("user-menu");
+    pop.append(h("div", { class: "um-head" }, avatar(u, "lg"), h("div", { class: "grow", style: { minWidth: 0 } },
+      h("div", { class: "ellipsis", style: { fontWeight: 600 } }, label),
+      h("div", { class: "small muted um-role" }, u ? u.role : ME.who.kind === "device" ? "device" : "listener, not logged in"))));
+    const item = (ic, text, onclick, action) => h("button", { class: "pi", "data-action": action, onclick: () => { closePopover(); onclick(); } }, icon(ic), h("span", { class: "grow" }, text));
+    if (u) pop.append(item("gear", "Account", () => { location.hash = "#/settings/account"; }, "account"));
+    // who has a PIN may have changed since the page loaded
+    const fresh = (opts) => async () => { await refreshMe(); showUserLogin(opts); };
+    if (ME.pin_users?.length) pop.append(item("artist", u ? "Switch person" : "Switch in with PIN", fresh({ closable: true, pin: true }), "switch"));
+    if (!u) pop.append(item("artist", "Log in", fresh({ closable: true }), "login"));
+    if (u) pop.append(item("x", "Log out", logOut, "logout"));
+  });
+}
+
+const ROLES = [["admin", "Admin"], ["user", "User"], ["listener", "Listener"]];
+const ROLE_HELP = "Admins change everything; users add to and reorder playlists and queues; listeners only add. (What each role may do comes in the next step; for now only managing people is limited to admins.)";
+const SESSION_KIND = { web: "Browser", pin: "PIN switch", api: "API token" };
+const secs = (s) => (s ? ago(s * 1000) : "never");
+const field = (label, input) => h("label", {}, h("span", {}, label), input);
+/// A token shown once, with a copy button.
+function tokenBox(token, note) {
+  return h("div", { class: "token-box", role: "status" }, h("code", { class: "token" }, token),
+    h("button", { class: "btn ghost small", onclick: async () => { try { await navigator.clipboard.writeText(token); toast("Copied"); } catch { toast("Copy not available here", true); } } }, "Copy"),
+    h("div", { class: "small muted", style: { flexBasis: "100%" } }, note));
+}
+
+/// Settings → Users. Before there are users: create the first admin. After: guests, people,
+/// device tokens (admins only).
+function settingsUsers() {
+  const box = h("div", { class: "users-settings" });
+  if (ME.setup) {
+    const name = h("input", { class: "rename-input", autocomplete: "username", maxlength: 40, "aria-label": "Your name" });
+    const pw = h("input", { type: "password", class: "rename-input", autocomplete: "new-password", "aria-label": "Password" });
+    const pw2 = h("input", { type: "password", class: "rename-input", autocomplete: "new-password", "aria-label": "Password again" });
+    const pin = h("input", { type: "password", class: "rename-input", inputmode: "numeric", maxlength: 6, autocomplete: "off", "aria-label": "PIN (optional)" });
+    const err = h("div", { class: "small login-err", role: "alert" });
+    const create = async (e) => {
+      e.preventDefault();
+      err.textContent = "";
+      if (pw.value !== pw2.value) { err.textContent = "The two passwords aren't the same."; return; }
+      const r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value, password: pw.value, pin: pin.value || null }) });
+      if (r.ok) { toast("You're the admin now"); return afterLogin(); }
+      try { err.textContent = (await r.json()).error; } catch { err.textContent = `${r.status}`; }
+    };
+    box.append(h("div", { class: "settings-group setup" },
+      h("div", { class: "section-title", style: { marginTop: 0 } }, "Accounts"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } },
+        ME.mode === "key" ? "Hearth is open to whoever has the access key. " : "Hearth is open to everyone on your network. ",
+        "Create an admin account to give people their own logins. Guests on your home network can still listen without one (you can switch that off), and speakers, bridges and kiosk screens keep working.",
+        ME.mode === "key" ? " The access key then only serves devices." : ""),
+      h("form", { class: "people-form", onsubmit: create },
+        field("Your name", name), field("Password (at least 6 characters)", pw), field("Password again", pw2), field("PIN for quick switching (4–6 digits, optional)", pin),
+        h("button", { class: "btn primary", type: "submit" }, "Create admin and log in")),
+      err));
+    return box;
+  }
+  if (!ME.admin) return h("p", { class: "muted" }, "Only admins manage people.");
+  const people = h("div", { class: "device-list people-list" }, h("div", { class: "device-row muted" }, "Loading…"));
+  const devices = h("div", { class: "device-list devices-list" });
+  const devToken = h("div");
+  const guests = h("input", { type: "checkbox", "aria-label": "Guests can listen" });
+  const nets = h("div", { class: "small muted" });
+  let all = [];
+  const me = meUser();
+  const load = async () => {
+    const [list, devs, acc] = await Promise.all([api("/users"), api("/devices"), api("/settings/access")]);
+    all = list;
+    guests.checked = acc.guests;
+    nets.textContent = `Home network: ${acc.guest_networks.join(", ")}`;
+    people.replaceChildren(...list.map(personRow));
+    const owner = (id) => list.find((u) => u.id === id)?.name;
+    devices.replaceChildren(...(devs.length ? devs.map((d) => h("div", { class: "device-row", "data-device": d.id },
+      h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, d.label),
+        h("div", { class: "small muted" }, [owner(d.owner) ? `added by ${owner(d.owner)}` : null, `added ${secs(d.created)}`, `last used ${secs(d.last_used)}`].filter(Boolean).join(" · "))),
+      h("button", { class: "btn ghost small", onclick: async () => {
+        if (!window.confirm(`Revoke the token of ${d.label}? It can't connect with it any more.`)) return;
+        await attempt(() => api(`/devices/${d.id}`, { method: "DELETE" }), "Token revoked");
+        load();
+      } }, "Revoke"))) : [h("div", { class: "device-row muted small" }, "No device tokens yet.")]));
+  };
+  const personRow = (u) => {
+    const self = me?.id === u.id;
+    const edit = h("div", { class: "person-edit", hidden: true });
+    const role = h("select", { class: "select small", "aria-label": `Role of ${u.name}`, disabled: self && u.role === "admin" && all.filter((x) => x.role === "admin" && !x.disabled).length < 2 },
+      ROLES.map(([k, l]) => h("option", { value: k, selected: u.role === k }, l)));
+    role.addEventListener("change", async () => { await attempt(() => api(`/users/${u.id}`, { method: "PATCH", body: { role: role.value } }), `${u.name} is now ${role.value === "admin" ? "an admin" : `a ${role.value}`}`); load(); });
+    const openEdit = (what) => {
+      const input = what === "pin"
+        ? h("input", { type: "password", class: "rename-input", inputmode: "numeric", maxlength: 6, autocomplete: "off", placeholder: "New PIN (4–6 digits)", "aria-label": `New PIN for ${u.name}` })
+        : h("input", { type: "password", class: "rename-input", autocomplete: "new-password", placeholder: "New password", "aria-label": `New password for ${u.name}` });
+      const save = async () => {
+        const ok = await attempt(() => api(`/users/${u.id}`, { method: "PATCH", body: { [what]: input.value } }), what === "pin" ? "PIN set" : "Password changed");
+        if (ok) load();
+      };
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
+      edit.replaceChildren(input, h("button", { class: "btn primary small", onclick: save }, "Save"),
+        what === "pin" && u.has_pin ? h("button", { class: "btn ghost small", onclick: async () => { await attempt(() => api(`/users/${u.id}`, { method: "PATCH", body: { pin: null } }), "PIN removed"); load(); } }, "Remove PIN") : null,
+        h("button", { class: "btn ghost small", onclick: () => { edit.hidden = true; } }, "Cancel"));
+      edit.hidden = false;
+      setTimeout(() => input.focus(), 0);
+    };
+    return h("div", { class: `device-row${u.disabled ? " person-off" : ""}`, "data-user": u.id },
+      h("div", { class: "person-main" }, avatar(u), h("div", { style: { minWidth: 0 } },
+        h("div", { class: "ellipsis", style: { fontWeight: 600 } }, u.name, self ? h("span", { class: "muted small" }, " (you)") : null, u.disabled ? h("span", { class: "badge" }, "disabled") : null),
+        h("div", { class: "small muted" }, [`last seen ${secs(u.last_seen)}`, `${u.sessions} login${u.sessions === 1 ? "" : "s"}`, u.has_pin ? "PIN" : null].filter(Boolean).join(" · ")))),
+      h("div", { class: "person-actions" }, role,
+        h("button", { class: "btn ghost small", "data-action": "password", onclick: () => openEdit("password") }, "Password"),
+        h("button", { class: "btn ghost small", "data-action": "pin", onclick: () => openEdit("pin") }, u.has_pin ? "PIN" : "Set PIN"),
+        u.sessions ? h("button", { class: "btn ghost small", "data-action": "end", onclick: async () => {
+          if (self && !window.confirm("This logs you out here too.")) return;
+          await attempt(() => api(`/users/${u.id}/sessions`, { method: "DELETE" }), `${u.name}'s logins ended`);
+          if (self) location.reload(); else load();
+        } }, "End logins") : null,
+        self ? null : h("button", { class: "btn ghost small", "data-action": "disable", onclick: async () => {
+          await attempt(() => api(`/users/${u.id}`, { method: "PATCH", body: { disabled: !u.disabled } }), u.disabled ? `${u.name} can log in again` : `${u.name} can't log in now`);
+          load();
+        } }, u.disabled ? "Enable" : "Disable"),
+        self ? null : h("button", { class: "icon-btn sm", title: `Delete ${u.name}`, "aria-label": `Delete ${u.name}`, "data-action": "delete", onclick: async () => {
+          if (!window.confirm(`Delete ${u.name}? Their logins end.`)) return;
+          await attempt(() => api(`/users/${u.id}`, { method: "DELETE" }), `${u.name} deleted`);
+          load();
+        } }, icon("x"))),
+      edit);
+  };
+  guests.addEventListener("change", async () => {
+    await attempt(() => api("/settings/access", { method: "PUT", body: { guests: guests.checked } }), guests.checked ? "Guests can listen" : "Guests need to log in now");
+    ME.guests = guests.checked;
+  });
+  // add a person
+  const nName = h("input", { class: "rename-input", maxlength: 40, autocomplete: "off", "aria-label": "Name" });
+  const nRole = h("select", { class: "select", "aria-label": "Role" }, ROLES.map(([k, l]) => h("option", { value: k, selected: k === "user" }, l)));
+  const nPw = h("input", { type: "password", class: "rename-input", autocomplete: "new-password", "aria-label": "Password" });
+  const nPin = h("input", { type: "password", class: "rename-input", inputmode: "numeric", maxlength: 6, autocomplete: "off", "aria-label": "PIN (optional)" });
+  const add = async (e) => {
+    e.preventDefault();
+    const ok = await attempt(() => post("/users", { name: nName.value, role: nRole.value, password: nPw.value, pin: nPin.value || null }), `${nName.value.trim()} added`);
+    if (ok) { nName.value = nPw.value = nPin.value = ""; load(); }
+  };
+  // add a device token
+  const dLabel = h("input", { class: "rename-input", maxlength: 80, placeholder: "e.g. Kitchen Pi", "aria-label": "Device name" });
+  const addDevice = async (e) => {
+    e.preventDefault();
+    const r = await attempt(() => post("/devices", { label: dLabel.value }));
+    if (!r) return;
+    dLabel.value = "";
+    devToken.replaceChildren(tokenBox(r.token, `The token for ${r.device.label}, shown only now. Enter it where the device asks for the access key.`));
+    load();
+  };
+  box.append(
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title", style: { marginTop: 0 } }, "Guests"),
+      h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, guests, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Guests can listen without logging in"),
+        h("div", { class: "small muted" }, "Only from your home network. Guests are listeners."), nets))),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "People"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, ROLE_HELP),
+      people,
+      h("div", { class: "sub-title" }, "Add someone"),
+      h("form", { class: "people-form add-person", onsubmit: add },
+        field("Name", nName), field("Role", nRole), field("Password (at least 6 characters)", nPw), field("PIN (optional)", nPin),
+        h("button", { class: "btn primary", type: "submit" }, "Add"))),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Device tokens"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+        "Speakers, bridges and kiosk screens on your home network connect without one. From elsewhere, or when the server has an access key, a device needs a token: enter it where the device asks for the access key. The Android app gets its own when you log in there."),
+      devices,
+      h("form", { class: "rename-row add-device", style: { marginTop: "10px", maxWidth: "520px" }, onsubmit: addDevice }, dLabel, h("button", { class: "btn primary small", type: "submit" }, "Add device")),
+      devToken));
+  load().catch((e) => toast(e.message, true));
+  return box;
+}
+
+/// Settings → Account: your colour, password, PIN, where you're logged in, API tokens.
+function settingsAccount() {
+  const u = meUser();
+  if (!u) return h("p", { class: "muted" }, "Log in to see your account.");
+  const box = h("div", { class: "account-settings" });
+  const colors = ["#d95926", "#3987e5", "#199e70", "#c98500", "#d55181", "#7a5cd6", "#0ca30c", "#2a9fb0"];
+  const chips = h("div", { class: "color-chips", role: "radiogroup", "aria-label": "Colour" }, colors.map((c) => h("button", { type: "button", class: `color-chip${u.color === c ? " on" : ""}`, role: "radio", "aria-checked": String(u.color === c), "aria-label": c, style: { background: c },
+    onclick: async () => {
+      const r = await attempt(() => api("/me", { method: "PATCH", body: { color: c } }));
+      if (r) { ME.who.user = r; renderUserMenu(); renderSettings(); }
+    } })));
+  const cur = h("input", { type: "password", class: "rename-input", autocomplete: "current-password", "aria-label": "Current password" });
+  const pw = h("input", { type: "password", class: "rename-input", autocomplete: "new-password", "aria-label": "New password" });
+  const pw2 = h("input", { type: "password", class: "rename-input", autocomplete: "new-password", "aria-label": "New password again" });
+  const changePw = async (e) => {
+    e.preventDefault();
+    if (pw.value !== pw2.value) return toast("The two new passwords aren't the same.", true);
+    const ok = await attempt(() => api("/me", { method: "PATCH", body: { current_password: cur.value, password: pw.value } }), "Password changed; you're logged out everywhere else");
+    if (ok) { cur.value = pw.value = pw2.value = ""; loadSessions(); }
+  };
+  const pin = h("input", { type: "password", class: "rename-input", inputmode: "numeric", maxlength: 6, autocomplete: "off", "aria-label": "New PIN" });
+  const setPin = async (e) => {
+    e.preventDefault();
+    const r = await attempt(() => api("/me", { method: "PATCH", body: { pin: pin.value } }), "PIN set");
+    if (r) { ME.who.user = r; pin.value = ""; renderSettings(); }
+  };
+  const sessions = h("div", { class: "device-list sessions-list" });
+  const loadSessions = async () => {
+    const list = await api("/me/sessions");
+    sessions.replaceChildren(...list.map((x) => h("div", { class: "device-row", "data-session": x.id },
+      h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, x.label || SESSION_KIND[x.kind], x.current ? h("span", { class: "badge" }, "this browser") : null),
+        h("div", { class: "small muted" }, `${SESSION_KIND[x.kind] || x.kind} · since ${secs(x.created)} · last seen ${secs(x.last_seen)}`)),
+      h("button", { class: "btn ghost small", onclick: async () => {
+        await attempt(() => api(`/me/sessions/${x.id}`, { method: "DELETE" }), x.kind === "api" ? "Token revoked" : "Logged out there");
+        if (x.current) location.reload(); else loadSessions();
+      } }, x.kind === "api" ? "Revoke" : x.current ? "Log out" : "End"))));
+  };
+  const tLabel = h("input", { class: "rename-input", maxlength: 80, placeholder: "e.g. Home Assistant", "aria-label": "Token name" });
+  const tokenOut = h("div");
+  const newToken = async (e) => {
+    e.preventDefault();
+    const r = await attempt(() => post("/me/tokens", { label: tLabel.value }));
+    if (!r) return;
+    tLabel.value = "";
+    tokenOut.replaceChildren(tokenBox(r.token, "Shown only now. Scripts send it as “Authorization: Bearer …”; they act as you."));
+    loadSessions();
+  };
+  box.append(
+    h("div", { class: "settings-group" },
+      h("div", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, avatar(u, "lg"), h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, u.name), h("div", { class: "small muted um-role" }, u.role))),
+      h("div", { class: "sub-title" }, "Colour"), chips),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Password"),
+      h("form", { class: "people-form change-password", onsubmit: changePw },
+        field("Current password", cur), field("New password", pw), field("New password again", pw2),
+        h("button", { class: "btn primary", type: "submit" }, "Change password"))),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "PIN"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, "On shared screens (a tablet, a kiosk) you switch in with your PIN instead of your password; it works only on your home network."),
+      h("form", { class: "rename-row set-pin", style: { maxWidth: "420px" }, onsubmit: setPin }, pin,
+        h("button", { class: "btn primary small", type: "submit" }, u.has_pin ? "Change PIN" : "Set PIN"),
+        u.has_pin ? h("button", { type: "button", class: "btn ghost small", onclick: async () => {
+          const r = await attempt(() => api("/me", { method: "PATCH", body: { pin: null } }), "PIN removed");
+          if (r) { ME.who.user = r; renderSettings(); }
+        } }, "Remove") : null)),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Where you're logged in"),
+      sessions),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "API tokens"),
+      h("form", { class: "rename-row new-token", style: { maxWidth: "520px" }, onsubmit: newToken }, tLabel, h("button", { class: "btn primary small", type: "submit" }, "Create token")),
+      tokenOut));
+  loadSessions().catch(() => {});
+  return box;
+}
+
 async function attempt(fn, okMsg) {
   try {
     const r = await fn();
@@ -759,7 +1129,7 @@ function scheduleZoneRender() {
 function rerenderIfZoneDependent() {
   const r = route().name;
   if (r === "zones") renderZones();
-  else if (r === "queue") renderQueue();
+  else if (r === "queue") renderQueue(true);
   else if (r === "settings" && route().arg === "zones") renderSettings();
   else if (r === "now") npOnZoneChange();
   else if (r === "album") markPlayingTracks();
@@ -773,6 +1143,7 @@ async function loadStats() {
     const st = await api("/status");
     S.auth = !!st.auth;
     S.httpsPort = st.https_port || null;
+    if (st.users) ME.mode = "users";
     if (st.auth && !st.authorized) return showLogin();
     S.stats = st.library;
     S.scanning = st.scanning;
@@ -2958,20 +3329,17 @@ async function renderArtist(id, token) {
   }).catch(() => {});
   show(
     h("div", { class: "artist-hero" },
-      (() => { const a = artistArt(albums[0].artist_id, name, "clickable"); a.title = "About the artist"; a.addEventListener("click", () => openArtistDetail(albums[0].artist_id, name)); return a; })(),
+      (() => {
+        const a = artistArt(albums[0].artist_id, name, "clickable");
+        a.title = "About the artist";
+        a.addEventListener("click", () => openArtistDetail(albums[0].artist_id, name));
+        a.append(h("button", { class: "cover-change", title: "Change picture…", "aria-label": "Change picture", onclick: (e) => { e.stopPropagation(); artistPictureModal(albums[0].artist_id, name); } }, icon("pencil")));
+        return a;
+      })(),
       h("div", { style: { minWidth: 0 } },
         h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist"),
         h("h1", {}, name),
         h("div", { class: "muted" }, `${albums.length} album${albums.length === 1 ? "" : "s"} · ${total} tracks`),
-        h("a", { href: "#", class: "small", style: { color: "var(--text-3)" }, onclick: (e) => {
-          e.preventDefault();
-          if (!window.confirm("Remove this artist picture? Hearth won't download one for this artist again.")) return;
-          const aid = albums[0].artist_id;
-          attempt(() => api(`/artists/${aid}/image`, { method: "DELETE" }), "Picture removed").then(() => {
-            artMissing.add(`artist:${aid}`);
-            for (const img of document.querySelectorAll(`.art[data-art="artist:${aid}"] img`)) img.remove();
-          });
-        } }, "Wrong picture? Remove"),
         h("div", { class: "actions", style: { marginTop: "14px" } },
           h("button", { class: "btn primary", onclick: () => {
             const latest = albums.reduce((best, a) => ((a.year || 0) >= (best.year || 0) ? a : best), albums[0]);
@@ -4862,8 +5230,6 @@ async function renderPlaylist(id, token) {
     number: i + 1, showAlbum: true,
     extra: (tr) => [
       trackTagButton(tr, () => refreshPlTags()),
-      h("button", { class: "icon-btn sm", title: "Move up", disabled: i === 0, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i - 1 })); reload(); } }, h("svg", { class: "flip" }, h("use", { href: "#i-chevron" }))),
-      h("button", { class: "icon-btn sm", title: "Move down", disabled: i === tracks.length - 1, onclick: async (e) => { e.stopPropagation(); await attempt(() => post(`/playlists/${p.id}/move`, { from: i, to: i + 1 })); reload(); } }, icon("chevron")),
       h("button", { class: "icon-btn sm", title: "Remove from playlist", onclick: async (e) => { e.stopPropagation(); await attempt(() => api(`/playlists/${p.id}/tracks/${i}`, { method: "DELETE" })); reload(); } }, icon("x")),
     ],
   }));
@@ -4887,7 +5253,13 @@ async function renderPlaylist(id, token) {
             await attempt(() => api(`/playlists/${p.id}`, { method: "DELETE" }), "Playlist deleted");
             location.hash = "#/playlists";
           } }, icon("x"), "Delete"))))),
-    tracks.length ? h("table", { class: "tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
+    tracks.length ? h("table", { class: "tracks pl-tracks" }, h("tbody", {}, body)) : h("div", { class: "empty" }, "Empty. Add tracks from any album with the list button."));
+  // drag to reorder: a grip at the start of each row
+  const tbody = view().querySelector(".pl-tracks tbody");
+  if (tbody) {
+    for (const [i, tr] of [...tbody.children].entries()) tr.prepend(h("td", { class: "drag-cell" }, dragHandle(tracks[i]?.title || "track")));
+    dragSort(tbody, "tr", async (from, to) => { await attempt(() => post(`/playlists/${p.id}/move`, { from, to })); reload(); }, `playlist:${p.id}`);
+  }
   markPlayingTracks();
 }
 
@@ -5539,6 +5911,50 @@ async function coverUploadBlob(file) {
   return scaledPicture(file, 3000);
 }
 
+/// An artist's picture changed: show the new one (or none) wherever it shows.
+function onArtistPictureChanged(id, removed = false) {
+  if (removed) artMissing.add(`artist:${id}`); else artMissing.delete(`artist:${id}`);
+  for (const box of document.querySelectorAll(`.art[data-art="artist:${id}"]`)) {
+    box.querySelector("img")?.remove();
+    if (!removed) attachImage(box, "artist", id, `?v=${Date.now()}`);
+    else if (!box.querySelector(".initials")) box.prepend(h("span", { class: "initials" }, initials(box.dataset.title || "")));
+  }
+}
+
+/// The "Change picture" window for an artist: drop a picture or pick a file; or remove it.
+function artistPictureModal(id, name) {
+  modal((panel) => {
+    const fileIn = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true });
+    const status = h("div", { class: "small muted", role: "status" });
+    const upload = async (file) => {
+      if (!file) return;
+      status.textContent = "Uploading…";
+      try {
+        const blob = await coverUploadBlob(file).then((b) => (b.size > (4 << 20) ? scaledPicture(file, 1600) : b));
+        const res = await fetch(`/api/artists/${id}/image`, { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
+        if (!res.ok) { let m = res.statusText; try { m = (await res.json()).error || m; } catch { /* text */ } throw new Error(m); }
+        toast("Picture changed"); closeModal(); onArtistPictureChanged(id);
+      } catch (e) { status.textContent = ""; toast(`Couldn't set the picture: ${e.message}`, true); }
+    };
+    const drop = h("button", { type: "button", class: "cv-drop artist-drop", onclick: () => fileIn.click() },
+      icon("plus"), h("div", {}, "Drop a picture here, or click to choose a file"), h("div", { class: "small muted" }, "JPEG, PNG or WebP"));
+    fileIn.addEventListener("change", () => upload(fileIn.files?.[0]));
+    for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("drag"); upload(e.dataTransfer?.files?.[0]); });
+    const remove = async () => {
+      if (!window.confirm(`Remove the picture of ${name}? Hearth won't download one for this artist again.`)) return;
+      const ok = await attempt(() => api(`/artists/${id}/image`, { method: "DELETE" }).then(() => true), "Picture removed");
+      if (ok) { closeModal(); onArtistPictureChanged(id, true); }
+    };
+    panel.append(h("h2", {}, `Picture of ${name}`),
+      h("div", { class: "cv-top" }, artistArt(id, name, "cv-current"), h("div", { class: "grow", style: { minWidth: 0 } }, drop, fileIn, status)),
+      h("div", { class: "cv-actions" },
+        artMissing.has(`artist:${id}`) ? null : h("button", { class: "btn ghost", "data-action": "remove", onclick: remove }, icon("x"), "Remove picture"),
+        h("span", { class: "spacer" }), h("button", { class: "btn ghost", onclick: closeModal }, "Close")));
+  }, "artist-picture");
+}
+
 /// The "Change cover" window: search online (filled in with the album's artist and title) or upload.
 function coverModal(album, cover, done) {
   modal(async (panel) => {
@@ -6117,16 +6533,25 @@ function alarmEditor(alarm, ctx, done) {
 /// once a second while playing; new images each time would reload and flicker). Keyed by cover,
 /// several rows of one album each keep their own element.
 let Q_ARTS = new Map();
-function renderQueue() {
+/// What the queue page shows: zone events come about once a second while playing (position,
+/// volume) and only redraw it when this changes, so the page stays put (it used to creep).
+let Q_SIG = "";
+function renderQueue(fromEvent = false) {
   const z = currentZone();
+  if (fromEvent === true) {
+    if (DRAG.active) return; // not under the finger of someone dragging
+    const sig = queueSig(z);
+    if (sig === Q_SIG && view().querySelector(".queue-page")) return;
+  }
+  Q_SIG = queueSig(z);
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
     z.queue.length ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
-  if (!z.queue.length) return show(head, h("div", { class: "empty" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
+  if (!z.queue.length) return show(head, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
-  const list = h("ol", { class: "queue-list" });
+  const list = h("ol", { class: "queue-list queue-page" });
   const pool = new Map([...Q_ARTS].map(([k, v]) => [k, [...v]]));
   const kept = new Map();
   const rowArt = (q) => {
@@ -6139,7 +6564,8 @@ function renderQueue() {
   z.queue.forEach((q, i) => {
     const cls = i === z.index ? "current" : z.index != null && i < z.index ? "played" : "";
     list.append(h("li", { class: cls, tabindex: 0, onclick: () => control("jump", { index: i }),
-      onkeydown: (e) => { if (e.key === "Enter") control("jump", { index: i }); } },
+      onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) control("jump", { index: i }); } },
+    z.external ? null : dragHandle(q.title),
     rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "))),
@@ -6148,10 +6574,100 @@ function renderQueue() {
     z.external ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(`/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
   });
   Q_ARTS = kept;
-  const scrollTop = view().scrollTop;
+  if (!z.external) dragSort(list, "li", (from, to) => attempt(() => post(`/zones/${z.id}/queue/move`, { from, to })), `queue:${z.id}`);
+  const keep = keepScroll();
   show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
     z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
-  view().scrollTop = scrollTop;
+  keep();
+}
+function queueSig(z) {
+  if (!z) return "";
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.queue.map((q) => [q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, coverV.get(q.album_id)])]);
+}
+
+// ---------- drag to reorder (queue, playlists) ----------
+/// While a row is dragged, redraws wait (they would pull the row away from the finger).
+const DRAG = { active: false, refocus: null };
+/// The grip a row is dragged by (mouse or finger); with the keyboard ↑/↓ move it by one.
+function dragHandle(label) {
+  return h("button", { type: "button", class: "drag-handle icon-btn sm", title: "Drag to move (or ↑/↓)", "aria-label": `Move ${label}`, onclick: (e) => e.stopPropagation() },
+    icon("grip"));
+}
+/// Rows (children of `list` matching `sel`) reorder by their `.drag-handle`: the row follows
+/// the pointer and the others make room; on release `onMove(from, to)` saves it. `key` names
+/// the list so a keyboard move can put the focus back on the moved row after the redraw.
+function dragSort(list, sel, onMove, key) {
+  const rows = () => [...list.children].filter((el) => el.matches(sel));
+  const save = async (from, to, handleFocus) => {
+    if (from === to) return;
+    if (handleFocus) DRAG.refocus = { key, index: to };
+    await onMove(from, to);
+  };
+  list.addEventListener("keydown", (e) => {
+    const handle = e.target.closest?.(".drag-handle");
+    if (!handle || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    const all = rows(), row = handle.closest(sel), from = all.indexOf(row);
+    const to = Math.max(0, Math.min(all.length - 1, from + (e.key === "ArrowUp" ? -1 : 1)));
+    if (to === from) return;
+    // at once on screen; the redraw after saving confirms it
+    if (to < from) list.insertBefore(row, all[to]); else list.insertBefore(row, all[to].nextSibling);
+    handle.focus();
+    save(from, to, true);
+  });
+  list.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest?.(".drag-handle");
+    if (!handle || (e.button ?? 0) > 0) return;
+    const row = handle.closest(sel);
+    const from = rows().indexOf(row);
+    if (from < 0) return;
+    e.preventDefault();
+    try { handle.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+    DRAG.active = true;
+    row.classList.add("dragging");
+    list.classList.add("drag-on");
+    const scroller = view();
+    let lastY = e.clientY, raf = 0;
+    const place = () => {
+      const others = rows().filter((r) => r !== row);
+      const before = others.find((r) => { const b = r.getBoundingClientRect(); return lastY < b.top + b.height / 2; });
+      if (before) { if (row.nextSibling !== before) list.insertBefore(row, before); }
+      else if (others.length && list.lastElementChild !== row) others.at(-1).after(row);
+    };
+    // near the top or bottom edge: scroll along
+    const edge = () => {
+      const r = scroller.getBoundingClientRect(), top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
+      const d = lastY < top + 48 ? -(top + 48 - lastY) : lastY > bottom - 48 ? lastY - (bottom - 48) : 0;
+      if (d) {
+        const step = Math.max(-24, Math.min(24, d / 2));
+        if (scroller.scrollHeight > scroller.clientHeight) scroller.scrollTop += step; else window.scrollBy(0, step);
+        place();
+      }
+      raf = requestAnimationFrame(edge);
+    };
+    raf = requestAnimationFrame(edge);
+    const move = (ev) => { lastY = ev.clientY; place(); };
+    const end = () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      row.classList.remove("dragging");
+      list.classList.remove("drag-on");
+      DRAG.active = false;
+      save(from, rows().indexOf(row), false);
+    };
+    // on the window: the row moves under the pointer, so the pointer leaves the grip
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+  // after a keyboard move and the redraw: the focus back on the moved row's grip
+  if (DRAG.refocus?.key === key) {
+    const r = DRAG.refocus;
+    DRAG.refocus = null;
+    setTimeout(() => rows()[r.index]?.querySelector(".drag-handle")?.focus(), 0);
+  }
 }
 
 // ---------- zones ----------
@@ -6239,12 +6755,13 @@ function renderSettings() {
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : [])].filter(([id]) => id !== "sonos" || hasSonos);
+  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin ? [["users", "Users"]] : [])];
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => id !== "sonos" || hasSonos);
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : "appearance";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser }[tab]();
-  const logout = S.auth && !KIOSK ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
@@ -8382,6 +8899,7 @@ const boot = () => {
   loadMedia();
   loadCoverVersions();
   if (KIOSK) kioskStart();
+  loadMe();
   render();
   connect();
 };

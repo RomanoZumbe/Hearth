@@ -26,7 +26,7 @@ use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
 pub mod keys;
-pub mod mpris;
+pub use hearth_core::mpris;
 pub mod screen;
 pub mod update;
 
@@ -713,58 +713,9 @@ fn watch_media(sh: &Arc<Shared>) {
     }
     let sh = sh.clone();
     let _ = std::thread::Builder::new().name("media-info".into()).spawn(move || {
-        let mut last: Option<proto::InputMeta> = None;
-        let mut sent_at = std::time::Instant::now();
-        let mut art_cache: Option<(String, Option<String>)> = None;
-        while sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system") {
-            let m = match mpris::now_playing() {
-                Some(t) => {
-                    let (art_url, art) = match t.art_url.as_deref() {
-                        Some(u) if u.starts_with("http://") || u.starts_with("https://") => (Some(u.to_string()), None),
-                        Some(u) if u.starts_with("file://") => {
-                            if art_cache.as_ref().is_none_or(|(k, _)| k != u) {
-                                art_cache = Some((u.to_string(), mpris::local_art(u).map(|d| hearth_core::b64::encode(&d))));
-                            }
-                            (None, art_cache.as_ref().and_then(|(_, a)| a.clone()))
-                        }
-                        _ => (None, None),
-                    };
-                    proto::InputMeta {
-                        dev: "system".into(),
-                        title: t.title,
-                        artist: t.artist,
-                        album: t.album,
-                        duration_ms: t.duration_ms,
-                        position_ms: t.position_ms,
-                        playing: t.playing,
-                        art_url,
-                        art,
-                        source: Some("mpris".into()),
-                        player: Some(t.player),
-                        mbid: None,
-                    }
-                }
-                None => proto::InputMeta { dev: "system".into(), ..Default::default() },
-            };
-            let same = |a: &proto::InputMeta, b: &proto::InputMeta| a.title == b.title && a.artist == b.artist && a.album == b.album && a.playing == b.playing && a.art_url == b.art_url && a.art.is_some() == b.art.is_some() && a.player == b.player;
-            // a jump in position (seeking) is a change too
-            let jumped = last.as_ref().is_some_and(|l| {
-                let expected = l.position_ms.map(|p| p + if l.playing { sent_at.elapsed().as_millis() as u64 } else { 0 });
-                matches!((expected, m.position_ms), (Some(e), Some(p)) if e.abs_diff(p) > 3000)
-            });
-            let refresh = !m.title.is_empty() && sent_at.elapsed() >= Duration::from_secs(30);
-            if last.as_ref().is_none_or(|l| !same(l, &m)) || jumped || refresh {
-                if last.is_some() || !m.title.is_empty() {
-                    let _ = sh.send(&Msg::InputMeta(m.clone()));
-                }
-                sent_at = std::time::Instant::now();
-                last = Some(m);
-            }
-            std::thread::sleep(Duration::from_secs(2));
-        }
-        if last.is_some_and(|l| !l.title.is_empty()) {
-            let _ = sh.send(&Msg::InputMeta(proto::InputMeta { dev: "system".into(), ..Default::default() }));
-        }
+        mpris::watch("system", || sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system"), |m| {
+            let _ = sh.send(&Msg::InputMeta(m));
+        });
         sh.meta_watch.store(false, Ordering::SeqCst);
     });
 }

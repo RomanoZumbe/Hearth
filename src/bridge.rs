@@ -224,7 +224,7 @@ fn kiosk_for(r: &Registry, key: &str) -> Option<proto::Kiosk> {
     // which screen this is: the page reads its view and look from the bridge list and follows
     // changes live (they would otherwise change the address and restart the browser)
     q.push(format!("screen={}", url_encode(key)));
-    if auth {
+    if auth || crate::auth::login_required(&r.settings) {
         q.push(format!("token={}", kiosk_token(&r.settings, key)));
     }
     Some(proto::Kiosk { http_port, path: format!("/?{}#/now", q.join("&")) })

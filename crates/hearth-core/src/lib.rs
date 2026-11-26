@@ -14,6 +14,7 @@ pub mod flac;
 pub mod format;
 pub mod input;
 pub mod mixer;
+pub mod mpris;
 pub mod playback;
 pub mod proto;
 pub mod sha256;

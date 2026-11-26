@@ -8,3 +8,4 @@ initramfs-tools
 ir-keytable
 cifs-utils
 nfs-common
+libchromaprint-tools

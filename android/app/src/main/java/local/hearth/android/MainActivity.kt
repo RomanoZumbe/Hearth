@@ -257,6 +257,21 @@ class MainActivity : ComponentActivity() {
             if (Prefs.refreshAccessKey(this@MainActivity)) EndpointService.sync(this@MainActivity)
         }
 
+        /** Whether the app already has a device token for this server (see setDeviceToken). */
+        @JavascriptInterface
+        fun hasDeviceToken(): Boolean = Prefs.deviceToken(this@MainActivity) != null
+
+        /**
+         * After someone logged in on a server with user accounts, the web client asks the server
+         * for a device token for the app's own services and hands it over here.
+         */
+        @JavascriptInterface
+        fun setDeviceToken(token: String) {
+            if (token.length !in 32..128 || !token.all { it.isLetterOrDigit() }) return
+            Prefs.setDeviceToken(this@MainActivity, token)
+            runOnUiThread { EndpointService.sync(this@MainActivity) }
+        }
+
         @JavascriptInterface
         fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
 

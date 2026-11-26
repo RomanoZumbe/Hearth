@@ -1575,3 +1575,56 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .sq-new .rename-input { flex: 1; min-width: 0; }
 .sq-list { max-height: 260px; overflow-y: auto; }
 .popover.save-queue { width: min(340px, calc(100vw - 32px)); }
+
+/* ---------- people: login, user menu, Settings → Account and Users (multi-user phase 1) ---------- */
+.topbar { display: flex; align-items: center; gap: calc(12px * var(--space)); }
+.topbar .search-box { flex: 1 1 auto; }
+.user-btn { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 10px 3px 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--text); cursor: pointer; font: inherit; font-size: calc(13px * var(--font-scale)); }
+.user-btn:hover { border-color: var(--accent); }
+.user-btn[hidden] { display: none; }
+.avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; font-size: 12px; letter-spacing: .02em; background: var(--text-3); user-select: none; }
+.avatar.lg { width: 44px; height: 44px; font-size: 16px; }
+.avatar.guest { background: var(--bg-hover, var(--line)); color: var(--text-2); }
+.avatar svg { width: 16px; height: 16px; }
+@media (max-width: 720px) { .user-btn .ub-name { display: none; } .user-btn { padding: 3px; } }
+.user-menu .um-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px; }
+.user-menu .um-role { text-transform: capitalize; }
+.login-card .seg { justify-self: center; }
+.login-card .rename-input { width: 100%; }
+.login-err { color: var(--danger); min-height: 1.4em; }
+.login-close { position: absolute; top: 16px; right: 16px; }
+.pin-people { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.pin-person { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--text); cursor: pointer; font: inherit; min-width: 72px; }
+.pin-person.on { border-color: var(--accent); background: var(--accent-soft); }
+.pin-input { text-align: center; letter-spacing: .4em; font-size: calc(20px * var(--font-scale)); }
+.people-list .device-row { flex-wrap: wrap; }
+.person-main { display: flex; align-items: center; gap: 12px; flex: 1 1 220px; min-width: 0; }
+.person-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.person-edit { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-left: 40px; }
+.person-edit .rename-input { width: 220px; max-width: 100%; }
+.person-off { opacity: .55; }
+.people-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; align-items: end; max-width: 820px; }
+.people-form label { display: grid; gap: 4px; font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
+.people-form .rename-input, .people-form select { width: 100%; }
+.token-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); margin: 8px 0; max-width: 820px; }
+.token-box code { flex: 1 1 260px; word-break: break-all; font-size: calc(12px * var(--font-scale)); }
+.color-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.color-chip { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.color-chip.on { border-color: var(--text); }
+
+/* artist picture: the pencil on hover (bottom centre on the round picture), the upload window */
+.artist-hero .art { position: relative; }
+.artist-hero .art .cover-change { right: 50%; transform: translateX(50%); bottom: 10px; }
+.artist-hero .art:hover .cover-change { opacity: 1; }
+.artist-drop { width: 100%; justify-content: center; flex-direction: column; text-align: center; padding: 26px 14px; background: none; color: var(--text); cursor: pointer; font: inherit; }
+.artist-drop:hover, .artist-drop:focus-visible { border-color: var(--accent); }
+.artist-drop svg { width: 22px; height: 22px; color: var(--accent); }
+.artist-picture .cv-current { width: 120px; border-radius: 50%; }
+
+/* drag to reorder (queue, playlists) */
+.drag-handle { cursor: grab; touch-action: none; color: var(--text-3); flex: none; }
+.drag-handle:hover, .drag-handle:focus-visible { color: var(--text); }
+.drag-handle svg { width: 16px; height: 16px; }
+.drag-on, .drag-on * { cursor: grabbing !important; user-select: none; }
+.queue-list li.dragging, .pl-tracks tr.dragging { background: var(--bg-raised); box-shadow: var(--shadow); opacity: .95; position: relative; z-index: 2; }
+.pl-tracks .drag-cell { width: 28px; padding-right: 0; }

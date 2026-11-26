@@ -105,6 +105,7 @@ async fn main() -> Result<()> {
     if access_key.is_some() {
         tracing::info!("access key required for the API and endpoints");
     }
+    hearth::auth::init(access_key.as_deref(), cfg.guest_networks.as_deref())?;
     hearth::bridge::set_web(http_port, access_key.is_some());
     hearth::bridge::watch_activity(zones.clone(), events.subscribe());
     hearth::bridge::set_builds_dir(cfg.bridge_builds.clone());
@@ -221,7 +222,7 @@ async fn main() -> Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!("listening on http://{}", cfg.listen);
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
             // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.
             let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");

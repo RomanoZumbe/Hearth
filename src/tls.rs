@@ -166,6 +166,8 @@ pub async fn serve(listen: &str, app: axum::Router, cfg: Arc<rustls::ServerConfi
                 }
                 Err(_) => return,
             };
+            // who is connecting (guests and the PIN only from the home network; see crate::auth)
+            let app = app.layer(axum::Extension(axum::extract::ConnectInfo(peer)));
             let svc = hyper_util::service::TowerToHyperService::new(app);
             if let Err(e) = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(tls), svc).with_upgrades().await {
                 tracing::debug!("https connection from {peer}: {e}");

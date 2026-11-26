@@ -38,8 +38,26 @@ object Prefs {
 
     const val KEY_ACCESS = "access_key"
 
-    /** The server's access key, if it has one (taken from the web login cookie). */
-    fun accessKey(ctx: Context): String? = of(ctx).getString(KEY_ACCESS, null)
+    const val KEY_DEVICE = "device_token"
+    const val KEY_DEVICE_SERVER = "device_token_server"
+
+    /**
+     * What the app's own services (speaker, media controls, tile, widget) log in with: the device
+     * token this server gave the app when someone logged in (servers with user accounts), else the
+     * server's access key (taken from the web login cookie).
+     */
+    fun accessKey(ctx: Context): String? = deviceToken(ctx) ?: of(ctx).getString(KEY_ACCESS, null)
+
+    /** The device token, if it belongs to the server the app uses now. */
+    fun deviceToken(ctx: Context): String? {
+        val p = of(ctx)
+        return p.getString(KEY_DEVICE, null)?.takeIf { p.getString(KEY_DEVICE_SERVER, null) == server(ctx) }
+    }
+
+    /** Keep a device token for the current server (from the web app, after a login). */
+    fun setDeviceToken(ctx: Context, token: String) {
+        of(ctx).edit().putString(KEY_DEVICE, token).putString(KEY_DEVICE_SERVER, server(ctx)).apply()
+    }
 
     /** Copy the key from the WebView's login cookie; returns true if it changed. */
     fun refreshAccessKey(ctx: Context): Boolean {
@@ -47,7 +65,7 @@ object Prefs {
         val cookies = runCatching { android.webkit.CookieManager.getInstance().getCookie(server) }.getOrNull() ?: ""
         val key = cookies.split(';').map { it.trim() }.firstOrNull { it.startsWith("hearth_key=") }?.removePrefix("hearth_key=")?.takeIf { it.isNotEmpty() }
         // No cookie visible (WebView not started yet, or cookies not loaded): keep what we have.
-        if (key == null || key == accessKey(ctx)) return false
+        if (key == null || key == of(ctx).getString(KEY_ACCESS, null)) return false
         of(ctx).edit().putString(KEY_ACCESS, key).apply()
         return true
     }

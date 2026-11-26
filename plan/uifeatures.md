@@ -1,6 +1,6 @@
 # Plan: UI features (phone album page, VU meter, Now Playing colours, zone control layout, Inputs view, tag extras)
 
-Status: **planned** (2026-11-25). Self-contained.
+Status: **all phases done (0–5)** (2026-11-25). Self-contained.
 
 ## Context
 You asked for:

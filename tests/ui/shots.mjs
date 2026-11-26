@@ -42,11 +42,16 @@ async function page(label, url, width, height, probe, settle = 2500, opts = {}) 
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width <= 760 });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: opts.scheme || "dark" }] });
   await send("Page.enable");
+  // a logged-in person (multi-user): their session cookie
+  await send("Network.clearBrowserCookies");
+  if (opts.cookie) await send("Network.setCookie", { name: opts.cookie.split("=")[0], value: opts.cookie.split("=")[1], url: BASE });
   // stored choices of this browser, before the app starts (e.g. Now Playing colours)
   const ls = Object.entries(opts.storage || {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `try { localStorage.clear(); ${ls} } catch {}` });
   await send("Page.navigate", { url });
   await sleep(settle);
+  // input before measuring (a drag with the mouse): gets `send` and an evaluator
+  if (opts.before) await opts.before(send, async (expr) => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true })).result?.result?.value);
   const r = await send("Runtime.evaluate", { expression: `(${probe})()`, returnByValue: true, awaitPromise: true });
   const shot = await send("Page.captureScreenshot", { format: "png" });
   if (shot.result?.data) writeFileSync(`${OUT}/shot-${label}.png`, Buffer.from(shot.result.data, "base64"));
@@ -553,7 +558,73 @@ m = await page("vu-panel-1920x480", kiosk, 1920, 480, appProbe, 3500);
 check("without it (other devices): the panel with a margin, and the buttons", m && !m.appliance && m.btns && m.meter && m.meter.t > 4, m);
 await setProfile({ np_display: "cover" });
 
+// drag and drop with the mouse: a queue row and a playlist row by their grips
+const drag = (rowSel, from, to) => async (send, ev) => {
+  const pts = await ev(`(() => { if (!document.querySelectorAll(${JSON.stringify(rowSel)}).length) return null; const rows = [...document.querySelectorAll(${JSON.stringify(rowSel)})];
+    const g = rows[${from}].querySelector(".drag-handle").getBoundingClientRect(), t = rows[${to}].getBoundingClientRect();
+    return { x: g.left + g.width / 2, y: g.top + g.height / 2, ty: ${to} < ${from} ? t.top + 4 : t.bottom - 4 }; })()`);
+  if (!pts) return;
+  await ev(`window.__moves = []; { const f = window.fetch; window.fetch = (u, i) => { if (String(u).includes("/move")) window.__moves.push(i && i.body); return f(u, i); }; }`);
+  const mouse = (type, y, buttons = 1) => send("Input.dispatchMouseEvent", { type, x: pts.x, y, button: "left", buttons, clickCount: 1 });
+  await mouse("mousePressed", pts.y);
+  for (let i = 1; i <= 8; i++) { await mouse("mouseMoved", pts.y + ((pts.ty - pts.y) * i) / 8); await sleep(40); }
+  await mouse("mouseReleased", pts.ty, 0);
+  await sleep(900);
+};
+for (const a of albums.filter((a) => a.id !== album.id)) await api(`/zones/${zone.id}/queue`, { album_id: a.id, mode: "append" });
+await sleep(500);
+const zq = async () => (await api(`/zones/${zone.id}`)).queue.map((q) => q.track_id);
+const q0 = await zq();
+if (q0.length >= 4) {
+  m = await page("queue-drag", `${BASE}/#/queue`, 1280, 800, `() => [...document.querySelectorAll(".queue-list li")].length`, 2000, { before: drag(".queue-list li", 3, 1), storage: { "hearth.zone": zone.id } });
+  const q1 = await zq();
+  check("queue: dragging a row by its grip with the mouse moves it", JSON.stringify(q1) === JSON.stringify([q0[0], q0[3], q0[1], q0[2], ...q0.slice(4)]), { q0, q1 });
+}
+const plTracks = [];
+for (const a of albums) { if (plTracks.length < 3) plTracks.push(...(await api(`/albums/${a.id}`)).tracks.slice(0, 3 - plTracks.length)); }
+const plNew = await api("/playlists", { name: "Drag me", track_ids: plTracks.map((t) => t.id) });
+m = await page("playlist-drag", `${BASE}/#/playlist/${plNew.id}`, 1280, 800, `() => window.__moves`, 2000, { before: drag(".pl-tracks tr", 0, 2) });
+const plAfter = (await api(`/playlists/${plNew.id}`)).tracks.map((t) => t.id);
+check("playlist: dragging the first row to the end", JSON.stringify(plAfter) === JSON.stringify([plTracks[1].id, plTracks[2].id, plTracks[0].id]), { plAfter, before: plTracks.map((t) => t.id), moves: m });
+m = await page("playlist-drag-390", `${BASE}/#/playlist/${plNew.id}`, 390, 844, `() => { ${H} return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, grip: box(document.querySelector(".pl-tracks .drag-handle")), vw: innerWidth }; }`, 2000);
+check("…on a phone the grips show and nothing is wider than the screen", m?.grip && m.grip.w > 0 && !m.hscroll, m);
+// the artist page: the pencil on the picture
+const artistId = album.artist_id;
+m = await page("artist-pencil", `${BASE}/#/artist/${artistId}`, 1280, 800, `() => { ${H} const a = q(".artist-hero .art"); a.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); return { art: box(a), pen: box(q(".artist-hero .cover-change")) }; }`, 2000);
+check("artist page: the pencil sits on the picture", m?.pen && m.art && m.pen.l >= m.art.l && m.pen.r <= m.art.r && m.pen.b <= m.art.b + 1 && m.pen.t >= m.art.t, m);
+
 await api(`/zones/${zone.id}/control`, { action: "stop" });
+
+// people (multi-user phase 1), last: creating the admin turns logins on for this server
+const peopleProbe = `() => { ${H}
+  const rows = [...document.querySelectorAll(".users-settings .device-row, .users-settings form, .account-settings .device-row")].map(box);
+  const ub = q("#user-btn"), sb = q(".topbar .search-box");
+  return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, rows, maxR: Math.max(0, ...rows.map((r) => r.r)),
+    user: shown(ub) ? box(ub) : null, search: box(sb), login: box(q(".login-card")), loginShown: shown(q(".login-screen")), forms: document.querySelectorAll(".users-settings form").length };
+}`;
+for (const [w, hgt] of [[1280, 900], [390, 844]]) {
+  m = await page(`users-setup-${w}`, `${BASE}/#/settings/users`, w, hgt, peopleProbe, 2500);
+  check(`Settings → Users before any user (${w}px): the setup form, nothing wider than the screen`, m && m.forms === 1 && !m.hscroll && m.maxR <= m.vw + 1 && !m.user, m);
+}
+const setup = await fetch(`${BASE}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Anna Example", password: "shots-pass-1", pin: "1357" }) });
+const sess = (setup.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).find((c) => c.startsWith("hearth_session="));
+const asAdmin = (p, b, method = "POST") => fetch(`${BASE}/api${p}`, { method, headers: { "content-type": "application/json", cookie: sess }, body: JSON.stringify(b) });
+await asAdmin("/users", { name: "Ben", role: "user", password: "shots-pass-2", pin: "2468" });
+await asAdmin("/users", { name: "Lisa with a rather long name", role: "listener", password: "shots-pass-3" });
+await asAdmin("/devices", { label: "Kitchen Pi" });
+for (const [w, hgt] of [[1280, 900], [390, 844]]) {
+  m = await page(`users-admin-${w}`, `${BASE}/#/settings/users`, w, hgt, peopleProbe, 2800, { cookie: sess });
+  check(`Settings → Users as admin (${w}px): people and devices fit the screen`, m && m.rows.length >= 5 && !m.hscroll && m.maxR <= m.vw + 1, m);
+  check(`…the person in the top bar, beside the search box, not over it (${w}px)`, m?.user && m.search && m.user.l >= m.search.r - 1 && m.user.r <= m.vw + 1, m);
+  m = await page(`account-${w}`, `${BASE}/#/settings/account`, w, hgt, peopleProbe, 2500, { cookie: sess });
+  check(`Settings → Account (${w}px): fits the screen`, m && m.rows.length >= 2 && !m.hscroll && m.maxR <= m.vw + 1, m);
+}
+await asAdmin("/settings/access", { guests: false }, "PUT");
+for (const [w, hgt] of [[1280, 900], [390, 844]]) {
+  m = await page(`login-${w}`, `${BASE}/#/albums`, w, hgt, peopleProbe, 2500);
+  check(`the login page (${w}px): shown, the card on screen`, m?.loginShown && m.login && m.login.l >= 0 && m.login.r <= m.vw + 1 && m.login.t >= 0, m);
+}
+await asAdmin("/settings/access", { guests: true }, "PUT");
 function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }
 console.log(JSON.stringify({ failures }));
 process.exit(0);

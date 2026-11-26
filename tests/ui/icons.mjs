@@ -19,7 +19,7 @@ const base = new Map([...w.document.querySelectorAll("#icon-sprite symbol[id]")]
 const until = async (cond, ms = 3000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const profile = async () => (await (await nativeFetch(`${BASE}/api/appearance/profiles/default`, { headers: authHeaders })).json()).data;
 
-check("Hearth's set by default", root.dataset.iconSet === "hearth" && base.size === 66, `${root.dataset.iconSet} ${base.size}`);
+check("Hearth's set by default", root.dataset.iconSet === "hearth" && base.size === 67, `${root.dataset.iconSet} ${base.size}`);
 await go("#/settings/appearance"); await sleep(600);
 const btn = (set) => $(`.seg.icon-set button[data-set="${set}"]`);
 check("icon set picker with all sets", ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].every((v) => btn(v)) && btn("").classList.contains("on"));
@@ -36,7 +36,7 @@ check("the brand flame never changes", sym("i-flame").outerHTML === base.get("i-
 btn("lucide").click();
 check("Lucide: symbols replaced", await until(() => root.dataset.iconSet === "lucide" && sym("i-eq")?.querySelectorAll("path").length === 9), sym("i-eq")?.innerHTML.slice(0, 80));
 check("…zone icons too", sym("z-sofa").outerHTML !== base.get("z-sofa") && sym("i-play").getAttribute("fill") === "currentColor");
-check("…flame kept, nothing lost", sym("i-flame").outerHTML === base.get("i-flame") && w.document.querySelectorAll("#icon-sprite symbol[id]").length === 66);
+check("…flame kept, nothing lost", sym("i-flame").outerHTML === base.get("i-flame") && w.document.querySelectorAll("#icon-sprite symbol[id]").length === 67);
 check("icons on the page still point at the sprite", $$(".icon-preview use").every((u) => /^#i-/.test(u.getAttribute("href"))));
 
 btn("hearth").click();

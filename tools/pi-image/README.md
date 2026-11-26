@@ -2,7 +2,9 @@
 
 A card image that turns a Raspberry Pi 3, 4 or 5 into a Hearth speaker. With a screen attached,
 it also shows Hearth: Now Playing, expanded, with its own zone. It is Raspberry Pi OS Lite
-(64-bit, trixie) plus the Hearth bridge, built with pi-gen.
+(64-bit, trixie) plus the Hearth bridge, built with pi-gen. It includes `fpcalc` (Chromaprint),
+so a Pi running the server variant can recognise what plays on line inputs with AcoustID once
+the AcoustID key is set in Settings → Streaming.
 
 ## Building it
 

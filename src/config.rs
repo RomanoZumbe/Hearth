@@ -107,6 +107,11 @@ pub struct Config {
     /// Require this key for the API, the web interface and endpoints (empty/absent: open).
     #[serde(default)]
     pub access_key: Option<String>,
+    /// Networks guests (people who haven't logged in) may come from, once there are users, as
+    /// CIDRs (default: the private ranges and this machine). Also where speakers and bridges are
+    /// accepted without a device token, and where the PIN quick switch is offered.
+    #[serde(default)]
+    pub guest_networks: Option<Vec<String>>,
     /// Rescan the library every N minutes (0: never). Needed for network shares, where file
     /// changes made on the server aren't reported; local folders are also watched for changes.
     #[serde(default = "default_rescan")]

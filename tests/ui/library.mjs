@@ -38,7 +38,7 @@ check("playlists page", !!$('#nav a[data-route="playlists"].active') && $$(".pl-
 check("favourite tracks listed", $$(".tracks tr[data-track]").length === 1 && text($(".tracks")).includes("Tone 1"));
 $(".pl-card").click(); await sleep(50); await go(w.location.hash); await sleep(600);
 check("playlist page", text($(".album-meta h1")) === "Mix" && $$("tr[data-track]").length === 4);
-$$('tr[data-track] button[title="Move down"]')[0].click(); await sleep(700);
+$$("tr[data-track] .drag-handle")[0].dispatchEvent(new w.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); await sleep(700);
 let p = (await api(`/playlists/${pls[0].id}`)).tracks.map((t) => t.title);
 check("move down", p.join(",") === "Tone 2,Tone 1,Tone 3,Tone 3", p.join(","));
 $$('tr[data-track] button[title="Remove from playlist"]')[3].click(); await sleep(700);

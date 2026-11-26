@@ -81,7 +81,13 @@ impl Settings {
         for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER", "device_volume INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
+        crate::users::create_tables(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
+    }
+
+    /// The connection, for modules that keep their own tables here (users, sessions).
+    pub(crate) fn conn(&self) -> parking_lot::MutexGuard<'_, Connection> {
+        self.conn.lock()
     }
 
     /// In-memory store (tests, or when no database is wanted).

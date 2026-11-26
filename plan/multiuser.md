@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phase 0 done (2026-11-26); phases 1–11 planned.
+Status: phases 0–1 done (2026-11-26); phases 2–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -121,6 +121,21 @@ users together. Separately, the current queue can be saved as a playlist.
        guests on and off, guests from a public address refused;
      - an old install with a shared key upgrades;
      - UI suites.
+
+   **Done (2026-11-26), as built:**
+   - `src/users.rs` (store) and `src/auth.rs` (who is asking, login, admin routes). Tokens are
+     256 random bits; only their SHA-256 is stored. Passwords need 6 characters.
+   - Wrong logins wait 0.6 s; ten in 15 minutes (a wrong PIN counts double) lock that address
+     for the rest of the window.
+   - The PIN works only from the home network (`guest_networks`, default the private ranges
+     and this machine; also where guests may come from).
+   - Endpoints and bridges (HEP): with the shared key set they need it or a device token, as
+     before; with users and no key, a device token or the home network.
+   - Kiosk screens get their token also when there are users (so they work with guests off).
+   - The Android app gets a device token of its own after a login in the app
+     (`HearthApp.setDeviceToken`).
+   - Until phase 2, everyone who is let in may do everything except managing people, devices
+     and guests.
 
 2. **Permissions everywhere.**
    - The role matrix on every API route.

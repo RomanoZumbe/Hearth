@@ -105,6 +105,12 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     }
 }
 
+/// "lib:<index>:<track>" keys of the same track at another queue position.
+fn same_track_moved(old: &str, new: &str) -> bool {
+    let track = |k: &str| k.strip_prefix("lib:").and_then(|r| r.split_once(':')).map(|(_, t)| t.to_string());
+    matches!((track(old), track(new)), (Some(a), Some(b)) if a == b)
+}
+
 struct Tracker {
     lib: Arc<Library>,
     events: EventTx,
@@ -137,6 +143,11 @@ impl Tracker {
             return;
         };
         if let Some(c) = self.zones.get_mut(&z.id) {
+            // the same library track moved in the queue (drag and drop) and still going: the
+            // same play, at its new position
+            if c.key != key && same_track_moved(&c.key, &key) && z.position_ms + 3_000 >= c.last_pos {
+                c.key = key.clone();
+            }
             if c.key == key {
                 Self::tick(c);
                 c.playing = playing;

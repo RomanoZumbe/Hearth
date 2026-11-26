@@ -459,6 +459,34 @@ impl Library {
         self.reject("artist", &art_key(&[&name]))
     }
 
+    /// Use an uploaded picture for an artist (JPEG, PNG or WebP, at most 4 MB). It counts as
+    /// the user's own: the online lookup never replaces it.
+    pub fn set_artist_image(&self, artist_id: i64, data: &[u8]) -> Result<()> {
+        if data.len() > tags::MAX_IMAGE {
+            anyhow::bail!("the picture is larger than {} MB", tags::MAX_IMAGE >> 20);
+        }
+        let mime = tags::image_type(data).ok_or_else(|| anyhow::anyhow!("a JPEG, PNG or WebP picture, please"))?;
+        let name: Option<String> = {
+            let c = self.conn.lock();
+            c.query_row("SELECT name FROM artists WHERE id = ?1", [artist_id], |r| r.get(0)).optional()?
+        };
+        let name = name.ok_or_else(|| anyhow::anyhow!("no such artist"))?;
+        self.store_remote_art("artist", &art_key(&[&name]), "ok", Some((data, mime)), Some("upload"))
+    }
+
+    /// A version of the artist's picture (changes when it's replaced), for the browser cache.
+    pub fn artist_image_version(&self, artist_id: i64) -> Result<Option<String>> {
+        let c = self.conn.lock();
+        let Some(name) = c.query_row("SELECT name FROM artists WHERE id = ?1", [artist_id], |r| r.get::<_, String>(0)).optional()? else { return Ok(None) };
+        Ok(c.query_row(
+            "SELECT fetched_at || '-' || length(data) || '-' || COALESCE(source, '') FROM remote_art
+             WHERE kind = 'artist' AND key = ?1 AND status = 'ok' AND data IS NOT NULL",
+            [art_key(&[&name])],
+            |r| r.get(0),
+        )
+        .optional()?)
+    }
+
     fn reject(&self, kind: &str, key: &str) -> Result<bool> {
         let n = self.conn.lock().execute(
             "UPDATE remote_art SET status = 'rejected', data = NULL, mime = NULL, fetched_at = ?3

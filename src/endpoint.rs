@@ -74,11 +74,10 @@ fn connection(stream: TcpStream, zones: Arc<ZoneManager>, server_name: &str, acc
         Msg::Hello(h) => anyhow::bail!("unsupported protocol version {}", h.protocol),
         _ => anyhow::bail!("expected hello"),
     };
-    if let Some(key) = access_key {
-        if !hello.key.as_deref().is_some_and(|k| crate::auth::same(k, key)) {
-            tracing::warn!("endpoint {} ({peer}) rejected: wrong or missing access key", hello.name);
-            anyhow::bail!("wrong or missing access key");
-        }
+    let _ = access_key; // see crate::auth::device_ok (the key, a device token, or the home network)
+    if !crate::auth::device_ok(zones.settings(), hello.key.as_deref(), peer.ip()) {
+        tracing::warn!("endpoint {} ({peer}) rejected: wrong or missing access key or device token", hello.name);
+        anyhow::bail!("wrong or missing access key or device token");
     }
     // Keepalives arrive at least every few seconds; 15 s of silence means the endpoint is gone.
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;

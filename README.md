@@ -172,6 +172,11 @@ audio features only on https pages (the web app's "This Browser" speaker uses th
 - [ ] Hardware volume on endpoints, cross-machine acoustic sync measurement
 - [x] Access key (`access_key`): API, WebSocket, web UI (login screen, HttpOnly cookie) and
       endpoints; `/stream/*` stays open with random ids so renderers can fetch it
+- [x] Accounts (`src/users.rs`, `src/auth.rs`; plan `plan/multiuser.md`): the first admin is
+      created in Settings → Users; then people log in with a password (Argon2id) or switch in
+      with a PIN on the home network, guests on the home network are listeners (switchable,
+      `guest_networks`), sessions and API tokens are revocable, devices use device tokens or
+      the old key
 - [x] Speaker calibration with a phone (`src/calibrate.rs`, Android `Calibrator.kt`): the
       server plays five chirps at known play-at times, the app records them (clock synced over
       HEP), finds them by cross-correlation and reports when each was heard; the median is the

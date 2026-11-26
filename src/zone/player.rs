@@ -573,6 +573,7 @@ impl Player {
                 self.check_decoded_ahead();
             }
             Cmd::Remove(i) => self.remove(i),
+            Cmd::Move { from, to } => self.move_item(from, to),
             Cmd::Clear => {
                 self.stop();
                 let mut st = self.state.lock();
@@ -764,6 +765,32 @@ impl Player {
         let heard_at = self.play_time(boundary).unwrap_or_else(clock::now_ns) + self.output_delay_ns();
         tracing::info!("zone {}: queue changed under decoded audio; switching after the current track", self.zone_id);
         self.switch_at = Some((heard_at, next));
+    }
+
+    /// Reorder the queue. Whatever plays keeps playing (its index follows it); decoded-ahead
+    /// audio that no longer follows is redone.
+    fn move_item(&mut self, from: usize, to: usize) {
+        {
+            let mut st = self.state.lock();
+            let len = st.queue.len();
+            if from >= len || to >= len || from == to {
+                return;
+            }
+            let item = st.queue.remove(from);
+            st.queue.insert(to, item);
+        }
+        let map = |i: usize| moved_index(i, from, to);
+        if let Some(d) = self.decode_index {
+            self.decode_index = Some(map(d));
+        }
+        for seg in &mut self.segments {
+            seg.index = map(seg.index);
+        }
+        {
+            let mut st = self.state.lock();
+            st.index = st.index.map(map);
+        }
+        self.check_decoded_ahead();
     }
 
     fn shift_indices(&mut self, from: usize, by: isize) {
@@ -1823,6 +1850,19 @@ impl Player {
 }
 
 /// Fisher–Yates with a tiny xorshift seeded from the clock (no rand dependency needed).
+/// Where the item at `i` ends up when the item at `from` moves to `to`.
+fn moved_index(i: usize, from: usize, to: usize) -> usize {
+    if i == from {
+        to
+    } else if from < to && i > from && i <= to {
+        i - 1
+    } else if to < from && i >= to && i < from {
+        i + 1
+    } else {
+        i
+    }
+}
+
 fn shuffle(items: &mut [QueueItem]) {
     let mut x = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1834,5 +1874,19 @@ fn shuffle(items: &mut [QueueItem]) {
         x ^= x >> 7;
         x ^= x << 17;
         items.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::moved_index;
+
+    #[test]
+    fn indices_follow_a_move() {
+        // [a b c d e]: b (1) to 3 → [a c d b e]
+        assert_eq!((0..5).map(|i| moved_index(i, 1, 3)).collect::<Vec<_>>(), vec![0, 3, 1, 2, 4]);
+        // d (3) to 0 → [d a b c e]
+        assert_eq!((0..5).map(|i| moved_index(i, 3, 0)).collect::<Vec<_>>(), vec![1, 2, 3, 0, 4]);
+        assert_eq!(moved_index(2, 2, 2), 2);
     }
 }
