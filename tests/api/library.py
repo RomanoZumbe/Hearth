@@ -85,6 +85,30 @@ api(f"/api/zones/{nz}/queue", {"playlist_id": pl, "mode": "replace"})
 check("play playlist", len(api(f"/api/zones/{nz}")["queue"]) == 2)
 saved = api("/api/playlists", {"name": "From queue", "from_zone": nz})["id"]
 check("save queue as playlist", len(api(f"/api/playlists/{saved}")["tracks"]) == 2)
+r = api(f"/api/playlists/{saved}/tracks", {"from_zone": nz})
+check("add the queue to an existing playlist", r == {"added": 2, "left_out": {}} and len(api(f"/api/playlists/{saved}")["tracks"]) == 4, r)
+
+
+def status(path, body):
+    try:
+        api(path, body)
+        return 200
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+# a radio station (unreachable, on the null output: silent) with the playlist after it
+api(f"/api/zones/{nz}/radio", {"uuid": "t-radio", "name": "Test FM", "url": "http://127.0.0.1:9/stream"})
+wait(lambda: api(f"/api/zones/{nz}")["queue"][0].get("source") == "radio")
+check("a queue of only radio can't be saved", status("/api/playlists", {"name": "Only radio", "from_zone": nz}) == 400
+      and status(f"/api/playlists/{saved}/tracks", {"from_zone": nz}) == 400 and all(x["name"] != "Only radio" for x in api("/api/playlists")))
+api(f"/api/zones/{nz}/queue", {"playlist_id": pl, "mode": "append"})
+wait(lambda: len(api(f"/api/zones/{nz}")["queue"]) == 3)
+r = api("/api/playlists", {"name": "Mixed", "from_zone": nz})
+check("radio left out, the tracks saved, and it says what was left out", r["added"] == 2 and r["left_out"] == {"radio": 1}
+      and [t["title"] for t in api(f"/api/playlists/{r['id']}")["tracks"]] == ["Duet 2", "Duet 2"], r)
+check("an unknown zone", status("/api/playlists", {"name": "X", "from_zone": "nope"}) == 404)
+api(f"/api/playlists/{r['id']}", method="DELETE")
 api(f"/api/zones/{nz}/control", {"action": "stop"})
 api(f"/api/playlists/{saved}", method="DELETE")
 check("delete playlist", all(x["id"] != saved for x in api("/api/playlists")))

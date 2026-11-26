@@ -1,5 +1,6 @@
 //! REST + WebSocket API consumed by the web client.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -1221,14 +1222,37 @@ struct PlaylistCreate {
     from_zone: Option<String>,
 }
 
+/// A zone's queue as library track ids, plus what can't go into a playlist (radio, inputs,
+/// streaming tracks), counted by kind ("radio", "input", "tidal", …).
+fn queue_tracks(s: &AppState, zone: &str) -> Result<(Vec<i64>, BTreeMap<String, usize>), ApiError> {
+    let snap = s.zones.snapshot(zone).ok_or_else(|| not_found("zone"))?;
+    let mut ids = Vec::new();
+    let mut left_out = BTreeMap::new();
+    for q in &snap.queue {
+        if q.track_id > 0 && s.lib.track(q.track_id)?.is_some() {
+            ids.push(q.track_id);
+        } else if q.track_id > 0 {
+            *left_out.entry("removed".into()).or_insert(0) += 1;
+        } else {
+            *left_out.entry(q.source.clone().unwrap_or_else(|| if q.is_live() { "radio".into() } else { "other".into() })).or_insert(0) += 1;
+        }
+    }
+    Ok((ids, left_out))
+}
+
 async fn playlist_create(State(s): State<AppState>, Json(b): Json<PlaylistCreate>) -> ApiResult<Value> {
     let mut ids = b.track_ids;
+    let mut left_out = BTreeMap::new();
     if let Some(z) = b.from_zone {
-        let snap = s.zones.snapshot(&z).ok_or_else(|| not_found("zone"))?;
-        ids.extend(snap.queue.iter().filter(|q| q.track_id > 0).map(|q| q.track_id));
+        let (q, l) = queue_tracks(&s, &z)?;
+        if q.is_empty() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "nothing in this queue can go into a playlist".into()));
+        }
+        ids.extend(q);
+        left_out = l;
     }
     let id = s.lib.create_playlist(&b.name, &ids).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(json!({ "id": id, "added": ids.len(), "left_out": left_out })))
 }
 
 async fn playlist_get(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -1256,16 +1280,27 @@ struct PlaylistAdd {
     #[serde(default)]
     track_ids: Vec<i64>,
     album_id: Option<i64>,
+    /// Add this zone's queue (its library tracks).
+    from_zone: Option<String>,
     position: Option<usize>,
 }
 
-async fn playlist_add(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> Result<StatusCode, ApiError> {
+async fn playlist_add(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> ApiResult<Value> {
     let mut ids = b.track_ids;
+    let mut left_out = BTreeMap::new();
     if let Some(a) = b.album_id {
         ids.extend(s.lib.album_tracks(a)?.iter().map(|t| t.id));
     }
+    if let Some(z) = b.from_zone {
+        let (q, l) = queue_tracks(&s, &z)?;
+        if q.is_empty() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "nothing in this queue can go into a playlist".into()));
+        }
+        ids.extend(q);
+        left_out = l;
+    }
     s.lib.add_to_playlist(id, &ids, b.position).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(json!({ "added": ids.len(), "left_out": left_out })))
 }
 
 async fn playlist_remove(State(s): State<AppState>, Path((id, index)): Path<(i64, usize)>) -> Result<StatusCode, ApiError> {

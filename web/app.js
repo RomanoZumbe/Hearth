@@ -1816,7 +1816,7 @@ function renderZonePanel(force = false) {
   if (!force && (ZP.mode !== "list" || ZP.pop.querySelector('input[type="range"]:active'))) return;
   const zone = S.zones.get(ZP.zoneId);
   if (ZP.mode !== "list" && !zone) ZP.mode = "list";
-  const body = { list: zpList, group: zpGroup, transfer: zpTransfer, edit: zpEdit, sleep: zpSleep }[ZP.mode](zone);
+  const body = { list: zpList, group: zpGroup, transfer: zpTransfer, save: zpSave, edit: zpEdit, sleep: zpSleep }[ZP.mode](zone);
   const scroll = ZP.pop.scrollTop;
   ZP.pop.replaceChildren(...[body].flat(Infinity).filter(Boolean));
   ZP.pop.scrollTop = scroll;
@@ -1898,6 +1898,7 @@ function zpList() {
           acts.has("group") ? h("button", { class: "btn ghost small", "data-action": "group", disabled: zones.length < 2 && !multi, onclick: () => zpMode("group", z.id) }, icon("link"), "Group") : null,
           acts.has("transfer") ? h("button", { class: "btn ghost small", "data-action": "transfer", disabled: zones.length < 2 || !z.queue.length, title: z.queue.length ? "" : "Nothing queued", onclick: () => zpMode("transfer", z.id) }, icon("move"), "Transfer") : null,
           multi && acts.has("ungroup") ? h("button", { class: "btn ghost small", "data-action": "ungroup", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
+          acts.has("save") ? h("button", { class: "btn ghost small", "data-action": "save", disabled: !z.queue.some((q) => q.track_id > 0), title: z.queue.length ? "Save the queue as a playlist" : "Nothing queued", onclick: () => zpMode("save", z.id) }, icon("list"), "Save queue") : null,
           acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
           acts.has("edit") ? h("button", { class: "btn ghost small", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
           acts.has("eq") ? h("a", { class: "btn ghost small", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
@@ -1960,6 +1961,10 @@ function zpTransfer(zone) {
     }, zoneIcon(z), h("div", { class: "grow" }, h("div", { class: "ellipsis" }, zoneLabel(z)),
       h("div", { class: "small muted ellipsis" }, z.now_playing ? `Replaces: ${z.now_playing.title}` : "Idle")), icon("move"))),
   ];
+}
+
+function zpSave(zone) {
+  return [zpHead(`Save queue · ${zone.name}`), ...saveQueueBody(zone, () => zpMode("list"))];
 }
 
 /// Name + icon editor; also used on the Zones page and in Settings.
@@ -4753,6 +4758,54 @@ function playlistPicker(anchor, body) {
   });
 }
 
+/// What a save of the queue left out ("2 radio stations and 1 input weren't saved").
+const LEFT_OUT = { radio: ["radio station", "radio stations"], capture: ["input", "inputs"], tidal: ["TIDAL track", "TIDAL tracks"], spotify: ["Spotify track", "Spotify tracks"],
+  removed: ["track no longer in the library", "tracks no longer in the library"] };
+function leftOutNote(lo) {
+  const parts = Object.entries(lo || {}).map(([k, n]) => `${n} ${(LEFT_OUT[k] || ["other item", "other items"])[n === 1 ? 0 : 1]}`);
+  if (!parts.length) return "";
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  return `${list} left out`;
+}
+/// Save a zone's queue: as a new playlist (name proposed) or added to an existing one.
+function saveQueueBody(z, done) {
+  const savable = z.queue.filter((q) => q.track_id > 0).length;
+  const others = z.queue.length - savable;
+  const report = (r, name, verb) => {
+    if (!r) return;
+    const note = leftOutNote(r.left_out);
+    toast(`${verb} ${r.added} track${r.added === 1 ? "" : "s"} ${verb === "Saved" ? "as" : "to"} “${name}”${note ? ` · ${note}` : ""}`);
+  };
+  const input = h("input", { class: "rename-input", value: `${z.name} ${new Date().toLocaleDateString()}`, maxlength: 120, "aria-label": "New playlist name" });
+  const create = async () => {
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    done();
+    report(await attempt(() => post("/playlists", { name, from_zone: z.id })), name, "Saved");
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
+  const list = h("div", { class: "sq-list" }, h("div", { class: "pi muted" }, "Loading…"));
+  api("/playlists").catch(() => []).then((pls) => list.replaceChildren(...(pls.length
+    ? [h("div", { class: "zp-sub" }, "Or add to a playlist"), ...pls.map((p) => h("button", { class: "pi", "data-playlist": p.id, onclick: async () => {
+      done();
+      report(await attempt(() => post(`/playlists/${p.id}/tracks`, { from_zone: z.id })), p.name, "Added");
+    } }, icon("list"), h("span", { class: "grow ellipsis" }, p.name), h("span", { class: "small muted" }, `${p.track_count}`)))]
+    : [])));
+  setTimeout(() => { input.focus(); input.select?.(); }, 0);
+  return [
+    h("div", { class: "small muted sq-hint" }, `${savable} track${savable === 1 ? "" : "s"}`,
+      others ? ` · ${others} item${others === 1 ? "" : "s"} (radio, inputs or streaming) can't go into a playlist and will be left out` : ""),
+    h("div", { class: "pfoot sq-new" }, input, h("button", { class: "btn primary small", onclick: create }, "Save")),
+    list,
+  ];
+}
+function saveQueuePicker(anchor, z) {
+  popover(anchor, (pop) => {
+    pop.classList.add("save-queue");
+    pop.append(h("div", { class: "ph" }, "Save queue as playlist"), ...saveQueueBody(z, closePopover));
+  });
+}
+
 async function renderPlaylists(_arg, token) {
   const [pls, favs] = await Promise.all([api("/playlists"), loadFavs()]);
   if (stale(token)) return;
@@ -6069,11 +6122,7 @@ function renderQueue() {
   if (!z) return show(h("div", { class: "empty" }, h("h2", {}, "No zones"), "Start an endpoint or check your outputs."));
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
-    z.queue.length && z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", onclick: async () => {
-      const name = window.prompt("Save queue as playlist", `${z.name} ${new Date().toLocaleDateString()}`);
-      if (!name?.trim()) return;
-      await attempt(() => post("/playlists", { name: name.trim(), from_zone: z.id }), `Saved as “${name.trim()}”`);
-    } }, icon("list"), "Save as playlist") : null,
+    z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
     z.queue.length ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   if (!z.queue.length) return show(head, h("div", { class: "empty" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
@@ -7430,7 +7479,7 @@ function zoneLayoutOptions(d, draw) {
 
 /// Settings → Layout → Zone panel: style, order, width, speakers expanded, which actions.
 const ZP_STYLES = [["list", "List"], ["tiles", "Tiles"], ["compact", "Compact"]];
-const ZP_ACTIONS = [["group", "Group"], ["transfer", "Transfer"], ["ungroup", "Ungroup"], ["sleep", "Sleep timer"], ["edit", "Edit"], ["eq", "EQ"]];
+const ZP_ACTIONS = [["group", "Group"], ["transfer", "Transfer"], ["save", "Save queue"], ["ungroup", "Ungroup"], ["sleep", "Sleep timer"], ["edit", "Edit"], ["eq", "EQ"]];
 /// The actions the panel offers (all unless chosen).
 function zpActions() {
   const a = layoutData()["zonepanel.actions"];

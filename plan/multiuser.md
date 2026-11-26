@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: **planned** (2026-11-26).
+Status: phase 0 done (2026-11-26); phases 1–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the

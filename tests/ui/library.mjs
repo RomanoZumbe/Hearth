@@ -52,9 +52,30 @@ check("play playlist", z.queue.length === 3 && z.queue[0].title === "Tone 2" && 
 
 // save queue as playlist
 await go("#/queue"); await sleep(400);
-w.__nextPrompt = "Saved queue";
-btn($(".view-head"), "Save as playlist").click(); await sleep(800);
-check("queue saved as playlist", (await api("/playlists")).some((x) => x.name === "Saved queue" && x.track_count === 3));
+const toastText = () => text($("#toast"));
+btn($(".view-head"), "Save as playlist").click(); await sleep(300);
+let sq = $(".popover.save-queue");
+const nameIn = sq?.querySelector(".sq-new input");
+check("save the queue: a popover with how many tracks and a proposed name", !!sq && text(sq.querySelector(".sq-hint")) === "3 tracks" && nameIn.value.startsWith("Virtual Output 1 "), sq && text(sq));
+check("…and the existing playlists to add to", sq.querySelectorAll(".sq-list [data-playlist]").length === 1 && text(sq.querySelector(".sq-list [data-playlist]")).includes("Evening"));
+nameIn.value = "Saved queue";
+btn(sq, "Save").click(); await sleep(800);
+let saved = (await api("/playlists")).find((x) => x.name === "Saved queue");
+check("queue saved as playlist", saved?.track_count === 3 && !$(".popover.save-queue"));
+check("…and it says so", toastText() === "Saved 3 tracks as “Saved queue”", toastText());
+btn($(".view-head"), "Save as playlist").click(); await sleep(400);
+$(`.popover.save-queue .sq-list [data-playlist="${saved.id}"]`).click(); await sleep(800);
+check("the queue added to an existing playlist", (await api("/playlists")).find((x) => x.id === saved.id).track_count === 6 && toastText() === "Added 3 tracks to “Saved queue”", toastText());
+// the same from the zone panel
+w.document.querySelector(".backdrop")?.click(); await sleep(100);
+$(".zone-btn").click(); await sleep(300);
+$('.popover.zone-panel .zp-actions [data-action="save"]').click(); await sleep(300);
+const zpp = $(".popover.zone-panel");
+check("zone panel: Save queue opens the same choice", text(zpp.querySelector(".zp-head")).includes("Save queue · Virtual Output 1") && !!zpp.querySelector(".sq-new input") && text(zpp.querySelector(".sq-hint")) === "3 tracks");
+zpp.querySelector(".sq-new input").value = "From the panel";
+btn(zpp, "Save").click(); await sleep(800);
+check("…saved, and the panel goes back to the zones", (await api("/playlists")).some((x) => x.name === "From the panel" && x.track_count === 3) && !!$(".popover.zone-panel .zp-actions"));
+w.document.querySelector(".backdrop")?.click(); await sleep(100);
 await nativeFetch(`${BASE}/api/zones/${zone.id}/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
 
 // delete
