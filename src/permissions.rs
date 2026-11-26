@@ -193,6 +193,8 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         "/api/zones/{id}/queue" | "/api/zones/{id}/radio" | "/api/zones/{id}/input" | "/api/zones/{id}/play_service" | "/api/zones/{id}/control" => return Dynamic,
         // by item id: whoever queued it, or those who may reorder (the handler checks)
         "/api/zones/{id}/queue/item/{uid}" | "/api/zones/{id}/queue/move_item" => return Dynamic,
+        // party mode: settings for those who may replace; requests, votes, approvals (the handlers check)
+        _ if p.starts_with("/api/zones/{id}/party") => return Dynamic,
         "/api/zones/{id}/queue/{index}" | "/api/zones/{id}/queue/move" => Reorder,
         "/api/zones/{id}/sleep" | "/api/outputs/{id}/volume" => Control,
         "/api/zones/{id}/group" | "/api/zones/{id}/ungroup" | "/api/zones/{id}/split" | "/api/zones/{id}/transfer" => Zones,

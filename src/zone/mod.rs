@@ -331,6 +331,9 @@ pub struct ZoneSnapshot {
     /// The live input this zone plays, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
+    /// Party mode: its settings and requests (see `crate::party`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party: Option<crate::party::Info>,
     /// What plays on that live input (vinyl, cassette, …; see `crate::media`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medium: Option<crate::media::Medium>,
@@ -385,6 +388,7 @@ impl ZoneState {
             live_title: self.live_title.clone(),
             recognized: self.input_id().and_then(crate::recognize::get),
             medium: self.input_id().and_then(crate::media::current),
+            party: crate::party::info(id),
             input: self.input_id().map(str::to_string),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),

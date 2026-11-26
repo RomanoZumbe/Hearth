@@ -471,6 +471,9 @@ suite_collabgui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music
 # multi-user phase 4: statistics per person and about the people (a fixture of plays in the database)
 suite_people()   { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; HEARTH_DB="$WORK/$SUITE-$$.db" run python3 tests/api/people.py; }
 suite_peoplegui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; HEARTH_DB="$WORK/$SUITE-$$.db" run node tests/ui/people.mjs web; }
+# multi-user phase 5: party mode and requests (turns, votes, approving, auto-approve)
+suite_party()    { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/party.py; }
+suite_partygui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/party.mjs web; }
 # the server's own system audio shows what its desktop player plays (fake busctl, a tone as the capture)
 suite_localmedia() {
     m="$WORK/localmedia-mpris.json"; echo '{"players": []}' > "$m"
@@ -480,7 +483,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

@@ -203,6 +203,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/queue/move", post(zone_move))
         .route("/api/zones/{id}/queue/item/{uid}", axum::routing::delete(zone_remove_item))
         .route("/api/zones/{id}/queue/move_item", post(zone_move_item))
+        .route("/api/zones/{id}/party", axum::routing::put(crate::party::set))
+        .route("/api/zones/{id}/party/requests/{rid}", axum::routing::delete(crate::party::drop_request))
+        .route("/api/zones/{id}/party/requests/{rid}/vote", post(crate::party::vote))
+        .route("/api/zones/{id}/party/requests/{rid}/approve", post(crate::party::approve))
         .route("/api/zones/{id}/control", post(zone_control))
         .route("/api/zones/{id}/group", post(zone_group))
         .route("/api/zones/{id}/ungroup", post(zone_ungroup))
@@ -2647,8 +2651,14 @@ fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> 
     crate::permissions::require(s.zones.settings(), who, cap)
 }
 
-async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<QueueBody>) -> ApiResult<Value> {
-    may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
+async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, crate::auth::ConnectInfoOpt(peer): crate::auth::ConnectInfoOpt, Json(b): Json<QueueBody>) -> ApiResult<Value> {
+    // party mode: what listeners (and users, if chosen) add becomes a request
+    let party = crate::party::requests_from(&id, &who);
+    if party {
+        crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Add)?;
+    } else {
+        may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
+    }
     let mut tracks = Vec::new();
     if let Some(album) = b.album_id {
         tracks.extend(s.lib.album_tracks(album)?);
@@ -2670,6 +2680,12 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
     added_by(&mut items, &who);
     let n = items.len();
+    if party {
+        let items = if matches!(b.mode, QueueMode::Replace) { items.split_off(b.start.min(n.saturating_sub(1))) } else { items };
+        let (rid, waiting) = crate::party::request(&id, &who, crate::auth::voter_key(&who, peer), items).ok_or_else(|| not_found("party"))?;
+        let _ = s.zones.send(&id, Cmd::Refresh);
+        return Ok(Json(json!({ "requested": rid, "waiting": waiting, "queued": 0 })));
+    }
     let cmd = match b.mode {
         QueueMode::Replace => Cmd::SetQueue { items, start: b.start, position_ms: 0, play: true },
         QueueMode::Next => Cmd::InsertNext(items),

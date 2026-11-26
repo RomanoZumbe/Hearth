@@ -1227,11 +1227,15 @@ function queue(body, msg) {
   const z = needZone();
   if (!z) return;
   const busy = z.state !== "stopped" && z.queue.length > 0;
-  if ((body.mode || "replace") === "replace" && busy && !can("replace") && can("add")) {
+  const said = (r, fallback) => {
+    if (r?.requested) toast(r.waiting ? "Requested: it waits for approval, then takes its turn" : "Requested: it takes its turn");
+    else if (r && fallback) toast(fallback);
+  };
+  if (!z.party && (body.mode || "replace") === "replace" && busy && !can("replace") && can("add")) {
     const { start, ...rest } = body;
-    return attempt(() => post(`/zones/${z.id}/queue`, { ...rest, mode: "append" }), "Added to the queue (only admins replace what's playing)");
+    return attempt(() => post(`/zones/${z.id}/queue`, { ...rest, mode: "append" })).then((r) => said(r, "Added to the queue (only admins replace what's playing)"));
   }
-  attempt(() => post(`/zones/${z.id}/queue`, body), msg?.replace("%z", z.name));
+  attempt(() => post(`/zones/${z.id}/queue`, body)).then((r) => said(r, msg?.replace("%z", z.name)));
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
 function playService(service, kind, id, start = 0) {
@@ -6733,8 +6737,10 @@ function renderQueue(fromEvent = false) {
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
+    !z.external && !z.party && can("replace") ? h("button", { class: "btn ghost small", "data-action": "party-on", title: "What listeners add becomes a request; requests take turns", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true } }), "Party mode on") }, icon("users"), "Party mode") : null,
     z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
-  if (!z.queue.length) return show(head, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), "Pick an album to start playing."));
+  const party = z.party ? partyPanel(z) : null;
+  if (!z.queue.length) return show(head, party, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), z.party ? "Add something: in party mode it's a request, and requests take turns." : "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
   const list = h("ol", { class: "queue-list queue-page" });
   const pool = new Map([...Q_ARTS].map(([k, v]) => [k, [...v]]));
@@ -6769,16 +6775,57 @@ function renderQueue(fromEvent = false) {
   }, `queue:${z.id}`);
   const keep = keepScroll();
   show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } },
-    z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), list);
+    z.external ? `${z.external}: the speakers play from their own queue; Hearth controls it.` : `${z.queue.length} tracks · ${fmtLong(remaining)} remaining`), party, list);
   keep();
 }
 function queueSig(z) {
   if (!z) return "";
-  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
 }
 /// May this person reorder or remove this queue item? (everything with "reorder"; else what
 /// they queued themselves)
 const mayEditItem = (q) => can("reorder") || (meUser() && q.added_by === meUser().id);
+
+// ---------- party mode (requests that take turns, votes, approving) ----------
+/// The queue page's party panel: its settings (for those who may replace), the requests that
+/// wait for approval, and the approved ones in the order they'll play, with votes.
+function partyPanel(z) {
+  const pt = z.party;
+  const setParty = (body, msg) => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true, ...body } }), msg);
+  const approver = ME.mode !== "users" || ME.admin || (pt.approvers === "users" && meUser()?.role === "user");
+  const mine = (r) => r.by_key === ME.voter;
+  const seg = (label, cur, opts, key) => h("div", { class: "seg party-seg", role: "group", "aria-label": label, "data-key": key }, opts.map(([v, l]) =>
+    h("button", { type: "button", class: cur === v ? "on" : "", "data-value": v, onclick: () => setParty({ [key]: v }) }, l)));
+  const auto = h("input", { type: "checkbox", checked: pt.auto_approve, "aria-label": "Approve every request automatically" });
+  auto.addEventListener("change", () => setParty({ auto_approve: auto.checked }, auto.checked ? "Every request goes in now" : "Requests wait for approval again"));
+  const settings = can("replace") ? h("div", { class: "party-settings" },
+    h("label", { class: "party-auto small" }, h("span", { class: "switch" }, auto, h("span", { class: "track" })), "Approve automatically"),
+    h("span", { class: "small muted" }, "Requests from"), seg("Requests from", pt.from, [["listeners", "Listeners"], ["everyone", "Everyone"]], "from"),
+    h("span", { class: "small muted" }, "Approved by"), seg("Approved by", pt.approvers, [["admins", "Admins"], ["users", "Admins and users"]], "approvers"),
+    h("button", { class: "btn ghost small", "data-action": "party-off", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: false } }), "Party mode off: approved requests stay in the queue") }, "End party")) : null;
+  const who = (r) => r.by_name || (mine(r) ? "you" : "a guest");
+  const row = (r, i, waiting) => {
+    const voted = r.voters.includes(ME.voter);
+    return h("li", { class: `party-req${mine(r) ? " mine" : ""}`, "data-request": r.id },
+      waiting ? null : h("span", { class: "party-n small muted" }, `${i + 1}`),
+      r.art_url ? urlArt(r.art_url, r.album || r.title) : art(r.album_id || null, r.album || r.title),
+      h("div", { class: "grow", style: { minWidth: 0 } },
+        h("div", { class: "ellipsis", style: { fontWeight: 500 } }, r.title, r.tracks > 1 ? h("span", { class: "small muted" }, ` · ${r.tracks} tracks`) : null),
+        h("div", { class: "small muted ellipsis" }, [r.artist, `asked by ${who(r)}`].filter(Boolean).join(" · "))),
+      waiting ? null : h("button", { class: `btn ghost small party-vote${voted ? " on" : ""}`, "aria-pressed": String(voted), title: voted ? "Take your vote back" : "Vote it up",
+        onclick: () => attempt(() => post(`/zones/${z.id}/party/requests/${r.id}/vote`)) }, icon("heart"), `${r.votes}`),
+      waiting && approver ? h("button", { class: "btn primary small", "data-action": "approve", onclick: () => attempt(() => post(`/zones/${z.id}/party/requests/${r.id}/approve`)) }, "Approve") : null,
+      approver || mine(r) ? h("button", { class: "icon-btn sm", "data-action": "drop", title: mine(r) && !approver ? "Take it back" : "Skip this request", onclick: () => attempt(() => api(`/zones/${z.id}/party/requests/${r.id}`, { method: "DELETE" })) }, icon("x")) : null);
+  };
+  return h("section", { class: "party-panel" },
+    h("div", { class: "party-head" }, icon("users"), h("strong", {}, "Party mode"),
+      h("span", { class: "small muted grow" }, pt.auto_approve ? "Requests go in at once and take turns." : "Requests wait for approval, then take turns.")),
+    settings,
+    pt.pending.length ? h("div", { class: "party-group" }, h("div", { class: "section-title" }, `Waiting for approval (${pt.pending.length})`), h("ol", { class: "party-list pending" }, pt.pending.map((r, i) => row(r, i, true)))) : null,
+    h("div", { class: "party-group" }, h("div", { class: "section-title" }, "Requests, in turn"),
+      pt.upcoming.length ? h("ol", { class: "party-list upcoming" }, pt.upcoming.map((r, i) => row(r, i, false)))
+        : h("div", { class: "small muted" }, "No requests waiting. What listeners add shows up here; everyone gets a turn.")));
+}
 
 // ---------- drag to reorder (queue, playlists) ----------
 /// While a row is dragged, redraws wait (they would pull the row away from the finger).

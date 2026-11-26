@@ -31,6 +31,7 @@ pub mod media;
 pub mod recognize;
 pub mod mpd;
 pub mod output;
+pub mod party;
 pub mod permissions;
 pub mod plays;
 pub mod replaygain;

@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–4 done (2026-11-26); phases 5–11 planned.
+Status: phases 0–5 done (2026-11-26); phases 6–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -218,6 +218,22 @@ users together. Separately, the current queue can be saved as a playlist.
    - **Auto-approve** (your addition) puts every request straight into the queue until it's
      switched off. Without it, admins (and users, if allowed) approve or skip.
    - **Tests:** fairness order, votes, approving, auto-approve on and off, the roles.
+
+   **Done (2026-11-26), as built:**
+   - `src/party.rs`, per zone, in memory (a restart ends it). Settings: requests from
+     listeners or everyone (but admins), auto-approve, approved by admins or admins and users;
+     switched by those who may replace.
+   - What a requester adds (any mode) becomes one request (an album is one request). Waiting
+     ones need an approver unless auto-approve is on (switching it on lets in what waits).
+   - Turns: each person's requests are numbered from how many of theirs already played this
+     party; lower first, then more votes, then earlier. A person is their user id, a guest
+     their address, a device its token (`voter` in /api/me). Voting again takes it back.
+   - The first approved request waits as the next track after what plays (an idle zone starts
+     it); when it starts, the next follows.
+   - Requesters take back their own; approvers skip any. Switching off keeps approved
+     requests at the end of the queue.
+   - The queue page has the party panel (settings, waiting, in turn, votes); the player bar
+     doesn't show party mode (yet).
 
 6. **Per-user favourites and profiles.**
    - Favourites, appearance profile, default zone and recently played per user. A device

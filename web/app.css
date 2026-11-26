@@ -1661,3 +1661,18 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .play-who { color: var(--text-3); }
 .yr-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ppl-row > .grow { flex: 1 1 auto; }
+
+/* party mode (multi-user phase 5) */
+.party-panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); padding: calc(12px * var(--space)) calc(14px * var(--space)); margin: 0 0 16px; display: grid; gap: 10px; }
+.party-head { display: flex; align-items: center; gap: 8px; }
+.party-head svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
+.party-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.party-auto { display: flex; align-items: center; gap: 8px; margin-right: 6px; }
+.party-group .section-title { margin: 4px 0 6px; }
+.party-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.party-req { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-sm); }
+.party-req.mine { background: var(--accent-soft); }
+.party-req .art { width: 36px; flex: none; }
+.party-n { width: 18px; text-align: right; flex: none; }
+.party-vote.on { color: var(--accent); border-color: var(--accent); }
+.party-vote svg { width: 14px; height: 14px; }

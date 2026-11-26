@@ -133,6 +133,7 @@ async fn main() -> Result<()> {
     }
     hearth::acoustid::start(lib.clone());
     hearth::plays::start(lib.clone(), zones.clone(), events.clone());
+    hearth::party::start(zones.clone(), events.clone());
     {
         // the listening history of live inputs
         let (lib, zones, ev) = (lib.clone(), zones.clone(), events.clone());

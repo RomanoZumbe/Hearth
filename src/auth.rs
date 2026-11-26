@@ -249,6 +249,18 @@ pub fn login_required(settings: &Settings) -> bool {
     cfg().access_key.is_some() || users::any(settings)
 }
 
+/// Who someone is for votes and turns in party mode: a person by their id, a guest by their
+/// address, a device by its token.
+pub fn voter_key(who: &Who, peer: Option<IpAddr>) -> String {
+    let ip = peer.map_or_else(|| "?".into(), |p| p.to_canonical().to_string());
+    match who {
+        Who::User { user, .. } => format!("u:{}", user.id),
+        Who::Device { id: Some(id), .. } => format!("d:{id}"),
+        Who::Device { label, .. } => format!("d:{label}"),
+        _ => format!("g:{ip}"),
+    }
+}
+
 fn peer_of(req: &Request) -> Option<IpAddr> {
     req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip())
 }
@@ -463,6 +475,7 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "who": who.json(),
         "admin": who.is_admin(),
         "can": crate::permissions::abilities(settings, &who),
+        "voter": voter_key(&who, peer),
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,
