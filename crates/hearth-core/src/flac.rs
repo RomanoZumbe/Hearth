@@ -13,17 +13,17 @@ const MAX_BLOCK: usize = 65535;
 
 // ---------- bit I/O ----------
 
-struct BitWriter {
+pub(crate) struct BitWriter {
     out: Vec<u8>,
     acc: u64,
     n: u32,
 }
 
 impl BitWriter {
-    fn new(out: Vec<u8>) -> Self {
+    pub(crate) fn new(out: Vec<u8>) -> Self {
         Self { out, acc: 0, n: 0 }
     }
-    fn put(&mut self, bits: u32, v: u64) {
+    pub(crate) fn put(&mut self, bits: u32, v: u64) {
         debug_assert!(bits <= 32);
         if bits == 0 {
             return;
@@ -50,7 +50,7 @@ impl BitWriter {
             self.put(8 - self.n, 0);
         }
     }
-    fn finish(mut self) -> Vec<u8> {
+    pub(crate) fn finish(mut self) -> Vec<u8> {
         self.align();
         self.out
     }
@@ -253,6 +253,15 @@ fn utf8_number(w: &mut BitWriter, v: u64) {
     }
 }
 
+fn block_size_code(block: usize) -> Option<u64> {
+    match block {
+        192 => Some(1),
+        576 | 1152 | 2304 | 4608 => Some(2 + (block / 576).trailing_zeros() as u64),
+        256 | 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 => Some(8 + (block / 256).trailing_zeros() as u64),
+        _ => None,
+    }
+}
+
 fn rate_code(rate: u32) -> (u64, Option<(u32, u64)>) {
     match rate {
         88_200 => (1, None),
@@ -305,17 +314,26 @@ pub fn encode(samples: &[f32], channels: usize, rate: u32, sample_number: u64) -
         let ch: Vec<Vec<i64>> = (0..channels)
             .map(|c| (start..start + n).map(|i| (samples[i * channels + c].clamp(-1.0, 1.0) * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i64).collect())
             .collect();
-        out = encode_frame(out, &ch, rate, sample_number + start as u64, &mut scratch);
+        out = encode_frame(out, &ch, rate, BITS, Number::Sample(sample_number + start as u64), &mut scratch);
         start += n;
     }
     out
 }
 
-fn encode_frame(out: Vec<u8>, ch: &[Vec<i64>], rate: u32, sample_number: u64, scratch: &mut Vec<i64>) -> Vec<u8> {
+/// How a frame says where it is: by sample number (variable block size, the stream frames) or by
+/// frame number (fixed block size, files).
+#[derive(Clone, Copy)]
+pub(crate) enum Number {
+    Sample(u64),
+    Frame(u64, usize),
+}
+
+pub(crate) fn encode_frame(out: Vec<u8>, ch: &[Vec<i64>], rate: u32, bits: u32, number: Number, scratch: &mut Vec<i64>) -> Vec<u8> {
+    let bps = bits;
     let block = ch[0].len();
     // Stereo: pick the cheapest of L/R, L/S, S/R, M/S.
     let mut assignment = ch.len() as u64 - 1;
-    let mut coded: Vec<(Vec<i64>, u32)> = ch.iter().map(|c| (c.clone(), BITS)).collect();
+    let mut coded: Vec<(Vec<i64>, u32)> = ch.iter().map(|c| (c.clone(), bps)).collect();
     if ch.len() == 2 {
         let (l, r) = (&ch[0], &ch[1]);
         let side: Vec<i64> = l.iter().zip(r).map(|(a, b)| a - b).collect();
@@ -326,24 +344,37 @@ fn encode_frame(out: Vec<u8>, ch: &[Vec<i64>], rate: u32, sample_number: u64, sc
         let (_, mode) = options.iter().min_by_key(|(c, _)| *c).copied().unwrap();
         assignment = mode;
         coded = match mode {
-            8 => vec![(l.clone(), BITS), (side, BITS + 1)],
-            9 => vec![(side, BITS + 1), (r.clone(), BITS)],
-            10 => vec![(mid, BITS), (side, BITS + 1)],
+            8 => vec![(l.clone(), bps), (side, bps + 1)],
+            9 => vec![(side, bps + 1), (r.clone(), bps)],
+            10 => vec![(mid, bps), (side, bps + 1)],
             _ => coded,
         };
     }
     let header_start = out.len();
     let mut w = BitWriter::new(out);
     w.put(15, 0b111111111111100);
-    w.put(1, 1); // variable block size: sample numbers
-    w.put(4, 0b0111); // block size - 1 follows as 16 bits
+    let (variable, n, fixed_block) = match number {
+        Number::Sample(n) => (1, n, 0),
+        Number::Frame(n, b) => (0, n, b),
+    };
+    w.put(1, variable); // 1: sample numbers, 0: frame numbers
+    let bs_code = if variable == 0 && block == fixed_block { block_size_code(block) } else { None };
+    w.put(4, bs_code.unwrap_or(0b0111)); // else block size - 1 follows as 16 bits
     let (rc, rate_extra) = rate_code(rate);
     w.put(4, rc);
     w.put(4, assignment);
-    w.put(3, 0b110); // 24 bits per sample
+    w.put(3, match bps {
+        8 => 0b001,
+        12 => 0b010,
+        16 => 0b100,
+        20 => 0b101,
+        _ => 0b110,
+    });
     w.put(1, 0);
-    utf8_number(&mut w, sample_number);
-    w.put(16, block as u64 - 1);
+    utf8_number(&mut w, n);
+    if bs_code.is_none() {
+        w.put(16, block as u64 - 1);
+    }
     if let Some((bits, v)) = rate_extra {
         w.put(bits, v);
     }

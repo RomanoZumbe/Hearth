@@ -29,6 +29,9 @@ pub struct ReleaseTrack {
     pub artist: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length_ms: Option<i64>,
+    /// The MusicBrainz recording id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,6 +108,7 @@ pub fn release(id: &str) -> Result<ReleaseDetail> {
                 title: s(&t["title"]),
                 artist: if artist.is_empty() { album_artist.clone() } else { artist },
                 length_ms: t["length"].as_i64().or_else(|| t["recording"]["length"].as_i64()),
+                recording: t["recording"]["id"].as_str().map(str::to_string),
             });
         }
     }

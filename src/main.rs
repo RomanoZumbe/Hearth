@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
     }
 
     let lib = Arc::new(Library::open(&cfg.database, cfg.music_dirs.clone())?);
+    hearth::drafts::init(cfg.staging_dir.clone().unwrap_or_else(|| cfg.database.parent().map(|p| p.join("staging")).unwrap_or_else(|| "staging".into())));
     if args.scan_only {
         let st = lib.scan(|n| eprint!("\rscanned {n} files"))?;
         eprintln!();

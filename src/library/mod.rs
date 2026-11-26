@@ -2,6 +2,7 @@
 
 pub mod collections;
 pub mod covers;
+pub mod drafts;
 pub mod foryou;
 pub mod edits;
 pub mod writeback;
@@ -282,6 +283,7 @@ impl Library {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;
+        conn.execute_batch(drafts::SCHEMA)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         // Columns added later; "duplicate column" errors on existing databases are expected.
         for col in ["rg_track_gain REAL", "rg_track_peak REAL", "rg_album_gain REAL", "rg_album_peak REAL"] {

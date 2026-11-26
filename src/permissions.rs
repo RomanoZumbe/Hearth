@@ -53,6 +53,8 @@ pub enum Cap {
     Metadata,
     /// Delete from the history; history and play settings.
     History,
+    /// Review recordings and rips, import them into the music folder or discard them.
+    Import,
     /// Settings, EQ, speakers, devices, bridges, inputs, services, rescans.
     Settings,
     /// People, device tokens and access (always admins only; not in the matrix).
@@ -61,7 +63,7 @@ pub enum Cap {
 
 /// The abilities in the matrix, in the order Settings shows them, with their names and the
 /// words for "your role may not …".
-pub const CAPS: [(Cap, &str, &str); 15] = [
+pub const CAPS: [(Cap, &str, &str); 16] = [
     (Cap::Play, "Play in a zone that's idle", "start playing here"),
     (Cap::Replace, "Replace what's playing", "replace what's playing; add it to the queue instead"),
     (Cap::Add, "Add to the queue", "add to the queue"),
@@ -76,6 +78,7 @@ pub const CAPS: [(Cap, &str, &str); 15] = [
     (Cap::Appearance, "Appearance profiles, themes, wave designs", "change the appearance profiles"),
     (Cap::Metadata, "Edit metadata, covers, tags, pictures", "edit metadata, covers or tags"),
     (Cap::History, "Delete from the history, history settings", "change the history"),
+    (Cap::Import, "Review and import recordings and rips", "review, import or discard recordings and rips"),
     (Cap::Settings, "Settings, EQ, speakers, devices, rescans", "change settings"),
 ];
 
@@ -183,6 +186,10 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/permissions"
     {
         return Dynamic;
+    }
+    // the review inbox: reading too (recordings may be private)
+    if path.starts_with("/api/drafts") {
+        return Need::Cap(Import);
     }
     if read {
         return Open;

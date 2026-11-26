@@ -1,6 +1,6 @@
 # Plan: CD ripping and recording, with a review inbox
 
-Status: **planned** (2026-11-26).
+Status: **phase 1 done (2026-11-26)**; phases 2–3 (recording) next, then 4–6 (ripping).
 
 ## Context
 You want two ways to bring new music into the library:
@@ -179,6 +179,21 @@ you correct metadata and pictures before they go into the music folder as `Artis
    - **Web:** the Review page and a draft's editor (album, tracks, cover, preview, import).
    - **Tests:** drafts made from generated WAVs through a test-only route; files written and
      read back (tags, picture, MD5); the folder layout; conflicts; the UI.
+   - **Done, as built:**
+     - `hearth_core::flacfile` (fixed 4096-sample blocks, 8–24 bit; STREAMINFO with MD5, a
+       seek table reserved up front and patched at the end, Vorbis comments, picture, padding)
+       and `hearth_core::md5`; checked against symphonia, `flac -t` and ffmpeg.
+     - `src/drafts.rs` (staging, `verify` by decoding and comparing the MD5, naming, import,
+       free space), `src/library/drafts.rs` (tables), `src/draftsapi.rs` (routes).
+     - A new ability **import** ("Review and import recordings and rips"): admins; users only
+       when allowed in the matrix; `/api/drafts*` needs it for reading too.
+     - `staging_dir` in hearth.toml (default: `staging` next to the database); naming pattern,
+       music folder and folder cover in Settings → Import (kv `import`).
+     - Import tags the staging files (lofty), copies each to `….flac.part` next to its place
+       and renames it, so a scan never sees half a file; on an error the placed files are taken
+       back and the draft stays.
+     - Preview in the browser only; preview in a zone comes with phase 3.
+     - Suites `drafts` (API, 45 checks), `draftsgui` (jsdom), Review pages in `layoutshots`.
 
 2. **Recording.**
    - **The record button** on inputs, Now Playing and the player bar: recording to staging,

@@ -93,7 +93,7 @@ pub(crate) fn not_found(what: &str) -> ApiError {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let r = Router::new()
         .route("/api/status", get(status))
         .route("/api/library/stats", get(lib_stats))
         .route("/api/library/scan", post(lib_scan))
@@ -265,7 +265,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices/{id}", axum::routing::delete(crate::auth::device_delete))
         .route("/api/settings/access", get(crate::auth::access_get).put(crate::auth::access_put))
         .route("/api/permissions", get(permissions_get).put(permissions_put))
-        .route("/stream/{file}", get(stream))
+        .route("/stream/{file}", get(stream));
+    crate::draftsapi::routes(r)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
         .with_state(state)
 }

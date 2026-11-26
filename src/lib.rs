@@ -16,6 +16,8 @@ pub mod cast;
 pub mod audio;
 pub mod config;
 pub mod covers;
+pub mod drafts;
+pub mod draftsapi;
 pub mod devsync;
 pub mod genres;
 pub mod endpoint;

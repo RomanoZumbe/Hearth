@@ -497,7 +497,7 @@ const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
 /// everything). Elements marked `data-need="<ability>"` are hidden without it, those marked
 /// `data-need-off` are shown dimmed and can't be used.
 const can = (cap) => !Array.isArray(ME.can) || ME.can.includes(cap);
-const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "settings", "users"];
+const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "import", "settings", "users"];
 function applyCaps() {
   let st = document.getElementById("caps-style");
   if (!st) { st = document.createElement("style"); st.id = "caps-style"; document.head.append(st); }
@@ -528,6 +528,7 @@ async function loadMe() {
   }
   applyCaps();
   renderUserMenu();
+  refreshDraftBadge();
   render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
@@ -1144,6 +1145,11 @@ function onEvent(m) {
       if (currentZone()?.now_playing?.track_id === m.track_id) { WF.cache.delete(m.track_id); drawPlayerWaveform(); }
       break;
     }
+    case "drafts_changed":
+      setDraftBadge(m.count);
+      if (route().name === "review" && !route().arg) render();
+      else if (route().name === "review") REVIEW.changed?.();
+      break;
     case "playlist_changed": {
       // someone (here or elsewhere) changed a playlist: the page showing it follows
       const r = route();
@@ -3110,7 +3116,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -6174,8 +6180,245 @@ function artistPictureModal(id, name) {
   }, "artist-picture");
 }
 
+// ---------- Review: recordings and rips waiting to be imported (ripping plan, phase 1) ----------
+
+const REVIEW = { changed: null };
+const DRAFT_KIND = { recording: "Recording", rip: "CD", test: "Test" };
+const DRAFT_STATE = { recording: "Recording…", ripping: "Ripping…", ready: "Ready", problem: "Needs a look" };
+function setDraftBadge(n) {
+  const a = document.querySelector('#nav a[data-route="review"]');
+  if (!a) return;
+  let b = a.querySelector(".nav-badge");
+  if (!b) { b = h("b", { class: "nav-badge", "aria-label": "waiting" }); a.append(b); }
+  b.textContent = n > 99 ? "99+" : String(n || "");
+  b.hidden = !n;
+}
+async function refreshDraftBadge() {
+  if (!can("import")) return setDraftBadge(0);
+  try { setDraftBadge((await api("/drafts")).drafts.length); } catch { /* not allowed */ }
+}
+const draftCoverUrl = (d) => (d.cover ? `/api/drafts/${d.id}/cover?v=${d.cover_v}` : null);
+const draftTitle = (d) => d.album?.trim() || (d.kind === "recording" ? "Untitled recording" : d.kind === "rip" ? "Audio CD" : "Untitled");
+function draftWhen(ms) {
+  const d = new Date(ms);
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+async function renderReview(arg, token) {
+  REVIEW.changed = null;
+  if (arg) return renderDraft(+arg, token);
+  if (!can("import")) return show(h("div", { class: "empty" }, h("h2", {}, "Review"), "Your role may not review recordings and rips."));
+  const r = await api("/drafts");
+  if (stale(token)) return;
+  setDraftBadge(r.drafts.length);
+  const card = (d) => h("a", { class: "rv-card", href: `#/review/${d.id}`, "data-draft": d.id },
+    urlArt(draftCoverUrl(d), draftTitle(d), "rv-cover"),
+    h("div", { class: "grow", style: { minWidth: 0 } },
+      h("div", { class: "ellipsis rv-title" }, draftTitle(d)),
+      h("div", { class: "ellipsis small" }, d.album_artist || "Unknown artist"),
+      h("div", { class: "ellipsis small muted" }, [d.source || DRAFT_KIND[d.kind] || d.kind, draftWhen(d.created)].join(" · ")),
+      h("div", { class: "small muted" }, `${d.track_count} track${d.track_count === 1 ? "" : "s"} · ${fmtTime(d.duration_ms)}`)),
+    h("span", { class: `badge rv-state rv-${d.state}` }, DRAFT_STATE[d.state] || d.state));
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Review")),
+    h("p", { class: "muted small", style: { maxWidth: "680px", marginTop: 0 } },
+      "Recordings and CDs Hearth isn't sure about wait here. Check the names and the cover, then import them into your music folder."),
+    r.drafts.length ? h("div", { class: "rv-list" }, r.drafts.map(card))
+      : h("div", { class: "empty rv-empty" }, h("h2", {}, "Nothing to review"), "New recordings and rips show up here."),
+    r.free != null ? h("p", { class: "small muted rv-space" }, `${(r.free / 2 ** 30).toFixed(1)} GB free for drafts`) : null);
+}
+
+async function renderDraft(id, token) {
+  let d;
+  try { d = await api(`/drafts/${id}`); } catch (e) {
+    if (stale(token)) return;
+    return show(h("div", { class: "empty" }, h("h2", {}, "Not here any more"), "This draft was imported or discarded. ", h("a", { href: "#/review" }, "Back to Review")));
+  }
+  if (stale(token)) return;
+  const say = (msg) => { status.textContent = msg; };
+  const status = h("div", { class: "small muted rv-status", role: "status" });
+  const save = async (body) => {
+    try { d = await api(`/drafts/${id}`, { method: "PUT", body }); drawTarget(); return true; } catch (e) { toast(`Couldn't save: ${e.message}`, true); return false; }
+  };
+  // album fields
+  const field = (key, label, attrs = {}) => {
+    const i = h("input", { class: "rename-input", value: d[key] ?? "", "aria-label": label, "data-field": key, ...attrs });
+    i.addEventListener("change", () => {
+      const v = i.value.trim();
+      save({ [key]: key === "year" ? (v ? +v : null) : v });
+    });
+    return h("label", { class: "rv-field" }, h("span", { class: "small muted" }, label), i);
+  };
+  const comp = h("input", { type: "checkbox", checked: d.compilation, "data-field": "compilation" });
+  comp.addEventListener("change", () => save({ compilation: comp.checked }));
+  // cover
+  const coverBox = h("div", { class: "rv-cover-edit" });
+  const drawCover = () => {
+    const c = urlArt(draftCoverUrl(d), draftTitle(d), "rv-big-cover");
+    c.append(h("button", { class: "cover-change", title: "Change cover…", "aria-label": "Change cover", onclick: (e) => {
+      e.stopPropagation();
+      coverModal({ id, artist: d.album_artist, title: d.album }, { custom: false }, async () => { d = await api(`/drafts/${id}`); drawCover(); },
+        { base: `/drafts/${id}`, current: urlArt(draftCoverUrl(d), draftTitle(d), "cv-current") });
+    } }, icon("pencil")));
+    coverBox.replaceChildren(c);
+  };
+  drawCover();
+  // where it goes
+  const target = h("div", { class: "rv-target small" });
+  const drawTarget = () => {
+    const t = d.target;
+    target.replaceChildren(...(t ? [h("span", { class: "muted" }, "Goes to "), h("code", {}, `${t.folder}/`),
+      t.exists ? h("span", { class: "rv-exists" }, " · this folder already exists") : ""] : [h("span", { class: "muted" }, "No music folder to import into.")]));
+    // the MusicBrainz search follows the album fields until someone types there
+    if (!mbArtist.dataset.typed) mbArtist.value = d.album_artist || d.target?.album_artist || "";
+    if (!mbAlbum.dataset.typed) mbAlbum.value = d.album || "";
+    duration.textContent = `${d.tracks.filter((x) => x.keep).length} of ${d.tracks.length} tracks · ${fmtTime(d.duration_ms)}`;
+  };
+  const duration = h("span", { class: "small muted" });
+  // tracks
+  const audio = h("audio", { preload: "none", class: "rv-audio" });
+  let playing = null;
+  const playBtn = (t) => {
+    const b = h("button", { class: "icon-btn rv-play", title: `Listen to ${t.title || `track ${t.pos + 1}`}`, "aria-label": "Listen" }, icon("play"));
+    b.addEventListener("click", () => {
+      if (playing === t.id && !audio.paused) { audio.pause(); return; }
+      audio.src = `/api/drafts/${id}/tracks/${t.id}/audio`; playing = t.id;
+      audio.play().catch(() => {});
+    });
+    return b;
+  };
+  audio.addEventListener("play", () => { for (const b of tbody.querySelectorAll(".rv-play")) b.replaceChildren(icon(b.closest("tr").dataset.track == playing ? "pause" : "play")); });
+  audio.addEventListener("pause", () => { for (const b of tbody.querySelectorAll(".rv-play")) b.replaceChildren(icon("play")); });
+  const trackInput = (t, key, label, attrs = {}) => {
+    const i = h("input", { class: "rename-input", value: t[key] ?? "", "aria-label": label, "data-field": key, ...attrs });
+    i.addEventListener("change", () => {
+      const v = i.value.trim();
+      save({ tracks: [{ id: t.id, [key]: key === "number" || key === "disc_no" ? (v ? +v : null) : v }] });
+    });
+    return i;
+  };
+  const tbody = h("tbody");
+  const drawTracks = () => tbody.replaceChildren(...d.tracks.map((t) => {
+    const keep = h("input", { type: "checkbox", checked: t.keep, "aria-label": "Keep this track", "data-field": "keep" });
+    keep.addEventListener("change", async () => { if (await save({ tracks: [{ id: t.id, keep: keep.checked }] })) row.classList.toggle("off", !keep.checked); });
+    const row = h("tr", { "data-track": t.id, class: t.keep ? "" : "off" },
+      h("td", {}, keep),
+      h("td", { class: "rv-num" }, trackInput(t, "number", "Track number", { type: "number", min: 1, max: 999 })),
+      h("td", { class: "rv-num" }, trackInput(t, "disc_no", "Disc", { type: "number", min: 1, max: 999, placeholder: "–" })),
+      h("td", {}, trackInput(t, "title", "Title", { placeholder: `Track ${t.number || t.pos + 1}` }),
+        t.incomplete ? h("span", { class: "badge rv-incomplete", title: "Cut off at the start or end of the recording" }, "incomplete") : null),
+      h("td", {}, trackInput(t, "artist", "Artist", { placeholder: d.album_artist || "Artist" })),
+      h("td", { class: "small muted rv-dur" }, fmtTime(t.duration_ms)),
+      h("td", {}, playBtn(t)));
+    return row;
+  }));
+  drawTracks();
+  // MusicBrainz
+  const mbArtist = h("input", { class: "rename-input", value: d.album_artist, placeholder: "Artist", "aria-label": "Artist" });
+  const mbAlbum = h("input", { class: "rename-input", value: d.album, placeholder: "Album", "aria-label": "Album" });
+  const mbList = h("div", { class: "me-mb-list" });
+  const mbSearch = async () => {
+    mbList.replaceChildren(h("div", { class: "small muted" }, "Searching MusicBrainz…"));
+    let list;
+    try { list = await api(`/musicbrainz/releases?${new URLSearchParams({ artist: mbArtist.value.trim(), album: mbAlbum.value.trim() })}`); } catch (e) { return mbList.replaceChildren(h("div", { class: "small muted" }, `Couldn't search: ${e.message}`)); }
+    if (!list.length) return mbList.replaceChildren(h("div", { class: "small muted" }, "No releases found."));
+    mbList.replaceChildren(...list.map((rel) => h("button", { type: "button", class: "me-mb-rel", "data-release": rel.id, onclick: () => mbUse(rel) },
+      h("span", { class: "ellipsis", style: { fontWeight: 600 } }, rel.title), h("span", { class: "ellipsis small muted" }, [rel.artist, rel.date, rel.country, rel.format, `${rel.tracks} tracks`].filter(Boolean).join(" · ")))));
+  };
+  const mbUse = async (rel) => {
+    say(`Reading “${rel.title}”…`);
+    try { d = await post(`/drafts/${id}/musicbrainz`, { release: rel.id }); } catch (e) { return say(`Couldn't read the release: ${e.message}`); }
+    say(`Filled ${d.matched} of ${d.tracks.length} tracks from “${rel.title}”, in order.${rel.tracks !== d.tracks.length ? ` The release has ${rel.tracks} tracks: check the names.` : ""}`);
+    redraw();
+  };
+  for (const i of [mbArtist, mbAlbum]) {
+    i.addEventListener("keydown", (e) => { if (e.key === "Enter") mbSearch(); });
+    i.addEventListener("input", () => { i.dataset.typed = "1"; });
+  }
+  // import, discard
+  const doImport = async (conflict) => {
+    const res = await fetch(`/api/drafts/${id}/import`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(conflict ? { conflict } : {}) });
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 409) return askConflict(body.folder);
+    if (!res.ok) return toast(`Couldn't import: ${body.error || res.statusText}`, true);
+    toast(`Imported into ${body.folder}`);
+    location.hash = "#/review";
+  };
+  const askConflict = (folder) => modal((panel) => {
+    panel.append(h("h2", {}, "The album folder exists"),
+      h("p", {}, "There is already a folder ", h("code", {}, folder), ". Add these tracks to it, or put them in a new folder?"),
+      h("div", { class: "cv-actions" }, h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("span", { class: "spacer" }),
+        h("button", { class: "btn", "data-conflict": "new", onclick: () => { closeModal(); doImport("new"); } }, "New folder"),
+        h("button", { class: "btn primary", "data-conflict": "add", onclick: () => { closeModal(); doImport("add"); } }, "Add to it")));
+  }, "rv-conflict");
+  const discard = async () => {
+    if (!window.confirm(`Discard “${draftTitle(d)}”? Its audio is deleted.`)) return;
+    if (await attempt(() => api(`/drafts/${id}`, { method: "DELETE" }).then(() => true), "Discarded")) location.hash = "#/review";
+  };
+  const busy = d.state === "recording" || d.state === "ripping";
+  const redraw = () => {
+    for (const i of panelFields.querySelectorAll("input[data-field]")) {
+      const k = i.dataset.field;
+      if (k === "compilation") i.checked = !!d.compilation; else if (document.activeElement !== i) i.value = d[k] ?? "";
+    }
+    drawCover(); drawTracks(); drawTarget();
+  };
+  const panelFields = h("div", { class: "rv-fields" },
+    field("album", "Album"), field("album_artist", "Album artist"), field("year", "Year", { type: "number", min: 1000, max: 9999, placeholder: "–" }), field("genre", "Genre"),
+    h("label", { class: "rv-check small" }, comp, "Compilation (various artists)"));
+  REVIEW.changed = async () => {
+    // changed elsewhere: follow unless someone is typing here
+    if (panelFields.contains(document.activeElement) || tbody.contains(document.activeElement)) return;
+    try { d = await api(`/drafts/${id}`); redraw(); } catch { location.hash = "#/review"; }
+  };
+  show(
+    h("div", { class: "view-head" }, h("a", { class: "btn ghost small", href: "#/review" }, "← Review"), h("h1", { class: "ellipsis" }, draftTitle(d)), h("span", { class: "spacer" }),
+      h("span", { class: `badge rv-state rv-${d.state}` }, DRAFT_STATE[d.state] || d.state)),
+    h("div", { class: "small muted", style: { marginTop: "-6px", marginBottom: "12px" } }, [d.source || DRAFT_KIND[d.kind], draftWhen(d.created)].filter(Boolean).join(" · "),
+      d.problem ? h("span", { class: "rv-problem" }, ` · ${d.problem}`) : null),
+    h("div", { class: "rv-editor" }, coverBox, h("div", { class: "grow", style: { minWidth: 0 } }, panelFields, target)),
+    h("div", { class: "section-title" }, "Tracks ", duration),
+    h("table", { class: "tracks rv-tracks" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "#"), h("th", {}, "Disc"), h("th", {}, "Title"), h("th", {}, "Artist"), h("th", {}, ""), h("th", {}, ""))), tbody),
+    audio,
+    h("details", { class: "rv-mb" }, h("summary", {}, "Fill from MusicBrainz"),
+      h("div", { class: "cv-search" }, mbArtist, mbAlbum, h("button", { class: "btn small", onclick: mbSearch }, icon("search"), "Search")), mbList),
+    status,
+    h("div", { class: "rv-actions" }, h("button", { class: "btn ghost", "data-action": "discard", onclick: discard }, icon("x"), "Discard"), h("span", { class: "spacer" }),
+      h("button", { class: "btn primary", "data-action": "import", disabled: busy, onclick: () => doImport() }, "Import into the library")));
+  drawTarget();
+}
+
+/// Settings → Library: where imports go and how files are named.
+function importSettings() {
+  const box = h("div", { class: "settings-group", id: "import-settings" });
+  const draw = async () => {
+    let r;
+    try { r = await api("/settings/import"); } catch { return box.replaceChildren(); }
+    const s = r.settings;
+    const dir = h("select", { class: "select", "aria-label": "Music folder for imports" }, r.music_dirs.map((m, i) => h("option", { value: m, selected: s.music_dir ? s.music_dir === m : i === 0 }, m)));
+    const pat = h("input", { class: "rename-input", value: s.pattern, "aria-label": "Naming pattern", style: { width: "min(420px, 100%)" } });
+    const fc = h("input", { type: "checkbox", checked: s.folder_cover });
+    const saveIt = async () => { if (await attempt(() => api("/settings/import", { method: "PUT", body: { music_dir: dir.value || null, pattern: pat.value, folder_cover: fc.checked } }), "Saved")) draw(); };
+    box.replaceChildren(h("h3", {}, "Importing recordings and rips"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } }, "Where reviewed recordings and CDs go, and how their files are named. ",
+        h("code", {}, "{albumartist} {album} {year} {genre} {disc} {track} {title} {artist}"), ". Sets of several discs get “Disc N” folders unless the pattern has {disc}."),
+      r.music_dirs.length ? h("div", { class: "te-row" }, h("span", { class: "small" }, "Music folder"), dir) : h("p", { class: "small" }, "There is no music folder yet (music_dirs in hearth.toml)."),
+      h("div", { class: "te-row", style: { marginTop: "8px" } }, h("span", { class: "small" }, "Files"), pat,
+        h("button", { class: "btn ghost small", onclick: () => { pat.value = r.default_pattern; } }, "Default")),
+      h("label", { class: "te-row small", style: { marginTop: "8px" } }, fc, "Also put the cover in the album folder (it's always in the files)"),
+      h("div", { class: "te-row", style: { marginTop: "8px" } }, h("button", { class: "btn small primary", onclick: saveIt }, "Save"),
+        h("span", { class: "small muted" }, `Drafts wait in ${r.staging}${r.free != null ? ` (${(r.free / 2 ** 30).toFixed(1)} GB free)` : ""}`)));
+  };
+  draw();
+  return box;
+}
+
 /// The "Change cover" window: search online (filled in with the album's artist and title) or upload.
-function coverModal(album, cover, done) {
+/// `opts.base`: whose cover (default the album's API path), `opts.current`: the picture shown.
+function coverModal(album, cover, done, opts = {}) {
+  const base = opts.base || `/albums/${album.id}`;
+  const changed = (v) => { if (!opts.base) onCoverChanged(album.id, v); };
   modal(async (panel) => {
     const sources = await api("/covers/sources").catch(() => []);
     const on = new Set(sources.filter((x) => x.available).map((x) => x.id));
@@ -6198,7 +6441,7 @@ function coverModal(album, cover, done) {
       status.textContent = "Searching…"; grid.classList.add("busy");
       const q = new URLSearchParams({ artist: artistIn.value.trim(), album: albumIn.value.trim(), sources: [...on].join(",") });
       let r;
-      try { r = await api(`/albums/${album.id}/cover/search?${q}`); } catch (e) { if (my === seq) { status.textContent = `Search failed: ${e.message}`; grid.classList.remove("busy"); } return; }
+      try { r = await api(`${base}/cover/search?${q}`); } catch (e) { if (my === seq) { status.textContent = `Search failed: ${e.message}`; grid.classList.remove("busy"); } return; }
       if (my !== seq) return;
       grid.classList.remove("busy");
       token = r.token;
@@ -6223,9 +6466,9 @@ function coverModal(album, cover, done) {
     const use = async () => {
       if (picked == null || !token) return;
       useBtn.disabled = true; useBtn.textContent = "Downloading…";
-      const r = await attempt(() => post(`/albums/${album.id}/cover/pick`, { token, n: picked }), "Cover changed");
+      const r = await attempt(() => post(`${base}/cover/pick`, { token, n: picked }), "Cover changed");
       useBtn.textContent = "Use this cover"; useBtn.disabled = false;
-      if (r) { closeModal(); onCoverChanged(album.id, r.v); done?.(); }
+      if (r) { closeModal(); changed(r.v); done?.(r.v); }
     };
     useBtn.addEventListener("click", use);
     for (const i of [artistIn, albumIn]) i.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
@@ -6236,17 +6479,17 @@ function coverModal(album, cover, done) {
       if (!file) return;
       try {
         const blob = await coverUploadBlob(file);
-        const res = await fetch(`/api/albums/${album.id}/cover`, { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
-        if (!res.ok) throw new Error((await res.text()) || res.statusText);
+        const res = await fetch(`/api${base}/cover`, { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
+        if (!res.ok) { let m = res.statusText; try { m = (await res.json()).error || m; } catch { /* text */ } throw new Error(m); }
         const r = await res.json();
-        toast("Cover changed"); closeModal(); onCoverChanged(album.id, r.v); done?.();
+        toast("Cover changed"); closeModal(); changed(r.v); done?.(r.v);
       } catch (e) { toast(`Couldn't set the cover: ${e.message}`, true); }
     };
     fileIn.addEventListener("change", () => upload(fileIn.files?.[0]));
     for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
     drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("drag"); upload(e.dataTransfer?.files?.[0]); });
-    const current = art(album.id, album.title, "cv-current");
+    const current = opts.current || art(album.id, album.title, "cv-current");
     panel.append(h("h2", {}, "Change cover"),
       h("div", { class: "cv-top" }, current,
         h("div", { class: "grow", style: { minWidth: 0 } },
@@ -7020,6 +7263,7 @@ const SETTINGS_TABS = [
   ["browser", "This Browser"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
+  ["import", "Import"],
 ];
 
 function renderSettings() {
@@ -7028,12 +7272,12 @@ function renderSettings() {
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"]] : [])];
-  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings" };
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
   const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -8182,7 +8426,7 @@ function iconSection(themes) {
 // Slots and their items; the server checks the same ids (crate::appearance). A layout stores
 // only what differs from the defaults: nav {order, hidden}, "nav.mobile" (up to 5 ids; none =
 // all items), player / card / tracks / now (lists of visible items), start (first page).
-const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["playlists", "Playlists"], ["tags", "Tags"], ["history", "History"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
+const NAV_ITEMS = [["albums", "Albums"], ["artists", "Artists"], ["search", "Search"], ["radio", "Radio"], ["inputs", "Inputs"], ["review", "Review"], ["playlists", "Playlists"], ["tags", "Tags"], ["history", "History"], ["queue", "Queue"], ["zones", "Zones"], ["eq", "EQ"], ["settings", "Settings"]];
 const LAYOUT_SLOTS = {
   player: { label: "Player bar", help: "Controls next to play/pause and the seek bar.", items: [["cover", "Cover"], ["shuffle", "Shuffle"], ["repeat", "Repeat"], ["signal", "Signal path (format and quality)"], ["zone", "Zone button"], ["volume", "Volume"]] },
   card: { label: "Album cards", help: "The lines under each cover.", items: [["title", "Title"], ["artist", "Artist"], ["year", "Year"], ["tracks", "Number of tracks"], ["length", "Length"]], off: ["tracks", "length"] },
@@ -8252,13 +8496,18 @@ function phoneBar() {
   const shown = navOrder().filter((id) => !hidden.has(id));
   return shown.length > 6 ? new Set(shown.slice(0, 5)) : null;
 }
+/// A nav link this person may use (some need an ability: EQ, Review).
+function navAllowed(id) {
+  const need = document.querySelector(`#nav a[data-route="${id}"]`)?.dataset.need;
+  return !need || can(need);
+}
 function openNavMore(anchor) {
   const inBar = phoneBar() || new Set();
   const hidden = navHidden();
   popover(anchor, (pop) => {
     pop.append(h("div", { class: "ph" }, "More"),
-      ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)).map((id) =>
-        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+      ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id) && navAllowed(id)).map((id) =>
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
   });
 }
 

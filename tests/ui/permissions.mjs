@@ -70,7 +70,7 @@ await login("Admin", "admin-pass-1");
 check("an admin sees everything", !hidden($('#nav a[data-route="eq"]')) && !dimmed($(".player button[title='Next']")));
 await go("#/settings/users"); await sleep(900);
 const box = $(".permissions");
-check("Settings → Users → Permissions: abilities by role", !!box && box.querySelectorAll("tbody tr").length === 15 && box.querySelector('[data-role="listener"][data-cap="play"]').checked && !box.querySelector('[data-role="listener"][data-cap="control"]').checked);
+check("Settings → Users → Permissions: abilities by role", !!box && box.querySelectorAll("tbody tr").length === 16 && box.querySelector('[data-role="listener"][data-cap="play"]').checked && !box.querySelector('[data-role="listener"][data-cap="control"]').checked);
 const cb = box.querySelector('[data-role="listener"][data-cap="control"]');
 cb.checked = true; cb.dispatchEvent(new w.Event("change", { bubbles: true })); await sleep(800);
 check("ticking a box saves it", (await call("/permissions", { cookie: admin })).json.matrix.listener.includes("control"));

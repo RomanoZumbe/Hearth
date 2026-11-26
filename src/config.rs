@@ -24,6 +24,10 @@ pub struct Config {
     /// SQLite library database.
     #[serde(default = "default_db")]
     pub database: PathBuf,
+    /// Where recordings and rips wait for review before they're imported (a "staging" folder
+    /// next to the database when unset).
+    #[serde(default)]
+    pub staging_dir: Option<PathBuf>,
     /// Directory with the web client (served at `/`).
     #[serde(default = "default_web")]
     pub web_root: PathBuf,

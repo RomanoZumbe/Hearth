@@ -52,7 +52,7 @@ class H(BaseHTTPRequestHandler):
                 {"id": "rel-2", "title": "First Light", "date": "2020", "country": "XW", "track-count": 4,
                  "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "Digital Media", "track-count": 4}]}]})
         if p == "/mb/release/rel-tones":
-            tr = lambda n, t: {"position": n, "number": str(n), "title": t, "length": 6000}
+            tr = lambda n, t: {"position": n, "number": str(n), "title": t, "length": 6000, "recording": {"id": f"rec-{n}"}}
             return self.send(200, {"id": "rel-tones", "title": "Tones LP", "date": "2020", "artist-credit": [{"name": "Tone Band", "joinphrase": ""}],
                                    "media": [{"position": 1, "format": "CD", "tracks": [tr(1, "Song One"), tr(2, "Song Two"), tr(3, "Song Three")]}]})
         if p == "/mb/release/rel-1":

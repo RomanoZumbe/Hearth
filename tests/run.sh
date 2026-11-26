@@ -323,8 +323,8 @@ suite_layoutshots() {
     docker image inspect hearth-shot > /dev/null 2>&1 || docker build -q -t hearth-shot tools/ui-shot > /dev/null
     : > "$WORK/covers-fake.log"
     fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
-    export $(cover_env); server basic "null_outputs = 2" "endpoint_port = 19377"
-    for v in $(cover_env); do unset "${v%%=*}"; done
+    export $(cover_env) HEARTH_TEST_DRAFTS=1; server basic "null_outputs = 2" "endpoint_port = 19377" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    for v in $(cover_env) HEARTH_TEST_DRAFTS=1; do unset "${v%%=*}"; done
     HEARTH_EP_PORT=19377 REPORTS_DB="$WORK/$SUITE-$$.db" run node tests/ui/shots.mjs "$WORK/logs"
 }
 suite_inputsviewgui() { server basic "null_outputs = 1"; run node tests/ui/inputsview.mjs web; }
@@ -369,6 +369,22 @@ suite_writebackgui() {
     lib="writebackgui-$$"; d="$WORK/music/$lib"; cp -r "$WORK/music/basic" "$d"
     server "$lib" "null_outputs = 1" "rescan_minutes = 0"
     export WB_MUSIC="$d"; run node tests/ui/writeback.mjs web
+}
+suite_drafts() {
+    : > "$WORK/covers-fake.log"
+    fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    lib="drafts-$$"; mkdir -p "$WORK/music/$lib"; staging="$WORK/staging-$SUITE-$$"
+    export $(cover_env) HEARTH_TEST_DRAFTS=1; server "$lib" "null_outputs = 1" "rescan_minutes = 0" "staging_dir = \"$staging\""
+    for v in $(cover_env) HEARTH_TEST_DRAFTS=1; do unset "${v%%=*}"; done
+    run python3 tests/api/drafts.py "$WORK/music/$lib" "$staging"
+}
+suite_draftsgui() {
+    : > "$WORK/covers-fake.log"
+    fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    lib="draftsgui-$$"; mkdir -p "$WORK/music/$lib"
+    export $(cover_env) HEARTH_TEST_DRAFTS=1; server "$lib" "null_outputs = 1" "rescan_minutes = 0" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    for v in $(cover_env) HEARTH_TEST_DRAFTS=1; do unset "${v%%=*}"; done
+    DRAFTS_MUSIC="$WORK/music/$lib" run node tests/ui/drafts.mjs web
 }
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
@@ -486,7 +502,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"

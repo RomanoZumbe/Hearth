@@ -46,6 +46,9 @@ pub enum Event {
     WavesChanged,
     /// An appearance profile was removed (devices on it fall back to "default").
     AppearanceRemoved { id: String },
+    /// A draft in the review inbox was added, changed, imported or discarded (`count`: how many
+    /// are waiting).
+    DraftsChanged { count: i64 },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

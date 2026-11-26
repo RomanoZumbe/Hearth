@@ -595,6 +595,25 @@ check("artist page: the pencil sits on the picture", m?.pen && m.art && m.pen.l 
 
 await api(`/zones/${zone.id}/control`, { action: "stop" });
 
+// the Review page (ripping and recording plan, phase 1): the list and a draft's editor
+const rvDraft = await api("/drafts/test", { source: "Turntable in the living room, 26 Nov", album: "A rather long album title for the layout check", album_artist: "Somebody With A Long Name",
+  tracks: [{ title: "First track with quite a long title indeed", artist: "Somebody With A Long Name", seconds: 1 }, { title: "Second", seconds: 1 }, { title: "Cut off", seconds: 1, incomplete: true }] });
+await api("/drafts/test", { tracks: [{ seconds: 1 }] });
+const reviewProbe = `() => { ${H}
+  const cards = [...document.querySelectorAll(".rv-card")].map(box), inputs = [...document.querySelectorAll(".rv-editor input:not([type=checkbox]), .rv-tracks input:not([type=checkbox])")].filter(shown).map(box);
+  const nav = q('#nav a[data-route="review"]'), badge = q('#nav a[data-route="review"] .nav-badge');
+  return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, cards: cards.length, maxCard: Math.max(0, ...cards.map((c) => c.r)), inputs: inputs.length,
+    maxInput: Math.max(0, ...inputs.map((c) => c.r)), minInputW: Math.min(9999, ...inputs.map((c) => c.w)), badge: badge && !badge.hidden ? box(badge) : null, navLink: box(nav), navShown: shown(nav),
+    actions: box(q(".rv-actions")), table: box(q(".rv-tracks")) };
+}`;
+for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+  m = await page(`review-${w2}`, `${BASE}/#/review`, w2, h2, reviewProbe);
+  check(`Review list (${w2}px): two drafts, nothing wider than the screen${w2 > 760 ? ", the count on the nav link" : ""}`, m && m.cards === 2 && !m.hscroll && m.maxCard <= m.vw + 1 && (w2 <= 760 || (m.badge && m.badge.r <= m.navLink.r + 1)), m);
+  m = await page(`review-draft-${w2}`, `${BASE}/#/review/${rvDraft.id}`, w2, h2, reviewProbe);
+  check(`a draft's editor (${w2}px): fields and tracks fit, inputs usable`, m && m.inputs >= 13 && !m.hscroll && m.maxInput <= m.vw + 1 && m.minInputW >= 40 && m.table.r <= m.vw + 1, m);
+}
+for (const d of (await api("/drafts")).drafts) await fetch(`${BASE}/api/drafts/${d.id}`, { method: "DELETE" });
+
 // people (multi-user phase 1), last: creating the admin turns logins on for this server
 const peopleProbe = `() => { ${H}
   const rows = [...document.querySelectorAll(".users-settings .device-row, .users-settings form, .account-settings .device-row")].map(box);

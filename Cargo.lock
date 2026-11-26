@@ -809,6 +809,7 @@ dependencies = [
  "hearth-core",
  "hyper",
  "hyper-util",
+ "libc",
  "lofty",
  "mdns-sd",
  "notify",
