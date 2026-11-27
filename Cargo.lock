@@ -857,6 +857,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "crossbeam-channel",
+ "libc",
  "rtrb",
  "serde",
  "serde_json",
