@@ -210,7 +210,9 @@ def server_toml(cfg, data_dir, hostname, extra=""):
         'listen = "0.0.0.0:9330"',
         f"name = {toml_str(cfg['name'] or hostname or 'Hearth')}",
         f"database = {toml_str(data_dir + '/hearth.db')}",
-        f"music_dirs = [{toml_str(MEDIA)}]",
+        # USB drives and shares are mounted read-only; imported recordings and CDs go to /data
+        f"music_dirs = [{toml_str(MEDIA)}, {toml_str(data_dir + '/music')}]",
+        f"staging_dir = {toml_str(data_dir + '/staging')}",
         'web_root = "/opt/hearth/share/web"',
         'themes_dir = "/opt/hearth/share/themes"',
         "local_outputs = true",
@@ -429,9 +431,9 @@ def main():
         sysm.write("/run/hearth/role-server", "")
         sysm.run("chown", "root:hearth", "/run/hearth/hearth.toml", check=False)
         os.makedirs(sysm.path(MEDIA), exist_ok=True)
-        for d in ("bridge-builds", "app"):
+        for d in ("bridge-builds", "app", "music", "staging"):
             os.makedirs(sysm.path(f"{data_dir}/{d}"), exist_ok=True)
-        sysm.run("chown", "hearth:hearth", f"{data_dir}/bridge-builds", f"{data_dir}/app", check=False)
+        sysm.run("chown", "hearth:hearth", f"{data_dir}/bridge-builds", f"{data_dir}/app", f"{data_dir}/music", f"{data_dir}/staging", check=False)
         # for hearth-usb: start a library scan when a drive is plugged in
         sysm.write("/run/hearth/server.key", cfg["key"] + "\n", 0o600)
         if cfg["share"]:

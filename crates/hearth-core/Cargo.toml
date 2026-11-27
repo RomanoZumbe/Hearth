@@ -9,6 +9,7 @@ description = "Code shared by the Hearth server and hearth-bridge: endpoint prot
 [dependencies]
 alsa = { workspace = true }
 anyhow = { workspace = true }
+libc = "0.2"
 cpal = { workspace = true }
 crossbeam-channel = { workspace = true }
 rtrb = { workspace = true }

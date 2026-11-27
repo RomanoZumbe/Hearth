@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -84,85 +84,22 @@ pub fn set_settings(s: &Settings, r: RipSettings) -> Result<RipSettings> {
 
 // ---------- drives ----------
 
-fn devices() -> Vec<PathBuf> {
-    if let Ok(list) = std::env::var("HEARTH_CD_DEVICES") {
-        return list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect();
-    }
-    let mut v: Vec<PathBuf> = std::fs::read_dir("/dev")
-        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sr") && n[2..].chars().all(|c| c.is_ascii_digit()))).collect())
-        .unwrap_or_default();
-    v.sort();
-    v
-}
-
-fn drive_id(dev: &Path) -> String {
-    dev.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| dev.to_string_lossy().to_string())
-}
-
-/// The drive's vendor and model (sysfs), for showing.
-fn drive_name(dev: &Path) -> String {
-    let id = drive_id(dev);
-    let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{id}/device/{f}")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    match (read("vendor"), read("model")) {
-        (Some(v), Some(m)) => format!("{v} {m}"),
-        (None, Some(m)) => m,
-        _ => format!("CD drive {id}"),
-    }
-}
-
-/// Is there a disc in the drive? (`HEARTH_CD_STATUS_DIR`: tests, a file `<id>.inserted`.)
-fn disc_present(dev: &Path) -> bool {
-    if let Ok(dir) = std::env::var("HEARTH_CD_STATUS_DIR") {
-        return Path::new(&dir).join(format!("{}.inserted", drive_id(dev))).exists();
-    }
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(c) = std::ffi::CString::new(dev.as_os_str().as_bytes()) else { return false };
-    unsafe {
-        let fd = libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK);
-        if fd < 0 {
-            return false;
-        }
-        // CDROM_DRIVE_STATUS, CDSL_CURRENT → CDS_DISC_OK (4)
-        let st = libc::ioctl(fd, 0x5326, i32::MAX);
-        libc::close(fd);
-        st == 4
-    }
-}
-
-fn tool(var: &str, default: &str) -> String {
-    std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
-}
-
-fn command(spec: &str) -> Command {
-    // a tool may be given with arguments (tests: "python3 fake.py")
-    let mut parts = spec.split_whitespace();
-    let mut c = Command::new(parts.next().unwrap_or(spec));
-    c.args(parts);
-    c
-}
+use hearth_core::cdrom;
 
 pub fn tools_available() -> bool {
-    let ok = |spec: String, arg: &str| command(&spec).arg(arg).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
-    ok(tool("HEARTH_CDINFO", "cd-info"), "--version") && ok(tool("HEARTH_CDPARANOIA", "cd-paranoia"), "--version")
+    cdrom::tools_available()
 }
 
-fn read_toc(dev: &Path) -> Result<Toc> {
-    let run = |extra: &[&str]| {
-        command(&tool("HEARTH_CDINFO", "cd-info")).args(extra).arg("--no-header").arg(format!("--cdrom-device={}", dev.display())).output()
-    };
-    // cd-info built with CDDB would look the disc up online: not here
-    let mut out = run(&["--no-cddb"]).context("cd-info isn't installed (libcdio's tools)")?;
-    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("no-cddb") {
-        out = run(&[])?;
-    }
-    cdtoc::parse_cd_info(&String::from_utf8_lossy(&out.stdout))
+/// Where a drive is: on this server, or on a bridge (its key and the drive's id there).
+#[derive(Debug, Clone)]
+enum Io {
+    Local(PathBuf),
+    Bridge { key: String, dev: String },
 }
 
-fn eject(dev: &Path) {
-    let r = command(&tool("HEARTH_EJECT", "eject")).arg(dev).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    if !r.is_ok_and(|s| s.success()) {
-        tracing::warn!("couldn't eject {}", dev.display());
-    }
+/// How long a rip waits for a bridge that went away to come back (then the track is read again).
+fn bridge_wait() -> Duration {
+    Duration::from_secs(std::env::var("HEARTH_BRIDGE_CD_WAIT_S").ok().and_then(|v| v.parse().ok()).unwrap_or(60))
 }
 
 // ---------- state ----------
@@ -196,7 +133,7 @@ pub struct DriveState {
 }
 
 struct Drive {
-    dev: PathBuf,
+    io: Io,
     name: String,
     disc: bool,
     state: String,
@@ -234,7 +171,10 @@ pub fn list() -> Vec<DriveState> {
         .iter()
         .map(|(id, d)| DriveState {
             id: id.clone(),
-            device: d.dev.to_string_lossy().to_string(),
+            device: match &d.io {
+                Io::Local(p) => p.to_string_lossy().to_string(),
+                Io::Bridge { key, dev } => format!("{key}:{dev}"),
+            },
             name: d.name.clone(),
             enabled: !off.contains(id),
             disc: d.disc,
@@ -271,9 +211,10 @@ fn poll(first: bool) {
     let off = CTX.get().map(|c| settings(&c.settings).off).unwrap_or_default();
     {
         let mut ds = drives().lock();
-        let now: Vec<PathBuf> = devices();
+        let now: Vec<PathBuf> = cdrom::devices();
         ds.retain(|id, d| {
-            let keep = now.contains(&d.dev);
+            let Io::Local(dev) = &d.io else { return true };
+            let keep = now.contains(dev);
             if !keep {
                 d.cancel.store(true, Ordering::SeqCst);
                 changed = true;
@@ -282,25 +223,14 @@ fn poll(first: bool) {
             keep
         });
         for dev in now {
-            let id = drive_id(&dev);
-            let present = disc_present(&dev);
+            let id = cdrom::drive_id(&dev);
+            let present = cdrom::disc_present(&dev);
             let d = ds.entry(id.clone()).or_insert_with(|| {
                 changed = true;
-                Drive { name: drive_name(&dev), dev: dev.clone(), disc: false, state: "idle".into(), message: None, job: None, cancel: Arc::new(AtomicBool::new(false)), seen: false }
+                Drive { name: cdrom::drive_name(&dev), io: Io::Local(dev.clone()), disc: false, state: "idle".into(), message: None, job: None, cancel: Arc::new(AtomicBool::new(false)), seen: false }
             });
-            if present != d.disc {
+            if disc_changed(d, present, first) {
                 changed = true;
-                d.disc = present;
-                if !present {
-                    d.seen = false;
-                    if !matches!(d.state.as_str(), "reading" | "ripping") {
-                        d.state = "idle".into();
-                        d.message = None;
-                        d.job = None;
-                    }
-                } else if first {
-                    d.seen = true;
-                }
             }
             if present && !d.seen && d.state == "idle" && !off.contains(&id) {
                 d.seen = true;
@@ -316,10 +246,247 @@ fn poll(first: bool) {
     }
 }
 
+/// A disc went in or out: the drive's state follows. Returns whether anything changed.
+fn disc_changed(d: &mut Drive, present: bool, first: bool) -> bool {
+    if present == d.disc {
+        return false;
+    }
+    d.disc = present;
+    if !present {
+        d.seen = false;
+        if !matches!(d.state.as_str(), "reading" | "ripping") {
+            d.state = "idle".into();
+            d.message = None;
+            d.job = None;
+        }
+    } else if first {
+        d.seen = true;
+    }
+    true
+}
+
+// ---------- drives on bridges ----------
+
+enum Remote {
+    Event(hearth_core::proto::CdEvent),
+    Audio { track: u8, offset: u64, crc: u32, data: Vec<u8> },
+    Gone,
+    Back,
+}
+
+/// Each bridge's drives in the order of its last list (CD audio names them by position).
+fn bridge_order() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    static B: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The rips waiting for a bridge's answers, by drive id.
+fn channels() -> &'static Mutex<HashMap<String, crossbeam_channel::Sender<Remote>>> {
+    static C: OnceLock<Mutex<HashMap<String, crossbeam_channel::Sender<Remote>>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remote_id(key: &str, dev: &str) -> String {
+    format!("{key}-{dev}")
+}
+
+/// A bridge's drives (on connecting and on every change).
+pub fn bridge_drives(key: &str, bridge_name: &str, list: Vec<hearth_core::proto::CdDrive>) {
+    let off = CTX.get().map(|c| settings(&c.settings).off).unwrap_or_default();
+    let mut start = Vec::new();
+    {
+        let mut ds = drives().lock();
+        let ids: Vec<String> = list.iter().map(|d| remote_id(key, &d.id)).collect();
+        ds.retain(|id, d| !matches!(&d.io, Io::Bridge { key: k, .. } if k == key) || ids.contains(id) || matches!(d.state.as_str(), "reading" | "ripping"));
+        for cd in list.iter().take(8) {
+            let id = remote_id(key, &cd.id);
+            let new = !ds.contains_key(&id);
+            let d = ds.entry(id.clone()).or_insert_with(|| Drive {
+                io: Io::Bridge { key: key.to_string(), dev: cd.id.clone() },
+                name: format!("{} on {bridge_name}", cd.name.chars().take(80).collect::<String>()),
+                disc: false,
+                state: "idle".into(),
+                message: None,
+                job: None,
+                cancel: Arc::new(AtomicBool::new(false)),
+                // a disc already in when the bridge connects waits for Rip (unless a rip waits for it)
+                seen: cd.disc,
+            });
+            if !new {
+                disc_changed(d, cd.disc, false);
+            } else {
+                d.disc = cd.disc;
+            }
+            if cd.disc && !d.seen && d.state == "idle" && !off.contains(&id) {
+                d.seen = true;
+                start.push(id.clone());
+            }
+            if let Some(tx) = channels().lock().get(&id) {
+                let _ = tx.send(Remote::Back);
+            }
+        }
+        bridge_order().lock().insert(key.to_string(), list.iter().map(|d| d.id.clone()).collect());
+    }
+    for id in start {
+        let _ = rip(&id);
+    }
+    notify();
+}
+
+/// A bridge disconnected: its drives go (a rip waits a while for it to come back).
+pub fn bridge_gone(key: &str) {
+    {
+        let mut ds = drives().lock();
+        let ch = channels().lock();
+        ds.retain(|id, d| {
+            let Io::Bridge { key: k, .. } = &d.io else { return true };
+            if k != key {
+                return true;
+            }
+            if let Some(tx) = ch.get(id) {
+                let _ = tx.send(Remote::Gone);
+            }
+            matches!(d.state.as_str(), "reading" | "ripping")
+        });
+    }
+    bridge_order().lock().remove(key);
+    notify();
+}
+
+/// A bridge's answer about one of its drives.
+pub fn from_bridge(key: &str, msg: hearth_core::proto::Msg) {
+    use hearth_core::proto::Msg;
+    let (id, m) = match msg {
+        Msg::CdEvent(ev) => (remote_id(key, &ev.drive), Remote::Event(ev)),
+        Msg::CdAudio { drive, track, offset, crc, data } => {
+            let Some(dev) = bridge_order().lock().get(key).and_then(|v| v.get(drive as usize).cloned()) else { return };
+            (remote_id(key, &dev), Remote::Audio { track, offset, crc, data })
+        }
+        _ => return,
+    };
+    if let Some(tx) = channels().lock().get(&id) {
+        let _ = tx.send(m);
+    }
+}
+
+fn command_bridge(key: &str, cmd: hearth_core::proto::CdCommand) -> Result<()> {
+    crate::bridge::cd_command(key, cmd)
+}
+
+fn remote_toc(id: &str, key: &str, dev: &str, rx: &crossbeam_channel::Receiver<Remote>) -> Result<Toc> {
+    command_bridge(key, hearth_core::proto::CdCommand { drive: dev.into(), action: "toc".into(), ..Default::default() })?;
+    let until = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < until {
+        match rx.recv_timeout(Duration::from_millis(500)) {
+            Ok(Remote::Event(ev)) if ev.kind == "toc" => return cdtoc::parse_cd_info(ev.cdinfo.as_deref().unwrap_or("")),
+            Ok(Remote::Event(ev)) if ev.kind == "error" => bail!("{}", ev.message),
+            Ok(Remote::Gone) => bail!("the bridge went away"),
+            _ => {}
+        }
+    }
+    let _ = id;
+    bail!("the bridge didn't send the disc's table of contents")
+}
+
+fn wav_header(data_len: u64) -> Vec<u8> {
+    let mut h = b"RIFF".to_vec();
+    h.extend(((36 + data_len) as u32).to_le_bytes());
+    h.extend(b"WAVEfmt ");
+    h.extend(16u32.to_le_bytes());
+    h.extend(1u16.to_le_bytes());
+    h.extend(2u16.to_le_bytes());
+    h.extend(44_100u32.to_le_bytes());
+    h.extend((44_100u32 * 4).to_le_bytes());
+    h.extend(4u16.to_le_bytes());
+    h.extend(16u16.to_le_bytes());
+    h.extend(b"data");
+    h.extend((data_len as u32).to_le_bytes());
+    h
+}
+
+/// Read a track on a bridge into a WAV file. When the bridge goes away it is waited for and
+/// the track read again (once); else the rip fails saying so.
+#[allow(clippy::too_many_arguments)]
+fn remote_track(id: &str, key: &str, dev: &str, n: u32, sectors: u32, out: &Path, secure: bool, offset: Option<i32>, cancel: &AtomicBool, rx: &crossbeam_channel::Receiver<Remote>) -> Result<u32> {
+    use std::io::{Seek, SeekFrom, Write};
+    let want = sectors as u64 * cdtoc::BYTES_PER_SECTOR as u64;
+    let mut retried = false;
+    'track: loop {
+        let mut f = std::fs::File::create(out)?;
+        f.write_all(&wav_header(0))?;
+        command_bridge(key, hearth_core::proto::CdCommand { drive: dev.into(), action: "read".into(), track: n, secure, offset })?;
+        let (mut written, mut problems) = (0u64, 0u32);
+        let t0 = Instant::now();
+        let mut last = Instant::now();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                let _ = command_bridge(key, hearth_core::proto::CdCommand { drive: dev.into(), action: "cancel".into(), ..Default::default() });
+                bail!("cancelled");
+            }
+            match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(Remote::Audio { track, offset: at, crc, data }) if track as u32 == n => {
+                    ensure!(hearth_core::proto::crc32(&data) == crc, "a piece of track {n} arrived damaged from the bridge");
+                    ensure!(at == written, "a piece of track {n} went missing on the way");
+                    f.write_all(&data)?;
+                    written += data.len() as u64;
+                    last = Instant::now();
+                    let secs = t0.elapsed().as_secs_f64().max(0.01);
+                    update(id, |d| {
+                        if let Some(j) = &mut d.job {
+                            j.fraction = (written as f64 / want as f64).min(1.0);
+                            j.speed = (written as f64 / (44_100.0 * 4.0)) / secs;
+                            j.errors = j.errors.max(problems);
+                        }
+                    });
+                    notify_throttled();
+                }
+                Ok(Remote::Event(ev)) if ev.track == n || ev.track == 0 => match ev.kind.as_str() {
+                    "progress" => {
+                        problems = problems.max(ev.problems);
+                        last = Instant::now();
+                    }
+                    "done" => {
+                        ensure!(ev.bytes == written, "track {n}: the bridge sent {} bytes, {} arrived", ev.bytes, written);
+                        f.seek(SeekFrom::Start(0))?;
+                        f.write_all(&wav_header(written))?;
+                        return Ok(problems.max(ev.problems));
+                    }
+                    "error" => bail!("{}", if ev.message.is_empty() { format!("the bridge couldn't read track {n}") } else { ev.message }),
+                    _ => {}
+                },
+                Ok(Remote::Gone) => {
+                    ensure!(!retried, "the bridge went away twice during track {n}");
+                    retried = true;
+                    tracing::warn!("rip in {id}: the bridge went away during track {n}; waiting for it");
+                    update(id, |d| d.message = Some("the bridge went away: waiting for it".into()));
+                    notify();
+                    let until = Instant::now() + bridge_wait();
+                    loop {
+                        if cancel.load(Ordering::SeqCst) {
+                            bail!("cancelled");
+                        }
+                        match rx.recv_timeout(Duration::from_millis(250)) {
+                            Ok(Remote::Back) => break,
+                            _ if Instant::now() >= until => bail!("the bridge went away during track {n} and didn't come back"),
+                            _ => {}
+                        }
+                    }
+                    update(id, |d| d.message = None);
+                    tracing::info!("rip in {id}: the bridge is back; reading track {n} again");
+                    continue 'track;
+                }
+                Ok(_) => {}
+                Err(_) if last.elapsed() > Duration::from_secs(90) => bail!("track {n}: nothing from the bridge for 90 s"),
+                Err(_) => {}
+            }
+        }
+    }
+}
+
 /// Rip the disc in a drive (by its id, e.g. "sr0").
 pub fn rip(id: &str) -> Result<()> {
     let c = CTX.get().ok_or_else(|| anyhow!("ripping isn't available"))?;
-    let (dev, cancel) = {
+    let (io, cancel) = {
         let mut ds = drives().lock();
         let d = ds.get_mut(id).ok_or_else(|| anyhow!("no such drive"))?;
         ensure!(d.disc, "there is no disc in {}", d.name);
@@ -329,12 +496,12 @@ pub fn rip(id: &str) -> Result<()> {
         d.job = None;
         d.seen = true;
         d.cancel = Arc::new(AtomicBool::new(false));
-        (d.dev.clone(), d.cancel.clone())
+        (d.io.clone(), d.cancel.clone())
     };
     notify();
     let id = id.to_string();
     std::thread::Builder::new().name(format!("rip-{id}")).spawn(move || {
-        let r = run(c, &id, &dev, &cancel);
+        let r = run(c, &id, &io, &cancel);
         let set = settings(&c.settings);
         {
             let mut ds = drives().lock();
@@ -357,12 +524,18 @@ pub fn rip(id: &str) -> Result<()> {
                     j.fraction = 1.0;
                 }
             }
+            // a drive whose bridge has gone leaves the list once its rip has ended
+            if let Io::Bridge { key, .. } = &io {
+                if !bridge_order().lock().contains_key(key) {
+                    ds.remove(&id);
+                }
+            }
         }
         if let Err(e) = &r {
             tracing::warn!("rip in {id}: {e:#}");
         }
         if r.is_ok() && set.eject {
-            eject(&dev);
+            eject_io(&io);
         }
         let _ = c.events.send(Event::DraftsChanged { count: c.lib.draft_count() });
         notify();
@@ -379,14 +552,27 @@ pub fn cancel(id: &str) -> Result<()> {
 }
 
 pub fn eject_drive(id: &str) -> Result<()> {
-    let dev = {
+    let io = {
         let ds = drives().lock();
         let d = ds.get(id).ok_or_else(|| anyhow!("no such drive"))?;
         d.cancel.store(true, Ordering::SeqCst);
-        d.dev.clone()
+        d.io.clone()
     };
-    eject(&dev);
+    eject_io(&io);
     Ok(())
+}
+
+fn eject_io(io: &Io) {
+    match io {
+        Io::Local(dev) => {
+            if !cdrom::eject(dev) {
+                tracing::warn!("couldn't eject {}", dev.display());
+            }
+        }
+        Io::Bridge { key, dev } => {
+            let _ = command_bridge(key, hearth_core::proto::CdCommand { drive: dev.clone(), action: "eject".into(), ..Default::default() });
+        }
+    }
 }
 
 fn update(id: &str, f: impl FnOnce(&mut Drive)) {
@@ -454,7 +640,7 @@ fn lookup(discid: &str) -> Result<Vec<DiscRelease>> {
 
 /// The AccurateRip database's pressings of this disc (`None`: it doesn't know the disc).
 fn accuraterip(ids: &cdtoc::ArIds) -> Result<Option<Vec<cdtoc::ArEntry>>> {
-    let base = tool("HEARTH_ACCURATERIP", "http://www.accuraterip.com");
+    let base = cdrom::tool("HEARTH_ACCURATERIP", "http://www.accuraterip.com");
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into();
     let mut res = agent.get(&cdtoc::accuraterip_url(&base, ids)).header("User-Agent", &crate::metadata::user_agent()).call()?;
     match res.status().as_u16() {
@@ -470,22 +656,15 @@ fn accuraterip(ids: &cdtoc::ArIds) -> Result<Option<Vec<cdtoc::ArEntry>>> {
 
 /// Read one track with cd-paranoia into a WAV file; returns the problems it reported.
 fn read_track(id: &str, dev: &Path, n: u32, sectors: u32, out: &Path, secure: bool, offset: Option<i32>, cancel: &AtomicBool) -> Result<u32> {
-    let mut cmd = command(&tool("HEARTH_CDPARANOIA", "cd-paranoia"));
-    cmd.arg("-d").arg(dev).arg("-e");
-    if !secure {
-        cmd.arg("-Z");
-    }
-    if let Some(o) = offset.filter(|o| *o != 0) {
-        cmd.arg("-O").arg(o.to_string());
-    }
-    cmd.arg("-w").arg(n.to_string()).arg(out).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut cmd = cdrom::paranoia(dev, n, secure, offset, &out.to_string_lossy());
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().context("cd-paranoia isn't installed (libcdio's tools)")?;
     let stderr = child.stderr.take().unwrap();
     let problems = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let p2 = problems.clone();
     let reader = std::thread::spawn(move || {
         for line in std::io::BufReader::new(stderr).lines().map_while(|l| l.ok()) {
-            if ["[skip]", "[scratch]", "[drift]", "[read error]", "[dropped]"].iter().any(|k| line.contains(k)) {
+            if cdrom::is_problem(&line) {
                 p2.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -563,13 +742,32 @@ fn read_wav(path: &Path, mut f: impl FnMut(&[i32]) -> Result<()>) -> Result<()> 
     Ok(())
 }
 
-fn run(c: &Ctx, id: &str, dev: &Path, cancel: &AtomicBool) -> Result<String> {
+fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
     let lib = &c.lib;
     let set = settings(&c.settings);
-    let toc = read_toc(dev)?;
+    // a bridge's answers come on a channel of this rip's own
+    let rx = match io {
+        Io::Bridge { .. } => {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            channels().lock().insert(id.to_string(), tx);
+            Some(rx)
+        }
+        Io::Local(_) => None,
+    };
+    struct Unregister(String);
+    impl Drop for Unregister {
+        fn drop(&mut self) {
+            channels().lock().remove(&self.0);
+        }
+    }
+    let _unregister = Unregister(id.to_string());
+    let toc = match io {
+        Io::Local(dev) => cdtoc::parse_cd_info(&cdrom::cd_info(dev)?)?,
+        Io::Bridge { key, dev } => remote_toc(id, key, dev, rx.as_ref().unwrap())?,
+    };
     let discid = cdtoc::musicbrainz_id(&toc);
     let ar_ids = cdtoc::accuraterip_ids(&toc);
-    let name = drive_name(dev);
+    let name = drives().lock().get(id).map(|d| d.name.clone()).unwrap_or_else(|| id.to_string());
     let audio: Vec<cdtoc::TocTrack> = toc.audio().cloned().collect();
     tracing::info!("ripping a CD in {name}: {} tracks, disc id {discid}", audio.len());
     let draft = lib.create_draft(&NewDraft { kind: "rip".into(), source: format!("CD in {name}"), state: "ripping".into(), ..Default::default() })?;
@@ -598,7 +796,7 @@ fn run(c: &Ctx, id: &str, dev: &Path, cancel: &AtomicBool) -> Result<String> {
             if let Some(y) = r.date.as_deref().and_then(|d| d.get(..4)).and_then(|y| y.parse::<i64>().ok()) {
                 lib.edit_draft(draft, &crate::library::drafts::DraftEdit { year: Some(Some(y)), ..Default::default() })?;
             }
-            let caa = tool("HEARTH_COVER_CAA", "https://coverartarchive.org");
+            let caa = cdrom::tool("HEARTH_COVER_CAA", "https://coverartarchive.org");
             if let Ok((data, _)) = crate::covers::fetch_image(&format!("{}/release/{}/front-500", caa.trim_end_matches('/'), r.id), crate::library::covers::MAX_COVER) {
                 let _ = drafts::set_cover(lib, draft, &data);
             }
@@ -633,7 +831,10 @@ fn run(c: &Ctx, id: &str, dev: &Path, cancel: &AtomicBool) -> Result<String> {
             let sectors = toc.sectors(t.number).unwrap_or(0);
             drafts::check_space(&dir, sectors as u64 * cdtoc::BYTES_PER_SECTOR as u64 * 2)?;
             let wav = dir.join(format!("track{:02}.wav", t.number));
-            let problems = read_track(id, dev, t.number, sectors, &wav, set.secure, set.offset, cancel)?;
+            let problems = match io {
+                Io::Local(dev) => read_track(id, dev, t.number, sectors, &wav, set.secure, set.offset, cancel)?,
+                Io::Bridge { key, dev } => remote_track(id, key, dev, t.number, sectors, &wav, set.secure, set.offset, cancel, rx.as_ref().unwrap())?,
+            };
             total_errors += problems;
             // encode, with AccurateRip's CRCs on the way
             let frames = std::fs::metadata(&wav)?.len().saturating_sub(44) / 4;

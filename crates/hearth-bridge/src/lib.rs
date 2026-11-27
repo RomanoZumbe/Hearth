@@ -25,6 +25,7 @@ use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
+pub mod cd;
 pub mod keys;
 pub use hearth_core::mpris;
 pub mod screen;
@@ -309,6 +310,9 @@ fn features(opts: &Options) -> Vec<String> {
     if opts.controls {
         f.push("controls".to_string());
     }
+    if cd::available() {
+        f.push("cd".to_string());
+    }
     f
 }
 
@@ -404,6 +408,10 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     }
                     send_devices(&sh, &mut max_rates, true)?;
                     spawn_device_watch(sh.clone(), max_rates.clone());
+                    if cd::available() {
+                        let (s1, s2) = (sh.clone(), sh.clone());
+                        cd::watch(Arc::new(move |m| s1.send(m).is_ok()), Arc::new(move || s2.running.load(Ordering::Relaxed)));
+                    }
                 }
                 Msg::TimeResp { t1, t2, t3 } => {
                     if let Some((rtt, off)) = ts.add(t1, t2, t3, clock::now_ns()) {
@@ -444,6 +452,10 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     if sh.captures.lock().remove(&dev).is_some() {
                         tracing::info!("stopped sending {}", if dev == "system" { "system audio".to_string() } else { dev });
                     }
+                }
+                Msg::CdCommand(c) => {
+                    let s1 = sh.clone();
+                    cd::command(Arc::new(move |m| s1.send(m).is_ok()), c);
                 }
                 Msg::Ping => {}
                 other => tracing::debug!("unexpected {other:?}"),

@@ -4,7 +4,8 @@ A card image that turns a Raspberry Pi 3, 4 or 5 into a Hearth speaker. With a s
 it also shows Hearth: Now Playing, expanded, with its own zone. It is Raspberry Pi OS Lite
 (64-bit, trixie) plus the Hearth bridge, built with pi-gen. It includes `fpcalc` (Chromaprint),
 so a Pi running the server variant can recognise what plays on line inputs with AcoustID once
-the AcoustID key is set in Settings → Streaming.
+the AcoustID key is set in Settings → Streaming, and libcdio's `cd-info` and `cd-paranoia`, so
+a USB CD drive on any Pi (bridge or server) can rip CDs.
 
 ## Building it
 
@@ -104,13 +105,30 @@ recommended.
     `share_password`, or as guest) or `share = nas.local:/volume1/music` (NFS), mounted
     read-only at `/media/hearth/share` on first use.
 - **Its data:** the library database, bridge builds for updates
-  (`/data/hearth/bridge-builds`) and the Android app (`/data/hearth/app`) live on `/data`.
+  (`/data/hearth/bridge-builds`), the Android app (`/data/hearth/app`), recordings and rips
+  waiting for review (`/data/hearth/staging`) and imported music (`/data/hearth/music`) live on
+  `/data`.
 - **Its configuration** is written from `hearth.txt` at every start
   (`/run/hearth/hearth.toml`). Settings of your own go in `/data/hearth/extra.toml`, which is
   added to it (don't repeat the settings hearth.txt makes).
 - **A screen, buttons, knob and remote** work as on a bridge. A bridge without sound cards
   runs next to the server for them. They show and control the zone of the Pi's own sound
   card, and Settings → Devices lists them under the Pi's name.
+
+## Ripping CDs and recording
+
+- **A USB CD drive** on a bridge or on the server Pi: an audio CD put in is ripped by itself
+  (Settings → Import → Ripping on the server: per drive on/off, review, eject, secure or fast
+  reading, the drive's read offset). A bridge only reads the disc and sends the audio to the
+  server, which names it (MusicBrainz), checks it (AccurateRip), encodes it to FLAC and files
+  it; the bridge needs no internet access.
+- **Recording:** the record button on any input (a turntable on a USB sound card's line in, a
+  PC's system audio over a bridge) records into Review; there it is cut into tracks and named.
+- **Where it goes on the server Pi:** drafts wait in `/data/hearth/staging`; imported albums go
+  to `/data/hearth/music` (a music folder of its own, since USB drives and shares are mounted
+  read-only). To import onto a USB drive or share instead, mount it writable through
+  `extra.toml` and pick it in Settings → Import.
+- The `hearth` user is in the `cdrom` group for the drives.
 
 ## Read-only system
 

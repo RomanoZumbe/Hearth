@@ -41,6 +41,10 @@
 //! | 26 UpdateStatus | br→srv | JSON [`UpdateStatus`]: how an update went (downloading, failed, restarting) |
 //! | 27 Control      | br→srv | JSON [`Control`]: a button, knob or remote on the bridge machine (feature `controls`) |
 //! | 28 InputMeta    | br→srv | JSON [`InputMeta`]: what plays on one of its inputs, as the source says (older servers ignore it) |
+//! | 29 CdDrives     | br→srv | JSON [`CdDrives`]: its CD drives and whether a disc is in (feature `cd`; on every change) |
+//! | 30 CdCommand    | srv→br | JSON [`CdCommand`]: read the TOC, read a track, cancel, eject |
+//! | 31 CdEvent      | br→srv | JSON [`CdEvent`]: the TOC (cd-info's output), a track's progress, done, an error |
+//! | 32 CdAudio      | br→srv | `u8 drive index, u8 track, u64 byte offset, u32 CRC-32, 16-bit stereo PCM` |
 //!
 //! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
 //! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23),
@@ -138,6 +142,71 @@ pub struct Control {
     /// Volume steps, + louder, − quieter.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub steps: i32,
+}
+
+/// Message 29: a bridge's CD drives.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CdDrives {
+    pub drives: Vec<CdDrive>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CdDrive {
+    /// The device's name on the bridge, e.g. "sr0".
+    pub id: String,
+    pub name: String,
+    pub disc: bool,
+}
+
+/// Message 30: what the server wants from a drive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CdCommand {
+    pub drive: String,
+    /// "toc", "read", "cancel", "eject"
+    pub action: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub track: u32,
+    #[serde(default)]
+    pub secure: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<i32>,
+}
+
+/// Message 31: how a drive's work goes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CdEvent {
+    pub drive: String,
+    /// "toc", "progress", "done", "error"
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub track: u32,
+    /// `toc`: cd-info's output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cdinfo: Option<String>,
+    /// Bytes of the track sent so far.
+    #[serde(default)]
+    pub bytes: u64,
+    /// Read problems cd-paranoia reported so far.
+    #[serde(default)]
+    pub problems: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+/// CRC-32 (IEEE), for the CD audio chunks.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c ^= b as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+        }
+    }
+    !c
 }
 
 /// Message 28: what plays on an input, as the source itself says (the desktop's media player
@@ -351,6 +420,10 @@ pub enum Msg {
     UpdateStatus(UpdateStatus),
     Control(Control),
     InputMeta(InputMeta),
+    CdDrives(CdDrives),
+    CdCommand(CdCommand),
+    CdEvent(CdEvent),
+    CdAudio { drive: u8, track: u8, offset: u64, crc: u32, data: Vec<u8> },
 }
 
 /// Audio encoding requested by an endpoint.
@@ -588,6 +661,27 @@ impl Msg {
                 p.extend(serde_json::to_vec(x).unwrap());
                 28
             }
+            Msg::CdDrives(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                29
+            }
+            Msg::CdCommand(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                30
+            }
+            Msg::CdEvent(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                31
+            }
+            Msg::CdAudio { drive, track, offset, crc, data } => {
+                p.reserve(14 + data.len());
+                p.push(*drive);
+                p.push(*track);
+                p.extend(offset.to_le_bytes());
+                p.extend(crc.to_le_bytes());
+                p.extend(data);
+                32
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -704,6 +798,15 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
         26 => Msg::UpdateStatus(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         27 => Msg::Control(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         28 => Msg::InputMeta(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        29 => Msg::CdDrives(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        30 => Msg::CdCommand(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        31 => Msg::CdEvent(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        32 => {
+            if p.len() < 14 {
+                return Err(bad("short CD audio"));
+            }
+            Msg::CdAudio { drive: p[0], track: p[1], offset: u64::from_le_bytes(p[2..10].try_into().unwrap()), crc: u32::from_le_bytes(p[10..14].try_into().unwrap()), data: p[14..].to_vec() }
+        }
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -832,8 +935,13 @@ mod tests {
             Msg::Control(Control { action: "volume".into(), steps: -3 }),
             Msg::Control(Control { action: "next".into(), steps: 0 }),
             Msg::InputMeta(InputMeta { dev: "system".into(), title: "Song".into(), artist: "Band".into(), duration_ms: Some(180_000), playing: true, art: Some("AAEC".into()), ..Default::default() }),
+            Msg::CdDrives(CdDrives { drives: vec![CdDrive { id: "sr0".into(), name: "A drive".into(), disc: true }] }),
+            Msg::CdCommand(CdCommand { drive: "sr0".into(), action: "read".into(), track: 3, secure: true, offset: Some(6) }),
+            Msg::CdEvent(CdEvent { drive: "sr0".into(), kind: "toc".into(), cdinfo: Some("x".into()), ..Default::default() }),
+            Msg::CdAudio { drive: 0, track: 3, offset: 1 << 33, crc: crc32(b"abc"), data: vec![1, 2, 3, 4] },
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         for m in msgs {
             let back = read_msg(&mut &m.encode()[..]).unwrap();
             assert_eq!(format!("{m:?}"), format!("{back:?}"));

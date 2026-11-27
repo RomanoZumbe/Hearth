@@ -341,10 +341,19 @@ pub fn set_import_settings(settings: &Settings, lib: &Library, mut s: ImportSett
     Ok(s)
 }
 
-fn music_dir(lib: &Library, s: &ImportSettings) -> Result<PathBuf> {
+/// Can this process write into the folder?
+fn writable(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+}
+
+/// The chosen music folder, else the first one Hearth may write to (a read-only USB drive or
+/// share next to a writable folder: the writable one), else the first.
+pub fn music_dir(lib: &Library, s: &ImportSettings) -> Result<PathBuf> {
     s.music_dir
         .as_ref()
         .and_then(|d| lib.music_dirs.iter().find(|m| m.to_string_lossy() == *d))
+        .or_else(|| lib.music_dirs.iter().find(|m| writable(m)))
         .or_else(|| lib.music_dirs.first())
         .cloned()
         .ok_or_else(|| anyhow!("there is no music folder to import into (music_dirs in hearth.toml)"))

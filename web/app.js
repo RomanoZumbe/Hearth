@@ -6671,7 +6671,7 @@ function ripCards() {
 }
 function paintRipBox(box) {
   box.replaceChildren(...(RIPS.drives.length ? [h("div", { class: "section-title" }, "CD drives"), ...RIPS.drives.map(ripCard),
-    RIPS.tools ? null : h("p", { class: "small muted" }, "Ripping needs libcdio's tools on the server (cd-info, cd-paranoia; Debian: libcdio-utils, Gentoo: dev-libs/libcdio-paranoia).")].filter(Boolean) : []));
+    RIPS.tools ? null : h("p", { class: "small muted" }, "Ripping needs libcdio's tools on the server (cd-info, cd-paranoia; Debian: libcdio-utils and cd-paranoia; Gentoo: dev-libs/libcdio and dev-libs/libcdio-paranoia).")].filter(Boolean) : []));
 }
 function paintRipCards() { for (const b of document.querySelectorAll(".rip-cards")) paintRipBox(b); }
 
@@ -6702,7 +6702,7 @@ function rippingSettings() {
     offset.addEventListener("change", () => save({ offset: offset.value === "" ? null : +offset.value }));
     box.replaceChildren(h("h3", {}, "Ripping CDs"),
       h("p", { class: "muted small", style: { maxWidth: "640px" } }, "An audio CD put into a drive is ripped to FLAC, named from MusicBrainz and checked against AccurateRip. Rips Hearth is sure about go straight into the music folder (as set above); the others wait in Review."),
-      rips.tools ? null : h("p", { class: "small" }, "The server needs libcdio's tools for this: cd-info and cd-paranoia (Debian: libcdio-utils; Gentoo: dev-libs/libcdio-paranoia)."),
+      rips.tools ? null : h("p", { class: "small" }, "The server needs libcdio's tools for this: cd-info and cd-paranoia (Debian: libcdio-utils and cd-paranoia; Gentoo: dev-libs/libcdio and dev-libs/libcdio-paranoia)."),
       rips.drives.length ? h("div", { class: "rip-drives" }, rips.drives.map((d) => {
         const on = h("input", { type: "checkbox", checked: d.enabled, "data-drive": d.id });
         on.addEventListener("change", () => save({ off: on.checked ? r.off.filter((x) => x !== d.id) : [...r.off, d.id] }));
@@ -6742,7 +6742,7 @@ function importSettings() {
     let r;
     try { r = await api("/settings/import"); } catch { return box.replaceChildren(); }
     const s = r.settings;
-    const dir = h("select", { class: "select", "aria-label": "Music folder for imports" }, r.music_dirs.map((m, i) => h("option", { value: m, selected: s.music_dir ? s.music_dir === m : i === 0 }, m)));
+    const dir = h("select", { class: "select", "aria-label": "Music folder for imports" }, r.music_dirs.map((m, i) => h("option", { value: m, selected: (s.music_dir || r.music_dir || r.music_dirs[0]) === m }, m)));
     const pat = h("input", { class: "rename-input", value: s.pattern, "aria-label": "Naming pattern", style: { width: "min(420px, 100%)" } });
     const fc = h("input", { type: "checkbox", checked: s.folder_cover });
     const saveIt = async () => { if (await attempt(() => api("/settings/import", { method: "PUT", body: { music_dir: dir.value || null, pattern: pat.value, folder_cover: fc.checked } }), "Saved")) draw(); };

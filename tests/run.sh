@@ -457,6 +457,18 @@ suite_rippinggui() {
     export HEARTH_CD_DEVICES=""
     RIP_CD="$cd" RIP_STATUS="$status" RIP_DISCIDS="$discids" run node tests/ui/ripping.mjs web
 }
+bridgecd_suite() { # $1: bridge binary, $2: endpoint port
+    : > "$WORK/covers-fake.log"
+    discids="$WORK/discids-$SUITE-$$"; ar="$WORK/ar-$SUITE-$$"; lib="$SUITE-$$"; staging="$WORK/staging-$SUITE-$$"
+    mkdir -p "$discids" "$ar" "$WORK/music/$lib"
+    HEARTH_FAKE_DISCID_DIR="$discids" HEARTH_FAKE_AR_DIR="$ar" fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    export $(cover_env) HEARTH_ACCURATERIP=http://127.0.0.1:18610/ar HEARTH_BRIDGE_CD_WAIT_S=$((6 * ${HEARTH_SLOW:-1}))
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "endpoint_port = $2" "staging_dir = \"$staging\""
+    for v in $(cover_env) HEARTH_ACCURATERIP=x HEARTH_BRIDGE_CD_WAIT_S=x; do unset "${v%%=*}"; done
+    HEARTH_EP_PORT=$2 HEARTH_BRIDGE_BIN="$1" RIP_DISCIDS="$discids" RIP_AR="$ar" RIP_STAGING="$staging" run python3 tests/api/bridgecd.py "$WORK" "$WORK/music/$lib"
+}
+suite_bridgecd() { bridgecd_suite "$ROOT/target/release/hearth-bridge" 19379; }
+suite_bridgecdarm64() { export HEARTH_SLOW=4; bridgecd_suite "$ARM64/qemu/hearth-bridge" 19380; unset HEARTH_SLOW; }
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -573,10 +585,10 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
-[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"
+[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"
 SUITES=${*:-$ALL}
 
 say "unit tests"

@@ -1,6 +1,6 @@
 # Plan: CD ripping and recording, with a review inbox
 
-Status: **phases 1–4 done (2026-11-27)**: recording is complete, ripping on the server works; phases 5–6 (bridges, Pi image) next.
+Status: **done (2026-11-27)**: phases 0–6 built and tested. The Pi image itself still has to be rebuilt (privileged Docker) and checked with `tools/pi-image/check.py`.
 
 ## Context
 You want two ways to bring new music into the library:
@@ -297,12 +297,31 @@ you correct metadata and pictures before they go into the music folder as `Artis
      bridge.
    - **Tests:** a fake bridge with a fake drive; a dropped connection mid-rip (it resumes the
      track or fails clearly); arm64 under qemu as for the other bridge suites.
+   - **Done, as built:**
+     - HEP 29 CdDrives, 30 CdCommand (toc, read, cancel, eject), 31 CdEvent (toc with cd-info's
+       output, progress, done, error), 32 CdAudio (drive index, track, byte offset, CRC-32, raw
+       PCM in 64 KB pieces). Bridge feature `cd` when libcdio's tools are there.
+     - `hearth_core::cdrom`: drives, disc status, names, the tools, shared by server and bridge.
+     - `hearth-bridge/src/cd.rs`: reports drives every 2 s when they change; reads with
+       `cd-paranoia -r N -` and streams; no internet access needed.
+     - The server's ripper treats a bridge's drive as one of its own (`<bridge>-<drive>`,
+       "CD drive … on <bridge>"): the server parses the TOC, checks every piece's CRC and
+       offset, writes the WAV and runs the same pipeline. A bridge that goes away mid-track is
+       waited for (`HEARTH_BRIDGE_CD_WAIT_S`, default 60 s) and the track read again once; if
+       it doesn't come back the rip fails and the draft says why.
+     - Suites `bridgecd` and `bridgecdarm64` (the arm64 bridge under qemu).
 
 6. **The Pi image.**
    - **Packages:** cd-paranoia and cd-info (libcdio-utils) in both variants.
    - **Drive access:** the `hearth` user in the `cdrom` group.
    - **Staging on `/data`.**
    - `check.py` checks them; the image README explains ripping and recording.
+   - **Done, as built:** packages `libcdio-utils` (cd-info) and `cd-paranoia` (trixie has them
+     separately); `hearth` in `cdrom`; the server variant's config gets
+     `staging_dir = /data/hearth/staging` and a second music folder `/data/hearth/music` for
+     imports (USB drives and shares are mounted read-only). Imports without a chosen folder go
+     to the first writable music folder. `check.py`, `tests/pi/test_setup.py` and the README
+     follow. The image wasn't rebuilt here (pi-gen needs privileged Docker).
 
 ## Order
 - Phase 1 comes first: recordings and rips both end up as drafts.

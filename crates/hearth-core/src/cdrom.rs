@@ -1,0 +1,112 @@
+//! CD drives on this machine (ripping plan, phases 4–5), for the server and hearth-bridge:
+//! which drives there are (`/dev/sr*`, or `HEARTH_CD_DEVICES`), whether a disc is in (the
+//! CD-ROM drive-status ioctl; tests: `HEARTH_CD_STATUS_DIR/<id>.inserted`), their names (sysfs),
+//! and libcdio's programs (`cd-info`, `cd-paranoia`, `eject`; `HEARTH_CDINFO`,
+//! `HEARTH_CDPARANOIA`, `HEARTH_EJECT` replace them, with arguments).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result};
+
+pub fn devices() -> Vec<PathBuf> {
+    if let Ok(list) = std::env::var("HEARTH_CD_DEVICES") {
+        return list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+    }
+    let mut v: Vec<PathBuf> = std::fs::read_dir("/dev")
+        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sr") && n.len() > 2 && n[2..].chars().all(|c| c.is_ascii_digit()))).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+pub fn drive_id(dev: &Path) -> String {
+    dev.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| dev.to_string_lossy().to_string())
+}
+
+/// The drive's vendor and model (sysfs), for showing.
+pub fn drive_name(dev: &Path) -> String {
+    let id = drive_id(dev);
+    let read = |f: &str| std::fs::read_to_string(format!("/sys/block/{id}/device/{f}")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    match (read("vendor"), read("model")) {
+        (Some(v), Some(m)) => format!("{v} {m}"),
+        (None, Some(m)) => m,
+        _ => format!("CD drive {id}"),
+    }
+}
+
+/// Is there a disc in the drive?
+pub fn disc_present(dev: &Path) -> bool {
+    if let Ok(dir) = std::env::var("HEARTH_CD_STATUS_DIR") {
+        return Path::new(&dir).join(format!("{}.inserted", drive_id(dev))).exists();
+    }
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dev.as_os_str().as_bytes()) else { return false };
+    unsafe {
+        let fd = libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK);
+        if fd < 0 {
+            return false;
+        }
+        // CDROM_DRIVE_STATUS, CDSL_CURRENT → CDS_DISC_OK (4)
+        let st = libc::ioctl(fd, 0x5326, i32::MAX);
+        libc::close(fd);
+        st == 4
+    }
+}
+
+pub fn tool(var: &str, default: &str) -> String {
+    std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+}
+
+/// A program given with arguments (tests: "python3 fake.py").
+pub fn command(spec: &str) -> Command {
+    let mut parts = spec.split_whitespace();
+    let mut c = Command::new(parts.next().unwrap_or(spec));
+    c.args(parts);
+    c
+}
+
+pub fn tools_available() -> bool {
+    let ok = |spec: String| command(&spec).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
+    ok(tool("HEARTH_CDINFO", "cd-info")) && ok(tool("HEARTH_CDPARANOIA", "cd-paranoia"))
+}
+
+/// `cd-info`'s output for the disc in a drive (without looking it up online).
+pub fn cd_info(dev: &Path) -> Result<String> {
+    let run = |extra: &[&str]| command(&tool("HEARTH_CDINFO", "cd-info")).args(extra).arg("--no-header").arg(format!("--cdrom-device={}", dev.display())).output();
+    let mut out = run(&["--no-cddb"]).context("cd-info isn't installed (libcdio's tools)")?;
+    if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("no-cddb") {
+        out = run(&[])?;
+    }
+    if !out.status.success() && out.stdout.is_empty() {
+        anyhow::bail!("cd-info couldn't read the disc: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// cd-paranoia's arguments for one track (`out`: a WAV file, or "-" for raw PCM on stdout).
+pub fn paranoia(dev: &Path, track: u32, secure: bool, offset: Option<i32>, out: &str) -> Command {
+    let mut cmd = command(&tool("HEARTH_CDPARANOIA", "cd-paranoia"));
+    cmd.arg("-d").arg(dev).arg("-e");
+    if !secure {
+        cmd.arg("-Z");
+    }
+    if let Some(o) = offset.filter(|o| *o != 0) {
+        cmd.arg("-O").arg(o.to_string());
+    }
+    if out == "-" {
+        cmd.arg("-r").arg(track.to_string()).arg("-");
+    } else {
+        cmd.arg("-w").arg(track.to_string()).arg(out);
+    }
+    cmd
+}
+
+/// A cd-paranoia message (with `-e`) that means a read problem.
+pub fn is_problem(line: &str) -> bool {
+    ["[skip]", "[scratch]", "[drift]", "[read error]", "[dropped]"].iter().any(|k| line.contains(k))
+}
+
+pub fn eject(dev: &Path) -> bool {
+    command(&tool("HEARTH_EJECT", "eject")).arg(dev).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}

@@ -230,6 +230,7 @@ async fn import(State(s): State<AppState>, Path(id): Path<i64>, body: Option<Jso
 async fn settings_get(State(s): State<AppState>) -> ApiResult<Value> {
     let set = drafts::import_settings(s.zones.settings());
     Ok(Json(json!({
+        "music_dir": drafts::music_dir(&s.lib, &set).ok(),
         "settings": set,
         "default_pattern": drafts::DEFAULT_PATTERN,
         "music_dirs": s.lib.music_dirs,

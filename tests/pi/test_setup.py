@@ -146,7 +146,8 @@ class Server(unittest.TestCase):
         conf = tomllib.loads(text)
         self.assertEqual(set(conf) - self.CONFIG_FIELDS, set(), "every key is a server setting (the server ignores unknown ones)")
         self.assertEqual((conf["name"], conf["access_key"], conf["database"]), ("piserver", 'k"ey\\x', "/data/hearth/hearth.db"))
-        self.assertEqual((conf["music_dirs"], conf["local_outputs"], conf["lead_ms"]), (["/media/hearth"], True, 500))
+        self.assertEqual((conf["music_dirs"], conf["local_outputs"], conf["lead_ms"]), (["/media/hearth", "/data/hearth/music"], True, 500))
+        self.assertEqual(conf["staging_dir"], "/data/hearth/staging")
         self.assertNotIn("access_key", tomllib.loads(hs.server_toml(dict(cfg, key=""), "/x", "h")))
 
     def test_shares(self):

@@ -62,7 +62,7 @@ for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service
 check("rpi-resize disabled (the space becomes /data)", "rpi-resize" not in wants and "rpi-resize" not in debugfs("ls -l /etc/systemd/system/sysinit.target.wants"))
 passwd, group = cat("/etc/passwd"), cat("/etc/group")
 check("hearth user", any(l.startswith("hearth:") for l in passwd.splitlines()))
-check("…in audio, video, render, input", all(any(l.startswith(g + ":") and "hearth" in l.split(":")[-1] for l in group.splitlines()) for g in ("audio", "video", "render", "input")))
+check("…in audio, video, render, input, cdrom", all(any(l.startswith(g + ":") and "hearth" in l.split(":")[-1] for l in group.splitlines()) for g in ("audio", "video", "render", "input", "cdrom")))
 check("cage installed", exists("/usr/bin/cage"))
 check("chromium installed", exists("/usr/bin/chromium") or exists("/usr/local/bin/chromium"))
 check("wlr-randr installed", exists("/usr/bin/wlr-randr"))
@@ -75,6 +75,7 @@ check("…sudoers file mode 0440", "0100440" in debugfs("stat /etc/sudoers.d/hea
 check("sudo installed", exists("/usr/bin/sudo"))
 check("ir-keytable installed (IR remotes)", exists("/usr/bin/ir-keytable"))
 check("fpcalc installed (AcoustID recognition of inputs)", exists("/usr/bin/fpcalc"))
+check("cd-info and cd-paranoia installed (ripping CDs)", exists("/usr/bin/cd-info") and exists("/usr/bin/cd-paranoia"))
 # the server role
 check("server role: the web app and themes", exists("/opt/hearth/share/web/index.html") and exists("/opt/hearth/share/web/app.js") and exists("/opt/hearth/share/themes/dracula.toml"))
 check("…no personal themes from the build machine", "custom-" not in debugfs("ls /opt/hearth/share/themes"), debugfs("ls /opt/hearth/share/themes")[:400])

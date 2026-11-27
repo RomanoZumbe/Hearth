@@ -9,3 +9,5 @@ ir-keytable
 cifs-utils
 nfs-common
 libchromaprint-tools
+libcdio-utils
+cd-paranoia

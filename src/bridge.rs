@@ -566,6 +566,12 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                     }
                     Ok(())
                 })?,
+                Msg::CdDrives(d) => {
+                    if with(|r| Ok(ours(r)))? {
+                        crate::ripper::bridge_drives(&key, &hello.name, d.drives);
+                    }
+                }
+                m @ (Msg::CdEvent(_) | Msg::CdAudio { .. }) => crate::ripper::from_bridge(&key, m),
                 other => tracing::debug!("bridge {key}: unexpected {other:?}"),
             }
         }
@@ -575,6 +581,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
     let _ = with(|r| {
         if ours(r) {
             crate::recognize::clear_prefix(&format!("bi:{key}:"));
+            crate::ripper::bridge_gone(&key);
             let mut on = r.online.remove(&key).expect("ours");
             let devs: Vec<String> = on.cards.keys().cloned().collect();
             for d in devs {
@@ -1049,6 +1056,15 @@ pub fn set_display(key: &str, p: DisplayPatch) -> Result<()> {
             on.activity_sent = None;
         }
         notify(r);
+        Ok(())
+    })
+}
+
+/// Tell a bridge's CD drive what to do (read its TOC, a track, cancel, eject).
+pub fn cd_command(key: &str, cmd: proto::CdCommand) -> Result<()> {
+    with(|r| {
+        let on = r.online.get(key).ok_or_else(|| anyhow!("the bridge isn't connected"))?;
+        on.conn.send(Msg::CdCommand(cmd)).map_err(|e| anyhow!("the bridge is unreachable: {e}"))?;
         Ok(())
     })
 }
