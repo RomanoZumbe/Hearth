@@ -200,6 +200,14 @@ async fn main() -> Result<()> {
     let https_port = tls.as_ref().and_then(|t| t.3);
     let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port };
     api::start_scan(&state);
+    {
+        // the rip runs on its own thread: the scan is started inside the runtime
+        let (st, rt) = (state.clone(), tokio::runtime::Handle::current());
+        hearth::ripper::start(state.lib.clone(), zones.settings().clone(), state.events.clone(), Box::new(move || {
+            let _guard = rt.enter();
+            api::start_scan(&st);
+        }));
+    }
     hearth::alarms::start(state.clone());
     hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 

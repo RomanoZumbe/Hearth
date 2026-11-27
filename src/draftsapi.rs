@@ -42,7 +42,12 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/settings/import", get(settings_get).put(settings_put))
         .route("/api/inputs/{id}/record", post(record_start).delete(record_stop))
         .route("/api/recordings", get(recordings))
-        .route("/api/settings/recording", get(rec_settings_get).put(rec_settings_put));
+        .route("/api/settings/recording", get(rec_settings_get).put(rec_settings_put))
+        .route("/api/rips", get(rips))
+        .route("/api/rips/{id}/rip", post(rip_start))
+        .route("/api/rips/{id}/cancel", post(rip_cancel))
+        .route("/api/rips/{id}/eject", post(rip_eject))
+        .route("/api/settings/ripping", get(rip_settings_get).put(rip_settings_put));
     if std::env::var("HEARTH_TEST_DRAFTS").as_deref() == Ok("1") {
         r.route("/api/drafts/test", post(test_draft))
     } else {
@@ -186,12 +191,14 @@ async fn audio(State(s): State<AppState>, Path((id, track)): Path<(i64, i64)>, r
 #[derive(Deserialize)]
 struct Release {
     release: String,
+    #[serde(default)]
+    disc: Option<i64>,
 }
 
 async fn musicbrainz(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json<Release>) -> ApiResult<Value> {
     let s2 = s.clone();
     let v = blocking(move || {
-        let n = drafts::apply_release(&s2.lib, id, &b.release)?;
+        let n = drafts::apply_release(&s2.lib, id, &b.release, b.disc)?;
         let mut v = shown(&s2, id)?;
         v["matched"] = json!(n);
         Ok(v)
@@ -366,6 +373,37 @@ async fn play(State(s): State<AppState>, axum::Extension(who): axum::Extension<W
     crate::api::added_by(&mut items, &who);
     s.zones.send(&b.zone, crate::zone::Cmd::SetQueue { items, start, position_ms: b.position_ms, play: true })?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn rips() -> ApiResult<Value> {
+    let tools = blocking(|| Ok(crate::ripper::tools_available())).await?;
+    Ok(Json(json!({ "drives": crate::ripper::list(), "tools": tools })))
+}
+
+async fn rip_start(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    blocking(move || crate::ripper::rip(&id)).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn rip_cancel(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    blocking(move || crate::ripper::cancel(&id)).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn rip_eject(Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+    blocking(move || crate::ripper::eject_drive(&id)).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn rip_settings_get(State(s): State<AppState>) -> ApiResult<Value> {
+    Ok(Json(json!(crate::ripper::settings(s.zones.settings()))))
+}
+
+async fn rip_settings_put(State(s): State<AppState>, Json(b): Json<crate::ripper::RipSettings>) -> ApiResult<Value> {
+    let settings = s.zones.settings().clone();
+    let r = blocking(move || crate::ripper::set_settings(&settings, b)).await?;
+    let _ = s.events.send(Event::RipsChanged);
+    Ok(Json(json!(r)))
 }
 
 async fn test_draft(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(b): Json<drafts::TestDraft>) -> ApiResult<Value> {

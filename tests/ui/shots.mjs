@@ -638,6 +638,21 @@ for (const [w2, h2] of [[1280, 800], [390, 844]]) {
   check(`a recording's waveform (${w2}px): fits, cuts on it, big enough to grab, labels, the bars fit`, m && !m.hscroll && m.wave && m.wave.r <= m.vw + 1 && m.cuts === 4 && m.cutInBox && m.minCutW >= 12 && m.labels === 2 && m.maxBar <= m.vw + 1 && m.peaks > 1000, m);
   check(`…dragging a cut with the mouse moves it (2.5 s → about 3 s) and offers Save (${w2}px)`, m && Math.abs(+m.end - 3.0) < 0.15 && m.dirty, m);
 }
+// a CD ripping (phase 4): the drive's card with its progress fits
+if (process.env.RIP_STATUS) {
+  (await import("node:fs")).writeFileSync(`${process.env.RIP_STATUS}/fakesr0.inserted`, "");
+  for (let i = 0; i < 40 && (await api("/rips")).drives[0]?.state !== "ripping"; i++) await sleep(250);
+  const ripProbe = `() => { ${H}
+    const c = q(".rip-card"), bar = q(".rip-card .rip-bar"), acts = q(".rip-card .rip-actions");
+    return { hscroll: document.documentElement.scrollWidth > innerWidth + 1, vw: innerWidth, card: box(c), bar: box(bar), acts: box(acts), text: c?.textContent, stray: /\b(null|undefined)\b/.test(q("#view").textContent) };
+  }`;
+  for (const [w2, h2] of [[1280, 800], [390, 844]]) {
+    m = await page(`review-rip-${w2}`, `${BASE}/#/review`, w2, h2, ripProbe, 2500);
+    check(`a CD ripping (${w2}px): the drive's card with progress and Cancel, fitting`, m && !m.hscroll && m.card && m.card.r <= m.vw + 1 && m.bar && m.bar.w > 40 && m.acts.r <= m.card.r + 1 && /track [12] of 2/.test(m.text) && !m.stray, m);
+  }
+  await fetch(`${BASE}/api/rips/fakesr0/cancel`, { method: "POST" });
+  for (let i = 0; i < 40 && (await api("/rips")).drives[0]?.state === "ripping"; i++) await sleep(250);
+}
 for (const d of (await api("/drafts")).drafts) await fetch(`${BASE}/api/drafts/${d.id}`, { method: "DELETE" });
 
 // people (multi-user phase 1), last: creating the admin turns logins on for this server

@@ -227,6 +227,10 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     if path == "/api/inputs/{id}/record" && !read {
         return Need::Cap(Record);
     }
+    // ripping: starting, cancelling, ejecting (the settings are for admins, below)
+    if path.starts_with("/api/rips/") && !read {
+        return Need::Cap(Import);
+    }
     if read {
         return Open;
     }

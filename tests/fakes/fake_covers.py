@@ -7,7 +7,7 @@ argv: port, log file (one JSON line per request: path, query, user agent, author
 - An artist named "fail" makes Deezer answer HTTP 500.
 - An album named "Gif" makes iTunes' full-size picture a GIF; "Huge" makes it 11 MB.
 - Discogs wants the header "Authorization: Discogs token=good-token", else 401."""
-import json, struct, sys, urllib.parse, zlib
+import json, os, struct, sys, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
@@ -42,6 +42,13 @@ class H(BaseHTTPRequestHandler):
             if name.startswith("huge"):
                 return self.send(200, b"\xff\xd8\xff\xe0" + b"\x00" * (11 << 20), "image/jpeg")
             return self.send(200, png(name), "image/png")
+        # disc IDs (HEARTH_FAKE_DISCID_DIR/<id>.json) and AccurateRip files (HEARTH_FAKE_AR_DIR)
+        if p.startswith("/mb/discid/"):
+            f = os.path.join(os.environ.get("HEARTH_FAKE_DISCID_DIR", "/nonexistent"), p.rsplit("/", 1)[1] + ".json")
+            return self.send(200, json.load(open(f))) if os.path.exists(f) else self.send(404, {"error": "Not Found"})
+        if p.startswith("/ar/accuraterip/"):
+            f = os.path.join(os.environ.get("HEARTH_FAKE_AR_DIR", "/nonexistent"), p.rsplit("/", 1)[1])
+            return self.send(200, open(f, "rb").read(), "application/octet-stream") if os.path.exists(f) else self.send(404, b"", "text/plain")
         if p == "/mb/release-group/":
             return self.send(200, {"release-groups": [{"id": f"rg{i}", "score": 100 - i, "title": f"CAA Album {i}", "first-release-date": "1999-01-01",
                                                        "artist-credit": [{"name": "CAA Artist", "joinphrase": ""}]} for i in (1, 2)]})

@@ -1772,3 +1772,22 @@ html.nav-collapsed .nav-badge { position: absolute; top: 2px; right: 2px; margin
 .rv-head { font-variant-numeric: tabular-nums; min-width: 44px; }
 .rv-zoom-out { font-weight: 700; }
 .rv-rec.dirty .rv-wave-box { border-color: var(--accent); }
+
+/* ---------- CD drives and rips ---------- */
+.rip-cards:empty { display: none; }
+.rip-cards { margin: 4px 0 16px; display: grid; gap: 8px; }
+.rip-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--bg-raised); border: 1px solid var(--line); min-width: 0; }
+.rip-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.rip-icon svg { width: 22px; height: 22px; }
+.rip-ripping .rip-icon svg, .rip-reading .rip-icon svg { animation: rip-spin 1.6s linear infinite; }
+@keyframes rip-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .rip-icon svg { animation: none !important; } }
+.rip-name { font-weight: 600; }
+.rip-error .rip-what { color: #b8741a; }
+.rip-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
+.rip-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.rip-actions { display: flex; gap: 6px; flex: none; }
+.ar-chip { margin-left: 6px; }
+.ar-chip.ar-ok { background: color-mix(in srgb, #2f9e44 20%, transparent); color: #2f9e44; }
+.ar-chip.ar-bad { background: color-mix(in srgb, #e5484d 18%, transparent); color: #e5484d; }
+.rv-releases { margin-bottom: 12px; }

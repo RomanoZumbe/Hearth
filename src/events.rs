@@ -49,6 +49,8 @@ pub enum Event {
     /// A draft in the review inbox was added, changed, imported or discarded (`count`: how many
     /// are waiting).
     DraftsChanged { count: i64 },
+    /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
+    RipsChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

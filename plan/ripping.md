@@ -1,6 +1,6 @@
 # Plan: CD ripping and recording, with a review inbox
 
-Status: **phases 1–3 done (2026-11-26): recording is complete**; phases 4–6 (ripping) planned.
+Status: **phases 1–4 done (2026-11-27)**: recording is complete, ripping on the server works; phases 5–6 (bridges, Pi image) next.
 
 ## Context
 You want two ways to bring new music into the library:
@@ -265,6 +265,30 @@ you correct metadata and pictures before they go into the music folder as `Artis
      - disc IDs and AccurateRip CRCs checked against known values;
      - one release, several releases and an unknown disc; a damaged track;
      - straight import and review.
+   - **Done, as built:**
+     - `src/cdtoc.rs`: the TOC from `cd-info` (and CD-Text), the MusicBrainz disc ID (checked
+       against MusicBrainz's documented example), AccurateRip's disc IDs, URL, file entries and
+       CRCs v1/v2 (5 sectors left out at the disc's edges; an enhanced CD's audio ends 11400
+       sectors before its data).
+     - `src/ripper.rs`: drives `/dev/sr*` (`HEARTH_CD_DEVICES`), the drive-status ioctl every
+       2 s; a disc put in rips by itself, one already in at startup waits for Rip. `cd-info`
+       and `cd-paranoia -e` (fast: `-Z`; offset: `-O`) as programs (`HEARTH_CDINFO`,
+       `HEARTH_CDPARANOIA`, `HEARTH_EJECT`); progress from the WAV's size, read problems from
+       cd-paranoia's messages; WAV → FLAC 16 bit with the CRCs on the way, checked by decoding.
+     - Names: the disc ID at MusicBrainz (`discid/…`); one release: names, year, recordings,
+       cover; several: offered in Review (choosing one applies only that disc of a set); none:
+       CD-Text, else "Unknown artist / Audio CD (date)".
+     - Straight import when sure (or "never"); else Review with the reason in the draft. An
+       existing album folder sends it to Review too. Each track's note keeps its AccurateRip
+       result, CRCs and read problems.
+     - The drive offset is a setting (0 when unset); looking it up in AccurateRip's drive list
+       by model is left out (its file format isn't documented well enough to rely on).
+     - FLAC compression level: not a setting (Hearth's encoder has one level).
+     - `folder.jpg`: the import setting "cover in the album folder" (written as cover.jpg).
+     - Tests never see this machine's drives: `run.sh` sets `HEARTH_CD_DEVICES=""`.
+     - Web: drive cards (progress, Rip, Cancel, Eject) in Review and Inputs, toasts, AccurateRip
+       chips per track, the release chooser, Settings → Import → Ripping.
+     - Suites `ripping` (API, 36 checks), `rippinggui`, the drive card in `layoutshots`.
 
 5. **Ripping on bridges.**
    - **HEP:** disc inserted, progress, audio with CRCs, done, eject, cancel.

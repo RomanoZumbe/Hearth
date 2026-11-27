@@ -530,6 +530,7 @@ async function loadMe() {
   renderUserMenu();
   refreshDraftBadge();
   loadRecordings();
+  loadRips();
   render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
@@ -1147,6 +1148,10 @@ function onEvent(m) {
       if (currentZone()?.now_playing?.track_id === m.track_id) { WF.cache.delete(m.track_id); drawPlayerWaveform(); }
       break;
     }
+    case "rips_changed":
+      clearTimeout(onEvent.ripTimer);
+      onEvent.ripTimer = setTimeout(loadRips, 100);
+      break;
     case "drafts_changed":
       setDraftBadge(m.count);
       if (RECS.size) loadRecordings();
@@ -1473,6 +1478,7 @@ async function renderInputs(_arg, token) {
     h("p", { class: "muted small", style: { margin: "-6px 0 16px", maxWidth: "640px" } },
       "What a device is playing on its standard output, or an audio input such as line in or a turntable, streamed to the zone you pick. Expect a delay of about a second, more on Sonos."),
     h("div", { class: "live-inputs" }, liveInputsSection()),
+    ripCards(),
     historySection(),
   );
 }
@@ -6276,6 +6282,7 @@ async function renderReview(arg, token) {
     h("div", { class: "view-head" }, h("h1", {}, "Review")),
     h("p", { class: "muted small", style: { maxWidth: "680px", marginTop: 0 } },
       "Recordings and CDs Hearth isn't sure about wait here. Check the names and the cover, then import them into your music folder."),
+    ripCards(),
     r.drafts.length ? h("div", { class: "rv-list" }, r.drafts.map(card))
       : h("div", { class: "empty rv-empty" }, h("h2", {}, "Nothing to review"), "New recordings and rips show up here."),
     r.free != null ? h("p", { class: "small muted rv-space" }, `${(r.free / 2 ** 30).toFixed(1)} GB free for drafts`) : null);
@@ -6359,7 +6366,7 @@ async function renderDraft(id, token) {
       h("td", { class: "rv-num" }, trackInput(t, "number", "Track number", { type: "number", min: 1, max: 999 })),
       h("td", { class: "rv-num" }, trackInput(t, "disc_no", "Disc", { type: "number", min: 1, max: 999, placeholder: "–" })),
       h("td", {}, trackInput(t, "title", "Title", { placeholder: `Track ${t.number || t.pos + 1}` }),
-        t.incomplete ? h("span", { class: "badge rv-incomplete", title: "Cut off at the start or end of the recording" }, "incomplete") : null),
+        t.incomplete ? h("span", { class: "badge rv-incomplete", title: "Cut off at the start or end of the recording" }, "incomplete") : null, arChip(t)),
       h("td", {}, trackInput(t, "artist", "Artist", { placeholder: d.album_artist || "Artist" })),
       h("td", { class: "small muted rv-dur" }, fmtTime(t.duration_ms)),
       h("td", {}, playBtn(t)));
@@ -6378,9 +6385,9 @@ async function renderDraft(id, token) {
     mbList.replaceChildren(...list.map((rel) => h("button", { type: "button", class: "me-mb-rel", "data-release": rel.id, onclick: () => mbUse(rel) },
       h("span", { class: "ellipsis", style: { fontWeight: 600 } }, rel.title), h("span", { class: "ellipsis small muted" }, [rel.artist, rel.date, rel.country, rel.format, `${rel.tracks} tracks`].filter(Boolean).join(" · ")))));
   };
-  const mbUse = async (rel) => {
+  const mbUse = async (rel, disc) => {
     say(`Reading “${rel.title}”…`);
-    try { d = await post(`/drafts/${id}/musicbrainz`, { release: rel.id }); } catch (e) { return say(`Couldn't read the release: ${e.message}`); }
+    try { d = await post(`/drafts/${id}/musicbrainz`, { release: rel.id, ...(disc ? { disc } : {}) }); } catch (e) { return say(`Couldn't read the release: ${e.message}`); }
     say(`Filled ${d.matched} of ${d.tracks.length} tracks from “${rel.title}”, in order.${rel.tracks !== d.tracks.length ? ` The release has ${rel.tracks} tracks: check the names.` : ""}`);
     redraw();
   };
@@ -6432,6 +6439,9 @@ async function renderDraft(id, token) {
       d.problem ? h("span", { class: "rv-problem" }, ` · ${d.problem}`) : null,
       d.extra?.stopped ? h("span", {}, ` · stopped: ${d.extra.stopped}`) : null),
     h("div", { class: "rv-editor" }, coverBox, h("div", { class: "grow", style: { minWidth: 0 } }, panelFields, target)),
+    d.extra?.releases?.length > 1 ? h("div", { class: "rv-releases" }, h("div", { class: "section-title" }, "Which release is it?"),
+      h("div", { class: "me-mb-list" }, d.extra.releases.map((r) => h("button", { type: "button", class: "me-mb-rel", "data-release": r.id, onclick: () => mbUse({ id: r.id, title: r.title, tracks: r.tracks }, r.disc) },
+        h("span", { class: "ellipsis", style: { fontWeight: 600 } }, r.title), h("span", { class: "ellipsis small muted" }, [r.artist, r.date, r.country, r.discs > 1 ? `disc ${r.disc} of ${r.discs}` : null, `${r.tracks} tracks`].filter(Boolean).join(" · ")))))) : null,
     d.extra?.session && !busy ? [h("div", { class: "section-title" }, "Recording"), recEditor(d, (nd) => { d = nd; drawTracks(); drawTarget(); })] : null,
     h("div", { class: "section-title" }, "Tracks ", duration),
     h("table", { class: "tracks rv-tracks" }, h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "#"), h("th", {}, "Disc"), h("th", {}, "Title"), h("th", {}, "Artist"), h("th", {}, ""), h("th", {}, ""))), tbody),
@@ -6615,6 +6625,95 @@ function recEditor(draft, onSaved) {
     audio);
   st.to = Number.MAX_SAFE_INTEGER;
   load();
+  return box;
+}
+
+// ---------- CD drives and rips (ripping plan, phase 4) ----------
+const RIPS = { drives: [], tools: true, prev: new Map() };
+async function loadRips() {
+  try { Object.assign(RIPS, await api("/rips")); } catch { RIPS.drives = []; }
+  // a toast when a rip starts or ends (on any page)
+  for (const d of RIPS.drives) {
+    const was = RIPS.prev.get(d.id);
+    if (was && was !== d.state) {
+      if ((d.state === "reading" || d.state === "ripping") && was !== "reading" && was !== "ripping") toast(`Ripping the CD in ${d.name}`);
+      else if (d.state === "done") toast(`${d.name}: ${d.message || "done"}`);
+      else if (d.state === "error") toast(`${d.name}: ${d.message || "couldn't rip"}`, true);
+    }
+    RIPS.prev.set(d.id, d.state);
+  }
+  paintRipCards();
+}
+const RIP_STATE = { idle: "No rip", reading: "Reading the disc…", ripping: "Ripping", done: "Done", error: "Couldn't rip", cancelled: "Cancelled" };
+function ripCard(d) {
+  const j = d.job;
+  const busy = d.state === "reading" || d.state === "ripping";
+  const pct = j && j.tracks ? Math.round(((j.track - 1 + (j.fraction || 0)) / j.tracks) * 100) : 0;
+  const act = (path, msg) => attempt(() => post(`/rips/${encodeURIComponent(d.id)}/${path}`), msg).then(loadRips);
+  return h("div", { class: `rip-card rip-${d.state}`, "data-drive": d.id },
+    h("div", { class: "rip-icon" }, icon("album")),
+    h("div", { class: "grow", style: { minWidth: 0 } },
+      h("div", { class: "ellipsis rip-name" }, d.name, d.enabled ? "" : h("span", { class: "small muted" }, " · ripping off")),
+      h("div", { class: "small ellipsis rip-what" }, !d.disc && !busy ? "No disc" : busy && j
+        ? [j.album ? `${j.album}: ` : "", `track ${j.track || 1} of ${j.tracks}`, j.speed ? ` · ${j.speed.toFixed(1)}×` : "", j.errors ? ` · ${j.errors} read problem${j.errors === 1 ? "" : "s"}` : ""].join("")
+        : d.message || RIP_STATE[d.state] || d.state),
+      busy ? h("div", { class: "rip-bar", role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${pct}%` } })) : null),
+    h("div", { class: "rip-actions" },
+      busy ? h("button", { class: "btn ghost small", "data-action": "cancel-rip", "data-need": "import", onclick: () => act("cancel", "Cancelled") }, "Cancel")
+        : d.disc ? h("button", { class: "btn small", "data-action": "rip", "data-need": "import", onclick: () => act("rip", null) }, "Rip") : null,
+      d.disc ? h("button", { class: "btn ghost small", "data-action": "eject", "data-need": "import", onclick: () => act("eject", null) }, "Eject") : null));
+}
+/// Where the drive cards go (Review, Inputs): filled now and whenever the drives change.
+function ripCards() {
+  const box = h("div", { class: "rip-cards" });
+  paintRipBox(box);
+  return box;
+}
+function paintRipBox(box) {
+  box.replaceChildren(...(RIPS.drives.length ? [h("div", { class: "section-title" }, "CD drives"), ...RIPS.drives.map(ripCard),
+    RIPS.tools ? null : h("p", { class: "small muted" }, "Ripping needs libcdio's tools on the server (cd-info, cd-paranoia; Debian: libcdio-utils, Gentoo: dev-libs/libcdio-paranoia).")].filter(Boolean) : []));
+}
+function paintRipCards() { for (const b of document.querySelectorAll(".rip-cards")) paintRipBox(b); }
+
+/// A ripped track's AccurateRip result, as a small chip.
+function arChip(t) {
+  let n = null;
+  try { n = t.note ? JSON.parse(t.note) : null; } catch { return null; }
+  if (!n || !("accuraterip" in n)) return null;
+  const cls = n.accuraterip === true ? "ok" : n.accuraterip === false ? "bad" : "none";
+  return h("span", { class: `badge ar-chip ar-${cls}`, title: `${n.text} (CRC v1 ${n.crc_v1}, v2 ${n.crc_v2})` },
+    n.accuraterip === true ? `accurate ${n.confidence}` : n.accuraterip === false ? "not accurate" : "not in AccurateRip", n.problems ? ` · ${n.problems} problem${n.problems === 1 ? "" : "s"}` : "");
+}
+
+/// Settings → Import: ripping.
+function rippingSettings() {
+  const box = h("div", { class: "settings-group", id: "ripping-settings" });
+  const draw = async () => {
+    let r, rips;
+    try { [r, rips] = await Promise.all([api("/settings/ripping"), api("/rips")]); } catch { return box.replaceChildren(); }
+    const save = (patch, msg = "Saved") => attempt(() => api("/settings/ripping", { method: "PUT", body: { ...r, ...patch } }), msg).then((x) => { if (x) draw(); });
+    const review = h("div", { class: "seg", role: "group", "aria-label": "Review rips" }, [["always", "Always"], ["unsure", "When unsure"], ["never", "Never"]].map(([v, l]) =>
+      h("button", { class: r.review === v ? "on" : "", "data-value": v, "aria-pressed": String(r.review === v), onclick: () => save({ review: v }) }, l)));
+    const eject = h("input", { type: "checkbox", checked: r.eject, "data-key": "eject" });
+    eject.addEventListener("change", () => save({ eject: eject.checked }));
+    const secure = h("input", { type: "checkbox", checked: r.secure, "data-key": "secure" });
+    secure.addEventListener("change", () => save({ secure: secure.checked }));
+    const offset = h("input", { class: "rename-input", type: "number", min: -3000, max: 3000, step: 1, value: r.offset ?? "", placeholder: "0", style: { width: "90px" }, "aria-label": "Drive read offset (samples)" });
+    offset.addEventListener("change", () => save({ offset: offset.value === "" ? null : +offset.value }));
+    box.replaceChildren(h("h3", {}, "Ripping CDs"),
+      h("p", { class: "muted small", style: { maxWidth: "640px" } }, "An audio CD put into a drive is ripped to FLAC, named from MusicBrainz and checked against AccurateRip. Rips Hearth is sure about go straight into the music folder (as set above); the others wait in Review."),
+      rips.tools ? null : h("p", { class: "small" }, "The server needs libcdio's tools for this: cd-info and cd-paranoia (Debian: libcdio-utils; Gentoo: dev-libs/libcdio-paranoia)."),
+      rips.drives.length ? h("div", { class: "rip-drives" }, rips.drives.map((d) => {
+        const on = h("input", { type: "checkbox", checked: d.enabled, "data-drive": d.id });
+        on.addEventListener("change", () => save({ off: on.checked ? r.off.filter((x) => x !== d.id) : [...r.off, d.id] }));
+        return h("label", { class: "te-row small" }, on, `Rip discs put into ${d.name}`);
+      })) : h("p", { class: "small muted" }, "No CD drive on this server."),
+      h("div", { class: "te-row small", style: { marginTop: "8px" } }, "Review rips", review),
+      h("label", { class: "te-row small" }, eject, "Eject the disc when done"),
+      h("label", { class: "te-row small" }, secure, "Secure reading (slower, retries damaged parts; off: fast)"),
+      h("div", { class: "te-row small" }, "Drive read offset", offset, "samples", h("span", { class: "muted" }, "(from AccurateRip's list of drives; needed for its checks to match)")));
+  };
+  draw();
   return box;
 }
 
@@ -7524,7 +7623,7 @@ function renderSettings() {
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");

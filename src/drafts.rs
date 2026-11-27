@@ -257,11 +257,13 @@ pub fn remove_cover(lib: &Library, id: i64) -> Result<i64> {
 /// Fill a draft from a MusicBrainz release: album, artist, year, and each track (in the order
 /// of the draft) its number, disc, title, artist and recording. A cover from the Cover Art
 /// Archive when the draft has none.
-pub fn apply_release(lib: &Library, id: i64, release: &str) -> Result<usize> {
+/// `disc`: only that disc of a set (a ripped CD is one disc of it).
+pub fn apply_release(lib: &Library, id: i64, release: &str, disc: Option<i64>) -> Result<usize> {
     let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
     let rel = crate::mbfill::release(release)?;
     let mut tracks = Vec::new();
-    for (t, r) in d.tracks.iter().zip(&rel.tracks) {
+    let of_disc: Vec<&crate::mbfill::ReleaseTrack> = rel.tracks.iter().filter(|t| disc.is_none_or(|n| t.disc == n)).collect();
+    for (t, r) in d.tracks.iter().zip(of_disc) {
         tracks.push(crate::library::drafts::TrackEdit {
             id: t.id,
             number: Some(Some(r.number)),

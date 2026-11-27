@@ -19,6 +19,8 @@ cd "$ROOT"
 # players unless a suite sets some (servers capturing system audio ask it, see hearth_core::mpris).
 NO_MPRIS="$WORK/no-mpris.json"; echo '{"players": []}' > "$NO_MPRIS"
 export HEARTH_BUSCTL="$ROOT/tests/fakes/fake_busctl.py" HEARTH_FAKE_MPRIS="$NO_MPRIS"
+# Never this machine's CD drives (a disc in one would be ripped): suites that rip use a fake one.
+export HEARTH_CD_DEVICES=""
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 PASSED=""; FAILED=""
@@ -323,9 +325,22 @@ suite_layoutshots() {
     docker image inspect hearth-shot > /dev/null 2>&1 || docker build -q -t hearth-shot tools/ui-shot > /dev/null
     : > "$WORK/covers-fake.log"
     fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
-    export $(cover_env) HEARTH_TEST_DRAFTS=1; server basic "null_outputs = 2" "endpoint_port = 19377" "staging_dir = \"$WORK/staging-$SUITE-$$\""
-    for v in $(cover_env) HEARTH_TEST_DRAFTS=1; do unset "${v%%=*}"; done
-    HEARTH_EP_PORT=19377 REPORTS_DB="$WORK/$SUITE-$$.db" run node tests/ui/shots.mjs "$WORK/logs"
+    cd="$WORK/cd-$SUITE-$$"; status="$WORK/cd-status-$SUITE-$$"; mkdir -p "$cd/fakesr0" "$status"
+    python3 - "$cd/fakesr0" << 'PY'
+import struct, sys
+d = sys.argv[1]
+pcm = bytes(30 * 75 * 2352)
+open(f"{d}/01.wav", "wb").write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm)
+open(f"{d}/02.wav", "wb").write(open(f"{d}/01.wav", "rb").read())
+open(f"{d}/cdinfo.txt", "w").write("CD-ROM Track List (1 - 2)\n  1: 00:02:00  000000 audio  false  no    2        no\n  2: 00:32:00  002250 audio  false  no    2        no\n170: 01:02:00  004500 leadout\nCD-TEXT for Disc:\n\tTITLE: A rather long album title on the disc in the drive\n\tPERFORMER: Someone\n")
+open(f"{d}/speed", "w").write("1")
+PY
+    export $(cover_env) HEARTH_TEST_DRAFTS=1 HEARTH_CD_DEVICES=/dev/fakesr0 HEARTH_CD_STATUS_DIR="$status" HEARTH_FAKE_CD_DIR="$cd"
+    HEARTH_CDINFO="python3 $ROOT/tests/fakes/fake_cdinfo.py" HEARTH_CDPARANOIA="python3 $ROOT/tests/fakes/fake_cdparanoia.py" HEARTH_EJECT="python3 $ROOT/tests/fakes/fake_eject.py" \
+        server basic "null_outputs = 2" "endpoint_port = 19377" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    for v in $(cover_env) HEARTH_TEST_DRAFTS=1 HEARTH_CD_STATUS_DIR=x HEARTH_FAKE_CD_DIR=x; do unset "${v%%=*}"; done
+    export HEARTH_CD_DEVICES=""
+    HEARTH_EP_PORT=19377 RIP_STATUS="$status" REPORTS_DB="$WORK/$SUITE-$$.db" run node tests/ui/shots.mjs "$WORK/logs"
 }
 suite_inputsviewgui() { server basic "null_outputs = 1"; run node tests/ui/inputsview.mjs web; }
 suite_npcolorsgui() { server basic "null_outputs = 1"; run node tests/ui/npcolors.mjs web; }
@@ -417,6 +432,30 @@ suite_draftedit() {
 suite_drafteditgui() {
     HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 1" "staging_dir = \"$WORK/staging-$SUITE-$$\""
     run node tests/ui/draftedit.mjs web
+}
+suite_ripping() {
+    : > "$WORK/covers-fake.log"
+    cd="$WORK/cd-$$"; status="$WORK/cd-status-$$"; discids="$WORK/discids-$$"; ar="$WORK/ar-$$"; lib="ripping-$$"
+    mkdir -p "$cd" "$status" "$discids" "$ar" "$WORK/music/$lib"
+    HEARTH_FAKE_DISCID_DIR="$discids" HEARTH_FAKE_AR_DIR="$ar" fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    export $(cover_env) HEARTH_ACCURATERIP=http://127.0.0.1:18610/ar HEARTH_CD_DEVICES=/dev/fakesr0 HEARTH_CD_STATUS_DIR="$status" HEARTH_FAKE_CD_DIR="$cd"
+    HEARTH_CDINFO="python3 $ROOT/tests/fakes/fake_cdinfo.py" HEARTH_CDPARANOIA="python3 $ROOT/tests/fakes/fake_cdparanoia.py" HEARTH_EJECT="python3 $ROOT/tests/fakes/fake_eject.py" \
+        server "$lib" "null_outputs = 1" "rescan_minutes = 0" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    for v in $(cover_env) HEARTH_ACCURATERIP=x HEARTH_CD_STATUS_DIR=x HEARTH_FAKE_CD_DIR=x; do unset "${v%%=*}"; done
+    export HEARTH_CD_DEVICES=""
+    run python3 tests/api/ripping.py "$WORK/music/$lib" "$cd" "$status" "$discids" "$ar"
+}
+suite_rippinggui() {
+    : > "$WORK/covers-fake.log"
+    cd="$WORK/cd-$SUITE-$$"; status="$WORK/cd-status-$SUITE-$$"; discids="$WORK/discids-$SUITE-$$"
+    mkdir -p "$cd" "$status" "$discids"
+    HEARTH_FAKE_DISCID_DIR="$discids" HEARTH_FAKE_AR_DIR="$WORK/no-ar" fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
+    export $(cover_env) HEARTH_ACCURATERIP=http://127.0.0.1:18610/ar HEARTH_CD_DEVICES=/dev/fakesr0 HEARTH_CD_STATUS_DIR="$status" HEARTH_FAKE_CD_DIR="$cd"
+    HEARTH_CDINFO="python3 $ROOT/tests/fakes/fake_cdinfo.py" HEARTH_CDPARANOIA="python3 $ROOT/tests/fakes/fake_cdparanoia.py" HEARTH_EJECT="python3 $ROOT/tests/fakes/fake_eject.py" \
+        server basic "null_outputs = 1" "rescan_minutes = 0" "staging_dir = \"$WORK/staging-$SUITE-$$\""
+    for v in $(cover_env) HEARTH_ACCURATERIP=x HEARTH_CD_STATUS_DIR=x HEARTH_FAKE_CD_DIR=x; do unset "${v%%=*}"; done
+    export HEARTH_CD_DEVICES=""
+    RIP_CD="$cd" RIP_STATUS="$status" RIP_DISCIDS="$discids" run node tests/ui/ripping.mjs web
 }
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
@@ -534,7 +573,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64"
