@@ -67,6 +67,10 @@ $('[data-action="import"]').click();
 check("Import: back to the list, the files in the music folder", await until(() => w.location.hash === "#/review" && existsSync(`${MUSIC}/Test Band/First Light (Deluxe)`))
   && readdirSync(`${MUSIC}/Test Band/First Light (Deluxe)`).sort().join() === "01 Sunrise.flac,02 Midday.flac", toastText());
 check("…the count goes down", await until(() => text(nav().querySelector(".nav-badge")) === "1"));
+const imported = await until(async () => (await call("/albums")).json.some((a) => a.title === "First Light (Deluxe)"), 8000);
+const alb = (await call("/albums")).json.find((a) => a.title === "First Light (Deluxe)");
+await go(`#/album/${alb?.id}`); await sleep(700);
+check("the album page says how it came into the library", imported && /Imported in Review/.test(text($(".album-origin"))) && $(".album-origin")?.dataset.origin === "import", text($(".album-origin")));
 const c = await mk({ album: "First Light (Deluxe)", album_artist: "Test Band", tracks: [{ title: "Encore", seconds: 1 }] });
 await go(`#/review/${c.id}`); await sleep(600);
 $('[data-action="import"]').click();

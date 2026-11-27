@@ -107,6 +107,7 @@ d2 = make(tracks=[{"seconds": 1}, {"seconds": 1}, {"seconds": 1}])
 st, m = j("POST", f"/api/drafts/{d2['id']}/musicbrainz", {"release": "rel-tones"})
 check("Fill from MusicBrainz: album, artist, year, titles, numbers, recording ids, the release id", st == 200 and m["album"] == "Tones LP" and m["album_artist"] == "Tone Band" and m["year"] == 2020
       and [x["title"] for x in m["tracks"]] == ["Song One", "Song Two", "Song Three"] and [x["number"] for x in m["tracks"]] == [1, 2, 3] and m["tracks"][0].get("mb_recording") == "rec-1" and m["mb_release"] == "rel-tones" and m["matched"] == 3, m)
+check("…and the genres of its release group", m["genre"] == "Ambient; Drone", m["genre"])
 check("…and the release's cover from the Cover Art Archive", m["cover"] and call("GET", f"/api/drafts/{d2['id']}/cover")[0] == 200)
 
 # ---- import
@@ -126,6 +127,30 @@ for _ in range(50):
         break
     time.sleep(0.2)
 check("…a scan put the album in the library", found)
+alb = next((a for a in j("GET", "/api/albums")[1] if a["title"] == "Tones LP"), None)
+o = j("GET", f"/api/albums/{alb['id']}")[1]["origin"] if alb else None
+check("…and the library knows how it came: imported in Review, from where, when", o and o["kind"] == "import" and o["source"] == "Turntable, test" and o["added_at"] > 0 and not o.get("mixed"), o)
+tid0 = j("GET", f"/api/albums/{alb['id']}")[1]["tracks"][0]["id"] if alb else 0
+to = j("GET", f"/api/tracks/{tid0}/details")[1].get("origin")
+check("…per track too (track details)", to and to["kind"] == "import" and to["detail"].get("drafted"), to)
+check("…and in the file's tags (HEARTH_ORIGIN)", tg.get("hearth_origin", "").startswith("import; Turntable, test; "), tg)
+q = j("GET", "/api/query?q=origin:import")[1]
+check("…searchable: origin:import", {t["album"] for t in q.get("tracks", [])} == {"Tones LP"}, q)
+
+# ---- files added outside Hearth
+od = os.path.join(MUSIC, "Outside Band", "Outside Album")
+os.makedirs(od)
+subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=500:duration=1", "-metadata", "title=Outside", "-metadata", "artist=Outside Band", "-metadata", "album=Outside Album", os.path.join(od, "01.flac")], check=True)
+call("POST", "/api/library/scan", {})
+oa = None
+for _ in range(50):
+    oa = next((a for a in j("GET", "/api/albums")[1] if a["title"] == "Outside Album"), None)
+    if oa:
+        break
+    time.sleep(0.2)
+oo = j("GET", f"/api/albums/{oa['id']}")[1]["origin"] if oa else None
+check("files put into the music folder by other means: “added as files”", oo and oo["kind"] == "files", oo)
+check("…searchable: origin:files finds them, not the imported album", {t["album"] for t in j("GET", "/api/query?q=origin:files")[1]["tracks"]} == {"Outside Album"})
 
 # ---- an existing album folder
 st, c = j("POST", f"/api/drafts/{d2['id']}/import")

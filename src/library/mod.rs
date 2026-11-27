@@ -3,6 +3,7 @@
 pub mod collections;
 pub mod covers;
 pub mod drafts;
+pub mod origins;
 pub mod foryou;
 pub mod edits;
 pub mod writeback;
@@ -284,6 +285,7 @@ impl Library {
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;
         conn.execute_batch(drafts::SCHEMA)?;
+        conn.execute_batch(origins::SCHEMA)?;
         for col in ["start_sample INTEGER", "end_sample INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE draft_tracks ADD COLUMN {col}"), []);
         }

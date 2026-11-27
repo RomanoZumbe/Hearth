@@ -325,7 +325,8 @@ async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Valu
     let edits = s.lib.album_edits(id)?;
     let eq = crate::eqassign::list("album", id).unwrap_or_default();
     let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>());
-    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits, "eq": eq, "track_eq": track_eq })))
+    let origin = s.lib.album_origin(id)?;
+    Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits, "eq": eq, "track_eq": track_eq, "origin": origin })))
 }
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
@@ -1728,7 +1729,8 @@ async fn track_details(State(s): State<AppState>, Path(id): Path<i64>) -> ApiRes
     let track = s.lib.track(id)?.ok_or_else(|| not_found("track"))?;
     let details = blocking(move || lib.track_details(id)).await?;
     let analysis = s.lib.track_analysis(id)?;
-    Ok(Json(json!({ "track": track, "details": details, "analysis": analysis })))
+    let origin = s.lib.track_origin(id)?;
+    Ok(Json(json!({ "track": track, "details": details, "analysis": analysis, "origin": origin })))
 }
 
 /// The track's waveform (2001 bytes: version, 1000 peaks, 1000 brightness values), cached by

@@ -287,6 +287,15 @@ pub fn apply_release(lib: &Library, id: i64, release: &str, disc: Option<i64>) -
             ..Default::default()
         },
     )?;
+    // the genre (and the year if the release has none) from its release group
+    if let Ok(Some((year, genres))) = crate::genres::album_facts(Some(&rel.id), &rel.artist, &rel.title) {
+        let edit = crate::library::drafts::DraftEdit {
+            year: if rel.year.is_none() { year.map(Some) } else { None },
+            genre: (!genres.is_empty()).then(|| genres.join("; ")),
+            ..Default::default()
+        };
+        let _ = lib.edit_draft(id, &edit);
+    }
     if !d.cover {
         let caa = std::env::var("HEARTH_COVER_CAA").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://coverartarchive.org".into());
         match crate::covers::fetch_image(&format!("{}/release/{}/front-500", caa.trim_end_matches('/'), rel.id), crate::library::covers::MAX_COVER) {
@@ -491,6 +500,16 @@ pub struct Imported {
     pub files: Vec<String>,
 }
 
+/// How a draft's music came: (kind, source) for the library's origins and the files' tags.
+pub fn origin_of(d: &Draft) -> (&'static str, String) {
+    let kind = match d.kind.as_str() {
+        "recording" => "recording",
+        "rip" => "rip",
+        _ => "import",
+    };
+    (kind, d.source.clone())
+}
+
 fn write_tags(path: &Path, d: &Draft, p: &Plan, t: &crate::library::drafts::DraftTrack, number: i64, total: usize, discs: usize, cover: Option<&(Vec<u8>, String)>) -> Result<()> {
     use lofty::config::WriteOptions;
     use lofty::picture::{MimeType, Picture, PictureType};
@@ -523,6 +542,7 @@ fn write_tags(path: &Path, d: &Draft, p: &Plan, t: &crate::library::drafts::Draf
     if let Some(r) = &t.mb_recording {
         tag.insert_text(ItemKey::MusicBrainzRecordingId, r.clone());
     }
+
     if let Some((data, mime)) = cover {
         let mt = match mime.as_str() {
             "image/png" => MimeType::Png,
@@ -532,12 +552,24 @@ fn write_tags(path: &Path, d: &Draft, p: &Plan, t: &crate::library::drafts::Draf
         tag.push_picture(Picture::unchecked(data.clone()).pic_type(PictureType::CoverFront).mime_type(mt).build());
     }
     tag.save_to_path(path, WriteOptions::default()).with_context(|| format!("writing the tags of {}", path.display()))?;
+    // how it came into the library, kept with the file (a Vorbis comment of its own)
+    let (kind, source) = origin_of(d);
+    let when = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let value = if source.is_empty() { format!("{kind}; {when}") } else { format!("{kind}; {source}; {when}") };
+    let mut f = std::fs::File::options().read(true).write(true).open(path)?;
+    let mut flac = <lofty::flac::FlacFile as lofty::file::AudioFile>::read_from(&mut f, lofty::config::ParseOptions::new())?;
+    if let Some(vc) = flac.vorbis_comments_mut() {
+        vc.push("HEARTH_ORIGIN".into(), value);
+    }
+    drop(f);
+    lofty::file::AudioFile::save_to_path(&flac, path, WriteOptions::default()).with_context(|| format!("writing the tags of {}", path.display()))?;
     Ok(())
 }
 
 /// Import a draft: tags and cover into its files, the files into the music folder, the draft
 /// gone. The caller starts a library scan.
-pub fn import(lib: &Library, settings: &Settings, id: i64, conflict: Option<Conflict>) -> Result<Imported, ImportError> {
+/// `by`: who imported it (`None`: Hearth by itself, a rip it was sure about).
+pub fn import(lib: &Library, settings: &Settings, id: i64, conflict: Option<Conflict>, by: Option<(i64, String)>) -> Result<Imported, ImportError> {
     let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
     if matches!(d.state.as_str(), "recording" | "ripping") {
         return Err(anyhow!("this draft is still being {}", if d.state == "ripping" { "ripped" } else { "recorded" }).into());
@@ -613,6 +645,37 @@ pub fn import(lib: &Library, settings: &Settings, id: i64, conflict: Option<Conf
             if !f.exists() {
                 let _ = std::fs::write(f, data);
             }
+        }
+    }
+    // where each file came from
+    let (kind, source) = origin_of(&d);
+    let keep_keys = ["input", "input_name", "device", "input_kind", "drive", "discid", "accuraterip", "toc", "stopped", "cut_by"];
+    let mut base = serde_json::Map::new();
+    if let Some(extra) = d.extra.as_object() {
+        for k in keep_keys {
+            if let Some(v) = extra.get(k).filter(|v| !v.is_null()) {
+                base.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    base.insert("drafted".into(), serde_json::json!(d.created));
+    match &by {
+        Some((uid, name)) => {
+            base.insert("imported_by".into(), serde_json::json!(name));
+            base.insert("imported_by_id".into(), serde_json::json!(uid));
+        }
+        None => {
+            base.insert("imported_by".into(), serde_json::json!(null));
+        }
+    }
+    for ((tid, _), file) in p.files.iter().zip(&placed) {
+        let mut detail = base.clone();
+        if let Some(note) = kept.iter().find(|t| t.id == *tid).and_then(|t| t.note.as_deref()).and_then(|n| serde_json::from_str::<serde_json::Value>(n).ok()) {
+            detail.insert("track".into(), note);
+        }
+        let full = p.music_dir.join(file);
+        if let Err(e) = lib.set_origin(&full.to_string_lossy(), kind, &source, &serde_json::Value::Object(detail)) {
+            tracing::warn!("noting where {} came from: {e:#}", full.display());
         }
     }
     discard(lib, id)?;

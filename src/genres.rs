@@ -49,6 +49,51 @@ fn lookup(client: &mut metadata::Client, artist: &str, title: &str) -> Result<Op
     Ok(Some(Vec::new()))
 }
 
+/// An album's year (its first release) and genres, from its release group at MusicBrainz:
+/// found through a release (`release`: its id) or by exact artist + title. Genres fall back to
+/// the artist's. `None`: not found.
+pub fn album_facts(release: Option<&str>, artist: &str, title: &str) -> Result<Option<(Option<i64>, Vec<String>)>> {
+    let mut client = metadata::client();
+    let rg = match release.filter(|r| !r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+        Some(r) => client.mb(&format!("release/{r}?inc=release-groups&fmt=json"))?["release-group"]["id"].as_str().map(str::to_string),
+        None if !title.trim().is_empty() => client.find_release_groups(artist, title)?.into_iter().next(),
+        None => None,
+    };
+    let Some(rg) = rg else { return Ok(None) };
+    let g = client.mb(&format!("release-group/{rg}?inc=genres+artist-credits&fmt=json"))?;
+    let year = g["first-release-date"].as_str().and_then(|d| d.get(..4)).and_then(|y| y.parse::<i64>().ok()).filter(|y| (1000..=9999).contains(y));
+    let mut genres = top_genres(&g, MAX_GENRES);
+    if genres.is_empty() {
+        if let Some(aid) = g["artist-credit"][0]["artist"]["id"].as_str() {
+            genres = top_genres(&client.mb(&format!("artist/{aid}?inc=genres&fmt=json"))?, 3);
+        }
+    }
+    Ok(Some((year, genres)))
+}
+
+/// Fill a draft's year and genre where they're empty (a recording or rip that has an album name).
+pub fn fill_draft(lib: &Library, id: i64) {
+    let Ok(Some(d)) = lib.draft(id) else { return };
+    if d.year.is_some() && !d.genre.trim().is_empty() {
+        return;
+    }
+    let (artist, _) = crate::drafts::album_artist_of(&d);
+    match album_facts(d.mb_release.as_deref(), &artist, &d.album) {
+        Ok(Some((year, genres))) => {
+            let edit = crate::library::drafts::DraftEdit {
+                year: if d.year.is_none() { year.map(Some) } else { None },
+                genre: if d.genre.trim().is_empty() && !genres.is_empty() { Some(genres.join("; ")) } else { None },
+                ..Default::default()
+            };
+            if let Err(e) = lib.edit_draft(id, &edit) {
+                tracing::debug!("draft {id}: year/genre: {e:#}");
+            }
+        }
+        Ok(None) => tracing::debug!("draft {id}: no release group for {artist:?} – {:?}", d.album),
+        Err(e) => tracing::debug!("draft {id}: year/genre lookup: {e:#}"),
+    }
+}
+
 pub fn start(lib: Arc<Library>, events: EventTx) {
     std::thread::Builder::new()
         .name("genres".into())

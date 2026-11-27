@@ -180,6 +180,13 @@ check("…ejected when done", wait(ejected, 5))
 check("…cd-paranoia read in secure mode (no -Z)", all("-Z" not in l for l in open(os.path.join(CD, DRIVE, "log")).read().splitlines()))
 check("…a scan put it in the library", wait(lambda: any(a["title"] == "Disc Album" for a in get("/api/albums")), 15))
 check("…nothing left in Review", not [d for d in get("/api/drafts")["drafts"] if d["kind"] == "rip"])
+alb = next(a for a in get("/api/albums") if a["title"] == "Disc Album")
+o = get(f"/api/albums/{alb['id']}")["origin"]
+check("…the library knows: ripped from a CD in this drive, its disc ID, imported by Hearth itself", o["kind"] == "rip" and o["source"] == "CD in CD drive fakesr0" and o["detail"]["discid"] == did
+      and o["detail"]["drive"] == "CD drive fakesr0" and o["detail"]["accuraterip"] is True and o["detail"]["imported_by"] is None, o)
+t2 = get(f"/api/albums/{alb['id']}")["tracks"][1]["id"]
+to = get(f"/api/tracks/{t2}/details")["origin"]
+check("…per track: its AccurateRip result", to["detail"]["track"]["text"] == "accurate (confidence 5)", to)
 take_out()
 
 # ---- 2. several releases have it

@@ -109,6 +109,20 @@ pub fn init(lib: Arc<Library>, settings: Arc<Settings>, events: EventTx) {
             let _ = lib.set_draft_state(d.id, "problem", Some("Hearth stopped during this recording; its audio can't be used"));
         }
     }
+    // drafts cut before year and genre were looked up: fill them in the background
+    let todo: Vec<i64> = lib.drafts().unwrap_or_default().into_iter()
+        .filter(|d| matches!(d.kind.as_str(), "recording" | "rip") && d.state == "ready" && (d.year.is_none() || d.genre.trim().is_empty()) && !d.album.trim().is_empty() && !d.album.starts_with("Recording ") && !d.album.starts_with("Audio CD ("))
+        .map(|d| d.id)
+        .collect();
+    if !todo.is_empty() {
+        let (lib2, ev) = (lib.clone(), events.clone());
+        let _ = std::thread::Builder::new().name("draft-facts".into()).spawn(move || {
+            for id in todo {
+                crate::genres::fill_draft(&lib2, id);
+            }
+            let _ = ev.send(Event::DraftsChanged { count: lib2.draft_count() });
+        });
+    }
     let _ = CTX.set(Ctx { lib, settings, events });
 }
 
@@ -203,8 +217,13 @@ pub fn start(input_id: &str, owner: Option<i64>) -> Result<i64> {
     recs().lock().insert(input_id.to_string(), rec.clone());
     tracing::info!("recording {} into draft {draft}", src.name);
     let name = src.name.clone();
+    let device = src.device.clone();
+    let kind = match src.kind {
+        crate::capture::SourceKind::System => "system",
+        crate::capture::SourceKind::Input => "input",
+    };
     std::thread::Builder::new().name(format!("record-{draft}")).spawn(move || {
-        let reason = run(c, &rec, rx, writer, rate, channels, bits, &name);
+        let reason = run(c, &rec, rx, writer, rate, channels, bits, &name, &device, kind);
         recs().lock().remove(&rec.input_id);
         changed(c, true);
         tracing::info!("recording of {name} ended ({})", reason.as_deref().unwrap_or("stopped"));
@@ -247,7 +266,7 @@ struct Part {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(c: &Ctx, rec: &Rec, rx: crossbeam_channel::Receiver<crate::capture::Captured>, mut writer: hearth_core::flacfile::Writer, rate: u32, channels: usize, bits: u32, name: &str) -> Option<String> {
+fn run(c: &Ctx, rec: &Rec, rx: crossbeam_channel::Receiver<crate::capture::Captured>, mut writer: hearth_core::flacfile::Writer, rate: u32, channels: usize, bits: u32, name: &str, device: &str, kind: &str) -> Option<String> {
     let set = settings(&c.settings);
     let ac = crate::acoustid::settings(&c.lib);
     let mut seg = crate::acoustid::Segmenter::new(ac.silence_db, ac.silence_ms, MIN_TRACK_MS);
@@ -342,7 +361,7 @@ fn run(c: &Ctx, rec: &Rec, rx: crossbeam_channel::Receiver<crate::capture::Captu
         // the silence that stopped it isn't part of the recording's last track
         let ended_loud = loud_now;
         let parts = plan_parts(info.samples, rate, &boundaries, &marks, first_loud.unwrap_or(false), ended_loud);
-        finish(c, rec, &session, parts, rate, channels, reason.as_deref())
+        finish(c, rec, &session, parts, rate, channels, reason.as_deref(), &json!({ "input": rec.input_id, "input_name": name, "device": device, "input_kind": kind }))
     });
     if let Err(e) = result {
         tracing::warn!("recording into draft {} couldn't be cut: {e:#}", rec.draft_id);
@@ -417,7 +436,8 @@ fn norm(s: &str) -> String {
 }
 
 /// Name the parts nobody reported (AcoustID), group them by album, write the tracks and drafts.
-fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, channels: usize, reason: Option<&str>) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, channels: usize, reason: Option<&str>, from: &Value) -> Result<()> {
     let lib = &c.lib;
     if parts.is_empty() {
         lib.set_draft_state(rec.draft_id, "problem", Some(&match reason {
@@ -543,7 +563,15 @@ fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, c
                 let _ = drafts::set_cover(lib, id, &data);
             }
         }
-        lib.set_draft_extra(id, &json!({ "session": "session.flac", "stopped": reason, "cut_by": if g.iter().any(|p| !p.title.is_empty()) { "names" } else { "silence" } }))?;
+        // year and genre from MusicBrainz (the release AcoustID found, else artist and album)
+        if !album.starts_with("Recording ") {
+            crate::genres::fill_draft(lib, id);
+        }
+        let mut extra = json!({ "session": "session.flac", "stopped": reason, "cut_by": if g.iter().any(|p| !p.title.is_empty()) { "names" } else { "silence" } });
+        for (k, v) in from.as_object().into_iter().flatten() {
+            extra[k] = v.clone();
+        }
+        lib.set_draft_extra(id, &extra)?;
         lib.set_draft_state(id, "ready", None)?;
     }
     changed(c, false);

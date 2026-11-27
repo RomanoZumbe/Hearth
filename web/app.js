@@ -3386,7 +3386,7 @@ async function renderAlbum(id, token) {
     const [svc, ...rest] = id.split(":");
     return renderStreamingAlbum(svc, rest.join(":"), token);
   }
-  const [{ album, tracks, online_art, cover, edits = {}, eq: albumEq = [], track_eq: trackEq = [] }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
+  const [{ album, tracks, online_art, cover, edits = {}, eq: albumEq = [], track_eq: trackEq = [], origin }] = await Promise.all([api(`/albums/${encodeURIComponent(id)}`), S.favsLoaded ? null : loadFavs().then(() => { S.favsLoaded = true; })]);
   if (cover?.v) coverV.set(album.id, cover.v);
   if (stale(token)) return;
   const totalMs = tracks.reduce((a, t) => a + t.duration_ms, 0);
@@ -3443,6 +3443,8 @@ async function renderAlbum(id, token) {
         h("h1", {}, album.title),
         h("div", { class: "by" }, h("a", { href: `#/artist/${album.artist_id}` }, album.artist)),
         h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, fmtLong(totalMs), ...codecs, ...rates].filter(Boolean).join(" · ")),
+        origin ? h("div", { class: "small muted album-origin", "data-origin": origin.kind, title: originTitle(origin) }, icon(ORIGIN_ICON[origin.kind] || "album"), originText(origin),
+          origin.mixed?.length ? ` (${origin.mixed.map(([k, n]) => `${n} ${ORIGIN_SHORT[k] || k}`).join(", ")})` : "") : null,
         albumTags,
         h("div", { class: "actions" },
           h("button", { class: "btn primary", onclick: () => playAlbum(album.id) }, icon("play"), "Play"),
@@ -3759,6 +3761,7 @@ function searchHelp(anchor) {
       ["-mood:sad   NOT is:fav", "exclude"],
       ["(genre:jazz OR genre:soul) year:1960..1969", "groups and ranges"],
       ["rate:>48k  bits:24  is:hires", "audio quality"],
+      ["origin:recording  origin:rip  origin:files", "how it came into the library"],
       ["duration:>8m  format:flac", "length, format"],
       ["tag:*jazz*  mood:~cal", "wildcards, contains"],
       ["playlist:evening  is:fav  is:untagged", "playlists, favourites, untagged"],
@@ -4769,6 +4772,39 @@ async function openAlbumDetail(albumId) {
   }
 }
 
+// ---------- how music came into the library ----------
+const ORIGIN_ICON = { recording: "record", rip: "album", import: "inbox", files: "list" };
+const ORIGIN_SHORT = { recording: "recorded", rip: "ripped", import: "imported", files: "added as files" };
+const originDate = (ms) => (ms ? new Date(ms).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "");
+/// "Recorded from Turntable (Living room Pi) · 26 Nov 2026"
+function originText(o) {
+  const d = o.detail || {};
+  const when = originDate(o.added_at);
+  const what = {
+    recording: `Recorded from ${d.input_name || (o.source || "an input").replace(/, \d.*$/, "")}${d.device && d.input_name && !d.input_name.includes(d.device) ? ` (${d.device})` : ""}`,
+    rip: `Ripped from a CD${d.drive ? ` in ${d.drive}` : ""}`,
+    import: "Imported in Review",
+    files: "Added as files",
+  }[o.kind] || o.kind;
+  return [what, when].filter(Boolean).join(" · ");
+}
+function originTitle(o) {
+  const d = o.detail || {};
+  return [d.imported_by ? `imported by ${d.imported_by}` : o.kind === "rip" && d.imported_by === null ? "imported by Hearth (it was sure)" : null,
+    d.discid ? `MusicBrainz disc ID ${d.discid}` : null, d.stopped ? `stopped: ${d.stopped}` : null].filter(Boolean).join(" · ") || null;
+}
+function originRows(o) {
+  const d = o.detail || {}, t = d.track || {};
+  return kv([
+    ["How", originText(o)],
+    ["Source", o.source || null],
+    ["Device", d.device || null],
+    ["Disc ID", d.discid ? copyable(d.discid) : null],
+    ["AccurateRip", t.text || (o.kind === "rip" && d.accuraterip === false ? "the disc isn't in AccurateRip" : null)],
+    ["Imported by", d.imported_by || (o.kind === "rip" && d.imported_by === null ? "Hearth, by itself (it was sure)" : null)],
+  ]);
+}
+
 async function openTrackDetail(trackId) {
   const body = modal((p) => p.append(h("div", { class: "loading" }, "Loading…")), "track-detail");
   let d;
@@ -4786,6 +4822,7 @@ async function openTrackDetail(trackId) {
       ["Modified", x.modified ? new Date(x.modified * 1000).toLocaleString() : null],
       ["Position", [t.disc_no && `disc ${t.disc_no}`, t.track_no && `track ${t.track_no}`].filter(Boolean).join(", ")],
     ]),
+    d.origin ? [h("div", { class: "section-title" }, "Came into the library"), originRows(d.origin)] : null,
     h("div", { class: "section-title" }, "Audio"),
     kv([
       ["Format", x.codec ? codecLabel(x.codec) : null],

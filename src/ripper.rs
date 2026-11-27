@@ -885,6 +885,9 @@ fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
             })?;
             let _ = c.events.send(Event::DraftsChanged { count: lib.draft_count() });
         }
+        if one.is_some() || toc.disc_text.as_ref().is_some_and(|t| !t.title.is_empty()) {
+            crate::genres::fill_draft(lib, draft);
+        }
         lib.set_draft_state(draft, "ready", None)?;
         // straight in, or to Review
         let sure = one.is_some() && verified;
@@ -895,7 +898,7 @@ fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
         };
         let summary = format!("{} track{}{}", audio.len(), if audio.len() == 1 { "" } else { "s" }, if total_errors > 0 { format!(", {total_errors} read problems") } else { String::new() });
         if straight {
-            match drafts::import(lib, &c.settings, draft, None) {
+            match drafts::import(lib, &c.settings, draft, None, None) {
                 Ok(done) => {
                     (c.imported)();
                     return Ok(format!("ripped {summary} into {}", done.folder));

@@ -336,3 +336,14 @@ you correct metadata and pictures before they go into the music folder as `Artis
   - The real CD and the real recordings are yours to try.
 - **Files are checked by reading them back:** tags, picture, MD5 against the source audio, and
   the folder layout.
+
+## Afterwards (2026-11-27)
+- **Year and genre** of recordings and rips come from MusicBrainz after cutting (the release
+  AcoustID found, else the album by exact artist and title; genres fall back to the artist's).
+  Drafts waiting from before are filled at startup. "Fill from MusicBrainz" sets the genre too.
+- **How music came into the library** (`origins` table, `src/library/origins.rs`): an import
+  notes each file's origin (recording with its input, device and kind; CD rip with its drive,
+  disc ID and each track's AccurateRip result; who imported it, or Hearth by itself) and writes
+  it into the file as `HEARTH_ORIGIN` ("rip; CD in …; 2026-11-27"). Files without a note were
+  added outside Hearth ("added as files", dated by their album's first appearance). Shown on the
+  album page and in track details; searchable as `origin:recording`, `origin:rip`, `origin:files`.

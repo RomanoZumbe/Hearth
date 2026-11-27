@@ -49,6 +49,14 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/ar/accuraterip/"):
             f = os.path.join(os.environ.get("HEARTH_FAKE_AR_DIR", "/nonexistent"), p.rsplit("/", 1)[1])
             return self.send(200, open(f, "rb").read(), "application/octet-stream") if os.path.exists(f) else self.send(404, b"", "text/plain")
+        # release groups with genres and a first release date (year and genre of drafts)
+        if p == "/mb/release-group/rg-tones":
+            return self.send(200, {"id": "rg-tones", "title": "Tones LP", "first-release-date": "2020-03-01", "artist-credit": [{"name": "Tone Band", "joinphrase": "", "artist": {"id": "ar-tone"}}],
+                                   "genres": [{"name": "ambient", "count": 5}, {"name": "drone", "count": 2}, {"name": "noise", "count": 1}]})
+        if p == "/mb/release-group/rg-p":
+            return self.send(200, {"id": "rg-p", "title": "Album P", "first-release-date": "2011-06-01", "artist-credit": [{"name": "Band", "joinphrase": "", "artist": {"id": "ar-band"}}], "genres": [{"name": "shoegaze", "count": 3}]})
+        if p == "/mb/release-group/" and "Album P" in q.get("query", ""):
+            return self.send(200, {"release-groups": [{"id": "rg-p", "score": 100, "title": "Album P", "first-release-date": "2011-06-01", "artist-credit": [{"name": "Band", "joinphrase": ""}]}]})
         if p == "/mb/release-group/":
             return self.send(200, {"release-groups": [{"id": f"rg{i}", "score": 100 - i, "title": f"CAA Album {i}", "first-release-date": "1999-01-01",
                                                        "artist-credit": [{"name": "CAA Artist", "joinphrase": ""}]} for i in (1, 2)]})
@@ -60,7 +68,7 @@ class H(BaseHTTPRequestHandler):
                  "artist-credit": [{"name": "Test Band", "joinphrase": ""}], "media": [{"format": "Digital Media", "track-count": 4}]}]})
         if p == "/mb/release/rel-tones":
             tr = lambda n, t: {"position": n, "number": str(n), "title": t, "length": 6000, "recording": {"id": f"rec-{n}"}}
-            return self.send(200, {"id": "rel-tones", "title": "Tones LP", "date": "2020", "artist-credit": [{"name": "Tone Band", "joinphrase": ""}],
+            return self.send(200, {"id": "rel-tones", "title": "Tones LP", "date": "2020", "artist-credit": [{"name": "Tone Band", "joinphrase": ""}], "release-group": {"id": "rg-tones"},
                                    "media": [{"position": 1, "format": "CD", "tracks": [tr(1, "Song One"), tr(2, "Song Two"), tr(3, "Song Three")]}]})
         if p == "/mb/release/rel-1":
             tr = lambda n, t, a=None: {"position": n, "number": str(n), "title": t, "length": 4000,

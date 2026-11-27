@@ -212,10 +212,14 @@ struct ImportBody {
     conflict: Option<Conflict>,
 }
 
-async fn import(State(s): State<AppState>, Path(id): Path<i64>, body: Option<Json<ImportBody>>) -> Result<Response, ApiError> {
+async fn import(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Path(id): Path<i64>, body: Option<Json<ImportBody>>) -> Result<Response, ApiError> {
     let conflict = body.map(|b| b.0).unwrap_or_default().conflict;
+    let by = match &who {
+        Who::User { user, .. } => Some((user.id, user.name.clone())),
+        _ => None,
+    };
     let (lib, settings) = (s.lib.clone(), s.zones.settings().clone());
-    let r = tokio::task::spawn_blocking(move || drafts::import(&lib, &settings, id, conflict)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let r = tokio::task::spawn_blocking(move || drafts::import(&lib, &settings, id, conflict, by)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     match r {
         Ok(done) => {
             changed(&s);

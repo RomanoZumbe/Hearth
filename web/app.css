@@ -1791,3 +1791,5 @@ html.nav-collapsed .nav-badge { position: absolute; top: 2px; right: 2px; margin
 .ar-chip.ar-ok { background: color-mix(in srgb, #2f9e44 20%, transparent); color: #2f9e44; }
 .ar-chip.ar-bad { background: color-mix(in srgb, #e5484d 18%, transparent); color: #e5484d; }
 .rv-releases { margin-bottom: 12px; }
+.album-origin { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
+.album-origin svg { width: 14px; height: 14px; flex: none; }

@@ -66,9 +66,14 @@ pub fn command(spec: &str) -> Command {
     c
 }
 
+/// libcdio's programs are there and answer (checked once: a program that's missing can still
+/// seem to start, e.g. under an emulator).
 pub fn tools_available() -> bool {
-    let ok = |spec: String| command(&spec).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok();
-    ok(tool("HEARTH_CDINFO", "cd-info")) && ok(tool("HEARTH_CDPARANOIA", "cd-paranoia"))
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        let ok = |spec: String| command(&spec).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        ok(tool("HEARTH_CDINFO", "cd-info")) && ok(tool("HEARTH_CDPARANOIA", "cd-paranoia"))
+    })
 }
 
 /// `cd-info`'s output for the disc in a drive (without looking it up online).

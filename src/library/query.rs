@@ -6,6 +6,7 @@
 //! genre:jazz mood:calm           tag categories by name; tag: matches any category
 //! year:1970..1979  year:>=2000   comparisons and ranges (also rate, bits, duration)
 //! rate:>48k  bits:24  duration:>8m  format:flac  is:fav  is:hires  playlist:mix
+//! origin:recording  origin:rip  origin:files   how it came into the library
 //! genre:rock OR genre:metal      AND is implied; OR, NOT / -term, parentheses
 //! -tag:christmas  NOT (mood:sad OR mood:dark)
 //! tag:*jazz*                     * is a wildcard in tag names and text
@@ -291,7 +292,7 @@ fn like(v: &str, contains: bool) -> String {
 }
 
 pub const FIELDS: &[&str] = &[
-    "title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path",
+    "title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path", "origin",
 ];
 
 /// Parse a number with an optional unit: "96k" → 96000, "8m" (duration) → 480000 ms, "90s".
@@ -396,6 +397,7 @@ impl Ctx {
             "is" | "has" => "is",
             "playlist" | "pl" => "playlist",
             "path" | "file" | "folder" => "path",
+            "origin" | "from" | "source" => "origin",
             other => {
                 if let Some(id) = self.category(other) {
                     return Ok(format!("cat:{id}"));
@@ -494,6 +496,20 @@ impl Ctx {
                     .collect();
                 format!("(t.codec IN ({}))", qs.join(", "))
             }
+            // how it came into the library (recording, rip, files: added outside Hearth)
+            "origin" => match value.to_lowercase().as_str() {
+                v @ ("recording" | "recorded" | "rip" | "ripped" | "cd" | "import") => {
+                    let kind = match v {
+                        "recorded" => "recording",
+                        "ripped" | "cd" => "rip",
+                        k => k,
+                    };
+                    params.push(SqlValue::Text(kind.to_string()));
+                    "(t.path IN (SELECT path FROM origins WHERE kind = ?))".to_string()
+                }
+                "files" | "outside" => "(t.path NOT IN (SELECT path FROM origins))".to_string(),
+                other => bail!("unknown “origin:{other}” (recording, rip, files)"),
+            },
             "playlist" => {
                 params.push(SqlValue::Text(like(value, !value.contains('*'))));
                 "(t.id IN (SELECT t2.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id

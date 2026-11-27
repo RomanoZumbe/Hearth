@@ -119,11 +119,14 @@ if tones and other:
     tt, ot = tones["tracks"], other["tracks"]
     check("…Tones LP: Song One and Song Two by Tone Band, MusicBrainz ids, the release's cover", [t["title"] for t in tt] == ["Song One", "Song Two"] and tones["album_artist"] == "Tone Band"
           and tones["mb_release"] == "rel-tones" and [t.get("mb_recording") for t in tt] == ["rec-1", "rec-2"] and tones["cover"], tones)
+    check("…its year and genres from MusicBrainz (the release AcoustID found)", tones["year"] == 2020 and tones["genre"] == "Ambient; Drone", (tones["year"], tones["genre"]))
     check("…Elsewhere: Other Song by Someone Else", [t["title"] for t in ot] == ["Other Song"] and ot[0]["artist"] == "Someone Else", other)
     check("…cut at the silences: 4.5 s, 4.5 s and 3 s (the trailing silence left out)", [t["duration_ms"] for t in tt] == [4500, 4500] and [t["duration_ms"] for t in ot] == [3000], ([t["duration_ms"] for t in tt], [t["duration_ms"] for t in ot]))
     check("…where in the session each lies", [(t["start_sample"], t["end_sample"]) for t in tt] == [(0, 216000), (216000, 432000)] and (ot[0]["start_sample"], ot[0]["end_sample"]) == (0, 144000), [(t.get("start_sample"), t.get("end_sample")) for t in tt + ot])
     check("…complete tracks, all kept", all(t["keep"] and not t["incomplete"] for t in tt + ot))
     check("…the draft says why it stopped", tones["extra"].get("stopped") == "4 s of silence" and tones["extra"].get("session") == "session.flac", tones["extra"])
+    check("…and where it was recorded (for the library: the input, its device, system audio)", tones["extra"].get("input") == IID and tones["extra"].get("input_name") == inp["name"]
+          and tones["extra"].get("device") == inp["device"] and tones["extra"].get("input_kind") == "system", tones["extra"])
     files = [os.path.join(STAGING, str(tones["id"]), "session.flac")] + [os.path.join(STAGING, str(tones["id"]), t["file"]) for t in tt] + [os.path.join(STAGING, str(other["id"]), t["file"]) for t in ot]
     check("…the files pass flac -t (the album's session too)", all(flac_ok(f) for f in files), files)
     check("…16-bit like the input, at its rate", all(t["bits"] == 16 and t["rate"] == RATE for t in tt))
@@ -151,6 +154,7 @@ d = get(f"/api/drafts/{did}")
 tr = d["tracks"]
 check("the player's names: Song A, B, C of Album P by Band, one draft, its cover", [t["title"] for t in tr] == ["Song A", "Song B", "Song C"] and d["album"] == "Album P" and d["album_artist"] == "Band" and d["cover"] and set(drafts()) - before == {did}, d)
 if len(tr) == 3:
+    check("…year and genre found from the player's artist and album", d["year"] == 2011 and d["genre"] == "Shoegaze", (d["year"], d["genre"]))
     check("…A from the start, B cut on the silence (exact)", tr[0]["start_sample"] == 0 and tr[1]["start_sample"] == 5 * RATE, [(t["start_sample"], t["end_sample"]) for t in tr])
     check("…C where the player said it began, no silence there (within 0.4 s)", abs(tr[2]["start_sample"] - 9 * RATE) <= 0.4 * RATE, tr[2]["start_sample"] / RATE)
     check("…C was cut off by the stop: incomplete, not kept; A and B kept", tr[2]["incomplete"] and not tr[2]["keep"] and tr[0]["keep"] and tr[1]["keep"] and not tr[0]["incomplete"], [(t["incomplete"], t["keep"]) for t in tr])
