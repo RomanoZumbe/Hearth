@@ -14,6 +14,14 @@ export const BUNDLED = [
   ["Hearth - Northern Lights", "presets/northern-lights.json"],
   ["Hearth - Turntable", "presets/turntable.json"],
 ];
+/** The Milkdrop community packs (butterchurn-presets 2.4.7, MIT for the collection), loaded
+ *  on demand when "community presets" is on: [global the UMD bundle sets, file]. */
+export const PACKS = [
+  ["butterchurnPresets", "vendor/presets/butterchurnPresets-2.4.7.min.js"],
+  ["butterchurnPresetsExtra", "vendor/presets/butterchurnPresetsExtra-2.4.7.min.js"],
+  ["butterchurnPresetsExtra2", "vendor/presets/butterchurnPresetsExtra2-2.4.7.min.js"],
+  ["butterchurnPresetsMD1", "vendor/presets/butterchurnPresetsMD1-2.4.7.min.js"],
+];
 // Shared storage: "presets" is the index of uploaded presets ([[name, key], …]); each preset is
 // kept under its own key ("p.<slug>-<hash>"); "zone.<hash>" is a zone's pinned preset.
 const INDEX = "presets";
@@ -110,6 +118,18 @@ export function activate(hearth) {
   const store = hearth.storage;
   const cache = new Map(); // name → preset object
   let names = BUNDLED.map(([n]) => n); // every preset name, bundled first
+  const community = new Map(); // name → preset object, from the community packs
+  let packsLoaded = null;
+  const loadPacks = () => {
+    if (settings().community === false) return Promise.resolve(community);
+    if (!packsLoaded) {
+      packsLoaded = Promise.all(PACKS.map(([global, file]) => loadScript(new URL(file, BASE).href, global).then((lib) => {
+        const all = (lib?.getPresets ? lib.getPresets() : lib?.default?.getPresets?.()) || {};
+        for (const [n, p] of Object.entries(all)) if (!community.has(n) && isPreset(p)) community.set(n, p);
+      }).catch((e) => console.warn("Milkdrop: a community pack didn't load", e)))).then(() => community);
+    }
+    return packsLoaded;
+  };
   let favorites = [];
   let active = null; // the running visualizer instance
   const controls = { el: null, label: null, star: null };
@@ -124,7 +144,13 @@ export function activate(hearth) {
   const zoneKey = (z) => storageKey("zone", z.id);
   const refreshNames = async () => {
     const up = await loadUploaded();
-    names = [...BUNDLED.map(([n]) => n), ...up.filter((n) => !BUNDLED.some(([b]) => b === n)).sort((a, b) => a.localeCompare(b))];
+    const packs = community;
+    // the packs load in the background (a few MB); the list grows once they're in
+    if (!packsLoaded && settings().community !== false) loadPacks().then(() => community.size && refreshNames());
+    const own = BUNDLED.map(([n]) => n);
+    const uploaded = up.filter((n) => !own.includes(n)).sort((a, b) => a.localeCompare(b));
+    const fromPacks = settings().community === false ? [] : [...packs.keys()].filter((n) => !own.includes(n) && !uploaded.includes(n)).sort((a, b) => a.localeCompare(b));
+    names = [...own, ...uploaded, ...fromPacks];
     favorites = store ? ((await store.user.get("favorites").catch(() => null)) || []).filter((n) => names.includes(n)) : [];
     return names;
   };
@@ -133,6 +159,7 @@ export function activate(hearth) {
     const bundled = BUNDLED.find(([n]) => n === name);
     let p = null;
     if (bundled) p = await (await fetch(new URL(bundled[1], BASE))).json();
+    else if (community.has(name)) p = community.get(name);
     else if (store) {
       const key = (index.find(([n]) => n === name) || (await loadIndex()).find(([n]) => n === name))?.[1];
       p = key ? await store.shared.get(key).catch(() => null) : null;

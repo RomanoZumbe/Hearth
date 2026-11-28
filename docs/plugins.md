@@ -133,14 +133,16 @@ the presets keep moving without music. A device without WebGL 2 shows a short no
 blend time, random order, and light mode. Light mode draws at half the resolution and half the
 frame rate. "Automatic" turns it on for devices with 1 GB of memory or less, such as a Pi 3.
 
-**Presets.** Three presets made for Hearth come with it. Add more on the **Milkdrop** tab in
+**Presets.** Three presets made for Hearth come with it, plus the Milkdrop community packs
+(butterchurn-presets: the base, Extra, Extra2 and MD1 packs), which load in the background
+when Milkdrop starts. Switch the community packs off in the plugin's settings ("Include the
+Milkdrop community presets"). Add more on the **Milkdrop** tab in
 Settings: `.milk` files (Milkdrop 1 and 2), converted in the browser, or butterchurn `.json`
 files. Files that can't be used are listed with the reason; the rest are added. Uploaded presets
 are kept on the server for everyone, up to a few hundred (each at most 64 KB once converted).
-Preset packs are around the web, for example the `butterchurn-presets` collection. Hearth
-doesn't ship them, because the presets in them were made by many authors who mostly never
-said whether they may be passed on. Check that you may use a pack before you upload it.
+More packs are around the web.
 
-**Licences.** butterchurn 2.6.7 and milkdrop-preset-converter 0.1.2 are MIT and come unchanged
-in `plugins/milkdrop/web/vendor/` with their licence files. The three presets are Hearth's own
-(MIT).
+**Licences.** butterchurn 2.6.7, milkdrop-preset-converter 0.1.2 and butterchurn-presets 2.4.7
+are MIT and come unchanged in `plugins/milkdrop/web/vendor/` with their licence files. The
+community presets were written by many Milkdrop authors; the MIT licence covers the collection.
+The three Hearth presets are Hearth's own (MIT).

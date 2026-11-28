@@ -412,9 +412,10 @@ settings and stops its background work. Its data stays.
      - The *presets* in butterchurn-presets were written by many Milkdrop authors over the
        years, and mostly carry no licence of their own. The MIT file covers the collection,
        not clearly each author's work.
-     - So no community presets are shipped. The plugin comes with three presets written for
-       Hearth (MIT), and admins upload packs they choose. **For you:** if you want a pack
-       shipped, that's your call after checking it.
+     - At first no community presets were shipped. **You decided on 2026-11-28 to ship the
+       community pack by default:** butterchurn-presets 2.4.7 (base, Extra, Extra2, MD1),
+       vendored unchanged with its licence. It loads in the background, and a setting
+       ("Include the Milkdrop community presets", on by default) can switch it off.
    - **Tests:**
      - **Unit:** `analyzer::pcm_frames_only_when_asked_left_then_right` covers no pcm without a
        pcm listener, the left and right blocks, mono copied, and small frames again after.

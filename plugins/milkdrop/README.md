@@ -13,16 +13,17 @@ See [docs/plugins.md](../../docs/plugins.md#milkdrop) for how to switch it on an
 | `web/main.js` | the plugin | MIT (Hearth) |
 | `web/presets/*.json` | three presets made for Hearth (Ember Tunnel, Northern Lights, Turntable) | MIT (Hearth) |
 | `web/vendor/butterchurn-2.6.7.min.js` | butterchurn 2.6.7, unchanged from npm | MIT, `web/vendor/LICENSE-butterchurn` |
+| `web/vendor/presets/*.min.js` | butterchurn-presets 2.4.7 (base, Extra, Extra2, MD1), unchanged from npm | MIT for the collection, `web/vendor/presets/LICENSE-butterchurn-presets`; presets by many Milkdrop authors |
 | `web/vendor/milkdrop-preset-converter-0.1.2.min.js` | milkdrop-preset-converter 0.1.2, unchanged from npm (converts uploaded `.milk` files in the browser) | MIT, `web/vendor/LICENSE-milkdrop-preset-converter`; it bundles hlslparser-js, milkdrop-eel-parser, milkdrop-preset-utils, lodash and babel-runtime, all MIT |
 
-## Why no preset packs come with it
+## The community presets
 
-The well-known packs (for example `butterchurn-presets`) are conversions of presets made by
-the Milkdrop community over two decades. The npm package carries an MIT licence for the
-collection, but the presets themselves were written by many different authors who mostly
-never stated a licence. Hearth only ships what it may clearly redistribute, so it comes with
-its own three presets. Admins add more on the plugin's Settings tab (`.milk` or butterchurn
-`.json` files) from packs they have chosen to use.
+The Milkdrop community packs come with the plugin and are on by default (setting "Include the
+Milkdrop community presets"): `web/vendor/presets/` holds butterchurn-presets 2.4.7 (the base,
+Extra, Extra2 and MD1 packs), unchanged, with its licence file. The npm package is MIT for the
+collection; the presets themselves were written by many Milkdrop authors over two decades. They
+load in the background when Milkdrop starts. Admins can still add more on the plugin's Settings
+tab (`.milk` or butterchurn JSON).
 
 ## Updating butterchurn
 

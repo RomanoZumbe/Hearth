@@ -16,5 +16,6 @@ entry = "web/main.js"
 auto = { kind = "bool", label = "Change presets by themselves", default = true }
 preset_seconds = { kind = "num", label = "Seconds per preset", min = 5, max = 600, default = 30 }
 blend_seconds = { kind = "num", label = "Blend between presets (seconds)", min = 0, max = 10, default = 2.7 }
+community = { kind = "bool", label = "Include the Milkdrop community presets (the butterchurn-presets packs)", default = true }
 shuffle = { kind = "bool", label = "Random order", default = true }
 light = { kind = "choice", label = "Light mode (smaller picture, half the frame rate)", options = [["auto", "Automatic (small devices such as a Pi 3)"], ["on", "Always"], ["off", "Never"]], default = "auto" }
