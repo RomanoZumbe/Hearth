@@ -1,0 +1,196 @@
+// Hearth's extension points for the web app (plugins plan, phase 1).
+//
+// The app keeps its own pages, nav links and buttons as before; what plugins (and built-in
+// features that register like them) add lives in the registries here, and the app asks them
+// at fixed places: new pages (`#/p/<owner>/<name>`) with optional nav links, content in named
+// slots, Now Playing visualizers, Settings tabs and track menu items. Everything a plugin adds
+// is tagged with its owner, so disabling it removes it all at once (`removeOwner`).
+//
+// Plugins never import app.js: they get the `hearth` object (`makeApi`), the stable, versioned
+// API (API_VERSION). The app passes in what it shares (`setHost`).
+
+export const API_VERSION = 1;
+
+/** The fixed places a plugin can put content into (beyond routes, visualizers, tabs, menus). */
+export const SLOTS = ["player.buttons", "now.actions", "now.panel", "now.overlay", "album.actions", "artist.actions", "queue.actions", "zone.panel"];
+
+const reg = {
+  routes: new Map(), // "<owner>/<name>" → { owner, name, title, icon, nav, render }
+  slots: new Map(), // slot → Map(key → { owner, render })
+  visualizers: new Map(), // id → { owner, id, name, builtin, create }
+  tabs: new Map(), // "<owner>/<id>" → { owner, id, title, render, need }
+  menu: new Map(), // key → { owner, label, icon, run, when }
+};
+const events = new Map(); // key → { owner, type, fn }
+const zoneFns = new Map(); // key → { owner, fn }
+const errors = new Map(); // owner → last error message
+const changeFns = new Set();
+let seq = 0;
+let host = null;
+
+/** What the app shares with plugins: helpers and state accessors (set once at start). */
+export function setHost(h) { host = h; }
+
+/** The app redraws what depends on registrations (nav, the current page) when they change. */
+export function onChange(fn) { changeFns.add(fn); return () => changeFns.delete(fn); }
+let changeQueued = false;
+function changed() {
+  if (changeQueued) return;
+  changeQueued = true;
+  queueMicrotask(() => { changeQueued = false; for (const fn of changeFns) try { fn(); } catch (e) { console.error(e); } });
+}
+
+/** Remember a plugin's failure (shown in Settings → Plugins); the app goes on without it. */
+export function reportError(owner, e) {
+  const msg = e?.message || String(e);
+  errors.set(owner, msg);
+  console.error(`plugin ${owner}:`, e);
+}
+export const lastError = (owner) => errors.get(owner) || null;
+export const clearError = (owner) => errors.delete(owner);
+
+function guard(owner, fn, ...args) {
+  try { return fn(...args); } catch (e) { reportError(owner, e); return null; }
+}
+const add = (map, key, entry) => { map.set(key, entry); changed(); return () => { if (map.get(key) === entry) { map.delete(key); changed(); } }; };
+const nameOk = (s) => typeof s === "string" && /^[a-z0-9][a-z0-9-]{0,40}$/.test(s);
+
+// ---------- what the app asks ----------
+
+/** Routes with a nav link, in registration order. */
+export const navRoutes = () => [...reg.routes.values()].filter((r) => r.nav);
+export const routeFor = (owner, name) => reg.routes.get(`${owner}/${name}`) || null;
+/** Render a plugin page into `view` (an element). Returns false when there is no such page. */
+export async function renderRoute(owner, name, arg, view) {
+  const r = routeFor(owner, name);
+  if (!r) return false;
+  try { await r.render(view, arg || ""); } catch (e) { reportError(owner, e); throw e; }
+  return true;
+}
+
+/** The nodes plugins put into a slot, for this context. Never throws. */
+export function slot(name, ctx = {}) {
+  const items = reg.slots.get(name);
+  if (!items) return [];
+  const out = [];
+  for (const it of items.values()) {
+    const n = guard(it.owner, it.render, ctx);
+    if (n == null || n === false) continue;
+    out.push(...[n].flat(Infinity).filter((x) => x != null && x !== false));
+  }
+  return out;
+}
+export const hasSlot = (name) => !!reg.slots.get(name)?.size;
+
+/** Now Playing views: [id, name] in registration order (the built-in ones first). */
+export const visualizers = () => [...reg.visualizers.values()];
+export const visualizer = (id) => reg.visualizers.get(id) || null;
+
+/** Settings tabs plugins added: [{ key, title, render, need }]. */
+export const settingsTabs = () => [...reg.tabs.entries()].map(([key, t]) => ({ key: `p-${key.replace("/", "-")}`, ...t }));
+
+/** Track menu items for a track (by id). */
+export const trackMenu = () => [...reg.menu.values()];
+export function runMenu(item, track) { guard(item.owner, item.run, track); }
+
+/** Server events, after the app has handled them. */
+export function emitEvent(m) {
+  for (const e of events.values()) if (e.type === "*" || e.type === m?.type) guard(e.owner, e.fn, m);
+}
+/** The selected zone (or its state) changed. */
+let lastZoneKey = "";
+export function emitZone(z) {
+  const key = z ? `${z.id}|${z.state}|${z.index}|${z.now_playing?.title || ""}` : "";
+  if (key === lastZoneKey) return;
+  lastZoneKey = key;
+  for (const f of zoneFns.values()) guard(f.owner, f.fn, z || null);
+}
+
+/** Remove everything an owner registered (a plugin switched off). */
+export function removeOwner(owner) {
+  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, zoneFns]) {
+    for (const [k, v] of map) if (v.owner === owner) map.delete(k);
+  }
+  for (const items of reg.slots.values()) for (const [k, v] of items) if (v.owner === owner) items.delete(k);
+  changed();
+}
+/** Owners with anything registered (for tests and Settings). */
+export function owners() {
+  const s = new Set();
+  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, zoneFns]) for (const v of map.values()) s.add(v.owner);
+  for (const items of reg.slots.values()) for (const v of items.values()) s.add(v.owner);
+  return s;
+}
+
+// ---------- registering (also used by the app for its built-in parts) ----------
+
+export function addVisualizer(owner, v) {
+  if (!v || !nameOk(v.id) || (!v.builtin && typeof v.create !== "function")) throw new Error("visualizers.add: needs an id ([a-z0-9-]) and create(canvas, feed)");
+  const id = v.builtin ? v.id : `${owner}:${v.id}`;
+  return add(reg.visualizers, id, { owner, id, name: String(v.name || v.id), builtin: !!v.builtin, create: v.create });
+}
+
+// ---------- the `hearth` object a plugin gets ----------
+
+/**
+ * The API for one owner (a plugin id). Version 1:
+ * routes.add, slots.add, visualizers.add, menus.track, settings.tab, events.on, zone, onZone,
+ * api, backend, ui { h, icon, toast, modal, menu }, plus (phase 2) storage and settings values.
+ */
+export function makeApi(owner, extra = {}) {
+  if (!host) throw new Error("plugins: the app hasn't started");
+  const routes = {
+    /** A page at #/p/<owner>/<name>; with `nav: true` also a link in the nav. */
+    add(name, opts = {}) {
+      if (!nameOk(name) || typeof opts.render !== "function") throw new Error("routes.add(name, { render }): name is [a-z0-9-]");
+      return add(reg.routes, `${owner}/${name}`, { owner, name, title: String(opts.title || name), icon: opts.icon || "list", nav: !!opts.nav, render: opts.render, href: `#/p/${owner}/${name}` });
+    },
+  };
+  const slots = {
+    add(name, render) {
+      if (!SLOTS.includes(name)) throw new Error(`slots.add: unknown slot "${name}" (${SLOTS.join(", ")})`);
+      if (typeof render !== "function") throw new Error("slots.add(slot, render): render is a function");
+      if (!reg.slots.has(name)) reg.slots.set(name, new Map());
+      return add(reg.slots.get(name), `${owner}#${++seq}`, { owner, render });
+    },
+  };
+  const visualizers = { add: (v) => addVisualizer(owner, { ...v, builtin: false }) };
+  const menus = {
+    /** An item in a track row's actions: run(track) with { id } (the track id). */
+    track(item = {}) {
+      if (typeof item.run !== "function" || !item.label) throw new Error("menus.track({ label, run }): both needed");
+      return add(reg.menu, `${owner}#${++seq}`, { owner, label: String(item.label), icon: item.icon || "plus", run: item.run, when: item.when });
+    },
+  };
+  const settings = {
+    ...(extra.settings || {}),
+    /** A tab in Settings (for the plugin's own settings page). */
+    tab(opts = {}) {
+      if (typeof opts.render !== "function" || !opts.title) throw new Error("settings.tab({ title, render }): both needed");
+      const id = nameOk(opts.id) ? opts.id : "main";
+      return add(reg.tabs, `${owner}/${id}`, { owner, id, title: String(opts.title), render: opts.render, need: opts.need || null });
+    },
+  };
+  const on = (map, entry) => { const k = `${owner}#${++seq}`; map.set(k, entry); return () => map.delete(k); };
+  return Object.freeze({
+    version: API_VERSION,
+    plugin: Object.freeze({ id: owner }),
+    routes: Object.freeze(routes),
+    slots: Object.freeze(slots),
+    visualizers: Object.freeze(visualizers),
+    menus: Object.freeze(menus),
+    settings: Object.freeze(settings),
+    events: Object.freeze({ on: (type, fn) => on(events, { owner, type: String(type || "*"), fn }) }),
+    zone: () => host.zone(),
+    /** fn(zone) now and whenever the selected zone (or its state) changes. */
+    onZone: (fn) => {
+      const off = on(zoneFns, { owner, fn });
+      queueMicrotask(() => guard(owner, fn, host.zone() || null));
+      return off;
+    },
+    api: (path, opts) => host.api(path, opts),
+    backend: (path = "", opts) => host.api(`/plugins/${owner}/${String(path).replace(/^\//, "")}`, opts),
+    storage: extra.storage || null,
+    ui: Object.freeze({ h: host.h, icon: host.icon, toast: host.toast, modal: host.modal, menu: host.menu, render: host.render }),
+  });
+}
