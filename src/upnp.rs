@@ -566,6 +566,15 @@ impl Controller {
         response_value(&pos, "RelTime").as_deref().and_then(rel_time_ms).ok_or_else(|| anyhow::anyhow!("no RelTime"))
     }
 
+    /// The speaker's transport state and the URI it is set to (two short SOAP requests), for
+    /// noticing that it stopped playing Hearth's stream on its own.
+    pub fn transport_and_uri(&self) -> Result<(String, String)> {
+        let av = &self.renderer.av_transport;
+        let tr = soap(av, "GetTransportInfo", &[("InstanceID", "0")])?;
+        let media = soap(av, "GetMediaInfo", &[("InstanceID", "0")])?;
+        Ok((response_value(&tr, "CurrentTransportState").unwrap_or_default(), response_value(&media, "CurrentURI").unwrap_or_default()))
+    }
+
     /// Poll the speaker's own playback state (blocking SOAP; a few ms on a LAN).
     pub fn position(&self) -> Result<PositionInfo> {
         let av = &self.renderer.av_transport;

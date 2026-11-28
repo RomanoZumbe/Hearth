@@ -597,7 +597,11 @@ async function loadMe() {
   await loadPeople();
   try { window.HearthApp?.setUser?.(meUser()?.id || 0); } catch { /* an old app */ }
   const act = document.querySelector('#nav a[data-route="activity"]');
-  if (act) act.hidden = ME.mode !== "users" || !ME.who;
+  if (act) {
+    act.hidden = ME.mode !== "users" || !ME.who;
+    // shown only now, after the layout was applied: on phones it belongs under More
+    act.classList.toggle("nav-extra", !act.hidden && !!phoneBar());
+  }
   if (P.limit) renderPlayer(); // zone limits
   renderUserMenu();
   refreshDraftBadge();

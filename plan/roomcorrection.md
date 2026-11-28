@@ -1,6 +1,6 @@
 # Plan: room correction and speaker setup
 
-Status: **planned** (2026-11-26). Self-contained.
+Status: **planned** (2026-11-26; restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin)
 
 ## Goal
 - **Measure** a speaker in its room and **correct** it towards a target curve.
@@ -154,71 +154,126 @@ decoded audio → content EQ (album/track/speaker EQ, as today)
   - `.cfg` matrix files with their IRs (the format the common convolution tools write).
   - Stored right away, applied once phase 7 is in.
 
+## Core and plugin (restructured 2026-11-28)
+The design above stays. What changes is where each part lives (see `plan/plugins.md`, "Audio
+processing stages and importers").
+
+- **Part A, core: the DSP chain.**
+  - It runs on every audio block of every output, feeds group sync and the signal path, and
+    must never depend on a plugin being on. So it is core.
+  - It is built as a **general per-output chain with stage slots**, not a fixed room-correction
+    path: headroom → *correction stages* (PEQ, FIR) → *speaker setup* (crossover, level,
+    polarity, delay) → clip detection.
+  - Stages register in a stage registry and report their latency. Later stages (crossfeed,
+    loudness) slot in the same way.
+  - **Its own page:** a simple core page, Settings → Speakers → *Correction and setup*, edits
+    the chain by hand: bands, levels, distances, crossover, a FIR file. So the chain is usable
+    without the plugin.
+- **Part B, built-in plugin "Room correction": everything around the chain.** It is compiled
+  into Hearth, can be switched off, and switching it off keeps the chain and its settings
+  working. It contains:
+  - the measuring engine;
+  - the measuring wizard and microphones;
+  - targets and EQ fitting;
+  - the importers.
+
+  It uses:
+  - the plugin system's pages and slots (a *Measure* button on the core page, its own wizard
+    page);
+  - its own plugin database for measurements, instead of a core table;
+  - the permissions `audio.capture` (USB mic) and `outputs.test_signal` (sweeps, pink noise).
+    Hearth's hard volume cap for test signals is enforced in the core, not in the plugin.
+  - It writes its results into the core chain through the chain's API: generated or imported
+    PEQ, FIR files.
+- **Order:**
+  - Part A has no dependencies and can start any time.
+  - Part B needs plugins phases 1–2 (pages, packages, built-in registration) and phase 6
+    (plugin databases), plus the two permissions.
+
 ## Phases (each committed when you say so)
 
-0. **Housekeeping.** Save this plan.
+0. **Housekeeping.** Save this plan. Done: it is in the repo.
 
-1. **The correction chain.**
+### Part A: the core DSP chain (no dependencies)
+
+1. **The chain with stage slots.**
+   - A stage registry: each stage has an id, a config, a latency, and per-channel processing in
+     f64.
    - The per-output `correction` config and API (`GET/PUT /api/outputs/{id}/correction`).
-   - Per-channel PEQ, manual headroom and automatic headroom, A/B bypass, rebuilding without
-     restart.
-   - Float clip detection reported to the signal path.
-   - Settings → Speakers → *Correction* page (manual bands).
-   - **Tests:** DSP unit tests (bypass is bit-exact; per-channel bands; headroom math; clip count).
-     API suite; jsdom UI suite; layout checks. Silent virtual outputs only.
+   - The parametric EQ stage (per-channel bands), manual and automatic headroom, A/B bypass,
+     rebuilding at a block boundary with a short crossfade.
+   - Float clip detection reported to the signal path. The chain's latency goes into
+     `delay_plan`.
+   - Settings → Speakers → *Correction and setup* (manual bands).
+   - **Tests:**
+     - **DSP unit tests:** bypass is bit-exact; per-channel bands; headroom math; clip count;
+       stage latency summed.
+     - **Other suites:** API suite; jsdom UI suite; layout checks.
+     - Silent virtual outputs only.
 
-2. **Speaker setup.**
+2. **Speaker setup stages.**
    - Levels, distances/delays (fractional), polarity, routing.
    - LR crossovers and bass management, with the sub on a channel or on another output.
-   - Delays and the chain's latency go into group sync.
-   - Pink-noise test tone (opt-in, level confirmed; never in tests).
+   - Delays go into group sync.
+   - Pink-noise test tone, through the core test-signal function: opt-in, level confirmed,
+     under the hard cap, never in tests.
    - **Tests:**
      - **Unit:** LR4 mains + sub sum flat; delay accuracy; polarity.
      - **Null-output suite:** the sub on a second output is in sync.
      - **UI suite.**
 
-3. **Measuring engine (server).**
-   - Sweep and inverse filter, detection, deconvolution, windowing, smoothing, mic calibration,
-     averaging positions.
-   - `measurements` storage and API.
-   - **Tests:**
-     - a simulated room: the sweep convolved with a known impulse response (modes, a delay, noise);
-     - the measured response matches within ±0.5 dB (smoothed);
-     - calibration files parsed.
+3. **The convolution stage.**
+   - Uniform partitioned FFT convolution (overlap-save; partition size per output, e.g.
+     256–1024 frames) in f64.
+   - WAV/FLAC impulse responses uploaded on the core page: mono applies to every channel,
+     stereo maps L/R.
+   - Filters per sample rate: an exact match first, else resampled with its gain kept.
+   - Latency reported to group sync. A CPU budget check per output, with a warning.
+   - **Tests:** matches direct convolution within 1e-9; latency correct; a long filter on
+     several outputs within the budget.
 
-4. **Microphones.**
-   - **Browser:** the measuring wizard in the web app; the mic level meter; upload.
-   - **USB mic:** on a bridge or the server, via the input path, with its calibration file.
-   - **Phone:** the Android app's recorder, reusing calibrate's flow; tested on the emulator only.
+### Part B: the "Room correction" built-in plugin (after plugins phases 1–2 and 6)
+
+4. **Plugin shell and measuring engine.**
+   - The built-in plugin is registered: its page, the *Measure* button slot on the core page,
+     and its database.
+   - The core gets the `outputs.test_signal` (hard cap) and `audio.capture` permissions.
+   - The engine: sweep and inverse filter, detection, deconvolution, windowing, smoothing, mic
+     calibration, averaging positions, measurements in the plugin's database.
+   - **Tests:**
+     - a simulated room: the sweep convolved with a known impulse response (modes, a delay,
+       noise);
+     - the measured response matches within ±0.5 dB (smoothed);
+     - calibration files parsed;
+     - switching the plugin off leaves the core chain playing unchanged.
+
+5. **Microphones and the wizard.**
+   - Browser mic, USB mic on a bridge or the server (through `audio.capture`), and the phone
+     (Android recorder, emulator only).
    - The wizard: pick output → channels → mic → level check → positions → result.
    - **Tests:** a fake mic that "hears" the virtual output through the simulated room (jsdom
      `getUserMedia` stub, a fake bridge input), and a full wizard run.
 
-5. **Correction towards a target.**
-   - Targets (flat, tilt, Harman-like, custom editor) and the PEQ fitting with boost limits.
-   - Preview chart (measured / target / predicted).
-   - Apply as the correction; verify by measuring again.
+6. **Targets and fitting.**
+   - Targets: flat, tilt, Harman-like, custom editor.
+   - PEQ fitting with boost limits.
+   - The preview chart (measured / target / predicted).
+   - The result written into the core chain's PEQ stage; verify by measuring again.
    - **Tests:**
      - fitting reduces the error in range by a set amount on simulated rooms;
      - boosts stay within the limit and never go into nulls;
      - UI suite and layout checks.
 
-6. **Import.**
-   - REW / Equalizer APO / AutoEQ text into PEQ.
-   - WAV/FLAC/zip/`.cfg` FIR files stored and validated (rate, channels, length), shown with their
-     response.
+7. **Importers.**
+   - Registered in the plugin system's importer registry: REW / Equalizer APO / AutoEQ text
+     into PEQ; zip-per-rate and `.cfg` matrix FIR sets into the convolution stage.
+   - Each import is shown with its response before it's applied.
    - **Tests:** parser cases (good and bad files), the API, the UI.
 
-7. **Convolution.**
-   - Uniform partitioned FFT convolution (overlap-save; partition size chosen per output,
-     e.g. 256–1024 frames) in f64.
-   - Filters per sample rate: an exact match first, else the impulse response resampled with its
-     gain kept.
-   - Latency reported to group sync; a CPU budget check per output, with a warning when it's too
-     heavy.
-   - Optionally, phase 5 also generates a FIR correction (mixed phase, bass only).
-   - **Tests:** matches direct convolution within 1e-9; latency correct; a long filter on several
-     outputs within the budget.
+8. **Generated FIR (optional).** Phase 6 also generates a FIR correction (mixed phase, bass
+   only) for the convolution stage.
+
+9. **Documentation.** `docs/room-correction.md` and docs/README.md updated (docs-after-plans).
 
 ## Ground rules
 - **Silent tests:** virtual and null outputs only. Measurements in tests use simulated rooms, never
@@ -230,9 +285,11 @@ decoded audio → content EQ (album/track/speaker EQ, as today)
   interoperability.
 
 ## Critical files
-- **New:** `src/correction.rs` (chain, headroom, clip detection), `src/speakers.rs` (setup,
-  crossovers, delays), `src/measure.rs` (sweep, deconvolution, smoothing, calibration),
-  `src/fit.rs` (targets, PEQ fitting), `src/fir.rs` (partitioned convolution, filter files).
+- **New, core (part A):** `src/dsp/` (chain, stage registry, headroom, clip detection, PEQ
+  stage, `speakers.rs` setup/crossovers/delays, `fir.rs` partitioned convolution).
+- **New, plugin (part B):** `src/plugins/builtin/roomcorrection/` (`measure.rs` sweep,
+  deconvolution, smoothing, calibration; `fit.rs` targets, PEQ fitting; importers), and its
+  web pages registered through the plugin API.
 - **Changed:**
   - **Server:** `src/eq.rs` (per-channel bands), `src/zone/player.rs` (chain per output),
     `src/output/mod.rs` (`delay_plan` latency), `src/signalpath.rs`, `src/api.rs`;

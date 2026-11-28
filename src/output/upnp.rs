@@ -90,6 +90,17 @@ pub fn open_zone(outputs: &[Arc<Output>]) -> Vec<(Arc<Output>, Result<Box<dyn Si
         .collect()
 }
 
+/// The watchdog's timing: first look after the stream started (and after a restart), how
+/// often it looks, and how many restarts within the window before it gives up.
+const WATCH_GRACE_SECS: u64 = 8;
+const WATCH_EVERY_SECS: u64 = 3;
+const WATCH_MAX_RESTARTS: usize = 3;
+const WATCH_WINDOW_SECS: u64 = 300;
+
+fn stop_flag_clone(f: &Option<Arc<AtomicBool>>) -> Arc<AtomicBool> {
+    f.clone().unwrap_or_else(|| Arc::new(AtomicBool::new(true)))
+}
+
 pub struct UpnpSink {
     ctl: Arc<Controller>,
     followers: Vec<Arc<Controller>>,
@@ -112,6 +123,11 @@ pub struct UpnpSink {
     poll_stop: Option<Arc<AtomicBool>>,
     /// Audio in the current stream so far (ns), inserted silence included.
     pushed_ns: i64,
+    /// Set by the watchdog when the speaker left Hearth's stream for good (another source
+    /// took it over, or restarting it failed): the next write fails, so the zone sees it.
+    lost: Arc<std::sync::Mutex<Option<String>>>,
+    /// Restarts of a speaker that had stopped on its own, in this sink.
+    recoveries: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl UpnpSink {
@@ -136,6 +152,8 @@ impl UpnpSink {
             sync,
             poll_stop: None,
             pushed_ns: 0,
+            lost: Arc::new(std::sync::Mutex::new(None)),
+            recoveries: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
@@ -172,6 +190,74 @@ impl UpnpSink {
                     sync.add_position(sent, recv, ms as i64 * 1_000_000);
                 } else {
                     sync.add_ticks(sent, recv, (ms / 1000) as i64);
+                }
+            }
+        });
+        self.start_watchdog(stop_flag_clone(&self.poll_stop));
+    }
+
+    /// Watch that the speaker keeps playing this stream. A speaker that runs dry (a Wi-Fi
+    /// hiccup, a slow network) may simply stop and never ask for the stream again, while
+    /// Hearth goes on "playing" into the void. Every few seconds the watchdog asks for the
+    /// transport state; a speaker that stopped while still set to this stream is told to play
+    /// again (it fetches the stream anew and resumes where it left off), a few times at most.
+    /// A speaker now set to something else was taken over by another app: the output is
+    /// reported lost instead of fighting over it.
+    fn start_watchdog(&self, stop: Arc<AtomicBool>) {
+        let Some(session) = self.session.clone() else { return };
+        let (ctl, lost, recoveries) = (self.ctl.clone(), self.lost.clone(), self.recoveries.clone());
+        let _ = std::thread::Builder::new().name("upnp-watch".into()).spawn(move || {
+            let sleep = |secs: u64| {
+                for _ in 0..secs * 10 {
+                    if stop.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                !stop.load(Ordering::Relaxed)
+            };
+            // let the speaker start (and a group form) before judging it
+            if !sleep(WATCH_GRACE_SECS) {
+                return;
+            }
+            let mut recent: std::collections::VecDeque<std::time::Instant> = std::collections::VecDeque::new();
+            let mut stopped_seen = 0u32;
+            while sleep(WATCH_EVERY_SECS) {
+                let Ok((transport, uri)) = ctl.transport_and_uri() else { continue };
+                if transport.is_empty() {
+                    continue; // a renderer that doesn't say: nothing to watch
+                }
+                let ours = uri.contains(&session.id);
+                if !uri.is_empty() && !ours {
+                    tracing::warn!("{}: now playing something else ({uri}); leaving it alone", ctl.renderer.name);
+                    *lost.lock().unwrap() = Some(format!("{} was switched to another source", ctl.renderer.name));
+                    return;
+                }
+                if transport != "STOPPED" {
+                    stopped_seen = 0;
+                    continue;
+                }
+                // two looks in a row, so a track change or a momentary state isn't mistaken
+                stopped_seen += 1;
+                if stopped_seen < 2 {
+                    continue;
+                }
+                stopped_seen = 0;
+                let now = std::time::Instant::now();
+                while recent.front().is_some_and(|t| now.duration_since(*t) > std::time::Duration::from_secs(WATCH_WINDOW_SECS)) {
+                    recent.pop_front();
+                }
+                if recent.len() >= WATCH_MAX_RESTARTS {
+                    tracing::warn!("{}: keeps stopping on its own ({} restarts in {} min); giving up", ctl.renderer.name, recent.len(), WATCH_WINDOW_SECS / 60);
+                    *lost.lock().unwrap() = Some(format!("{} keeps stopping (network too slow or unstable?)", ctl.renderer.name));
+                    return;
+                }
+                recent.push_back(now);
+                recoveries.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!("{}: stopped playing Hearth's stream on its own; starting it again", ctl.renderer.name);
+                ctl.send(Ctl::Transport("Play"));
+                if !sleep(WATCH_GRACE_SECS) {
+                    return;
                 }
             }
         });
@@ -219,6 +305,11 @@ impl Sink for UpnpSink {
     }
 
     fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
+        let lost = self.lost.lock().unwrap().take();
+        if let Some(why) = lost {
+            self.end_session();
+            anyhow::bail!("{why}");
+        }
         let src = self.src.expect("configured");
         if self.session.is_none() {
             self.start_session(src);
@@ -309,7 +400,7 @@ impl Sink for UpnpSink {
 
     fn stats(&self) -> crate::output::SinkStats {
         let current = self.session.as_ref().map_or(0, |s| s.restarts.load(std::sync::atomic::Ordering::Relaxed));
-        crate::output::SinkStats { interruptions: self.restarts_done + current, ..Default::default() }
+        crate::output::SinkStats { interruptions: self.restarts_done + current + self.recoveries.load(Ordering::Relaxed), ..Default::default() }
     }
 }
 

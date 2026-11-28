@@ -123,4 +123,19 @@ api(f"/api/zones/{zone}/control", {"action": "repeat", "mode": "one"})
 check("repeat one near the end: the same track again", wait(lambda: zs()["position_ms"] < 5000 and zs()["index"] == 0, 12), (zs()["index"], zs()["position_ms"]))
 api(f"/api/zones/{zone}/control", {"action": "repeat", "mode": "off"})
 api(f"/api/zones/{zone}/control", {"action": "stop"})
+
+# the speaker stops on its own (ran dry and gave up): Hearth notices and starts it again
+api(f"/api/zones/{zone}/queue", {"album_id": album["id"], "mode": "replace"})
+check("watchdog: playing again", wait(lambda: zs()["state"] == "playing" and fake().get("transport") == "PLAYING", 10), (zs()["state"], fake().get("transport")))
+time.sleep(10)  # past the watchdog's first grace period
+plays, opens = events().count("play"), events().count("stream_open")
+urllib.request.urlopen("http://127.0.0.1:18400/drop").read()
+check("watchdog: a speaker that stopped by itself is started again", wait(lambda: events().count("play") > plays and fake().get("transport") == "PLAYING", 15), events()[-6:])
+check("watchdog: it fetches the stream again", wait(lambda: events().count("stream_open") > opens, 8), events()[-6:])
+time.sleep(10)
+# another app takes the speaker over: Hearth lets go instead of fighting
+plays = events().count("play")
+urllib.request.urlopen("http://127.0.0.1:18400/takeover").read()
+check("watchdog: taken over by another app, Hearth stops using it", wait(lambda: zs()["state"] != "playing" or out["id"] not in [o for o in zs().get("outputs", [])], 15), (zs()["state"], zs().get("outputs")))
+check("watchdog: and doesn't restart it", events().count("play") == plays, events()[-6:])
 print(json.dumps({"ok": ok, "fail": fail}))
