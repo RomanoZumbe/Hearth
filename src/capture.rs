@@ -88,6 +88,9 @@ pub struct Source {
     /// Sample size delivered by the device (`None`: float or unknown).
     pub bits: Option<u16>,
     pub loop_rule: LoopRule,
+    /// Audio that may only be listened to, never recorded or kept (Spotify: its terms forbid
+    /// recording). The recorder refuses it.
+    pub protected: bool,
     backend: Box<dyn Backend>,
     subs: Mutex<Vec<Sender<Captured>>>,
     /// Passive listeners (track recognition): they get the audio while someone else listens, but
@@ -109,6 +112,8 @@ pub struct SourceInfo {
     pub active: bool,
     pub listeners: usize,
     pub loop_rule: LoopRule,
+    /// Never recorded (see [`Source::protected`]).
+    pub protected: bool,
 }
 
 impl Source {
@@ -128,7 +133,26 @@ impl Source {
         loop_rule: LoopRule,
         backend: Box<dyn Backend>,
     ) -> Arc<Self> {
-        Arc::new(Self { id, name, device, kind, format, bits, loop_rule, backend, subs: Mutex::new(Vec::new()), taps: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
+        Arc::new(Self { id, name, device, kind, format, bits, loop_rule, protected: false, backend, subs: Mutex::new(Vec::new()), taps: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
+    }
+
+    /// A system-audio source (48 kHz, 16-bit stereo) that may be listened to but never
+    /// recorded ([`Source::protected`]).
+    pub fn protected(id: String, name: String, device: String, loop_rule: LoopRule, backend: Box<dyn Backend>) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            name,
+            device,
+            kind: SourceKind::System,
+            format: Format { rate: RATE, channels: CHANNELS },
+            bits: Some(16),
+            loop_rule,
+            protected: true,
+            backend,
+            subs: Mutex::new(Vec::new()),
+            taps: Mutex::new(Vec::new()),
+            running: AtomicBool::new(false),
+        })
     }
 
     pub fn info(&self) -> SourceInfo {
@@ -144,6 +168,7 @@ impl Source {
             active: self.running.load(Ordering::Relaxed),
             listeners: subs.len(),
             loop_rule: self.loop_rule.clone(),
+            protected: self.protected,
         }
     }
 

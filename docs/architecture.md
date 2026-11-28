@@ -287,7 +287,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
 - [x] Parametric EQ per output (`src/eq.rs`): up to 10 bands (peak, shelves, low/high cut;
       RBJ cookbook biquads, f64 state), preamp with automatic headroom, applied in the zone
       player after volume; marks the stream as not bit-perfect while active. Stored per output.
-      Not applied to speaker-side streaming (TIDAL/Spotify on Sonos).
+      Not applied to speaker-side streaming (TIDAL on Sonos).
 - [x] Live spectrum (`src/analyzer.rs`, `/api/zones/{id}/spectrum` WebSocket): 4096-point FFT,
       72 log bands, ~30 frames/s, released at the audio's play-at time; runs only while watched.
 - [x] EQ view (`#/eq`): drag bands on the curve over the song's live spectrum and the computed
@@ -358,12 +358,14 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       as a copy (`custom-…`, with the source's wallpaper, font and icons); own themes can be
       saved, removed and given an uploaded wallpaper. Import a `.toml`, export any theme.
 - [x] Custom zone names, saved per set of speakers
-- [x] Streaming: TIDAL (official JSON:API) and Spotify (Web API) catalogs with client
-      credentials: unified search, artist and album pages, link albums and artists into the
-      collection (badged). Playback on Sonos zones via the speakers' own linked accounts
-      (queue URIs follow the conventions documented by the SoCo project), with Hearth
-      mirroring and controlling it. Neither service offers full streams to self-built apps, so
-      Hearth's own outputs can't play them.
+- [x] Streaming: TIDAL (official JSON:API, client credentials) and Spotify (Web API, account
+      login with PKCE) catalogs: unified search, artist and album pages, link albums and
+      artists into the collection (badged). TIDAL plays on Sonos zones via the speakers' own
+      linked account (queue URIs follow the conventions documented by the SoCo project), with
+      Hearth mirroring and controlling it; TIDAL offers no full streams to self-built apps.
+- [ ] Spotify Connect (`plan/spotify-connect.md`): zones as devices in the Spotify app through
+      the official Web Playback SDK in a hidden browser, captured into a protected live input
+      (login and devices built; metadata, controls and playing from Hearth to come).
 - [x] Internet radio (Radio Browser): search, favourites, ICY song titles; plays through
       Hearth on every zone, including synced groups (plain HTTP streams; HLS not supported)
 - [ ] Web client: PWA install (drag-to-reorder queue, artist images, playlists and settings are done)

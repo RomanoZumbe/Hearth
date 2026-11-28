@@ -342,9 +342,8 @@ pub enum Ctl {
     PlayGroup { url: String, title: String, followers: Vec<Renderer> },
     /// Sonos: leave whatever group this player is in.
     Standalone,
-    /// Sonos: play a music-service item (TIDAL, Spotify) from the speaker's own queue, using
-    /// the account linked in the Sonos app. `metadata` holds alternatives tried in order
-    /// (e.g. regional Spotify service numbers).
+    /// Sonos: play a music-service item (TIDAL) from the speaker's own queue, using the
+    /// account linked in the Sonos app. `metadata` holds alternatives tried in order.
     PlayQueue { enqueue_uri: String, metadata: Vec<String>, start_track: u32, followers: Vec<Renderer> },
     /// Transport action on the speaker's own playback: "Play", "Pause", "Next", "Previous".
     Transport(&'static str),
@@ -590,8 +589,9 @@ impl Controller {
     }
 }
 
-/// Sonos music-service enqueue spec for a TIDAL/Spotify album or track (see SoCo's
-/// "share link" plugin for the URI conventions). Returns (enqueue URI, metadata variants).
+/// Sonos music-service enqueue spec for a TIDAL album or track (see SoCo's "share link"
+/// plugin for the URI conventions). Returns (enqueue URI, metadata variants). Spotify plays
+/// through Hearth's own Spotify Connect devices instead (`crate::spotify`).
 pub fn service_enqueue(service: &str, kind: &str, id: &str, title: &str) -> Option<(String, Vec<String>)> {
     // (item id prefix, enqueue prefix, upnp class)
     let (key, prefix, class) = match kind {
@@ -601,8 +601,6 @@ pub fn service_enqueue(service: &str, kind: &str, id: &str, title: &str) -> Opti
     };
     let (encoded, service_numbers): (String, &[u32]) = match service {
         "tidal" => (format!("{kind}%2f{id}"), &[44551]),
-        // Spotify's Sonos service number differs by region; try the common ones in order.
-        "spotify" => (format!("spotify%3a{kind}%3a{id}"), &[2311, 3079]),
         _ => return None,
     };
     let metas = service_numbers
@@ -1039,10 +1037,10 @@ mod tests {
         assert_eq!(uri, "x-rincon-cpcontainer:1004206calbum%2f123");
         assert_eq!(metas.len(), 1);
         assert!(metas[0].contains(r#"item id="00040000album%2f123""#) && metas[0].contains("SA_RINCON44551_X_#Svc44551-0-Token"));
-        let (uri, metas) = service_enqueue("spotify", "track", "abc", "A & B").unwrap();
-        assert_eq!(uri, "spotify%3atrack%3aabc");
-        assert_eq!(metas.len(), 2);
-        assert!(metas[0].contains("Svc2311") && metas[1].contains("Svc3079") && metas[0].contains("A &amp; B"));
+        let (_, metas) = service_enqueue("tidal", "track", "9", "A & B").unwrap();
+        assert!(metas[0].contains("A &amp; B"));
+        // Spotify no longer plays through the Sonos app's account
+        assert!(service_enqueue("spotify", "track", "abc", "x").is_none());
         assert!(service_enqueue("deezer", "album", "1", "x").is_none());
     }
 

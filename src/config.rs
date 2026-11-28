@@ -148,6 +148,33 @@ pub struct Config {
     /// Number of simulated outputs (real-time paced, discard audio). Useful for testing zones.
     #[serde(default)]
     pub null_outputs: u32,
+    /// How the hidden browser of each Spotify device is started (Settings → Streaming →
+    /// Spotify), run with `sh -c`. Placeholders: `{url}` the device's player page, `{profile}`
+    /// a folder for the browser's profile, `{sink}` its audio sink, `{alsa}` its ALSA loopback
+    /// device (with `spotify_audio = "alsa-loopback"`). Unset: Chromium headless, from the PATH.
+    /// For a virtual display instead of headless: e.g. `xvfb-run -a chromium --kiosk … {url}`.
+    #[serde(default)]
+    pub spotify_browser: Option<String>,
+    /// How each Spotify device's sound reaches Hearth: "pulse" (a PipeWire/PulseAudio null
+    /// sink per device, captured from its monitor) or "alsa-loopback" (the `snd-aloop` kernel
+    /// module: device N plays to `hw:Loopback,0,N`, captured from `hw:Loopback,1,N`).
+    #[serde(default = "default_spotify_audio")]
+    pub spotify_audio: String,
+    /// Capture command for one device's sound: raw s16le stereo 48 kHz on stdout. Placeholders
+    /// `{sink}`, `{alsa}`. Unset: `parec` from the sink's monitor, or `arecord` from the loopback.
+    #[serde(default)]
+    pub spotify_capture: Option<String>,
+    /// The `pactl` command used to create and remove the null sinks.
+    #[serde(default = "default_pactl")]
+    pub spotify_pactl: String,
+}
+
+fn default_spotify_audio() -> String {
+    "pulse".into()
+}
+
+fn default_pactl() -> String {
+    "pactl".into()
 }
 
 fn default_listen() -> String {

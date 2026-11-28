@@ -1,8 +1,10 @@
 //! Streaming services: catalog search and browsing (TIDAL, Spotify) and internet radio.
 //!
-//! TIDAL and Spotify only expose their catalogs to self-registered apps (client credentials);
-//! full-length playback happens on devices with their own licensed integration (Sonos), see
-//! [`crate::zone::ZoneManager::play_streaming`]. Internet radio plays through Hearth itself.
+//! TIDAL exposes its catalog to self-registered apps (client credentials); full-length TIDAL
+//! playback happens on Sonos speakers with their own licensed integration, see
+//! [`crate::zone::ZoneManager::play_streaming`]. Spotify's catalog is read with the account
+//! logged in under Settings → Streaming → Spotify, and Spotify plays through Hearth's own
+//! Spotify Connect devices ([`crate::spotify`]). Internet radio plays through Hearth itself.
 
 pub mod radio;
 pub mod spotify;
@@ -209,24 +211,30 @@ pub(crate) fn year_of(date: Option<&str>) -> Option<i32> {
 pub struct Services {
     settings: Arc<Settings>,
     providers: RwLock<HashMap<Service, (Credentials, Arc<dyn Provider>)>>,
+    /// Spotify: the account login, not client credentials.
+    spotify: Arc<crate::spotify::account::Account>,
+    spotify_provider: Arc<dyn Provider>,
 }
 
-fn build(service: Service, creds: &Credentials) -> Arc<dyn Provider> {
+fn build(service: Service, creds: &Credentials) -> Option<Arc<dyn Provider>> {
     match service {
-        Service::Tidal => Arc::new(tidal::Tidal::new(creds.clone())),
-        Service::Spotify => Arc::new(spotify::Spotify::new(creds.clone())),
+        Service::Tidal => Some(Arc::new(tidal::Tidal::new(creds.clone()))),
+        Service::Spotify => None,
     }
 }
 
 impl Services {
-    pub fn new(settings: Arc<Settings>) -> Arc<Self> {
+    pub fn new(settings: Arc<Settings>, spotify: Arc<crate::spotify::account::Account>) -> Arc<Self> {
         let mut map = HashMap::new();
         for s in Service::ALL {
             if let Some(creds) = settings.service_credentials(s.key()) {
-                map.insert(s, (creds.clone(), build(s, &creds)));
+                if let Some(p) = build(s, &creds) {
+                    map.insert(s, (creds.clone(), p));
+                }
             }
         }
-        Arc::new(Self { settings, providers: RwLock::new(map) })
+        let spotify_provider: Arc<dyn Provider> = Arc::new(spotify::Spotify::new(spotify.clone()));
+        Arc::new(Self { settings, providers: RwLock::new(map), spotify, spotify_provider })
     }
 
     pub fn status(&self) -> Vec<ServiceStatus> {
@@ -234,6 +242,16 @@ impl Services {
         Service::ALL
             .iter()
             .map(|s| {
+                if *s == Service::Spotify {
+                    let st = self.spotify.status();
+                    return ServiceStatus {
+                        service: *s,
+                        name: s.name(),
+                        configured: st.connected,
+                        country: st.user.and_then(|u| u.country),
+                        client_id_hint: (!st.client_id.is_empty()).then(|| format!("{}…", st.client_id.chars().take(6).collect::<String>())),
+                    };
+                }
                 let c = p.get(s).map(|(c, _)| c);
                 ServiceStatus {
                     service: *s,
@@ -249,6 +267,9 @@ impl Services {
     /// Validate credentials (by fetching a token and running a tiny search) and save them.
     /// An empty secret keeps the stored one, so the UI never needs to read secrets back.
     pub fn configure(&self, service: Service, mut creds: Credentials) -> Result<()> {
+        if service == Service::Spotify {
+            bail!("Spotify uses an account login now: enter your app's client ID and connect your account (Settings → Streaming → Spotify)");
+        }
         creds.client_id = creds.client_id.trim().to_string();
         creds.client_secret = creds.client_secret.trim().to_string();
         creds.country = creds.country.trim().to_uppercase();
@@ -263,7 +284,7 @@ impl Services {
         if creds.country.len() != 2 || !creds.country.chars().all(|c| c.is_ascii_alphabetic()) {
             bail!("country must be a two-letter code such as DE or US");
         }
-        let provider = build(service, &creds);
+        let provider = build(service, &creds).ok_or_else(|| anyhow!("unsupported service"))?;
         provider.search("test").map_err(|e| anyhow!("{} rejected the credentials: {e:#}", service.name()))?;
         self.settings.set_service_credentials(service.key(), Some(&creds))?;
         self.providers.write().insert(service, (creds, provider));
@@ -271,12 +292,21 @@ impl Services {
     }
 
     pub fn remove(&self, service: Service) -> Result<()> {
+        if service == Service::Spotify {
+            return self.spotify.disconnect();
+        }
         self.settings.set_service_credentials(service.key(), None)?;
         self.providers.write().remove(&service);
         Ok(())
     }
 
     pub fn get(&self, service: Service) -> Result<Arc<dyn Provider>> {
+        if service == Service::Spotify {
+            if !self.spotify.connected() {
+                bail!("Spotify is not connected (Settings → Streaming → Spotify)");
+            }
+            return Ok(self.spotify_provider.clone());
+        }
         self.providers
             .read()
             .get(&service)
@@ -285,7 +315,11 @@ impl Services {
     }
 
     pub fn configured(&self) -> Vec<Service> {
-        self.providers.read().keys().copied().collect()
+        let mut v: Vec<Service> = self.providers.read().keys().copied().collect();
+        if self.spotify.connected() {
+            v.push(Service::Spotify);
+        }
+        v
     }
 }
 

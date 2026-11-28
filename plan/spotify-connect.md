@@ -1,6 +1,7 @@
 # Plan: Spotify Connect plugin
 
-Status: **planned** (2026-11-28)
+Status: phases 2–3 done (2026-11-28, built and tested against fakes); phase 1 (the real check
+with your Spotify app and account) and phases 4–7 planned.
 
 ## Context
 You want Hearth to be a **player target in the Spotify app**: pick "Hearth – Living Room" in
@@ -162,6 +163,37 @@ even when the server is small. It is the last phase, optional.
    - **Tests:** a fake Spotify accounts/API server for the OAuth flow, token refresh and
      search; old settings migrated (the client ID kept, the secret dropped).
 
+   **Done, as built (2026-11-28):**
+   - **Account** (`src/spotify/account.rs`): the client ID (alphanumeric, ≤ 64) and the login
+     with Authorization Code + PKCE (S256, 64-character verifier, no client secret). Kept in
+     the settings database (kv `spotify_account`): client ID, refresh token, the user (`/me`:
+     id, name, product, country) and the granted scopes. Access tokens live in memory and are
+     refreshed a minute before they run out or when the API answers 401; a refresh token
+     Spotify rotates replaces the stored one; `invalid_grant` says to connect again. A new
+     client ID drops the login.
+   - **Login routes** (`src/spotify/web.rs`): `GET /api/spotify/login?origin=` (admins) checks
+     that `origin` matches the request's Host and builds the redirect
+     `<origin>/api/spotify/callback`; plain http is refused unless it is a loopback address
+     (Spotify's rule), with a hint to use `https_listen`. The callback is an open route
+     (no cookie comes with a navigation from Spotify's site), checked by the one-time `state`
+     (10 minutes). Errors (declined, unknown state, Spotify refusing the user in dev mode)
+     are kept and shown on the settings card. `DELETE /api/spotify/account` logs out.
+   - **Settings card:** the client ID, the Redirect URI to register (from the page's own
+     address, with a Copy button and a warning on plain-http LAN addresses), *Connect your
+     Spotify account*, who is logged in (Premium or not), Disconnect.
+   - **Catalog:** `services::spotify` reads with the account's token and `market=from_token`.
+     `/api/services` still lists Spotify (set up = logged in); `POST /api/services/spotify`
+     is refused with a pointer to the login.
+   - **Migration:** an old client-credentials setup gives its client ID to the account; the
+     secret and the old row are removed at the first start.
+   - **Removed:** the Sonos-native Spotify path (`x-sonos-spotify` enqueue specs; the service
+     numbers 2311/3079). `play_service` with Spotify answers that Hearth's Spotify devices
+     play it; the web app's Play on a Spotify album says to pick the device in the Spotify app.
+   - **Tests:** unit tests (PKCE against RFC 7636's example, redirect addresses, migration,
+     client ID changes); `spotify` (API, 26 checks) against the fake accounts server, which
+     checks the PKCE verifier and rotates refresh tokens; `services` (UI) logs in through the
+     fake and checks the card.
+
 3. **Devices: browser, sink, input.**
    - The device manager: per-zone devices, Chromium start/stop/restart, null sinks, the
      protected live input, crash backoff, memory warnings.
@@ -171,6 +203,49 @@ even when the server is small. It is the last phase, optional.
      - a fake browser binary;
      - the input appears, the zone plays it on the silent fake devices;
      - recording it is refused.
+
+   **Done, as built (2026-11-28), against fakes; phase 1 is still to do:**
+   - **Which devices:** Settings → Streaming → Spotify → *Speakers in the Spotify app* lists
+     every zone with a switch and a name (default "Hearth – <zone>"), at most 8. A device is
+     anchored to the zone's first **output id** (kv `spotify_devices`), because zone ids change
+     when speakers are grouped; which zone plays it is phase 4.
+   - **Browser:** `src/spotify/devices.rs` starts each device with `sh -c` from
+     `spotify_browser` in hearth.toml (placeholders `{url}`, `{profile}`, `{sink}`, `{alsa}`).
+     The default is Chromium headless from the PATH (`--headless=new`, autoplay allowed, own
+     profile under `<data>/spotify-browser/<device>`). A virtual display is only a different
+     template (`xvfb-run -a chromium … {url}`), so phase 1 can switch without code changes.
+     The browser dies with Hearth (`PR_SET_PDEATHSIG`). When it stops it is started again
+     after 1, 2, 4 … 60 s (back to 1 s after a minute of running); the error says when.
+   - **Sound:** `spotify_audio = "pulse"` (default) makes a null sink per device with
+     `pactl load-module module-null-sink` (`spotify_pactl`), the browser plays into it
+     (`PULSE_SINK`) and `parec` captures its monitor; sinks a crashed run left behind are
+     removed at the first start. `"alsa-loopback"` is the fallback for systems without
+     PipeWire/PulseAudio: device N plays to `hw:Loopback,0,N` (`--alsa-output-device`) and
+     `arecord` captures `hw:Loopback,1,N`; `snd-aloop` must be loaded (not tested on hardware
+     yet). `spotify_capture` replaces the capture command.
+   - **Input:** `spotify:<device>`, "Spotify (<name>)", a protected live input
+     (`capture::Source::protected`): the recorder refuses it and the web app shows no record
+     button for it. Any zone can play it today by picking it as an input.
+   - **Player page:** `web/spotify/player.html` + `player.js`, opened at
+     `http://127.0.0.1:<port>/spotify/player.html?device=…&key=…` (a secure context for EME).
+     It talks to `/api/spotify/devices/{id}/socket?key=…` (open route, checked by the
+     device's random key, made new at every start and never logged): Hearth sends
+     `{type:"init", name, sdk, token}` and answers `{type:"token"}`; the page reports
+     `ready`/`not_ready` with Spotify's device id and the SDK's errors (shown on the device:
+     login refused, Premium needed, no Widevine). A newer page connection replaces an older
+     one. The SDK's address can be overridden with `HEARTH_SPOTIFY_SDK`.
+   - **Lifecycle:** devices run only while the account is connected (logging out stops them,
+     logging in starts them); a renamed device restarts after the old one has cleaned up.
+     State changes send `spotify_changed` events, so the settings card follows them.
+   - **Tests:** `spotifydevices` (API, 28 checks) and `spotifygui` (UI, 11 checks) with a fake browser
+     (`tests/fakes/fake_browser.mjs`, which does what the page with the SDK would and plays a
+     quiet tone into its sink file), a fake pactl and a fake capture, so nothing reaches the
+     desktop's sound system; zones play on virtual outputs. `spotifygui` also runs the real
+     `player.js` in jsdom with a stand-in for the SDK.
+   - **For phase 1 to verify:** that Chromium headless (or under Xvfb) gets Widevine and
+     plays into `PULSE_SINK`; the right flags; memory per device; latency through the sink;
+     the Pi (arm64 Chromium + `libwidevinecdm0`, PipeWire or `snd-aloop` on the image). This
+     machine has no Chromium installed.
 
 4. **State, metadata, controls, volume.**
    - `player_state_changed` → zone snapshot, Now Playing, player bar, upcoming queue, plays
