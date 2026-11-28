@@ -82,6 +82,12 @@ They control the zone the screen shows, otherwise the Pi's own speaker's. USB ke
 remotes with media keys work without any setting. Windows Media Center remotes work without a
 keymap; for other remotes, the image README explains how to make one.
 
+**USB devices for plugins.** USB serial devices plugged into the Pi (`ttyACM*`, `ttyUSB*`) are
+open to the bridge and get stable names under `/dev/hearth-serial/`. A plugin that declares a
+device can use it through the bridge, for example the [rotary knob](knob.md): plug it in,
+switch its plugin on, and it controls this Pi's zone. With a screen on the Pi, the knob can
+also drive that screen (**Drive the screen** in the knob's menu).
+
 ## Updates and power
 
 - **Update:** when the server offers a newer bridge (`tools/publish_bridge.sh`), Settings →

@@ -18,6 +18,9 @@ USB connection through.
 | Long press | The menu: play/pause, next, previous, **Zone** (which zone it controls), favourite albums, playlists, radio, inputs |
 | Swipe left / right | Next / previous track |
 
+In the menu, **Drive the screen** appears when the knob's bridge also shows Hearth on a screen
+(the Pi image's kiosk). See [Driving the screen](#driving-the-screen).
+
 The knob acts like a device in Hearth, so it follows the rules for **users** in Users →
 Permissions and the zone limits. By default users may not replace what is playing: an album,
 playlist or station chosen in the knob's menu then plays **next** instead. Allow "replace" for
@@ -74,6 +77,41 @@ version and zone. When the plugin carries a newer firmware than a knob runs, **U
 the bridge flash it; progress shows there and in Settings → Plugins. The knob restarts and
 reconnects by itself.
 
-## Not yet
+## Driving the screen
 
-- Driving the Pi's kiosk screen with the knob (knob plan, phase 5).
+When the knob's bridge also shows Hearth on a screen (the Pi image with a display), the knob can
+drive that screen instead of the volume: long-press for the menu, then **Drive the screen**.
+
+| On the knob | On the screen |
+|---|---|
+| Turn | Moves a highlighted ring to the next or previous item on the page |
+| Press | Opens what has the ring (like a tap) |
+| Long press | Back to the previous page |
+| Double press | Stops driving the screen: the knob controls the volume again |
+
+While it drives the screen, the knob shows its kiosk face, with the volume still on the rim.
+Only the screen of the knob's own bridge follows it; other screens and browsers don't. Using
+the screen this way counts as touching it, so the kiosk doesn't jump back to Now Playing while
+you browse. Unplugging the knob also ends it.
+
+## Flashing by hand, and the factory firmware
+
+Firmware updates normally go through Hearth (above). To flash from a PC instead, connect the
+knob by USB (it shows up as `/dev/ttyACM0`; you need to be in the `dialout` group) and run:
+
+```
+uvx --from esptool esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
+    write_flash 0x0 plugins/knob/firmware/build/hearth-knob-merged.bin
+```
+
+The knob's original firmware was saved before Hearth's was first flashed, as
+`hardware/knob/factory-flash-16MB.bin` (the whole 16 MB flash; kept out of git, its SHA-256 in
+`hardware/knob/factory-flash-16MB.sha256`). To put the knob back as it came:
+
+```
+uvx --from esptool esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
+    write_flash 0x0 hardware/knob/factory-flash-16MB.bin
+```
+
+It then runs Elecrow's demo again and no longer talks to Hearth until Hearth's firmware is
+flashed again.

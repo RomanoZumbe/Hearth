@@ -87,9 +87,12 @@ export function activate(hearth) {
 | `hearth.settings.values()` / `hearth.settings.tab({ title, render(box) })` | its settings; its own Settings tab |
 | `hearth.storage.user` / `.shared` | `get(key)`, `set(key, value)`, `delete(key)`, `keys()`: JSON values (64 KB each), needs `storage` |
 | `hearth.events.on(type, fn)` | server events (`zone_changed`, `scan_finished`, …) |
+| `hearth.messages.on(fn)` | messages from the plugin's own server part (`message(data)` in the SDK): `fn(data)`. Every browser running the plugin gets every message, so put in it whom it's for |
+| `hearth.kiosk` | on a bridge's screen (the Pi kiosk): `{ output, bridge }` of that screen; elsewhere `null` |
 | `hearth.zone()` / `hearth.onZone(fn)` | the selected zone |
 | `hearth.api(path, opts)` | Hearth's API with the viewer's rights |
 | `hearth.ui.{ h, icon, toast, modal, menu }` | the app's own helpers |
+| `hearth.ui.focus` | a highlighted ring moved through what can be clicked on the page, for screens without a pointer (a knob, a remote): `start()`, `move(n)` (±items), `activate()` (a click), `back()` (the previous page), `stop()`, `active()`, `current()`. One at a time; it counts as using the screen, so a kiosk stays on the page |
 
 Everything a plugin adds is removed when it is switched off. A plugin that throws in
 `activate` is left out, and its error appears in Settings → Plugins.
@@ -185,6 +188,7 @@ Docker for the example plugins, or for the folders you give it.
 | `kv::get/set/remove(scope, key, …)` | `hearth_kv_get/set` | `storage` | small JSON values: `Scope::Shared`, or `Scope::User(id)`, a person's own (what the web part keeps with `hearth.storage.user`) |
 | `every(name, secs)`, `cron(name, expr)`, `unschedule` | `hearth_schedule(name, spec)` | – | call `tick(name)` every N seconds, or by a cron expression (`m h dom mon dow`, the server's local time) |
 | `notify(title, body, user)` | `hearth_notify(json)` | `notify` | a toast in the web app, for one person or everyone |
+| `message(data)` | `hearth_message(json)` | none | JSON (at most 16 KB) to the plugin's own web part: `hearth.messages.on` in every browser running it |
 | `http::get/post_json/request` | `hearth_http(json)` | `http` | HTTP, only to the hosts in `[backend] hosts` (`"*.example.org"` for subdomains); no redirects, 10 s and 4 MB per response; a refused request is an error, not a crash |
 | `get(path)`, `zones::list()` | `hearth_get(path)` | `zones.read` / `library.read` | read Hearth's API: `/api/zones`, `/api/outputs`, `/api/inputs`, `/api/bridges` (`zones.read`); `/api/albums`, `/api/artists`, `/api/tracks`, `/api/search`, `/api/query`, `/api/playlists`, `/api/favorites`, `/api/radio`, `/api/tags`, `/api/foryou` (`library.read`); nothing else |
 | `zones::control(zone, json)`, `zones::post(zone, what, json)` | `hearth_zone(zone, what, json)` | `zones.control` | tell a zone what to do: `control` (play, pause, next, volume …), `queue`, `radio`, `input`, `url`; zone limits and party mode apply |
