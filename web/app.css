@@ -106,6 +106,7 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
   padding: calc(9px * var(--space)) calc(10px * var(--space)); border-radius: var(--radius-sm);
   color: var(--text-2); font-weight: 500;
 }
+.nav a[hidden] { display: none; }
 .nav a:hover { background: var(--bg-hover); color: var(--text); }
 .nav a.active { background: var(--accent-soft); color: var(--accent); }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: calc(8px * var(--space)); padding: 0 calc(8px * var(--space)); }
