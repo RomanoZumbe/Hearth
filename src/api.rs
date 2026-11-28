@@ -166,6 +166,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/range", post(output_range))
         .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
+        .route("/api/outputs/{id}/correction", get(output_correction_get).put(output_correction_put).delete(output_correction_delete))
         .route("/api/eq/presets", get(eq_presets).post(eq_preset_create))
         .route("/api/eq/assignments", get(eq_assignments).put(eq_assignment_set).delete(eq_assignment_delete))
         .route("/api/eq/assignments/track/{id}", get(eq_for_track))
@@ -2055,6 +2056,47 @@ async fn output_eq_delete(State(s): State<AppState>, Path(id): Path<String>) -> 
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     output_eq_get(State(s), Path(id)).await
+}
+
+/// An output's room correction and speaker setup, with what follows from it: the headroom it
+/// applies, the delay it adds (counted by group sync) and how often the output clipped.
+async fn output_correction_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let out = s.zones.output(&id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no such output: {id}")))?;
+    let c = out.correction();
+    let stages: Vec<Value> = crate::correction::STAGES
+        .iter()
+        .map(|d| json!({ "id": d.id, "slot": format!("{:?}", d.slot).to_lowercase(), "active": c.as_deref().is_some_and(|c| c.enabled && (d.build)(c, 48_000, 2).is_some()) }))
+        .collect();
+    Ok(Json(json!({
+        "correction": c.as_deref().cloned(),
+        "active": c.as_deref().is_some_and(|c| c.is_active()),
+        "headroom_db": c.as_deref().map_or(0.0, |c| if c.enabled { c.headroom_db(48_000.0) } else { 0.0 }),
+        "latency_ms": out.correction_latency_ns() as f64 / 1e6,
+        "clips": out.clips(),
+        "stages": stages,
+        "max_bands_per_channel": crate::correction::MAX_PEQ_PER_CHANNEL,
+        "channels": 2,
+    })))
+}
+
+async fn output_correction_put(State(s): State<AppState>, Path(id): Path<String>, Json(c): Json<crate::correction::Correction>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_correction(&id2, Some(c)))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_correction_get(State(s), Path(id)).await
+}
+
+async fn output_correction_delete(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || zones.set_correction(&id2, None))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_correction_get(State(s), Path(id)).await
 }
 
 /// The web app as a speaker: the Hearth endpoint protocol over a WebSocket, one binary message

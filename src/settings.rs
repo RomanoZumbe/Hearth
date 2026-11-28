@@ -41,6 +41,10 @@ impl Settings {
                  id   TEXT PRIMARY KEY,
                  data TEXT NOT NULL      -- JSON EqSettings
              );
+             CREATE TABLE IF NOT EXISTS output_correction (
+                 id   TEXT PRIMARY KEY,
+                 data TEXT NOT NULL      -- JSON correction::Correction (room correction, speaker setup)
+             );
              CREATE TABLE IF NOT EXISTS kv (
                  key   TEXT PRIMARY KEY,
                  value TEXT NOT NULL
@@ -250,6 +254,24 @@ impl Settings {
                 params![id, serde_json::to_string(e)?],
             )?,
             None => c.execute("DELETE FROM output_eq WHERE id = ?1", [id])?,
+        };
+        Ok(())
+    }
+
+    pub fn output_correction(&self, id: &str) -> Option<crate::correction::Correction> {
+        let c = self.conn.lock();
+        let data: String = c.query_row("SELECT data FROM output_correction WHERE id = ?1", [id], |r| r.get(0)).ok()?;
+        serde_json::from_str(&data).ok()
+    }
+
+    pub fn set_output_correction(&self, id: &str, cfg: Option<&crate::correction::Correction>) -> Result<()> {
+        let c = self.conn.lock();
+        match cfg {
+            Some(e) => c.execute(
+                "INSERT INTO output_correction(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+                params![id, serde_json::to_string(e)?],
+            )?,
+            None => c.execute("DELETE FROM output_correction WHERE id = ?1", [id])?,
         };
         Ok(())
     }

@@ -144,6 +144,11 @@ impl Coef {
         Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 }
     }
 
+    /// The coefficients as [b0, b1, b2, a1, a2] (for the correction chain, `crate::correction`).
+    pub fn coeffs(&self) -> [f64; 5] {
+        [self.b0, self.b1, self.b2, self.a1, self.a2]
+    }
+
     /// |H(e^jw)| in dB at `freq`.
     pub fn magnitude_db(&self, freq: f64, rate: f64) -> f64 {
         let w = 2.0 * std::f64::consts::PI * freq / rate;

@@ -8080,6 +8080,7 @@ const SETTINGS_TABS = [
   ["tags", "Tags"],
   ["eqpresets", "EQ presets"],
   ["devices", "Devices"],
+  ["correction", "Correction"],
   ["browser", "This Browser"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
@@ -8092,7 +8093,7 @@ function renderSettings() {
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
-  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", import: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
   const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
@@ -8100,7 +8101,7 @@ function renderSettings() {
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -10170,14 +10171,164 @@ function deviceRow(o, { extra = [] } = {}) {
     await loadOutputs();
   } }, icon("pencil"));
   const zone = o.zone_id && S.zones.get(o.zone_id);
-  const meta = [o.device_name && o.device_name !== o.name ? o.device_name : null, o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.recalibrate ? "calibrated the old way: calibrate again" : o.latency_ms ? `calibrated ${o.latency_ms} ms${o.latency_basis === "position" ? " after its position" : ""}` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
+  const meta = [o.device_name && o.device_name !== o.name ? o.device_name : null, o.model, zone && zone.outputs.length > 1 ? `grouped in ${zone.name}` : null, o.eq_active ? "EQ on" : null, o.correction_active ? "correction on" : null, o.recalibrate ? "calibrated the old way: calibrate again" : o.latency_ms ? `calibrated ${o.latency_ms} ms${o.latency_basis === "position" ? " after its position" : ""}` : null, o.sync_offset_ms ? `sync ${o.sync_offset_ms > 0 ? "+" : ""}${o.sync_offset_ms} ms` : null, !o.enabled ? "hidden" : null].filter(Boolean).join(" · ");
   return h("div", { class: `device-row stack${o.enabled ? "" : " off"}`, "data-output": o.id },
     h("div", { class: "drow-main" },
       icon("speaker"),
       h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
       rename,
       h("label", { class: "switch" }, input, h("span", { class: "track" }))),
-    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o)));
+    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), correctionButton(o)));
+}
+
+function correctionButton(o) {
+  return h("button", { class: `btn ghost small corr-btn${o.correction_active ? " on" : ""}`, title: "Room correction and speaker setup", onclick: () => openCorrection(o.id) },
+    icon("eq"), o.correction_active ? "Correction on" : "Correction");
+}
+
+// ---------- correction and speaker setup (room correction plan, part A) ----------
+// Per speaker: the correction chain after the content EQ — headroom, parametric EQ per channel,
+// later speaker setup and convolution. Settings → Correction; the speaker is picked on the page.
+
+const CORR_KINDS = [["peak", "Peak"], ["low_shelf", "Low shelf"], ["high_shelf", "High shelf"], ["low_pass", "Low pass"], ["high_pass", "High pass"]];
+const CORR_CHANNELS = [["both", "Both"], ["left", "Left"], ["right", "Right"]];
+const corrDefault = () => ({ version: 1, enabled: true, headroom: { auto: true, db: 0 }, peq: [], speakers: {}, source: "manual" });
+let corrSel = null;
+try { corrSel = localStorage.getItem("hearth.correction.output"); } catch { /* storage blocked */ }
+
+function openCorrection(outputId) {
+  corrSel = outputId;
+  try { localStorage.setItem("hearth.correction.output", outputId); } catch { /* storage blocked */ }
+  location.hash = "#/settings/correction";
+  if (route().arg === "correction") renderSettings();
+}
+
+/// The response of the bands on one channel (dB), as the server computes it.
+function corrResponse(c, ch, f, rate = 48000) {
+  let db = 0;
+  for (const b of c.peq || []) {
+    if (b.enabled === false || !(b.channel === "both" || b.channel === (ch === 0 ? "left" : "right"))) continue;
+    if (!b.gain_db && !["low_pass", "high_pass"].includes(b.kind)) continue;
+    db += eqMagDb(eqCoef(b, rate), f, rate);
+  }
+  return db;
+}
+
+function corrCurve(c) {
+  const W = 560, H = 150, DB = 15;
+  const x = (f) => ((Math.log10(f) - Math.log10(20)) / 3) * W;
+  const y = (db) => H / 2 - (Math.max(-DB, Math.min(DB, db)) / DB) * (H / 2);
+  const line = (ch) => Array.from({ length: 121 }, (_, i) => { const f = 20 * Math.pow(1000, i / 120); return `${i ? "L" : "M"}${x(f).toFixed(1)},${y(corrResponse(c, ch, f)).toFixed(1)}`; }).join("");
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "corr-curve");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Correction response, left and right");
+  const add = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); return e; };
+  for (const f of [100, 1000, 10000]) add("line", { x1: x(f), x2: x(f), y1: 0, y2: H, class: "grid" });
+  add("line", { x1: 0, x2: W, y1: H / 2, y2: H / 2, class: "grid zero" });
+  add("path", { d: line(0), class: "left" });
+  add("path", { d: line(1), class: "right" });
+  return svg;
+}
+
+function settingsCorrection() {
+  const outs = S.outputs.filter((o) => o.enabled);
+  const box = h("div", { class: "correction-settings" });
+  if (!outs.length) return h("p", { class: "muted" }, "No speakers.");
+  if (!outs.some((o) => o.id === corrSel)) corrSel = outs[0].id;
+  const pick = h("select", { class: "corr-output", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id, selected: o.id === corrSel }, `${o.name}${o.correction_active ? " · correction on" : ""}`)));
+  pick.addEventListener("change", () => openCorrection(pick.value));
+  const body = h("div", { class: "corr-body" }, h("p", { class: "muted" }, "Loading…"));
+  box.append(
+    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } },
+      "Room correction and speaker setup for one speaker. They apply after the album, track and speaker EQ, to everything this speaker plays. Switching correction off keeps the settings, so you can compare."),
+    h("div", { class: "corr-pick" }, h("span", {}, "Speaker"), pick),
+    body);
+  fillCorrection(body, corrSel);
+  return box;
+}
+
+async function fillCorrection(body, id) {
+  let data;
+  try { data = await api(`/outputs/${encodeURIComponent(id)}/correction`); } catch (e) { body.replaceChildren(h("p", { class: "error-text" }, e.message)); return; }
+  const out = S.outputs.find((o) => o.id === id);
+  let c = data.correction || corrDefault();
+  let info = data;
+  const status = h("div", { class: "small muted corr-status" });
+  const curveBox = h("div", { class: "corr-curve-box" });
+  const table = h("div", { class: "corr-bands" });
+  const paintStatus = () => {
+    const parts = [info.active ? "On" : c.enabled ? "Nothing set yet" : "Off (bypassed)"];
+    if (info.headroom_db) parts.push(`headroom ${info.headroom_db.toFixed(1)} dB${c.headroom.auto ? " (automatic)" : ""}`);
+    if (info.latency_ms) parts.push(`adds ${info.latency_ms.toFixed(1)} ms (group sync counts it)`);
+    parts.push(info.clips ? `clipped ${info.clips} time${info.clips === 1 ? "" : "s"} since Hearth started` : "no clipping");
+    status.textContent = parts.join(" · ");
+    curveBox.replaceChildren(corrCurve(c), h("div", { class: "corr-legend small muted" }, h("span", { class: "left" }, "Left"), h("span", { class: "right" }, "Right")));
+  };
+  const save = async () => {
+    try {
+      info = await api(`/outputs/${encodeURIComponent(id)}/correction`, { method: "PUT", body: c });
+      // the page keeps editing its own copy (the server clamps; what it stored is shown on reload)
+      paintStatus();
+      loadOutputs();
+    } catch (e) { toast(e.message, true); }
+  };
+  const saveSoon = throttle(save, 400);
+  const changed = (rebuild = false) => { paintStatus(); if (rebuild) paintBands(); saveSoon(); };
+
+  const onSw = h("input", { type: "checkbox", checked: c.enabled, "aria-label": "Correction on" });
+  onSw.addEventListener("change", () => { c.enabled = onSw.checked; save(); });
+  const auto = h("input", { type: "checkbox", checked: c.headroom.auto, "aria-label": "Automatic headroom" });
+  const manual = h("input", { type: "number", min: -24, max: 0, step: 0.5, value: c.headroom.db, class: "corr-num", disabled: c.headroom.auto, "aria-label": "Headroom in dB" });
+  auto.addEventListener("change", () => { c.headroom.auto = auto.checked; manual.disabled = auto.checked; changed(); });
+  manual.addEventListener("change", () => { c.headroom.db = Math.min(0, +manual.value || 0); changed(); });
+
+  const num = (b, key, attrs, label) => {
+    const el = h("input", { type: "number", value: b[key], class: "corr-num", "aria-label": label, ...attrs });
+    el.addEventListener("change", () => { b[key] = +el.value; changed(); });
+    return el;
+  };
+  const paintBands = () => {
+    const rows = c.peq.map((b, i) => {
+      const kind = h("select", { "aria-label": `Band ${i + 1} type` }, CORR_KINDS.map(([v, l]) => h("option", { value: v, selected: b.kind === v }, l)));
+      kind.addEventListener("change", () => { b.kind = kind.value; changed(); });
+      const chan = h("select", { "aria-label": `Band ${i + 1} channel` }, CORR_CHANNELS.map(([v, l]) => h("option", { value: v, selected: (b.channel || "both") === v }, l)));
+      chan.addEventListener("change", () => { b.channel = chan.value; changed(); });
+      const on = h("input", { type: "checkbox", checked: b.enabled !== false, "aria-label": `Band ${i + 1} on` });
+      on.addEventListener("change", () => { b.enabled = on.checked; changed(); });
+      const del = h("button", { class: "icon-btn sm", title: "Remove band", "aria-label": `Remove band ${i + 1}`, onclick: () => { c.peq.splice(i, 1); changed(true); } }, icon("x"));
+      return h("div", { class: "corr-band", "data-band": i }, on, kind,
+        num(b, "freq", { min: 10, max: 24000, step: 1 }, `Band ${i + 1} frequency`), h("span", { class: "small muted" }, "Hz"),
+        num(b, "gain_db", { min: -24, max: 24, step: 0.1 }, `Band ${i + 1} gain`), h("span", { class: "small muted" }, "dB"),
+        h("span", { class: "small muted" }, "Q"), num(b, "q", { min: 0.1, max: 18, step: 0.1 }, `Band ${i + 1} Q`),
+        chan, del);
+    });
+    const perCh = (ch) => c.peq.filter((b) => (b.channel || "both") === "both" || b.channel === ch).length;
+    const full = perCh("left") >= info.max_bands_per_channel && perCh("right") >= info.max_bands_per_channel;
+    const add = h("button", { class: "btn ghost small", disabled: full, onclick: () => { c.peq.push({ kind: "peak", freq: 100, gain_db: -3, q: 2, enabled: true, channel: "both" }); changed(true); } }, icon("plus"), "Add band");
+    table.replaceChildren(...(rows.length ? rows : [h("p", { class: "small muted" }, "No bands yet. Cuts are safest: room modes are peaks in the bass.")]), add);
+  };
+  const remove = h("button", { class: "btn ghost small", onclick: async () => {
+    if (!window.confirm(`Remove all correction and speaker settings of ${out?.name || id}?`)) return;
+    try { info = await api(`/outputs/${encodeURIComponent(id)}/correction`, { method: "DELETE" }); c = corrDefault(); paintStatus(); paintBands(); loadOutputs(); toast("Correction removed"); } catch (e) { toast(e.message, true); }
+  } }, "Remove all");
+
+  paintBands();
+  paintStatus();
+  body.replaceChildren(
+    h("div", { class: "settings-group" },
+      h("div", { class: "corr-head" }, h("label", { class: "corr-on" }, h("span", { class: "switch" }, onSw, h("span", { class: "track" })), "Correction on"), h("span", { class: "spacer" }), remove),
+      status),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Headroom"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, "Lowers the level before the correction so its boosts can't clip. Automatic takes the largest boost of the whole chain."),
+      h("div", { class: "corr-headroom" }, h("label", {}, auto, " Automatic"), h("label", {}, "Manual ", manual, " dB"))),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Parametric EQ"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, `Up to ${info.max_bands_per_channel} bands per channel, each on both channels or one.`),
+      curveBox, table));
 }
 
 /// Device volume range: the 0–100 slider everywhere else is mapped onto [min, max].

@@ -1841,3 +1841,23 @@ html.np-expanded .np-viz { padding: 0; }
 .p-plugins { display: inline-flex; align-items: center; gap: 4px; }
 .p-plugins:empty, .zp-plugins:empty { display: none; }
 .zp-plugins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+/* room correction plan, part A: Settings → Correction */
+.corr-pick { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.corr-head { display: flex; align-items: center; gap: 10px; }
+.corr-on { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.corr-status { margin-top: 6px; }
+.corr-headroom { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.corr-num { width: 5.5em; }
+.corr-bands { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; align-items: flex-start; }
+.corr-band { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.corr-curve-box { max-width: 560px; }
+.corr-curve { width: 100%; height: auto; display: block; background: var(--bg-raised); border-radius: var(--radius-sm); }
+.corr-curve .grid { stroke: var(--line); stroke-width: 1; }
+.corr-curve .grid.zero { stroke: var(--text-3); }
+.corr-curve path { fill: none; stroke-width: 2; }
+.corr-curve .left, .corr-legend .left { stroke: var(--accent); color: var(--accent); }
+.corr-curve .right { stroke: var(--text-2); stroke-dasharray: 5 3; }
+.corr-legend { display: flex; gap: 14px; margin-top: 4px; }
+.corr-legend .right { color: var(--text-2); }
+.corr-btn.on { color: var(--accent); }

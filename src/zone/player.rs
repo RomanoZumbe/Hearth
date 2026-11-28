@@ -67,6 +67,8 @@ struct OpenSink {
     eq_key: (u64, bool, u64),
     /// After the album/track EQ changed: the old filters, still mixed in for a few ms.
     xfade: Option<Box<EqFade>>,
+    /// Room correction and speaker setup, after the content EQ (`crate::correction`).
+    chain: crate::correction::Chain,
     health: HealthState,
     /// Decoded audio waiting for this output (play-at time without its delay, samples, the
     /// track it belongs to). In a zone that runs far ahead for network speakers, Hearth's own
@@ -240,8 +242,12 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
     // a change between "replaced" and not is a change of the speaker filter's settings too
     s.eq.update(key.0.wrapping_mul(2).wrapping_add(replace as u64), speaker_eq.as_deref(), fmt.rate, ch);
     s.item_eq.update(key.2, ie.map(|e| &e.eq), fmt.rate, ch);
-    let eq_changed = was != (s.eq.active(), s.item_eq.active());
-    let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() {
+    let corr_version = s.output.correction_version();
+    // a changed correction rebuilds the signal path too (its step names the stages)
+    let eq_changed = was != (s.eq.active(), s.item_eq.active()) || s.chain.version() != corr_version;
+    let corr = s.output.correction();
+    s.chain.update(corr_version, corr.as_deref(), fmt.rate, ch);
+    let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() && !s.chain.active() {
         (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
     } else {
         scaled.clear();
@@ -272,8 +278,13 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
                 s.xfade = None;
             }
         }
+        // the room correction and speaker setup, then clipping is judged on what the device gets
+        s.chain.process(scaled);
         (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     };
+    if clipped {
+        s.output.note_clip();
+    }
     if let Err(e) = res {
         tracing::error!("output {} failed: {e:#}", s.output.id);
         s.failed = true;
@@ -507,7 +518,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, chain: crate::correction::Chain::new(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -1170,6 +1181,35 @@ impl Player {
                 let how = if e.replace { "instead of the speaker's EQ" } else if o.eq().is_some_and(|x| x.is_active()) { "added to the speaker's EQ" } else { "the speaker has no EQ of its own" };
                 let whose = e.owner_name.as_ref().map(|n| format!("{n}'s ")).unwrap_or_default();
                 steps.push(Step::new("eq", Some(Quality::Enhanced), format!("EQ · {} · {whose}{}", e.scope, e.label)).detail(how.to_string()));
+            }
+            if s.chain.active() {
+                if let Some(c) = o.correction() {
+                    let ids = s.chain.stage_ids();
+                    let corr: Vec<&str> = ids.iter().filter(|i| matches!(**i, "peq" | "fir")).copied().collect();
+                    let spk: Vec<&str> = ids.iter().filter(|i| !matches!(**i, "peq" | "fir")).copied().collect();
+                    let rate = fmt.rate as f64;
+                    if !corr.is_empty() || c.headroom_db(rate) != 0.0 {
+                        let mut parts = Vec::new();
+                        if corr.contains(&"peq") {
+                            let n = c.peq.iter().filter(|b| b.band.enabled).count();
+                            parts.push(format!("{n} band{}", if n == 1 { "" } else { "s" }));
+                        }
+                        if corr.contains(&"fir") {
+                            parts.push("convolution".to_string());
+                        }
+                        let label = if parts.is_empty() { "Room correction".to_string() } else { format!("Room correction · {}", parts.join(" · ")) };
+                        let mut st = Step::new("correction", Some(Quality::Enhanced), label);
+                        let h = c.headroom_db(rate);
+                        if h != 0.0 {
+                            st = st.detail(format!("headroom {h:+.1} dB{}", if c.headroom.auto { " (automatic)" } else { "" }));
+                        }
+                        steps.push(st);
+                    }
+                    if !spk.is_empty() {
+                        let names: Vec<&str> = spk.iter().map(|i| match *i { "crossover" => "crossover", "routing" => "routing", "level" => "levels", "delay" => "distances", _ => "" }).filter(|n| !n.is_empty()).collect();
+                        steps.push(Step::new("speakers", Some(Quality::Enhanced), "Speaker setup").detail(names.join(", ")));
+                    }
+                }
             }
             let mut sink_steps = s.sink.signal_steps();
             if let (Some(sb), Some(ob)) = (src.and_then(|s| s.bits).filter(|_| lossless_src), s.sink.output_bits()) {
