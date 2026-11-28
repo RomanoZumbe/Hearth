@@ -10,7 +10,14 @@
 //! - `PUT /api/spotify/devices`: which speakers appear in the Spotify app, and their names.
 //! - `GET /api/spotify/devices/{id}/socket?key=…`: the WebSocket of a device's player page
 //!   (`web/spotify/player.html`) in its hidden browser. Open to everyone, checked by the
-//!   device's secret key: the page gets the account's access tokens through it.
+//!   device's secret key: the page gets the account's access tokens through it, reports what
+//!   plays and the SDK's volume, and gets Hearth's commands.
+//! - `PUT /api/spotify/options`: playback options (`volume_follows`).
+//! - `POST /api/zones/{id}/spotify/play`: play a Spotify album, playlist, artist or track on
+//!   the zone's Spotify device (`{kind, id, start}`).
+//! - `POST /api/zones/{id}/spotify/transfer`: move what Spotify plays elsewhere to the zone.
+//! - `GET /api/spotify/library`: the account's playlists and saved albums.
+//! - `GET /api/spotify/playlists/{id}`: a playlist and its tracks.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -48,7 +55,70 @@ pub async fn status(State(s): State<AppState>) -> ApiResult<Value> {
         "https_port": s.https_port,
         "devices": s.spotify.devices.statuses(),
         "max_devices": crate::spotify::devices::MAX_DEVICES,
+        "options": crate::spotify::playback::options(s.zones.settings()),
     })))
+}
+
+pub async fn set_options(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(o): Json<crate::spotify::playback::Options>) -> ApiResult<Value> {
+    may_configure(&s, &who)?;
+    crate::spotify::playback::set_options(s.zones.settings(), &o)?;
+    Ok(Json(json!({ "options": o })))
+}
+
+/// The zone's Spotify device, ready in the Spotify app (its Spotify id), or why not.
+fn device_for(s: &AppState, zone: &str) -> Result<(std::sync::Arc<crate::spotify::devices::Device>, String), ApiError> {
+    if !s.spotify.account.connected() {
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming → Spotify)".into()));
+    }
+    let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| {
+        ApiError(StatusCode::CONFLICT, "this zone has no Spotify device: add one for its speaker in Settings → Streaming → Spotify".into())
+    })?;
+    let sid = dev.status().spotify_id.ok_or_else(|| ApiError(StatusCode::CONFLICT, format!("{} isn't ready in Spotify yet", dev.conf.name)))?;
+    Ok((dev, sid))
+}
+
+#[derive(Deserialize)]
+pub struct PlayBody {
+    kind: String,
+    id: String,
+    #[serde(default)]
+    start: usize,
+}
+
+pub async fn zone_play(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<Who>, Json(b): Json<PlayBody>) -> Result<StatusCode, ApiError> {
+    crate::api::may_play(&s, &who, &zone, true)?;
+    crate::zonelimits::require_play(&s, &who, &zone)?;
+    let body = crate::spotify::webapi::play_body(&b.kind, &b.id, b.start).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let (dev, sid) = device_for(&s, &zone)?;
+    let account = s.spotify.account.clone();
+    blocking(move || crate::spotify::webapi::play(&account, &sid, &body)).await?;
+    s.spotify.devices.started_from_hearth(&dev);
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn zone_transfer(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<Who>) -> Result<StatusCode, ApiError> {
+    crate::api::may_play(&s, &who, &zone, true)?;
+    crate::zonelimits::require_play(&s, &who, &zone)?;
+    let (dev, sid) = device_for(&s, &zone)?;
+    let account = s.spotify.account.clone();
+    blocking(move || crate::spotify::webapi::transfer(&account, &sid)).await?;
+    s.spotify.devices.started_from_hearth(&dev);
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn library(State(s): State<AppState>) -> ApiResult<Value> {
+    if !s.spotify.account.connected() {
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected".into()));
+    }
+    let account = s.spotify.account.clone();
+    let (playlists, albums) = blocking(move || Ok((crate::spotify::webapi::playlists(&account)?, crate::spotify::webapi::saved_albums(&account)?))).await?;
+    Ok(Json(json!({ "playlists": playlists, "albums": albums })))
+}
+
+pub async fn playlist(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let account = s.spotify.account.clone();
+    let (playlist, tracks) = blocking(move || crate::spotify::webapi::playlist(&account, &id)).await?;
+    Ok(Json(json!({ "playlist": playlist, "tracks": tracks })))
 }
 
 pub async fn set_devices(State(s): State<AppState>, Json(list): Json<Vec<crate::spotify::devices::DeviceConf>>) -> ApiResult<Value> {
@@ -72,7 +142,8 @@ pub async fn socket(State(s): State<AppState>, Path(id): Path<String>, Query(q):
         return ApiError(StatusCode::FORBIDDEN, "not this device's page".into()).into_response();
     };
     let account = s.spotify.account.clone();
-    upgrade.on_upgrade(move |ws| page_session(ws, dev, account))
+    let devices = s.spotify.devices.clone();
+    upgrade.on_upgrade(move |ws| page_session(ws, dev, account, devices))
 }
 
 /// The SDK's script (`HEARTH_SPOTIFY_SDK` for tests).
@@ -90,7 +161,12 @@ async fn token_message(account: &std::sync::Arc<crate::spotify::account::Account
 
 /// One player page: it says when the SDK made the device (or lost it) and asks for tokens;
 /// Hearth answers and sends its commands.
-async fn page_session(mut ws: WebSocket, dev: std::sync::Arc<crate::spotify::devices::Device>, account: std::sync::Arc<crate::spotify::account::Account>) {
+async fn page_session(
+    mut ws: WebSocket,
+    dev: std::sync::Arc<crate::spotify::devices::Device>,
+    account: std::sync::Arc<crate::spotify::account::Account>,
+    devices: std::sync::Arc<crate::spotify::devices::Devices>,
+) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let ticket = dev.page_connected(tx.clone());
     let mut init = token_message(&account).await;
@@ -119,6 +195,18 @@ async fn page_session(mut ws: WebSocket, dev: std::sync::Arc<crate::spotify::dev
                     "ready" => dev.sdk_ready(v["device_id"].as_str().map(str::to_string)),
                     "not_ready" => dev.sdk_ready(None),
                     "error" => dev.sdk_error(v["kind"].as_str().unwrap_or(""), v["message"].as_str().unwrap_or("")),
+                    "state" => {
+                        let st = serde_json::from_value::<crate::spotify::playback::PageState>(v["state"].clone()).ok();
+                        let (d, dv) = (devices.clone(), dev.clone());
+                        // zone commands may wait on a zone's thread: not on this socket's task
+                        tokio::task::spawn_blocking(move || d.on_state(&dv, st));
+                    }
+                    "volume" => {
+                        if let Some(x) = v["value"].as_f64() {
+                            let (d, dv) = (devices.clone(), dev.clone());
+                            tokio::task::spawn_blocking(move || d.on_volume(&dv, x as f32));
+                        }
+                    }
                     _ => {}
                 }
             }

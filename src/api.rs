@@ -183,6 +183,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/spotify/account", axum::routing::delete(crate::spotify::web::disconnect))
         .route("/api/spotify/devices", axum::routing::put(crate::spotify::web::set_devices))
         .route("/api/spotify/devices/{id}/socket", get(crate::spotify::web::socket))
+        .route("/api/spotify/options", axum::routing::put(crate::spotify::web::set_options))
+        .route("/api/spotify/library", get(crate::spotify::web::library))
+        .route("/api/spotify/playlists/{id}", get(crate::spotify::web::playlist))
+        .route("/api/zones/{id}/spotify/play", post(crate::spotify::web::zone_play))
+        .route("/api/zones/{id}/spotify/transfer", post(crate::spotify::web::zone_transfer))
         .route("/api/services", get(services_status))
         .route("/api/services/{svc}", post(service_configure).delete(service_remove))
         .route("/api/services/{svc}/search", get(service_search))
@@ -3174,6 +3179,10 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         Control::PlayPause if !playing => crate::zonelimits::require_play(&s, &who, &id)?,
         _ => {}
     }
+    // a zone playing one of Hearth's Spotify devices: Spotify is the queue (Spotify Connect)
+    if let Some(r) = spotify_control(&s, &id, &c).await? {
+        return Ok(r);
+    }
     let snap = s.zones.snapshot(&id);
     let current = snap.as_ref().and_then(|z| z.now_playing.clone()).map(|q| crate::activity::what(&[q]));
     let logged = match &c {
@@ -3209,6 +3218,48 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         crate::activity::log(&s, &who, kind, Some(&id), None, text);
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Controls on a zone that plays a Spotify device go to Spotify (the page, or the Web API for
+/// shuffle and repeat); `None` for every other zone.
+async fn spotify_control(s: &AppState, zone: &str, c: &Control) -> Result<Option<StatusCode>, ApiError> {
+    let on_spotify = s.zones.snapshot(zone).and_then(|z| z.input).is_some_and(|i| i.starts_with("spotify:"));
+    if !on_spotify {
+        return Ok(None);
+    }
+    let (action, value) = match c {
+        Control::Play => ("play", None),
+        Control::Pause => ("pause", None),
+        Control::PlayPause => ("playpause", None),
+        Control::Next => ("next", None),
+        Control::Previous => ("previous", None),
+        Control::Seek { position_ms } => ("seek", Some(*position_ms)),
+        Control::Stop => ("stop", None),
+        Control::Shuffle { .. } | Control::Repeat { .. } => {
+            let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| not_found("Spotify device"))?;
+            let sid = dev.status().spotify_id.ok_or_else(|| ApiError(StatusCode::CONFLICT, format!("{} isn't ready in Spotify", dev.conf.name)))?;
+            let account = s.spotify.account.clone();
+            let c2 = match c {
+                Control::Shuffle { enabled } => Ok(*enabled),
+                Control::Repeat { mode } => Err(match mode {
+                    Repeat::Off => "off",
+                    Repeat::All => "context",
+                    Repeat::One => "track",
+                }),
+                _ => unreachable!(),
+            };
+            blocking(move || match c2 {
+                Ok(on) => crate::spotify::webapi::shuffle(&account, &sid, on),
+                Err(mode) => crate::spotify::webapi::repeat(&account, &sid, mode),
+            })
+            .await?;
+            return Ok(Some(StatusCode::NO_CONTENT));
+        }
+        _ => return Ok(None),
+    };
+    let (devices, zone2) = (s.spotify.devices.clone(), zone.to_string());
+    let handled = blocking(move || devices.control(&zone2, action, value)).await?;
+    Ok(handled.then_some(StatusCode::NO_CONTENT))
 }
 
 #[derive(Deserialize)]

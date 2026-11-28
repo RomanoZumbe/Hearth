@@ -28,11 +28,9 @@ Hearth can browse the TIDAL and Spotify catalogues next to your own library:
   play it.
 - **Spotify plays through Hearth.** Hearth is becoming a Spotify Connect speaker: your zones
   appear as devices ("Hearth – Kitchen") in the Spotify app and play on every kind of speaker,
-  Sonos included, in sync. This is being built
-  ([plan](../plan/spotify-connect.md)): the account login and the devices exist, but they
-  haven't been tried with a real Spotify account yet. Showing what they play in Now Playing,
-  their controls, and starting Spotify from Hearth's own pages follow. Spotify no
-  longer plays through the Sonos app's account.
+  Sonos included, in sync. Built and tested against stand-ins, but not yet tried with a real
+  Spotify account ([plan](../plan/spotify-connect.md)). Spotify no longer plays through the
+  Sonos app's account.
 
 ### Setting up
 
@@ -64,11 +62,28 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
 - The server needs **Chromium** (with Widevine, which Spotify's player needs) and
   **PipeWire or PulseAudio**. Without them, see `spotify_browser` and `spotify_audio` in the
   [configuration](configuration.md#spotify-devices).
-- What a device plays arrives as a live input, "Spotify (name)", that any zone can play.
-  Until a later update switches the zone by itself, pick that input on the zone.
+- What a device plays arrives as a live input, "Spotify (name)". When Spotify starts playing
+  on a device, the zone that holds its speaker switches to it by itself (it follows grouping).
+  When that zone plays something else, or someone pauses or stops it, Spotify is paused, so two
+  sources never play at once.
 - Spotify's terms allow listening only, so this input can't be recorded.
 - The card shows each device's state: starting, in the Spotify app, or what went wrong (for
   example "Premium is needed"). A browser that stops is started again.
+
+### Spotify in Hearth
+
+- **Now Playing and the player bar** show the Spotify track like a library one (title, artist,
+  album, cover, position) with a green **Spotify** pill. The **queue** shows Spotify's upcoming
+  tracks, read-only (change them in the Spotify app). The listening history counts the tracks.
+- **Hearth's controls** work on Spotify: play/pause, next, previous, seeking, shuffle and repeat.
+- **Volume:** with **Spotify controls the zone volume** (on by default), the Spotify app's volume
+  slider moves the zone's volume and Hearth's volume moves the slider back, within each speaker's volume range.
+  Switched off, the slider changes nothing. Either way the music reaches Hearth at full
+  level. When Spotify takes over a zone, the zone's volume wins, so nothing starts loud.
+- **Playing from Hearth:** Play on a Spotify album, playlist or track starts it on the current
+  zone's Spotify device. **Your Spotify** (Playlists → Your Spotify) lists your playlists and
+  saved albums; **Move here** moves what Spotify plays elsewhere (your phone) to the current
+  zone. A zone without a device says how to add one.
 
 ## Other keys in Settings → Streaming
 

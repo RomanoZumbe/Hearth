@@ -1570,10 +1570,7 @@ function queue(body, msg) {
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
 function playService(service, kind, id, start = 0) {
-  if (service === "spotify") {
-    toast("Spotify plays through Hearth's Spotify devices: pick a \"Hearth – …\" device in the Spotify app. Starting Spotify from Hearth comes in a later update.", true);
-    return;
-  }
+  if (service === "spotify") return playSpotify(kind, id, start);
   const z = needZone();
   if (!z) return;
   if (!z.streaming) {
@@ -1583,6 +1580,19 @@ function playService(service, kind, id, start = 0) {
   attempt(() => post(`/zones/${z.id}/play_service`, { service, kind, id, start }), `Playing on ${z.name} via Sonos`);
 }
 const isLive = (item) => item.source === "radio" || item.source === "capture";
+/// Play a Spotify album, playlist, artist or track on the current zone's Spotify device
+/// (Spotify Connect: Spotify's Web API starts it there).
+function playSpotify(kind, id, start = 0) {
+  const z = needZone();
+  if (!z) return;
+  return attempt(() => post(`/zones/${z.id}/spotify/play`, { kind, id, start }), `Playing on ${z.name} via Spotify`);
+}
+/// Move what Spotify plays elsewhere (a phone) to the current zone.
+function spotifyMoveHere() {
+  const z = needZone();
+  if (!z) return;
+  return attempt(() => post(`/zones/${z.id}/spotify/transfer`, {}), `Spotify moves to ${z.name}`);
+}
 /// What a zone shows as playing: a live input's item, with the track its source reported
 /// (a PC's media player, a phone) laid over it, so it looks like a library track.
 function shownItem(z) {
@@ -3267,11 +3277,12 @@ function buildPlayer() {
   P.prev = h("button", { "data-need-off": "control", class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev"));
   P.next = h("button", { "data-need-off": "control", class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next"));
   P.shuffle = h("button", { "data-need-off": "control", class: "icon-btn sm p-shuffle", title: "Shuffle", onclick: () => {
-    const z = currentZone(); if (z) control("shuffle", { enabled: !z.shuffle });
+    const z = currentZone(); if (z) control("shuffle", { enabled: z.spotify ? !z.spotify.shuffle : !z.shuffle });
   } }, icon("shuffle"));
   P.repeat = h("button", { "data-need-off": "control", class: "icon-btn sm p-repeat", title: "Repeat", onclick: () => {
     const z = currentZone(); if (!z) return;
-    control("repeat", { mode: { off: "all", all: "one", one: "off" }[z.repeat] });
+    const now = z.spotify ? { off: "off", context: "all", track: "one" }[z.spotify.repeat] : z.repeat;
+    control("repeat", { mode: { off: "all", all: "one", one: "off" }[now] });
   } }, icon("repeat"));
   P.repeatOne = h("span", { class: "small p-repeat", style: { marginLeft: "-8px", fontWeight: 700, color: "var(--accent)" } });
   P.cur = h("span", {}, "0:00");
@@ -3282,12 +3293,12 @@ function buildPlayer() {
     P.seeking = true;
     setRangeFill(P.seek);
     const z = currentZone();
-    if (z?.now_playing) P.cur.textContent = fmtTime((+P.seek.value / 1000) * z.now_playing.duration_ms);
+    if (z?.now_playing) P.cur.textContent = fmtTime((+P.seek.value / 1000) * (shownItem(z)?.duration_ms || 0));
   });
   P.seek.addEventListener("change", () => {
     const z = currentZone();
     P.seeking = false;
-    if (z?.now_playing) control("seek", { position_ms: Math.round((+P.seek.value / 1000) * z.now_playing.duration_ms) });
+    if (z?.now_playing) control("seek", { position_ms: Math.round((+P.seek.value / 1000) * (shownItem(z)?.duration_ms || 0)) });
   });
   P.fmt = h("button", { class: "fmt", type: "button", onclick: (e) => { const z = currentZone(); if (z?.signal_path) openSignalPath(e.currentTarget, z.id); } });
   P.zoneCtl = h("div", { class: "zone-ctl" });
@@ -3399,6 +3410,7 @@ function renderPlayer() {
   const live = np && isLive(np);
   const medChip = live && z.medium && z.input ? mediumChip(z.medium, "in-bar", (e) => { e.stopPropagation(); const id = z.input; if (id) mediumPicker(e.currentTarget, id, z.medium, (m) => attempt(() => api(`/inputs/${encodeURIComponent(id)}/medium`, { method: "PUT", body: { medium: m.id } }))); }) : null;
   if (live && np.listening) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist, " ", h("span", { class: "rec-mini rec-listening", title: "Recognising the track with AcoustID" }, "Listening…"));
+  else if (live && np.recognized && z.spotify) P.sub.append(h("span", { class: "live-pill sp-pill", title: `Spotify on ${z.spotify.name}` }, "Spotify"), " ", [np.artist, np.album].filter(Boolean).join(" · "));
   else if (live && np.recognized) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", [np.artist, np.album].filter(Boolean).join(" · "), " ", recChip(np.recognized, "rec-mini"));
   else if (live) P.sub.append(h("span", { class: "live-pill" }, "LIVE"), " ", z.live_title || np.artist);
   else if (np && np.album_id) P.sub.append(np.artist, " · ", h("a", { href: `#/album/${np.album_id}` }, np.album), ...[itemEqChip(z, "in-bar")].filter(Boolean));
@@ -3414,7 +3426,14 @@ function renderPlayer() {
   P.repeatOne.textContent = z?.repeat === "one" ? "1" : "";
   P.seek.disabled = !np || live || !np.duration_ms;
   P.dur.textContent = live && !np.recognized?.duration_ms ? "LIVE" : np ? fmtTime(np.duration_ms) : "0:00";
-  P.shuffle.disabled = P.repeat.disabled = !!z?.external || live;
+  P.shuffle.disabled = P.repeat.disabled = !!z?.external || (live && !z?.spotify);
+  if (z?.spotify) {
+    // Spotify is the queue here (Spotify Connect): its shuffle, repeat and seeking
+    P.shuffle.classList.toggle("on", !!z.spotify.shuffle);
+    P.repeat.classList.toggle("on", z.spotify.repeat !== "off");
+    P.repeatOne.textContent = z.spotify.repeat === "track" ? "1" : "";
+    P.seek.disabled = !np?.duration_ms;
+  }
   if (z?.external) {
     P.fmt.textContent = z.external;
     P.fmt.className = "fmt";
@@ -3629,7 +3648,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags") || (r.name === "p" && a.dataset.route === `p/${r.arg.split("/").slice(0, 2).join("/")}`);
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, spotify: renderSpotify, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -3834,7 +3853,7 @@ async function renderStreamingAlbum(svc, id, token) {
           h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
           linkBtn),
         svc === "spotify" ? h("div", { class: "small muted", style: { marginTop: "10px" } },
-          "Spotify plays through Hearth's Spotify devices: pick a \"Hearth – …\" device in the Spotify app.")
+          "Plays on the current zone's Spotify device (Settings → Streaming → Spotify).")
           : z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
             `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null))),
     h("table", { class: "tracks" }, tbody));
@@ -5972,8 +5991,41 @@ function saveQueuePicker(anchor, z) {
   });
 }
 
+// ---------- Your Spotify (Spotify Connect plan, phase 5) ----------
+async function renderSpotify(arg, token) {
+  if (arg.startsWith("playlist/")) {
+    const id = arg.slice(9);
+    const r = await api(`/spotify/playlists/${encodeURIComponent(id)}`);
+    if (stale(token)) return;
+    const rows = r.tracks.map((t, i) => h("tr", { class: "sp-track", ondblclick: () => playSpotify("playlist", id, i) },
+      h("td", { class: "num" }, i + 1),
+      h("td", {}, h("div", { class: "ellipsis" }, t.title), h("div", { class: "small muted ellipsis" }, [t.artist, t.album].filter(Boolean).join(" · "))),
+      h("td", { class: "dur" }, fmtTime(t.duration_ms)),
+      h("td", {}, h("button", { class: "icon-btn sm", title: "Play from here", "data-action": "sp-play-from", onclick: () => playSpotify("playlist", id, i) }, icon("play")))));
+    return show(pageHead(h("div", { class: "album-head" },
+      urlArt(r.playlist.cover, r.playlist.name),
+      h("div", { class: "album-meta" },
+        h("div", { class: "kicker" }, "Playlist", h("span", { class: "src-pill" }, "Spotify")),
+        h("h1", {}, r.playlist.name),
+        h("div", { class: "facts" }, [r.playlist.owner, `${r.playlist.tracks} tracks`].filter(Boolean).join(" · ")),
+        h("div", { class: "actions" }, h("button", { class: "btn primary", "data-action": "sp-play", onclick: () => playSpotify("playlist", id, 0) }, icon("play"), "Play"))))),
+      h("table", { class: "tracks" }, h("tbody", {}, rows)));
+  }
+  const lib = await api("/spotify/library");
+  if (stale(token)) return;
+  const plCards = lib.playlists.map((p) => h("a", { class: "pl-card sp-pl", href: `#/spotify/playlist/${encodeURIComponent(p.id)}` },
+    p.cover ? h("img", { class: "pl-icon", src: p.cover, alt: "", loading: "lazy" }) : h("div", { class: "pl-icon" }, icon("list")),
+    h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name), h("div", { class: "small muted" }, `${p.tracks} tracks${p.owner ? ` · ${p.owner}` : ""}`))));
+  show(h("div", { class: "view-head" }, h("h1", {}, "Your Spotify"), h("span", { class: "spacer" }),
+      h("button", { class: "btn ghost small", "data-action": "sp-move-here", title: "Move what Spotify plays (on your phone, elsewhere) to this zone", onclick: spotifyMoveHere }, icon("speaker"), "Move here")),
+    h("div", { class: "section-title" }, "Playlists"),
+    plCards.length ? h("div", { class: "pl-grid" }, plCards) : h("div", { class: "muted" }, "No playlists."),
+    h("div", { class: "section-title" }, "Saved albums"),
+    lib.albums.length ? h("div", { class: "grid" }, lib.albums.map(albumCard)) : h("div", { class: "muted" }, "No saved albums."));
+}
+
 async function renderPlaylists(_arg, token) {
-  const [pls, favs] = await Promise.all([api("/playlists"), loadFavs()]);
+  const [pls, favs, sp] = await Promise.all([api("/playlists"), loadFavs(), api("/spotify").catch(() => null)]);
   if (stale(token)) return;
   const newBtn = h("button", { class: "btn primary small", "data-need": "playlists", onclick: async () => {
     const name = window.prompt("Playlist name");
@@ -5989,7 +6041,8 @@ async function renderPlaylists(_arg, token) {
       p.visibility !== "shared" ? h("span", { class: `badge pl-vis pl-${p.visibility}` }, VIS_NAME[p.visibility]) : null)));
   const favTracks = favs?.tracks || [];
   show(
-    h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }), newBtn),
+    h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }),
+      sp?.account?.connected ? h("a", { class: "btn ghost small", href: "#/spotify", "data-action": "your-spotify" }, "Your Spotify") : null, newBtn),
     pls.length ? h("div", { class: "pl-grid" }, cards) : h("p", { class: "muted" }, "No playlists yet. Create one here, add tracks from any album with the list button, or save a zone's queue."),
     h("div", { class: "section-title" }, "Favourite tracks"),
     favTracks.length
@@ -7899,6 +7952,13 @@ function renderQueue(fromEvent = false) {
     Plugins.slot("queue.actions", { zone: z }),
     z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   const party = z.party ? partyPanel(z) : null;
+  if (z.spotify) {
+    const np = shownItem(z);
+    return show(head, h("div", { class: "muted small", style: { margin: "-10px 0 14px" } }, `Spotify plays on ${z.spotify.name}; the queue is Spotify's (change it in the Spotify app).`),
+      h("ol", { class: "queue-list queue-page sp-queue" },
+        np ? h("li", { class: "current" }, itemArt(np), h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, np.title, h("span", { class: "src-pill" }, "Spotify")), h("div", { class: "qs ellipsis" }, [np.artist, np.album].filter(Boolean).join(" · "))), h("span", { class: "qd" }, np.duration_ms ? fmtTime(np.duration_ms) : "")) : null,
+        z.spotify.next.map((t) => h("li", {}, h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, t.title), h("div", { class: "qs ellipsis" }, t.artist))))));
+  }
   if (!z.queue.length) return show(head, party, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), z.party ? "Add something: in party mode it's a request, and requests take turns." : "Pick an album to start playing."));
   const remaining = z.queue.slice((z.index ?? 0) + 1).reduce((a, q) => a + q.duration_ms, 0);
   const list = h("ol", { class: "queue-list queue-page" });
@@ -7939,7 +7999,7 @@ function renderQueue(fromEvent = false) {
 }
 function queueSig(z) {
   if (!z) return "";
-  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, PEOPLE.v, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, PEOPLE.v, z.spotify, z.recognized?.title, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
 }
 /// May this person reorder or remove this queue item? (everything with "reorder"; else what
 /// they queued themselves)
@@ -8879,7 +8939,14 @@ function spotifyDevicesBox(info) {
       "Each speaker you pick appears in the Spotify app under its name and plays what you start there. Each one runs a hidden browser with Spotify's own player (150–250 MB of memory): on a Raspberry Pi 3, pick one. The sound is only listened to, never recorded."),
     info.account.connected ? null : h("p", { class: "small muted" }, "They start once your Spotify account is connected."),
     rows.length ? h("div", { class: "device-list" }, lines.map((l) => l.el)) : h("div", { class: "empty" }, "No speakers yet."),
-    h("div", { class: "actions" }, save));
+    h("div", { class: "actions" }, save),
+    (() => {
+      const follows = h("input", { type: "checkbox", "data-option": "volume_follows", checked: info.options?.volume_follows !== false, "aria-label": "Spotify controls the zone volume" });
+      follows.addEventListener("change", () => attempt(() => api("/spotify/options", { method: "PUT", body: { volume_follows: follows.checked } }), follows.checked ? "Spotify's volume slider moves the zone's volume" : "Spotify's volume slider changes nothing in Hearth"));
+      return h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, follows, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Spotify controls the zone volume"),
+        h("div", { class: "small muted" }, "The volume slider in the Spotify app moves the zone's volume, and Hearth's volume moves the slider. Off: the slider changes nothing.")));
+    })());
 }
 
 function spotifyStateText(d) {

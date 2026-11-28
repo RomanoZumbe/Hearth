@@ -7,8 +7,8 @@ LOG = sys.argv[2]
 PORT = 18600
 calls = []
 
-def log(path, auth):
-    calls.append({"path": path, "auth": auth})
+def log(path, auth, method="GET", body=None):
+    calls.append({"path": path, "auth": auth, "method": method, "body": body})
     json.dump(calls, open(LOG, "w"))
 
 def art(id_, base):
@@ -40,6 +40,9 @@ S_ALBUM = {"id": "abc", "name": "Origin of Symmetry", "album_type": "album", "re
            "artists": [{"id": "m", "name": "Muse"}], "images": [{"url": "https://i.example/oos-640", "width": 640}]}
 S_TRACKS = [{"id": "t1", "name": "New Born", "track_number": 1, "disc_number": 1, "duration_ms": 363000, "artists": [{"id": "m", "name": "Muse"}]},
             {"id": "t2", "name": "Bliss", "track_number": 2, "disc_number": 1, "duration_ms": 252000, "artists": [{"id": "m", "name": "Muse"}]}]
+
+S_PLAYLIST = {"id": "p1", "name": "Road Trip", "owner": {"display_name": "Test Listener"}, "tracks": {"total": 2},
+              "images": [{"url": "https://i.example/road", "width": 300}]}
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -89,6 +92,19 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "invalid_client", "error_description": "Invalid client"}, 401)
             return self.send_json({"access_token": "TOKEN", "token_type": "Bearer", "expires_in": 3600})
         self.send_json({}, 404)
+
+    def do_PUT(self):
+        """The Web API's player: play on a device, transfer, shuffle, repeat (logged with body)."""
+        n = int(self.headers.get("content-length", 0)); body = self.rfile.read(n).decode()
+        auth = self.headers.get("authorization", "")
+        log(self.path, auth, "PUT", json.loads(body) if body.strip() else None)
+        u = urllib.parse.urlparse(self.path); p = u.path
+        if p.startswith("/spotify/v1/"):
+            if auth.removeprefix("Bearer ") not in SP["access"]:
+                return self.send_json({"error": {"status": 401, "message": "The access token expired"}}, 401)
+            if p in ("/spotify/v1/me/player/play", "/spotify/v1/me/player", "/spotify/v1/me/player/shuffle", "/spotify/v1/me/player/repeat"):
+                self.send_response(204); self.send_header("content-length", "0"); self.end_headers(); return
+        self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query); p = u.path
@@ -152,6 +168,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"id": "m", "name": "Muse", "images": [{"url": "https://i.example/muse", "width": 640}]})
             if path == "/artists/m/albums":
                 return self.send_json({"items": [S_ALBUM], "next": None})
+            # the account's library (Spotify Connect plan, phase 5)
+            if path == "/me/playlists":
+                return self.send_json({"items": [S_PLAYLIST], "next": None})
+            if path == "/playlists/p1":
+                return self.send_json(S_PLAYLIST)
+            if path == "/playlists/p1/tracks":
+                return self.send_json({"items": [{"track": dict(t, album=S_ALBUM)} for t in S_TRACKS] + [{"track": None}], "next": None})
+            if path == "/me/albums":
+                return self.send_json({"items": [{"album": S_ALBUM}], "next": None})
             return self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
         self.send_json({}, 404)
 

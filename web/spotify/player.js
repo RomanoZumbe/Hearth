@@ -4,7 +4,10 @@
 //
 // Talks to Hearth over /api/spotify/devices/{id}/socket?key=… (the key is in this page's
 // address): Hearth sends {type:"init", name, sdk, token} and answers {type:"token"} requests;
-// the page reports ready / not_ready (with Spotify's device id) and the SDK's errors.
+// the page reports ready / not_ready (with Spotify's device id) and the SDK's errors, what
+// plays ({type:"state"}, the SDK's player_state_changed made small) and the SDK's volume
+// ({type:"volume"}, what the Spotify app's slider set). Hearth's controls arrive as
+// {type:"cmd", action: pause | resume | next | previous | seek | volume, value}.
 
 const q = new URLSearchParams(location.search);
 const device = q.get("device") || "";
@@ -24,15 +27,67 @@ function token() {
   return new Promise((resolve) => { waiting.push(resolve); send({ type: "token" }); });
 }
 
+/** The SDK's state, made small for Hearth (null: nothing plays here). */
+export function compact(state) {
+  if (!state) return null;
+  const w = state.track_window || {};
+  const t = w.current_track;
+  const track = (x, duration) => x && {
+    uri: x.uri || "",
+    name: x.name || "",
+    artists: (x.artists || []).map((a) => a.name).filter(Boolean).join(", "),
+    album: x.album?.name || "",
+    image: [...(x.album?.images || [])].sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url || null,
+    duration_ms: duration ?? x.duration_ms ?? 0,
+  };
+  return {
+    paused: !!state.paused,
+    position_ms: Math.max(0, Math.round(state.position || 0)),
+    shuffle: !!state.shuffle,
+    repeat: state.repeat_mode | 0,
+    track: track(t, state.duration),
+    next: (w.next_tracks || []).slice(0, 10).map((x) => track(x)),
+  };
+}
+
+let lastVolume = null;
+/** The SDK's volume follows the Spotify app's slider: tell Hearth when it changes. */
+function watchVolume() {
+  setInterval(async () => {
+    if (!player || !readyId) return;
+    let v;
+    try { v = await player.getVolume(); } catch { return; }
+    if (typeof v !== "number") return;
+    if (lastVolume === null || Math.abs(v - lastVolume) > 0.004) { lastVolume = v; send({ type: "volume", value: v }); }
+  }, 500);
+}
+
+/** Hearth's controls. */
+function command(msg) {
+  if (!player) return;
+  const a = msg.action;
+  const run = {
+    pause: () => player.pause(),
+    resume: () => player.resume(),
+    next: () => player.nextTrack(),
+    previous: () => player.previousTrack(),
+    seek: () => player.seek(Math.max(0, Number(msg.value) || 0)),
+    volume: () => { const v = Math.min(1, Math.max(0, Number(msg.value) || 0)); lastVolume = v; return player.setVolume(v); },
+  }[a];
+  if (run) Promise.resolve(run()).catch((e) => send({ type: "error", kind: "playback_error", message: `${a}: ${e?.message || e}` }));
+}
+
 function makePlayer(init) {
   const SP = globalThis.Spotify;
   player = new SP.Player({ name: init.name, getOAuthToken: (cb) => { token().then(cb); }, volume: 1.0 });
   player.addListener("ready", ({ device_id }) => { readyId = device_id; say(`Ready: ${init.name}`); send({ type: "ready", device_id }); });
+  player.addListener("player_state_changed", (state) => send({ type: "state", state: compact(state) }));
   player.addListener("not_ready", ({ device_id }) => { readyId = null; say("Offline"); send({ type: "not_ready", device_id }); });
   for (const kind of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
     player.addListener(kind, ({ message }) => { say(`${kind}: ${message}`); send({ type: "error", kind, message: String(message || "") }); });
   }
   player.connect();
+  watchVolume();
 }
 
 /** Load the SDK once (it calls onSpotifyWebPlaybackSDKReady), then make the device. */
@@ -61,6 +116,8 @@ function connect() {
       start(msg);
     } else if (msg.type === "token") {
       waiting.splice(0).forEach((f) => f(msg.token));
+    } else if (msg.type === "cmd") {
+      command(msg);
     } else if (msg.type === "token_error") {
       say(`No token: ${msg.error}`);
     }
