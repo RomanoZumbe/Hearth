@@ -1,0 +1,65 @@
+# Hearth documentation
+
+## Setting up
+
+- [Getting started](getting-started.md): build, configure, first start, first account,
+  running as a service, HTTPS.
+- [Configuration](configuration.md): every option in `hearth.toml`.
+- [Settings](settings.md): a map of the web app's settings tabs.
+
+## Listening
+
+- [Library](library.md): albums, artists, For you, album and artist pages, artwork,
+  playlists, favourites, how music came into the library.
+- [Search](search.md): the query language and the filter builder.
+- [Tags and genres](tags.md): categories, automatic genres, tag pages.
+- [Playback](playback.md): the player bar, Now Playing, VU meters, the queue, signal path,
+  ReplayGain, sleep timer, alarms, keyboard shortcuts.
+- [Zones and grouping](zones.md): zones, groups, transfer, names, sync and calibration,
+  volume.
+- [EQ](eq.md): parametric EQ per speaker, presets, EQ per album or track.
+- [History and reports](history.md): what you played, charts, year in review.
+- [Streaming and radio](streaming-and-radio.md): internet radio, TIDAL and Spotify.
+
+## Speakers and devices
+
+- [Speakers](speakers.md): sound cards, Sonos, UPnP, MPD, Google Cast, Snapcast clients,
+  browsers, mixed groups.
+- [Bridges](bridges.md): `hearth-bridge` on other Linux machines.
+- [Android app](android.md): media controls, the phone as a speaker, sharing phone audio,
+  calibration.
+- [Raspberry Pi image](pi-image.md): a flashable speaker or server, screens, buttons, knobs and
+  remotes.
+
+## Bringing music in
+
+- [Live inputs](inputs.md): turntables, line ins, a computer's or phone's sound; recognition
+  with MPRIS and AcoustID; physical media.
+- [Recording and ripping](recording-and-ripping.md): Review, recording and the recording
+  editor, CD ripping, import settings.
+- [Covers and metadata](metadata.md): covers, editing tracks and albums, writing to files.
+
+## Look and people
+
+- [Appearance](appearance.md): themes, the theme editor, profiles, icons, layout, wave bar.
+- [Users and roles](users.md): accounts, roles, permissions, guests, PINs, tokens, party mode.
+
+## Under the hood
+
+- [How Hearth works](architecture.md): architecture and feature notes.
+- [HTTP API](api.md): the main routes.
+- [Development](development.md): building, tests, how features are made.
+
+## Not built yet
+
+- **Room correction** (measuring rooms, target curves, convolution): planned in
+  [`plan/roomcorrection.md`](../plan/roomcorrection.md).
+- **Per-person limits, activity, per-person EQ, shared sessions, change log:** the remaining
+  phases of [`plan/multiuser.md`](../plan/multiuser.md).
+- **AirPlay** and **Squeezebox** speakers.
+
+## About the screenshots
+
+The screenshots show a real Hearth library with the theme its owner uses (a Neon Tokyo
+variant with a photo wallpaper), plus a few bundled themes. The album "Northern Lights" by The
+Quiet Hours was made up for the screenshots, so that something could play.
