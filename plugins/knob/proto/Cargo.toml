@@ -1,0 +1,9 @@
+[package]
+name = "knob-proto"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Framing of the Hearth knob protocol (COBS + CRC-16/CCITT-FALSE), see ../firmware/PROTOCOL.md"
+
+[dependencies]
