@@ -215,7 +215,8 @@ check("bridge stopped: offline, outputs gone", wait(lambda: not bridges()[0]["on
 # ---- restart: same id, settings kept; --only-device restricts
 br = start_bridge("--only-device", "virtual-1", "--no-system-sound")
 try:
-    b = wait(lambda: (lambda b: b if b["online"] else None)(bridges()[0]), 15)
+    # online first, its cards a moment later (slow under emulation): wait for both
+    b = wait(lambda: (lambda b: b if b["online"] and b["outputs"] else None)(bridges()[0]), 15)
     check("restart: same bridge (id from the state file)", b and b["id"] == bid and len(bridges()) == 1, bridges())
     check("--only-device: only that card, no system sound", b and [o["dev"] for o in b["outputs"]] == ["virtual-1"] and all(i["dev"] != "system" for i in b["inputs"]), b)
     o = wait(lambda: output(C1))
