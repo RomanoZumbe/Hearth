@@ -1,0 +1,229 @@
+# Plan: Home Assistant integration
+
+Status: **planned** (2026-11-28)
+
+## Context
+You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
+picking it up now.
+
+**Your decisions (2026-11-28):**
+- **HA controls Hearth:**
+  - each zone is a `media_player` in HA;
+  - Hearth's library is in HA's media browser;
+  - services, sensors and events for automations.
+- **Announcements and TTS:** HA can play announcements and TTS on Hearth zones. The music ducks
+  or pauses, then continues.
+- **HA players as Hearth outputs:** `media_player` entities that only HA can reach become
+  Hearth outputs, and Hearth sends them its stream.
+- **Delivery:** a **custom integration** (Python), kept in this repo and installable through
+  HACS. No MQTT.
+- **Not wanted:** Hearth reacting to HA, such as amplifier power or doorbell ducking. That
+  could be a plugin later.
+
+**Already in place:**
+- **API and live events:**
+  - the REST API (`src/api.rs`);
+  - the WebSocket `/api/ws`, which pushes zone changes, positions, scans, drafts and rips
+    (`src/events.rs`);
+  - this covers almost everything a `media_player` needs.
+- **API tokens** (`src/auth.rs`): Settings → Account creates named tokens ("e.g. Home
+  Assistant"), sent as `Authorization: Bearer`. They act with their user's role and
+  permissions (`src/permissions.rs`).
+- **mDNS:** the `mdns_sd` crate is already used to find Cast and MPD devices. Hearth doesn't
+  announce itself over mDNS yet. Bridges find it over UDP 9332, which HA doesn't speak.
+- **Streams:** zone audio as an HTTP live stream (`src/stream.rs`), already used for MPD and
+  UPnP outputs. Outputs that buffer on their own (UPnP, MPD) aren't sample-synced, and HA
+  players would be the same.
+- **Zones and grouping** (`src/zone/`): grouping, queue, shuffle/repeat, sources (library,
+  radio, live inputs, playlists).
+
+## Design
+
+### Hearth announces itself
+- **mDNS:** Hearth announces `_hearth._tcp.local.` with its port, the HTTPS port, its version
+  and a stable server id (TXT records). HA's integration lists it in `zeroconf`, so HA offers
+  "Hearth found".
+- **Setting:** `mdns_announce = true` in `hearth.toml`, on by default.
+
+### The HA integration (`custom_components/hearth/`)
+- **Where:** at the **repository root** with a `hacs.json`, because HACS installs only from
+  there. It is Python and follows HA's integration rules: config flow, `DataUpdateCoordinator`
+  with push, translations, diagnostics.
+- **Setting up:**
+  - discovered over mDNS, or the address entered by hand;
+  - the login is a **link request**: HA asks Hearth for access, an admin approves it in
+    Hearth (a toast and Settings → Account → Linked apps), and Hearth issues a token for HA;
+  - pasting an existing API token works too;
+  - the token is stored in HA's config entry, and reauth runs if it's revoked.
+- **Live updates:** one WebSocket connection to `/api/ws` (`iot_class: local_push`). It
+  reconnects with backoff, and the entities show "unavailable" while Hearth is away.
+- **Entities:**
+
+| Entity | What it does |
+|---|---|
+| `media_player.<zone>` (one per zone) | play, pause, stop, next/previous, seek, volume set/step/mute, shuffle, repeat, source (live inputs, radio favourites), **grouping** (`join`/`unjoin`, `group_members`), now playing (title, artist, album, cover, position, length), **browse media**, **play media** with enqueue modes, **announce** |
+| `sensor.hearth_library` | tracks, albums, artists (attributes); state = tracks |
+| `binary_sensor.hearth_scanning` | a library scan is running |
+| `sensor.hearth_review` | drafts waiting in Review (recordings, rips) |
+| `sensor.hearth_<drive>_rip` | a CD drive's state and progress (when there are drives) |
+| `switch.<zone>_party_mode` | party mode on a zone |
+
+- **Stable ids:** a zone's entity follows its *home output*, so grouping and ungrouping don't
+  create new entities. A grouped zone shows its members in `group_members`. **Phase 1 checks**
+  that zone ids are stable across restarts and grouping, and adds such an id if needed.
+- **Covers:** HA fetches covers through the integration with the token
+  (`media_image_remotely_accessible = False`), so they don't need to be public.
+- **Media browser:** Albums, Artists, Playlists, Tags, Radio, Live inputs, Favourites, For you.
+  It pages, and has thumbnails.
+  - `play_media` takes `hearth://album/<id>`, `…/track/<id>`, `…/playlist/<id>`,
+    `…/radio/<id>`, `…/input/<id>` and plain HTTP(S) URLs.
+  - Enqueue modes: `play` / `replace` / `next` / `add` map onto the queue API.
+  - HA's other media sources (local media, radio browser) work too, because they arrive as
+    URLs.
+- **Services:**
+  - `hearth.play_search`: play the best match of a search, in Hearth's search syntax;
+  - `hearth.set_party_mode`;
+  - `hearth.snapshot` / `hearth.restore`: save and restore a zone's queue, position and
+    volume, for automations.
+- **Events on HA's bus:**
+  - `hearth_track_started` / `hearth_track_ended` (zone, track);
+  - `hearth_draft_added`;
+  - `hearth_rip_finished`.
+
+  They can be used as automation triggers.
+- **Permissions:** the HA token acts as its user. With a "user" or "listener" role, HA can do
+  only what that role allows, including the multi-user zone limits (phases 7–11). The setup
+  hint recommends an admin-approved link with the user role.
+
+### Announcements and TTS
+- **In Hearth's player:** an **announcement layer**.
+  - `POST /api/zones/{id}/announce {url, volume?, mode?}` fetches the audio (MP3, WAV, FLAC,
+    OGG: whatever HA's TTS produces), decodes it and plays it **on top of** the zone's audio.
+  - The music **ducks** (default −20 dB, set per zone) or **pauses** and then continues.
+  - An optional short chime plays first.
+- **Volume:**
+  - per zone, absolute or relative to the music, **capped** (`announce_max_volume`, default
+    60%);
+  - a zone that is off or idle plays it at the announcement volume and goes back afterwards.
+- **Several zones:** an announcement to several zones (or a group) starts at the same moment
+  on all of Hearth's own outputs, using the same reference clock as group sync. Outputs that
+  buffer on their own (UPnP, MPD, Cast, HA players) start as soon as they can.
+- **Where it goes in the chain:** after the content EQ, before room correction and the speaker
+  setup when those exist. So announcements are corrected too, but album EQ doesn't colour them.
+- **Safety:**
+  - only callers with the zone-control right;
+  - URLs only `http(s)`, with a size and length limit (e.g. 10 MB / 5 min);
+  - Hearth's own address and private ranges only for HA's URL (HA serves TTS on the LAN);
+  - announcements are never recorded or counted as plays.
+- **The HA side:** `media_player.play_media` with `announce: true`
+  (`MediaPlayerEntityFeature.MEDIA_ANNOUNCE`). So `tts.speak`, Assist responses and
+  automations with "announce" just work on Hearth zones.
+
+### HA media players as Hearth outputs
+- **Settings → Home Assistant:**
+  - HA's address and a **long-lived access token**, kept in the settings database, never in
+    `hearth.toml` or logs;
+  - "Test connection";
+  - a list of HA's `media_player` entities to use as outputs. **None are on by default.**
+  - The list leaves out Hearth's own zones (integration `hearth`). It marks entities Hearth
+    already drives natively (Sonos, Cast, DLNA, MPD) as "already available directly".
+- **Output kind `ha`:** like the MPD and UPnP outputs.
+  - **Playing:** Hearth tells HA `media_player.play_media` with the zone's stream URL.
+  - **Volume:** `volume_set` / `volume_mute`.
+  - **State:** HA's WebSocket API (`subscribe_entities`). When someone else takes the player
+    over, Hearth sees it, and the output leaves the zone.
+- **Stream format:** FLAC or WAV first, as for MPD/UPnP. If a common player (e.g. Alexa
+  Media, some TVs) only takes MP3/AAC, that is noted, and an encoder is decided separately.
+  No GPL/LGPL encoder is added without asking.
+- **Sync:** not sample-synced. The latency is measured or set like for MPD/UPnP (group sync
+  part B), so groups line up roughly.
+- **Silent tests:** tests use a fake HA WebSocket server. A real HA player is never driven by
+  tests.
+
+### And the plugin system
+- **Built-in plugin:** the Hearth side (Settings → Home Assistant, the `ha` output kind, link
+  requests) registers as a built-in plugin once the plugin system exists (plugins plan, phase
+  7), so it can be switched off.
+- **Core:** the announcement layer and mDNS stay core, because zones and other apps use them
+  too.
+
+## Phases (each committed when you say so)
+
+0. **Housekeeping.** Save this plan as `plan/homeassistant.md`.
+
+1. **Hearth groundwork.**
+   - The mDNS announcement.
+   - Stable zone ids for HA (checked; added if needed).
+   - Link requests: request, approve, a token issued, Settings → Account → Linked apps.
+   - Play-a-URL on a zone.
+   - API gaps found while mapping `media_player` features (enqueue modes, browse paging,
+     snapshot/restore).
+   - **Tests:** API suite (link flow, approval, revocation, play URL, snapshot/restore) and a
+     unit test of the mDNS TXT records.
+
+2. **The integration: setup and players.**
+   - `custom_components/hearth/` with `manifest.json` (zeroconf), config flow (discovered or
+     manual; link request or token), reauth, the WebSocket coordinator.
+   - `media_player` per zone: controls, now playing, covers, grouping, sources.
+   - `hacs.json`.
+   - **Tests:**
+     - `pytest-homeassistant-custom-component` in the test container against a real test
+       Hearth server (silent fake devices);
+     - config flow, entities appear, controls round-trip, grouping, reconnect.
+
+3. **Media browser, play media, services, sensors, events.**
+   - The browse tree and `play_media` with enqueue modes.
+   - `hearth.*` services, the sensors and switches, events on HA's bus, diagnostics.
+   - **Tests:** browse paging, playing each kind of item, every service, events fired on fake
+     zone changes.
+
+4. **Announcements.**
+   - The announcement layer in the player: duck or pause, then continue; chime; volume and cap;
+     several zones together.
+   - `POST /api/zones/{id}/announce`.
+   - `announce: true` in the integration.
+   - **Tests:**
+     - **Unit:** the mixer and ducking levels, measured digitally on the null output.
+     - **API suite:** announce while playing, idle and grouped; limits; refused URLs.
+     - **HA suite:** `tts`-style `play_media` with `announce`.
+     - Silent fake devices only.
+
+5. **HA players as outputs.**
+   - Settings → Home Assistant (address, token, test, entity picker).
+   - The `ha` output kind: play the stream, volume, state, taken-over detection.
+   - Hearth's own and native devices filtered out.
+   - **Tests:** a fake HA WebSocket/REST server (entities, `play_media` calls asserted, state
+     changes), the output in a zone, a takeover.
+
+6. **Documentation and plugin registration.**
+   - `docs/home-assistant.md`: install via HACS, setup, entities, automations and TTS
+     examples, outputs.
+   - README feature list.
+   - Registered as a built-in plugin if the plugin system is in by then.
+
+## Critical files
+- **New:**
+  - `custom_components/hearth/` (`__init__`, `config_flow`, `coordinator`, `media_player`,
+    `browse_media`, `sensor`, `binary_sensor`, `switch`, `services.yaml`, `strings.json`,
+    `diagnostics`);
+  - `hacs.json`;
+  - `src/homeassistant.rs` (HA client for outputs);
+  - `src/output/ha.rs`;
+  - `src/announce.rs`;
+  - `tests/api/announce.py`, `tests/api/links.py`, `tests/ha/` (pytest), `tests/fakes/fake_ha.py`.
+- **Changed:**
+  - `src/main.rs` / `src/config.rs` (mDNS announce);
+  - `src/auth.rs` (link requests);
+  - `src/zone/player.rs` (announcement layer, play URL);
+  - `src/api.rs`;
+  - `src/output/mod.rs` (kind `ha`);
+  - `web/app.js` (Linked apps, Settings → Home Assistant, announce settings per zone);
+  - `tests/run.sh` (HA suites).
+
+## Verification
+- **Tests:** suites per phase as listed, plus the full `tests/run.sh` after each phase. The
+  HA tests run in the test container with HA's test harness, so no real HA instance is used.
+  Silent fake devices only: no real speakers, and no volume changes on them.
+- **The real check is yours:** install via HACS in your HA, link it, then try the zones, the
+  media browser, a TTS announcement, and an HA-only player as an output.
+- **After the last phase:** check and update the docs and README (docs-after-plans).
