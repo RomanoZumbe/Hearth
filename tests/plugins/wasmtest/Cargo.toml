@@ -1,0 +1,16 @@
+[package]
+name = "wasmtest"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hearth-plugin = { path = "../../../crates/hearth-plugin" }
+
+[profile.release]
+opt-level = "s"
+strip = true

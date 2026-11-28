@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–3 done** (2026-11-28); phases 4–8 planned
+Status: **phases 1–4 done** (2026-11-28); phases 5–8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -444,6 +444,84 @@ settings and stops its background work. Its data stays.
    - **Tests:** test plugins built to `wasm32-unknown-unknown` in the test container:
      events arrive, limits trip, a crashing plugin is disabled, outbound HTTP to a host not
      listed is refused (against a local fake server).
+
+   **Done, as built (2026-11-28):**
+   - **Runtime** (`src/wasmhost.rs`, Cargo feature `plugins`, on by default): Extism 1.41 on
+     wasmtime 49.
+     - One thread per backend with its own instance, started for plugins that are on with a
+       `[backend] wasm` module, restarted when the module, permissions or settings change
+       (`Plugins::backends` fingerprint), stopped when switched off or removed.
+     - Exports `init`, `on_event` (needs `events`), `tick(name)`; all optional.
+     - Events: a bounded queue of 256 per backend, in order; when full, new events are dropped
+       and counted (shown in Settings → Plugins).
+     - Limits: 5 s per call (Extism timeout), 64 MB memory. A failed call (trap, timeout, out of
+       memory, a failed start) throws the instance away and starts afresh (`init` again); the
+       third failure within 10 minutes switches the plugin off, with the error kept
+       (`backend_error` column) and shown until it is switched on again.
+     - Compiled modules are cached on disk (`plugin-cache/` next to the database, a wasmtime
+       cache config written there).
+   - **Host functions** (namespace `extism:host/user`, strings in and out): `hearth_log`,
+     `hearth_settings`, `hearth_kv_get` / `hearth_kv_set` (`storage`; scopes `shared` and
+     `u:<id>`, the same table and limits as the web part's storage), `hearth_schedule`
+     (`every:<s>`, `cron:<m h dom mon dow>` with a small cron parser, `off`; 20 per backend),
+     `hearth_notify` (`notify`; a new `plugin_notice` event the web app shows as a toast), and
+     `hearth_http` (`http`).
+     - **Decision:** HTTP is Hearth's own host function (ureq, already a dependency), not
+       Extism's `http_request`: Extism's traps the plugin on a host that isn't allowed, so a
+       refused request would count as a failure and could switch the plugin off. Ours answers an
+       error instead, matches hosts exactly or `*.domain`, follows no redirects, and limits a
+       response to 10 s and 4 MB. Extism's filesystem and HTTP features are left out.
+     - Missing permissions answer `error: …` (the SDK turns that into an `Err`) instead of
+       trapping.
+     - Phase 5's zone/library access and the device functions (`devices.serial`, knob plan) go
+       into `host_functions` the same way.
+   - **New events** for plugins (also on `/api/ws`): `play_started` / `play_ended` from the
+     play tracker (`crate::plays::play_info`: title, artist, album, ids, length, zone, whose
+     play and who listened along, start; `play_ended` adds `ended`, `heard_ms`, `counted`), and
+     `plugin_notice`.
+   - **Settings → Plugins** shows a backend's state (running, events, calls, dropped), its log
+     (last 50 lines: its own lines, HTTP refusals, errors) and its last error. A panic's message
+     reaches the log (the SDK installs a panic hook).
+   - **SDK:** `crates/hearth-plugin` (extism-pdk 1.4): `info`/`warn`/`error`, `settings()`,
+     `kv::{get, set, remove}` with `Scope::{Shared, User(id)}`, `every`/`cron`/`unschedule`,
+     `notify`, `http::{get, post_json, request}`, typed `Event` (plays, zone changes, scans,
+     playlists, `Other`) and `Play`. Not part of the server's workspace (`exclude`).
+   - **Building plugins:** `tools/build_wasm_plugins.sh` compiles in Docker (`tools/wasm/`,
+     Debian trixie + Rust 1.98.1 with `wasm32-unknown-unknown`); nothing is installed on the
+     host. The built `plugin.wasm` files are not committed (`.gitignore`); the test suite builds
+     them.
+   - **Example:** `examples/plugins/listenbrainz`: counted plays submitted with the token of the
+     person whose play it was (their own stored value "token", entered on the plugin's Settings
+     tab), or the admin's token setting for plays without a person; "playing now"; radio
+     optional; failed submissions kept per person (at most 100) and sent again every 10 minutes
+     as an import. (The plan said `track_end` events; they are called `play_ended`.)
+   - **Tests:** unit tests (cron expressions, schedule specs, scopes and keys, host matching,
+     short errors); the `wasmplugins` suite (only where Docker works, like `layoutshots`)
+     builds the test plugin (`tests/plugins/wasmtest`) and the example, and checks init, ticks,
+     events with plays, restarts on settings, HTTP allowed and refused (never reached), refusals
+     not counted as failures, notifications, a call stopped after 5 s, too much memory, three
+     traps switching it off with the error and the panic message in the log, a trapping `init`,
+     switching on again, and ListenBrainz against `tests/fakes/fake_http.py` (listens with
+     token and metadata, playing now, the count, a failed submission kept).
+     - **Run:** `wasmplugins` (32 checks), `plugins` (45) and `pluginsgui` (16) and the unit
+       tests (186) pass. No full `tests/run.sh` for this phase: you asked to skip it until the
+       plugin system and the knob plugin work end to end.
+     - **Not tested:** dropped events (the queue overflowing) and the retry tick of the
+       ListenBrainz example (10 minutes); per-person tokens are only tested through the
+       admin's token (the test server has no users).
+   - **Licences:** Extism and its crates BSD-3-Clause, wasmtime/cranelift Apache-2.0 WITH
+     LLVM-exception, the rest MIT/Apache; nothing GPL in the build. (wasmtime's default
+     features would pull in `ittapi`, GPL-2.0 OR BSD-3; they are left out.)
+   - **Size and build time** (2026-11-28, this machine, busy with other test runs):
+     - x86-64 server, stripped: 25.9 MB without the feature, 43.8 MB with it (+17.8 MB).
+     - arm64 server, stripped (`tools/build_arm64.sh`, which works with the feature): 36.8 MB,
+       against 21.6 MB for the current arm64 build without it (+15 MB). The bridge is
+       unchanged (2.8 MB).
+     - A clean release build without the feature took 4 min 6 s; building wasmtime/cranelift
+       and the server after switching the feature on took 8 min 28 s; a clean arm64 cross-build
+       with it took 6 min 54 s.
+     - A Hearth without plugin backends: `cargo build --release --no-default-features`
+       (plugins then still install and run their web part).
 
 5. **Hooks, routes and control.**
    - The hooks `queue_add`, `track_start`/`track_end`, `import`, `scan_track` and `search`,

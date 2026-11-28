@@ -214,6 +214,12 @@ async fn main() -> Result<()> {
     if let Some(p) = &plugins {
         p.sync_serial();
     }
+    // plugin backends (WASM), next to the database for their compile cache
+    #[cfg(feature = "plugins")]
+    if let Some(p) = &plugins {
+        let data_dir = cfg.database.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        hearth::wasmhost::start(p.clone(), events.clone(), data_dir);
+    }
     if cfg.mdns_announce {
         hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
     }

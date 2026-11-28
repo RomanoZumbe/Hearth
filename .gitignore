@@ -22,3 +22,9 @@ __pycache__/
 
 # Firmware backups of devices (large; kept locally)
 /hardware/knob/*.bin
+
+# Plugin backends built by tools/build_wasm_plugins.sh
+/examples/plugins/*/plugin.wasm
+/tests/plugins/*/plugin.wasm
+/examples/plugins/*/target/
+/tests/plugins/*/target/

@@ -1,8 +1,9 @@
 # Plugins
 
-> **Work in progress.** Plugins can add to the **web app** so far: pages, buttons, Now
-> Playing views, Settings tabs, and small values they keep. Server parts (WebAssembly), hooks
-> and plugin databases come later (see [`plan/plugins.md`](../plan/plugins.md)).
+> **Work in progress.** Plugins can add to the **web app** (pages, buttons, Now Playing
+> views, Settings tabs, small values they keep) and run a **server part** in WebAssembly
+> (events, schedules, storage, notifications, HTTP to the hosts they name). Hooks, zone and
+> library access, and plugin databases come later (see [`plan/plugins.md`](../plan/plugins.md)).
 
 ## Installing a plugin (admins)
 
@@ -24,6 +25,11 @@ address. Plugins stay off in that browser tab, so you can switch the broken one 
 
 Plugins run in everyone's browser with the same rights as Hearth's own page. Install only
 plugins you trust.
+
+A plugin's **server part** (if it has one) runs while the plugin is on. Its row shows whether
+it runs and how many events it handled, its log, and its last error. A server part that fails
+three times within ten minutes (it crashes, takes longer than 5 seconds for one thing, or uses
+more than 64 MB) is switched off; switch it on again once the problem is fixed.
 
 ## Writing a plugin
 
@@ -125,6 +131,75 @@ serial = ["303a:1001"]   # vendor:product in hex; "303a:*" for any product of a 
   chip's boot ROM, and Settings → Plugins shows the progress.
 - **When it's available to plugins:** this needs the plugins' server part (WASM, a later phase).
   Until then the server's serial interface exists, but only the test suite uses it.
+
+## Writing a server part (WebAssembly)
+
+A plugin can have a server part: a WebAssembly module Hearth runs in a sandbox. It can only do
+what the functions below offer, and each checks the permissions the admin approved.
+
+```toml
+permissions = ["events", "storage", "http"]
+
+[backend]
+wasm = "plugin.wasm"                 # in the plugin's folder
+hosts = ["api.listenbrainz.org"]     # the only hosts its HTTP may reach (with "http")
+```
+
+It is built with [Extism](https://extism.org)'s plug-in kit, so any language Extism supports
+works (Rust, Go, AssemblyScript, Zig, C#, JavaScript, …). For Rust, Hearth's SDK
+[`crates/hearth-plugin`](../crates/hearth-plugin) has everything typed:
+
+```rust
+use hearth_plugin::*;
+
+#[plugin_fn]
+pub fn init(_: String) -> FnResult<()> {        // once, when it starts
+    every("refresh", 600)?;                     // tick("refresh") every 10 minutes
+    Ok(())
+}
+
+#[plugin_fn]
+pub fn on_event(input: String) -> FnResult<()> { // each server event, in order ("events")
+    if let Event::PlayEnded { play } = event(&input)? {
+        if play.counted == Some(true) {
+            let n = kv::get(Scope::Shared, "plays")?.as_i64().unwrap_or(0);
+            kv::set(Scope::Shared, "plays", &n.into())?;
+        }
+    }
+    Ok(())
+}
+
+#[plugin_fn]
+pub fn tick(name: String) -> FnResult<()> { Ok(()) }   // a schedule is due
+```
+
+Build it for `wasm32-unknown-unknown` (`cargo build --release --target
+wasm32-unknown-unknown`, `crate-type = ["cdylib"]`) and copy the `.wasm` file into the plugin
+as `plugin.wasm`. [`tools/build_wasm_plugins.sh`](../tools/build_wasm_plugins.sh) does that in
+Docker for the example plugins, or for the folders you give it.
+
+| SDK (Rust) | host function | permission | does |
+|---|---|---|---|
+| `info`, `warn`, `error`, `log` | `hearth_log(level, text)` | – | a line in Hearth's log and the plugin's log in Settings → Plugins |
+| `settings()`, `setting_str`, `setting_bool` | `hearth_settings()` | – | the plugin's settings (JSON, defaults filled in) |
+| `kv::get/set/remove(scope, key, …)` | `hearth_kv_get/set` | `storage` | small JSON values: `Scope::Shared`, or `Scope::User(id)`, a person's own (what the web part keeps with `hearth.storage.user`) |
+| `every(name, secs)`, `cron(name, expr)`, `unschedule` | `hearth_schedule(name, spec)` | – | call `tick(name)` every N seconds, or by a cron expression (`m h dom mon dow`, the server's local time) |
+| `notify(title, body, user)` | `hearth_notify(json)` | `notify` | a toast in the web app, for one person or everyone |
+| `http::get/post_json/request` | `hearth_http(json)` | `http` | HTTP, only to the hosts in `[backend] hosts` (`"*.example.org"` for subdomains); no redirects, 10 s and 4 MB per response; a refused request is an error, not a crash |
+
+**Events** are the ones the web app gets over `/api/ws` (`zone_changed`, `scan_finished`,
+`playlist_changed`, …) plus two for scrobblers: `play_started` and `play_ended` with the play
+(title, artist, album, album artist, track and album id, length, zone, whose play it was and who
+listened along, when it started); `play_ended` adds `ended`, `heard_ms` and `counted` (the
+Last.fm rule: at least 30 s, and half its length or 4 minutes).
+
+**Limits:** one call (an event, a tick, `init`) may take 5 seconds; a server part may use
+64 MB. A server part that can't keep up loses the newest events (shown as dropped), never the
+server's time. After a failure Hearth starts it afresh (`init` runs again).
+
+The example [`examples/plugins/listenbrainz`](../examples/plugins/listenbrainz) submits plays
+to ListenBrainz: a server part (events, each person's token from their own stored value, HTTP,
+a retry schedule) and a web part (a Settings tab where each person enters their token).
 
 ## Milkdrop
 

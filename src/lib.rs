@@ -44,6 +44,8 @@ pub mod output;
 pub mod party;
 pub mod permissions;
 pub mod plugins;
+#[cfg(feature = "plugins")]
+pub mod wasmhost;
 pub mod plays;
 pub mod replaygain;
 pub mod serial;

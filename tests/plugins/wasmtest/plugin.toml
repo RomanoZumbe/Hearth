@@ -1,0 +1,16 @@
+# Test plugin for tests/api/wasmplugins.py (backend only; built by tools/build_wasm_plugins.sh).
+id = "wasmtest"
+name = "WASM test"
+version = "1.0.0"
+hearth = 1
+description = "Counts what its backend receives and misbehaves on purpose for the tests."
+permissions = ["events", "storage", "http", "notify"]
+
+[backend]
+wasm = "plugin.wasm"
+hosts = ["127.0.0.1"]
+
+[settings]
+mode = { kind = "choice", label = "Mode", options = ["normal", "trap", "trap_init", "spin", "memory", "http", "notify"], default = "normal" }
+url_ok = { kind = "text", label = "Allowed address", default = "", max = 200 }
+url_bad = { kind = "text", label = "Address not allowed", default = "", max = 200 }
