@@ -465,14 +465,24 @@ impl Output {
         if self.muted() {
             return 0.0;
         }
-        let v = self.device_volume();
-        if v >= 100 {
-            1.0
-        } else if v == 0 {
-            0.0
-        } else {
-            10f32.powf((v as f32 / 100.0 - 1.0) * 3.0)
-        }
+        volume_curve(self.device_volume())
+    }
+
+    /// The software gain this output would have at slider value `v` (mute ignored): what an
+    /// announcement at that volume is scaled by (see `crate::announce`).
+    pub fn gain_at(&self, v: u32) -> f32 {
+        volume_curve(self.range().to_device(v.min(100)))
+    }
+}
+
+/// Slider-to-gain curve: a 60 dB range, so the slider feels even.
+pub fn volume_curve(v: u32) -> f32 {
+    if v >= 100 {
+        1.0
+    } else if v == 0 {
+        0.0
+    } else {
+        10f32.powf((v as f32 / 100.0 - 1.0) * 3.0)
     }
 }
 

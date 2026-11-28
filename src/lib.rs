@@ -7,6 +7,7 @@ pub mod acoustid;
 pub mod activity;
 pub mod alarms;
 pub mod announce;
+pub mod announcements;
 pub mod analysis;
 pub mod analyzer;
 pub mod api;

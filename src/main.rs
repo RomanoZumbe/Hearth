@@ -208,6 +208,7 @@ async fn main() -> Result<()> {
             None
         }
     };
+    hearth::announcements::configure(cfg.announce_max_volume, cfg.announce_allow_public);
     if cfg.mdns_announce {
         hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
     }

@@ -130,6 +130,13 @@ class HearthClient:
             body["title"] = title
         await self.request("POST", f"/api/zones/{zone}/url", body)
 
+    async def announce(self, zone: str, url: str, volume: int | None = None) -> dict[str, Any]:
+        """Play an announcement (TTS, a chime) on top of the zone's music or alone."""
+        body: dict[str, Any] = {"url": url}
+        if volume is not None:
+            body["volume"] = volume
+        return await self.request("POST", f"/api/zones/{zone}/announce", body)
+
     async def play_input(self, zone: str, input_id: str) -> None:
         await self.request("POST", f"/api/zones/{zone}/input", {"id": input_id})
 

@@ -258,7 +258,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         // party mode: settings for those who may replace; requests, votes, approvals (the handlers check)
         _ if p.starts_with("/api/zones/{id}/party") => return Dynamic,
         "/api/zones/{id}/queue/{index}" | "/api/zones/{id}/queue/move" => Reorder,
-        "/api/zones/{id}/sleep" | "/api/outputs/{id}/volume" => Control,
+        "/api/zones/{id}/sleep" | "/api/outputs/{id}/volume" | "/api/zones/{id}/announce" => Control,
         "/api/zones/{id}/group" | "/api/zones/{id}/ungroup" | "/api/zones/{id}/split" | "/api/zones/{id}/transfer" => Zones,
         // playlists: owners, visibility and collaboration decide (the handlers check)
         _ if p.starts_with("/api/playlists") => return Dynamic,

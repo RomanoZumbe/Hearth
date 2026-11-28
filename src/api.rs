@@ -199,6 +199,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/play_service", post(zone_play_service))
         .route("/api/zones/{id}/radio", post(zone_radio))
         .route("/api/zones/{id}/url", post(zone_url))
+        .route("/api/zones/{id}/announce", post(zone_announce))
+        .route("/api/test/levels/{output}", get(test_levels))
+        .route("/api/zones/{id}/announce/settings", get(zone_announce_settings).put(zone_announce_settings_put))
         .route("/api/zones/{id}/snapshot", post(zone_snapshot_save))
         .route("/api/zones/{id}/restore", post(zone_snapshot_restore))
         .route("/api/links", get(crate::links::list).post(crate::links::ask))
@@ -2602,6 +2605,72 @@ async fn zone_url(State(s): State<AppState>, Path(zone): Path<String>, axum::Ext
     s.zones.send(&zone, cmd)?;
     crate::activity::log(&s, &who, if replace { "play" } else { "add" }, Some(&zone), None, if replace { format!("played {desc}") } else { format!("added {desc}") });
     Ok(Json(json!({ "queued": 1 })))
+}
+
+/// What a virtual output got (tests only, `HEARTH_TEST_LEVELS=1`; 404 otherwise).
+async fn test_levels(Path(output): Path<String>) -> ApiResult<Value> {
+    let l = crate::output::null::recorded_levels(&output).ok_or_else(|| not_found("level recording (HEARTH_TEST_LEVELS=1)"))?;
+    Ok(Json(json!({ "levels": l })))
+}
+
+#[derive(Deserialize)]
+struct AnnounceBody {
+    url: String,
+    /// 0–100; the zone's setting or the speaker's volume when absent (capped either way).
+    volume: Option<u32>,
+    mode: Option<crate::announcements::Mode>,
+    chime: Option<bool>,
+}
+
+/// Play an announcement on a zone (Home Assistant's TTS and "announce"; plan phase 4).
+async fn zone_announce(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<AnnounceBody>) -> ApiResult<Value> {
+    use crate::announcements::{self as an, FetchError};
+    let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    // zone limits: view-only zones and quiet hours without playing refuse it; its volume
+    // never goes over the most this person may set there
+    crate::zonelimits::require_play(&s, &who, &zone)?;
+    let limit = crate::zonelimits::for_zone(&s, &who, &zone).1.max_volume;
+    let set = an::zone_settings(s.zones.settings(), &z.home);
+    let url = b.url.trim().to_string();
+    let fetched = {
+        let url = url.clone();
+        tokio::task::spawn_blocking(move || an::fetch(&url)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+    let samples = fetched.map_err(|e| {
+        let code = match e {
+            FetchError::BadUrl(_) => StatusCode::BAD_REQUEST,
+            FetchError::NotAllowed(_) => StatusCode::FORBIDDEN,
+            FetchError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            FetchError::TooLong | FetchError::Unreadable(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            FetchError::Network(_) => StatusCode::BAD_GATEWAY,
+        };
+        ApiError(code, e.to_string())
+    })?;
+    let samples = an::with_chime(&samples, b.chime.unwrap_or(set.chime));
+    let volume = b.volume.or(set.volume).map(|v| v.min(100));
+    let volume = match (volume, limit) {
+        (Some(v), Some(l)) => Some(v.min(l)),
+        (None, Some(l)) => Some(z.outputs.iter().map(|o| o.volume).max().unwrap_or(l).min(l)),
+        (v, None) => v,
+    };
+    let mode = b.mode.unwrap_or(set.mode);
+    let clip = std::sync::Arc::new(an::Clip::new(samples, an::start_for(&url), mode, set.duck_db, volume));
+    let (start, len) = (clip.start_ns, clip.len_ns());
+    s.zones.send(&zone, Cmd::Announce(clip))?;
+    let now = crate::clock::now_ns();
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    Ok(Json(json!({ "starts_at_ms": now_ms + (start - now) / 1_000_000, "duration_ms": len / 1_000_000, "mode": mode })))
+}
+
+async fn zone_announce_settings(State(s): State<AppState>, Path(zone): Path<String>) -> ApiResult<Value> {
+    let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    Ok(Json(json!({ "settings": crate::announcements::zone_settings(s.zones.settings(), &z.home), "max_volume": crate::announcements::max_volume() })))
+}
+
+async fn zone_announce_settings_put(State(s): State<AppState>, Path(zone): Path<String>, Json(b): Json<crate::announcements::ZoneSettings>) -> ApiResult<Value> {
+    let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    let saved = crate::announcements::set_zone_settings(s.zones.settings(), &z.home, b)?;
+    Ok(Json(json!({ "settings": saved, "max_volume": crate::announcements::max_volume() })))
 }
 
 /// Queue item for an audio file or stream at an address.
