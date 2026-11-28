@@ -88,8 +88,22 @@ pub struct Track {
 
 const PLAYER: &str = "/org/mpris/MediaPlayer2";
 
+/// The desktop's session bus when the environment doesn't name it (a bridge started from a
+/// shell without the desktop's variables): this user's standard socket, if it is there.
+fn session_bus() -> Option<String> {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+        return None;
+    }
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| format!("/run/user/{}", unsafe { libc::getuid() }).into());
+    let sock = dir.join("bus");
+    sock.exists().then(|| format!("unix:path={}", sock.display()))
+}
+
 fn busctl(args: &[&str]) -> Option<String> {
     let mut cmd = Command::new(std::env::var("HEARTH_BUSCTL").unwrap_or_else(|_| "busctl".into()));
+    if let Some(addr) = session_bus() {
+        cmd.env("DBUS_SESSION_BUS_ADDRESS", addr);
+    }
     cmd.arg("--user").arg("--json=short").arg("--timeout=2").args(args);
     let out = run_with_timeout(cmd, Duration::from_secs(3))?;
     Some(out)
@@ -177,7 +191,15 @@ fn identity(name: &str) -> String {
 
 /// What plays now: the first player that is playing, else the first paused one with a track.
 pub fn now_playing() -> Option<Track> {
-    let names = parse_names(&busctl(&["call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"])?);
+    let Some(list) = busctl(&["call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"]) else {
+        // say once why nothing is reported (no desktop session, or its bus can't be reached)
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!("can't reach the desktop's session bus (busctl --user; DBUS_SESSION_BUS_ADDRESS {}): what plays here isn't reported", if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() { "set" } else { "not set" });
+        }
+        return None;
+    };
+    let names = parse_names(&list);
     let mut paused = None;
     for n in names {
         // the name first: the position read last is the freshest when it's reported
