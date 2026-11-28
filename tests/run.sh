@@ -596,8 +596,8 @@ suite_links()    { server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/
 suite_linksgui() { server basic "null_outputs = 1"; run node tests/ui/links.mjs web; }
 # Home Assistant plan, phases 2–3: the integration in HA's own test harness (tests/ha; skipped
 # when it isn't installed, see tests/ha/requirements.txt), against a server without users
-# (players) and one with users (linking, tokens, reauth)
-suite_ha()       { HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/ha/run.py test_players.py; }
+# (players, library, services) and one with users (linking, tokens, reauth)
+suite_ha()       { HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/ha/run.py test_players.py test_library.py; }
 suite_halogin()  { server basic "null_outputs = 1"; run python3 tests/ha/run.py test_login.py; }
 # the server's own system audio shows what its desktop player plays (fake busctl, a tone as the capture)
 suite_localmedia() {

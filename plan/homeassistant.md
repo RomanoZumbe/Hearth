@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **phases 1–2 done** (2026-11-28); phases 3–6 planned
+Status: **phases 1–3 done** (2026-11-28); phases 4–6 planned
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -244,6 +244,32 @@ picking it up now.
    - `hearth.*` services, the sensors and switches, events on HA's bus, diagnostics.
    - **Tests:** browse paging, playing each kind of item, every service, events fired on fake
      zone changes.
+
+   **Done, as built (2026-11-28):**
+   - **Media browser:** Albums, Artists, Playlists, Tags, Radio, Live inputs, Favourites, For
+     you (recently added, played lately, you might like, new to you), plus Home Assistant's own
+     media sources when they are loaded. Albums and artists are split by first letter when
+     there are more than 200. Covers come through the integration.
+   - **Play media:** `hearth://album|track|playlist|tag|artist|radio|input/<id>`,
+     `hearth://search/<query>` (Hearth's search syntax), plain http(s) addresses and media
+     sources (resolved to an address). An artist plays their albums, then their tracks on
+     other albums. Enqueue: play and replace replace the queue, next plays next, add goes to
+     the end.
+   - **Services:** `hearth.play_search` (query, enqueue), `hearth.set_party_mode`,
+     `hearth.snapshot` and `hearth.restore` (saved in Hearth, by the zone's home speaker).
+   - **Sensors and switches:** Library (tracks; albums, artists, hours as attributes), Drafts in
+     Review, one per CD drive (state, album, track, progress), Scanning library, and Party mode
+     per speaker (for its zone).
+   - **Events:** `hearth_track_started` / `hearth_track_ended` (zone, home speaker, entity,
+     title, artist, album, track id), `hearth_draft_added` (count), `hearth_rip_finished`
+     (drive, album, draft id).
+   - **Diagnostics:** the server's status, zones, speakers, drafts, drives and input names,
+     without the token.
+   - **Not yet:** announcements (`announce: true`) belong to phase 4, so the players don't
+     claim that feature.
+   - **Tests:** in the `ha` suite: browsing (letters, covers, playlists, For you), playing each
+     kind of item with the enqueue modes, every service, the party switch, the scanning sensor,
+     a test draft (count and event), diagnostics.
 
 4. **Announcements.**
    - The announcement layer in the player: duck or pause, then continue; chime; volume and cap;
