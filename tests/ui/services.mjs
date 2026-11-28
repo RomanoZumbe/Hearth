@@ -1,9 +1,16 @@
 // UI test "services" (run via tests/run.sh).
 import "./lib.mjs";
 
-// Setup: TIDAL and Spotify configured against the fake services, one TIDAL album linked.
-const jpost = (p, b) => nativeFetch(`${BASE}/api${p}`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify(b) });
-for (const svc of ["tidal", "spotify"]) await jpost(`/services/${svc}`, { client_id: `${svc}-client`, client_secret: "s3cret", country: "DE" });
+// Setup: TIDAL configured against the fake services (client credentials), Spotify logged in
+// with an account (the PKCE round trip through the fake accounts page), one TIDAL album linked.
+const jpost = (p, b, method = "POST") => nativeFetch(`${BASE}/api${p}`, { method, headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify(b) });
+await jpost("/services/tidal", { client_id: "tidal-client", client_secret: "s3cret", country: "DE" });
+await jpost("/spotify", { client_id: "testclient" }, "PUT");
+{
+  const r1 = await nativeFetch(`${BASE}/api/spotify/login?origin=${encodeURIComponent(BASE)}`, { redirect: "manual", headers: authHeaders });
+  const r2 = await nativeFetch(r1.headers.get("location"), { redirect: "manual" });
+  await nativeFetch(r2.headers.get("location"), { redirect: "manual" });
+}
 await jpost("/library/linked/albums", { service: "tidal", id: "100" });
 await jpost("/library/linked/artists", { service: "spotify", id: "m" });
 const station = (await api("/radio/search?q=Hearth"))[0];
@@ -24,6 +31,10 @@ await go("#/settings/streaming"); await sleep(800);
 const cards = $$(".service-card");
 check("service cards", cards.length === 2 && cards.every((c) => text(c).includes("connected")), cards.map(text).map((t) => t.slice(0, 30)).join(" | "));
 check("secret never shown", !text($("#services")).includes("s3cret") && cards[0].querySelector('input[type=password]').placeholder.includes("unchanged"));
+await sleep(400);
+const spCard = $("#spotify-settings");
+check("Spotify card: logged in as the account, Premium, no client secret field", /Logged in as Test Listener · Premium/.test(text(spCard)) && !spCard.querySelector('input[type=password]') && spCard.querySelector('input[aria-label="Spotify client ID"]').value === "testclient", text(spCard).slice(0, 200));
+check("…the Redirect URI to register in the Spotify app", text(spCard.querySelector(".sp-redirect")) === `${BASE}/api/spotify/callback` && !spCard.querySelector(".sp-insecure"), text(spCard.querySelector(".sp-redirect")));
 // ---- search with streaming + radio sections
 w.location.hash = "#/search/abraxas"; await sleep(1500);
 const sections = $$(".section-title").map(text);
@@ -77,6 +88,11 @@ const muse = $$(".artist-item").find((a) => text(a).includes("Muse") && text(a).
 check("linked Spotify artist listed", !!muse);
 muse.click(); await sleep(900);
 check("streaming artist page", text($(".artist-hero h1")) === "Muse" && $$(".grid .card").length === 1, w.location.hash);
+// ---- a Spotify album: plays through Hearth's Spotify devices, not Sonos
+await go("#/album/spotify:abc"); await sleep(900);
+check("Spotify album page: the hint names Hearth's Spotify devices", text($(".album-meta")).includes("Hearth's Spotify devices") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
+[...$$(".album-meta button")].find((b) => text(b) === "Play").click(); await sleep(300);
+check("…Play says to pick the device in the Spotify app", toastText().includes("Spotify app"), toastText());
 // ---- radio
 await control2("stop");
 await pickZone("Virtual Output 1");

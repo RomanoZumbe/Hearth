@@ -20,7 +20,7 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 | **Devices** | This server's sound cards and inputs; every bridge with its cards, inputs, screen, controls, update and power; network speakers; volume source, volume range and sync per speaker; the Snapcast server and its clients; physical media | [Speakers](speakers.md), [Bridges](bridges.md) |
 | **This Browser** | Use this browser as a speaker, and its name | [Speakers](speakers.md#browsers) |
 | **Sonos** | Stereo pairs | [Speakers](speakers.md#sonos) |
-| **Streaming** | TIDAL and Spotify credentials, the Discogs token, the AcoustID key and silence settings | [Streaming](streaming-and-radio.md) |
+| **Streaming** | TIDAL credentials, the Spotify account login, the Discogs token, the AcoustID key and silence settings | [Streaming](streaming-and-radio.md) |
 | **Import** | Music folder and naming pattern for imports, recording limits, CD ripping | [Recording and ripping](recording-and-ripping.md#settings--import) |
 | **App** | (In the Android app) the phone as a speaker, sharing its audio, calibration, update check, the server address | [Android app](android.md) |
 | **Account** | Your colour, password, PIN, where you're logged in, API tokens | [Users](users.md#settings--account-everyone) |

@@ -91,3 +91,13 @@ cast = true
 
 # Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
 null_outputs = 0
+
+# Spotify devices (Settings → Streaming → Spotify): each speaker picked there appears in the
+# Spotify app; Hearth runs Spotify's Web Playback SDK for it in a hidden browser and captures
+# its sound. How the browser starts ({url}, {profile}, {sink}, {alsa} are filled in); unset:
+# Chromium headless from the PATH. For a virtual display instead, e.g.
+#   spotify_browser = "xvfb-run -a chromium --no-first-run --autoplay-policy=no-user-gesture-required --user-data-dir={profile} {url}"
+# spotify_browser = "chromium --headless=new --autoplay-policy=no-user-gesture-required --user-data-dir={profile} {url}"
+# How the sound reaches Hearth: "pulse" (a PipeWire/PulseAudio null sink per device) or
+# "alsa-loopback" (the snd-aloop kernel module, for systems without PipeWire/PulseAudio).
+# spotify_audio = "pulse"

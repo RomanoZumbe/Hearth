@@ -272,7 +272,11 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
     if !path.starts_with("/api/") {
         return next.run(req).await;
     }
-    let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup");
+    // the Spotify login's return (checked by its one-time state; no cookie comes along on a
+    // navigation from Spotify's site) and the Spotify devices' player pages (checked by each
+    // device's secret key)
+    let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup" | "/api/spotify/callback")
+        || (path.starts_with("/api/spotify/devices/") && path.ends_with("/socket"));
     // made by the server on someone's behalf (undo in the change log)
     let who = match req.extensions().get::<crate::changelog::Internal>() {
         Some(i) => i.0.clone(),

@@ -175,6 +175,9 @@ pub fn all() -> Vec<Value> {
 pub fn start(input_id: &str, owner: Option<i64>) -> Result<i64> {
     let c = ctx()?;
     let src = crate::capture::get(input_id).ok_or_else(|| anyhow!("no such input"))?;
+    if src.protected {
+        bail!("{} can't be recorded: its service doesn't allow recording (only listening)", src.name);
+    }
     if recs().lock().contains_key(input_id) {
         bail!("{} is already being recorded", src.name);
     }

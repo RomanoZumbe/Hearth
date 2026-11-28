@@ -28,7 +28,7 @@ automatically, so boosts don't clip. EQ is applied after the volume, in high pre
 
 An active EQ makes the stream no longer bit-perfect, and the signal path says so. On network
 speakers (Sonos, MPD, Cast), EQ changes are heard after their buffer (`network_buffer_ms`,
-8 s). EQ isn't applied when Sonos plays TIDAL or Spotify itself.
+8 s). EQ isn't applied when Sonos plays TIDAL itself.
 
 ## Your own presets
 

@@ -39,8 +39,8 @@ subscription.
   per-person favourites and history, party mode with fair requests and votes.
 - **Make it yours:** about 30 themes, a theme editor, layout presets, icon sets, wave themes,
   appearance profiles per device.
-- **Radio and streaming:** internet radio on every zone; TIDAL and Spotify catalogues, played
-  on Sonos.
+- **Radio and streaming:** internet radio on every zone; TIDAL and Spotify catalogues. TIDAL
+  plays on Sonos; Spotify Connect (your zones as speakers in the Spotify app) is being built.
 - **Raspberry Pi image:** flash a card and a Pi becomes a speaker with a touch screen, buttons,
   a volume knob and an IR remote, or the Hearth server itself.
 

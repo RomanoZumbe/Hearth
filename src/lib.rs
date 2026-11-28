@@ -47,6 +47,7 @@ pub mod sessions;
 pub mod settings;
 pub mod signalpath;
 pub mod snapcast;
+pub mod spotify;
 pub mod stream;
 pub mod appearance;
 pub mod themefile;

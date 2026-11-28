@@ -1,20 +1,23 @@
-//! Spotify catalog via the Web API with client credentials.
+//! Spotify catalog via the Web API, with the token of the account logged in under
+//! Settings → Streaming → Spotify (see [`crate::spotify::account`]). The catalog region is the
+//! account's own (`market=from_token`).
 //!
 //! Development-mode apps (2026) get at most 10 search results per page; artist pages page
 //! through albums 10 at a time.
 
+use std::sync::Arc;
+
 use anyhow::{bail, Result};
 use serde_json::Value;
 
-use super::{enc, http, user_agent, year_of, Credentials, Provider, SAlbum, SArtist, STrack, SearchResult, TokenCache};
+use super::{enc, http, user_agent, year_of, Provider, SAlbum, SArtist, STrack, SearchResult};
+use crate::spotify::account::Account;
 
 const SVC: &str = "spotify";
 
 pub struct Spotify {
-    creds: Credentials,
-    auth_url: String,
+    account: Arc<Account>,
     api_url: String,
-    tokens: TokenCache,
 }
 
 fn image(images: &Value, want: u64) -> Option<String> {
@@ -50,19 +53,14 @@ pub fn album_from(a: &Value) -> SAlbum {
 }
 
 impl Spotify {
-    pub fn new(creds: Credentials) -> Self {
-        Self {
-            creds,
-            auth_url: std::env::var("HEARTH_SPOTIFY_AUTH").unwrap_or_else(|_| "https://accounts.spotify.com/api/token".into()),
-            api_url: std::env::var("HEARTH_SPOTIFY_API").unwrap_or_else(|_| "https://api.spotify.com/v1".into()),
-            tokens: TokenCache::new(),
-        }
+    pub fn new(account: Arc<Account>) -> Self {
+        Self { account, api_url: crate::spotify::account::api_url() }
     }
 
     fn get(&self, path_query: &str) -> Result<Value> {
         let url = if path_query.starts_with("http") { path_query.to_string() } else { format!("{}{path_query}", self.api_url) };
         for attempt in 0..2 {
-            let token = self.tokens.get(&self.auth_url, &self.creds, attempt > 0)?;
+            let token = self.account.access_token(attempt > 0)?;
             let mut res = http()
                 .get(&url)
                 .header("Authorization", format!("Bearer {token}"))
@@ -86,7 +84,7 @@ impl Spotify {
     }
 
     fn market(&self) -> String {
-        format!("market={}", self.creds.country)
+        "market=from_token".into()
     }
 }
 
