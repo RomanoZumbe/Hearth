@@ -217,6 +217,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path.starts_with("/api/devices")
         || path == "/api/settings/access"
         || path == "/api/permissions"
+        || path == "/api/zone-limits"
     {
         return Dynamic;
     }

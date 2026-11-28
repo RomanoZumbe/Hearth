@@ -286,6 +286,21 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
                 return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::permissions::refusal(cap), "need": cap }))).into_response();
             }
         }
+        // zone limits: speakers someone may only look at (multi-user phase 7)
+        let write = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+        if write {
+            let path = req.uri().path();
+            let refused = if let Some(zone) = crate::zonelimits::zone_in_path(mp.as_str(), path) {
+                crate::zonelimits::require_control(&s, &who, &zone).err()
+            } else if let Some(out) = crate::zonelimits::output_in_path(mp.as_str(), path) {
+                crate::zonelimits::require_output(&s, &who, &out, None).err()
+            } else {
+                None
+            };
+            if let Some(e) = refused {
+                return (e.0, Json(json!({ "error": e.1, "limit": true }))).into_response();
+            }
+        }
     }
     req.extensions_mut().insert(who);
     next.run(req).await
@@ -481,6 +496,8 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,
+        // zone limits that apply to this person, per speaker (multi-user phase 7)
+        "limits": crate::zonelimits::for_me(settings, &who),
     })))
 }
 

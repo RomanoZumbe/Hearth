@@ -53,4 +53,5 @@ pub mod upnp;
 pub mod users;
 pub mod watch;
 pub mod zone;
+pub mod zonelimits;
 pub mod tls;

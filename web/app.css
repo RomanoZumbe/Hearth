@@ -1636,6 +1636,15 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .pm-table td { padding: 6px 8px; border-top: 1px solid var(--line); }
 .pm-cell { text-align: center; width: 84px; }
 @media (max-width: 560px) { .pm-cell { width: 56px; } .pm-table th { font-size: 11px; } }
+/* zone limits (multi-user phase 7) */
+.zl-scroll { overflow-x: auto; max-width: 100%; }
+.zl-table { max-width: none; width: auto; }
+.zl-table td { white-space: nowrap; }
+.zl-table .num { width: 64px; }
+.zl-quiet { display: flex; gap: 4px; align-items: center; }
+.zl-quiet input { width: 96px; }
+.zone-limit { color: var(--text-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+#player.zone-view-only .transport, #player.zone-view-only .vol input { opacity: .35; pointer-events: none; }
 
 /* collaborative queue and playlists (multi-user phase 3) */
 .q-by { color: var(--text-3); }

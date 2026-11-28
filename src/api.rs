@@ -265,6 +265,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices/{id}", axum::routing::delete(crate::auth::device_delete))
         .route("/api/settings/access", get(crate::auth::access_get).put(crate::auth::access_put))
         .route("/api/permissions", get(permissions_get).put(permissions_put))
+        .route("/api/zone-limits", get(zone_limits_get).put(zone_limits_put))
         .route("/stream/{file}", get(stream));
     crate::draftsapi::routes(r)
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
@@ -2109,9 +2110,15 @@ struct VolumeBody {
 async fn output_volume(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(b): Json<VolumeBody>,
 ) -> ApiResult<Value> {
     let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
+    // zone limits (multi-user phase 7): the highest volume this person may set here
+    let target = b.volume.or_else(|| b.delta.map(|d| (out.volume() as i32 + d).clamp(0, 100) as u32));
+    if let Some(v) = target.filter(|v| *v > out.volume()) {
+        crate::zonelimits::require_output(&s, &who, &id, Some(v))?;
+    }
     if let Some(v) = b.volume {
         out.set_volume(v);
     }
@@ -2613,6 +2620,24 @@ async fn permissions_put(State(s): State<AppState>, axum::Extension(who): axum::
     permissions_get(State(s), axum::Extension(who)).await
 }
 
+/// Zone permissions and limits (multi-user phase 7): the rules, for admins.
+async fn zone_limits_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    Ok(Json(json!({ "rules": crate::zonelimits::rules(s.zones.settings()) })))
+}
+
+async fn zone_limits_put(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<Value>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    let rules: Vec<crate::zonelimits::Rule> = serde_json::from_value(b.get("rules").cloned().unwrap_or(json!([]))).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    crate::zonelimits::validate(&rules).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    crate::zonelimits::set_rules(s.zones.settings(), rules)?;
+    // everyone's web app shows the new limits
+    for z in s.zones.snapshots() {
+        let _ = s.zones.send(&z.id, Cmd::Refresh);
+    }
+    zone_limits_get(State(s), axum::Extension(who)).await
+}
+
 /// Who queued these items, and when (multi-user: shown in the queue; a listener may reorder or
 /// remove what they queued themselves).
 pub(crate) fn added_by(items: &mut [QueueItem], who: &crate::auth::Who) {
@@ -2669,7 +2694,9 @@ pub(crate) fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace
     use crate::permissions::Cap;
     let idle = s.zones.snapshot(zone).map(|z| z.state == crate::zone::PlayState::Stopped || z.queue.is_empty()).unwrap_or(true);
     let cap = if !replace { Cap::Add } else if idle { Cap::Play } else { Cap::Replace };
-    crate::permissions::require(s.zones.settings(), who, cap)
+    crate::permissions::require(s.zones.settings(), who, cap)?;
+    // zone limits: quiet hours without playing (multi-user phase 7)
+    crate::zonelimits::require_play(s, who, zone)
 }
 
 async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, crate::auth::ConnectInfoOpt(peer): crate::auth::ConnectInfoOpt, Json(b): Json<QueueBody>) -> ApiResult<Value> {
@@ -2677,6 +2704,7 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     let party = crate::party::requests_from(&id, &who);
     if party {
         crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Add)?;
+        crate::zonelimits::require_play(&s, &who, &id)?;
     } else {
         may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
     }
@@ -2774,6 +2802,14 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         _ => crate::permissions::Cap::Control,
     };
     crate::permissions::require(s.zones.settings(), &who, cap)?;
+    // zone limits (multi-user phase 7): quiet hours allow pausing, stopping and a lower volume
+    let playing = s.zones.snapshot(&id).is_some_and(|z| z.state == crate::zone::PlayState::Playing);
+    match &c {
+        Control::Volume { volume } => crate::zonelimits::require_volume(&s, &who, &id, *volume)?,
+        Control::Play | Control::Next | Control::Previous | Control::Jump { .. } | Control::Seek { .. } => crate::zonelimits::require_play(&s, &who, &id)?,
+        Control::PlayPause if !playing => crate::zonelimits::require_play(&s, &who, &id)?,
+        _ => {}
+    }
     let cmd = match c {
         Control::Play => Cmd::Play,
         Control::Pause => Cmd::Pause,
@@ -2809,13 +2845,16 @@ struct GroupBody {
     outputs: Vec<String>,
 }
 
-async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<GroupBody>) -> ApiResult<Value> {
+async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<GroupBody>) -> ApiResult<Value> {
     let mut others = b.zones;
     for o in &b.outputs {
         let z = s.zones.zone_of_output(o).ok_or_else(|| not_found("output"))?;
         if z != id && !others.contains(&z) {
             others.push(z);
         }
+    }
+    for z in &others {
+        crate::zonelimits::require_control(&s, &who, z)?;
     }
     let zones = s.zones.clone();
     let snap = tokio::task::spawn_blocking(move || zones.group(&id, &others))
@@ -2876,8 +2915,11 @@ struct TransferBody {
 async fn zone_transfer(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(b): Json<TransferBody>,
 ) -> Result<StatusCode, ApiError> {
+    // playing on in the other zone: that zone's limits too
+    crate::zonelimits::require_play(&s, &who, &b.to)?;
     s.zones.transfer(&id, &b.to)?;
     Ok(StatusCode::NO_CONTENT)
 }

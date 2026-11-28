@@ -505,6 +505,46 @@ function applyCaps() {
   st.textContent = missing.map((c) => `[data-need~="${c}"] { display: none !important; } [data-need-off~="${c}"] { opacity: .35 !important; pointer-events: none !important; }`).join("\n");
   document.documentElement.classList.toggle("limited", missing.length > 0);
 }
+// ---------- zone limits (multi-user phase 7): per speaker, from /api/me ----------
+const qMinutes = (s) => { const [a, b] = String(s || "").split(":").map(Number); return a * 60 + b; };
+/// Whether quiet hours ("20:00"–"07:00", over midnight when `to` comes first) are on now.
+function quietNow(q, d = new Date()) {
+  const t = d.getHours() * 60 + d.getMinutes(), f = qMinutes(q.from), to = qMinutes(q.to);
+  if (Number.isNaN(f) || Number.isNaN(to)) return false;
+  return f === to ? true : f < to ? f <= t && t < to : t >= f || t < to;
+}
+/// What this person may do with these speakers: only look, the highest volume, quiet hours now.
+/// A zone of several speakers takes the strictest (as the server does).
+function speakerLimits(outputs) {
+  const L = { viewOnly: false, maxVolume: null, quietUntil: null, noPlay: false };
+  const rules = ME.limits || {};
+  const lower = (v) => { if (v != null) L.maxVolume = L.maxVolume == null ? v : Math.min(L.maxVolume, v); };
+  for (const o of outputs || []) {
+    const r = rules[o.id];
+    if (!r) continue;
+    if (r.control === false) L.viewOnly = true;
+    lower(r.max_volume);
+    if (r.quiet && quietNow(r.quiet)) { lower(r.quiet.max_volume); if (r.quiet.no_play) L.noPlay = true; L.quietUntil = r.quiet.to; }
+  }
+  return L;
+}
+const zoneLimits = (z) => speakerLimits(z?.outputs);
+/// A volume this person may set (turning down is always fine).
+function capVolume(outputs, v) {
+  const L = speakerLimits(outputs);
+  if (L.maxVolume == null || v <= L.maxVolume) return v;
+  const loudest = Math.max(0, ...(outputs || []).map((o) => o.volume));
+  return Math.min(v, Math.max(L.maxVolume, loudest));
+}
+/// The words for a zone's limits ("View only", "Quiet hours until 07:00 · volume up to 20").
+function limitText(L) {
+  if (L.viewOnly) return "View only";
+  const parts = [];
+  if (L.quietUntil) parts.push(`Quiet hours until ${L.quietUntil}${L.noPlay ? ": no playing" : ""}`);
+  if (L.maxVolume != null) parts.push(`volume up to ${L.maxVolume}`);
+  const t = parts.join(" · ");
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
 const initialsOf = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 function avatar(u, cls = "") {
   if (!u) return h("span", { class: `avatar guest ${cls}`, "aria-hidden": "true" }, icon("artist"));
@@ -527,6 +567,7 @@ async function loadMe() {
     if (ME.prefs.profile && ME.prefs.profile !== profileId()) { store.set(PROFILE_KEY, ME.prefs.profile); if (AP.ready) followProfile(); }
   }
   applyCaps();
+  if (P.limit) renderPlayer(); // zone limits
   renderUserMenu();
   refreshDraftBadge();
   loadRecordings();
@@ -534,6 +575,8 @@ async function loadMe() {
   render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
+// zone limits change with the clock (quiet hours) and when an admin changes them
+setInterval(async () => { if (ME.mode === "users" && (await refreshMe()) && P.limit) renderPlayer(); }, 60_000);
 /// After logging in: inside the Android app, the app's own services (speaker, media controls)
 /// get a device token of their own, then the page reloads as the new person.
 async function afterLogin() {
@@ -787,6 +830,7 @@ function settingsUsers() {
         field("Name", nName), field("Role", nRole), field("Password (at least 6 characters)", nPw), field("PIN (optional)", nPin),
         h("button", { class: "btn primary", type: "submit" }, "Add"))),
     permissionsEditor(),
+    zoneLimitsEditor(),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Device tokens"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
@@ -827,6 +871,66 @@ function permissionsEditor() {
       } }, "Back to the defaults"));
   };
   api("/permissions").then(draw).catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  return box;
+}
+
+/// Settings → Users → Zone limits (multi-user phase 7): per speaker, for a role or a person:
+/// whether they may control it, the highest volume, quiet hours (a lower volume, no playing).
+function zoneLimitsEditor() {
+  const box = h("div", { class: "settings-group zone-limits" }, h("div", { class: "section-title" }, "Zone limits"));
+  const body = h("div", {}, h("div", { class: "muted small" }, "Loading…"));
+  box.append(h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+    "Limit what people may do with a speaker: only look at it, a highest volume, quiet hours with a lower volume or no playing at all (pausing still works). A person's own rule wins over their role's; admins are never limited. Guests count as listeners, kiosk screens and bridges as users. A zone of several speakers follows the strictest."), body);
+  let rules = [], people = [], outputs = [];
+  const save = async () => {
+    const r = await attempt(() => api("/zone-limits", { method: "PUT", body: { rules } }), "Zone limits saved");
+    if (r) rules = r.rules;
+    else rules = (await api("/zone-limits").catch(() => ({ rules }))).rules;
+    draw();
+  };
+  const num = (v) => (v === "" || v == null ? null : Math.max(0, Math.min(100, Math.round(+v))));
+  const row = (r, i) => {
+    const who = h("select", { class: "select small", "aria-label": "For", "data-field": "who" },
+      h("option", { value: "role:listener", selected: r.who === "role:listener" }, "Listeners and guests"),
+      h("option", { value: "role:user", selected: r.who === "role:user" }, "Users and devices"),
+      people.filter((u) => u.role !== "admin").map((u) => h("option", { value: `user:${u.id}`, selected: r.who === `user:${u.id}` }, u.name)));
+    const out = h("select", { class: "select small", "aria-label": "Speaker", "data-field": "output" },
+      outputs.map((o) => h("option", { value: o.id, selected: r.output === o.id }, o.name)),
+      outputs.some((o) => o.id === r.output) ? null : h("option", { value: r.output, selected: true }, `${r.output} (not here now)`));
+    const control = h("input", { type: "checkbox", checked: r.control !== false, "aria-label": "May control", "data-field": "control" });
+    const max = h("input", { type: "number", min: 0, max: 100, class: "rename-input num", value: r.max_volume ?? "", placeholder: "100", "aria-label": "Highest volume", "data-field": "max_volume" });
+    const q = r.quiet || {};
+    const from = h("input", { type: "time", class: "rename-input", value: q.from || "", "aria-label": "Quiet hours from", "data-field": "from" });
+    const to = h("input", { type: "time", class: "rename-input", value: q.to || "", "aria-label": "Quiet hours until", "data-field": "to" });
+    const qmax = h("input", { type: "number", min: 0, max: 100, class: "rename-input num", value: q.max_volume ?? "", placeholder: "–", "aria-label": "Highest volume in quiet hours", "data-field": "quiet_volume" });
+    const noPlay = h("input", { type: "checkbox", checked: !!q.no_play, "aria-label": "No playing in quiet hours", "data-field": "no_play" });
+    const change = () => {
+      // quiet hours need both times: wait for the other one
+      if (!from.value !== !to.value) return;
+      const quiet = from.value && to.value ? { from: from.value, to: to.value, max_volume: num(qmax.value), no_play: noPlay.checked } : null;
+      rules[i] = { who: who.value, output: out.value, control: control.checked, max_volume: num(max.value), quiet };
+      save();
+    };
+    for (const el of [who, out, control, max, from, to, qmax, noPlay]) el.addEventListener("change", change);
+    return h("tr", { "data-rule": i },
+      h("td", {}, who), h("td", {}, out), h("td", { class: "pm-cell" }, control), h("td", {}, max),
+      h("td", { class: "zl-quiet" }, from, h("span", { class: "muted" }, "–"), to), h("td", {}, qmax), h("td", { class: "pm-cell" }, noPlay),
+      h("td", {}, h("button", { class: "icon-btn sm", title: "Remove this rule", "aria-label": "Remove this rule", "data-action": "remove-rule", onclick: () => { rules.splice(i, 1); save(); } }, icon("x"))));
+  };
+  const draw = () => {
+    const taken = new Set(rules.map((r) => `${r.who}|${r.output}`));
+    const free = ["role:listener", "role:user"].flatMap((w) => outputs.map((o) => [w, o.id])).find(([w, o]) => !taken.has(`${w}|${o}`));
+    body.replaceChildren(
+      rules.length ? h("div", { class: "zl-scroll" }, h("table", { class: "pm-table zl-table" },
+        h("thead", {}, h("tr", {}, ["For", "Speaker", "May control", "Highest volume", "Quiet hours", "Volume then", "No playing", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, rules.map(row)))) : h("div", { class: "muted small zl-none" }, "No limits: everyone may control every speaker their role allows."),
+      outputs.length ? h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "add-rule", disabled: !free, onclick: () => {
+        rules.push({ who: free[0], output: free[1], control: true, max_volume: null, quiet: null });
+        save();
+      } }, "Add a limit") : null);
+  };
+  Promise.all([api("/zone-limits"), api("/users"), api("/outputs")]).then(([r, u, o]) => { rules = r.rules; people = u; outputs = o; draw(); })
+    .catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
   return box;
 }
 
@@ -2606,7 +2710,12 @@ function kindLabel(o) {
 function outputRow(o, zone) {
   const slider = h("input", { type: "range", min: 0, max: 100, value: o.volume, "aria-label": `${o.name} volume` });
   setRangeFill(slider);
-  slider.addEventListener("input", () => { setRangeFill(slider); setOutputVolume(o.id, +slider.value); });
+  slider.addEventListener("input", () => {
+    const v = capVolume([o], +slider.value);
+    if (v !== +slider.value) slider.value = v;
+    setRangeFill(slider); setOutputVolume(o.id, +slider.value);
+  });
+  if (speakerLimits([o]).viewOnly) slider.disabled = true;
   const itemEq = zone ? zoneItemEq(zone).find((e) => e.output_id === o.id) : null;
   return h("div", { class: "out-row" },
     h("div", { class: "ellipsis" }, h("div", { class: "ellipsis" }, o.name,
@@ -2963,17 +3072,19 @@ function buildPlayer() {
   P.volIcon.addEventListener("click", (e) => { const z = currentZone(); if (z) volumePopover(e.currentTarget, z); });
   P.vol = h("input", { "data-need-off": "control", type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
   P.vol.addEventListener("input", () => {
-    setRangeFill(P.vol);
     const z = currentZone();
+    if (z) { const v = capVolume(z.outputs, +P.vol.value); if (v !== +P.vol.value) P.vol.value = v; }
+    setRangeFill(P.vol);
     if (z) { P.volDragging = Date.now(); setZoneVolume(z.id, +P.vol.value); }
   });
+  P.limit = h("span", { class: "zone-limit small", hidden: true });
 
   root.append(
     h("div", { class: "np" }, P.art, h("div", { style: { minWidth: 0 } }, P.title, P.sub)),
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
       h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
-    h("div", { class: "right" }, P.fmt, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
+    h("div", { class: "right" }, P.fmt, P.limit, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
 }
 
@@ -3104,6 +3215,17 @@ function renderPlayer() {
     setRangeFill(P.vol);
   }
   P.vol.disabled = !z;
+  // zone limits: view only, quiet hours (pausing still works), the highest volume
+  const L = zoneLimits(z);
+  $("#player").classList.toggle("zone-view-only", L.viewOnly);
+  P.limit.textContent = limitText(L);
+  P.limit.hidden = !P.limit.textContent;
+  P.limit.title = L.viewOnly ? "You may look at this zone but not control it" : P.limit.textContent;
+  if (L.viewOnly) P.play.disabled = P.prev.disabled = P.next.disabled = P.seek.disabled = P.shuffle.disabled = P.repeat.disabled = P.vol.disabled = true;
+  else if (L.noPlay) {
+    if (!playing) P.play.disabled = true;
+    P.prev.disabled = P.next.disabled = P.seek.disabled = true;
+  }
   P.volIcon.replaceChildren(icon(zoneVolume(z) === 0 ? "mute" : "volume"));
   document.title = np && playing ? `${np.title} · ${np.artist}` : "Hearth";
   updateMediaSession(z);

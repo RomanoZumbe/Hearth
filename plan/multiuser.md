@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26); phases 7–11 planned.
+Status: phases 0–6 done (2026-11-26), phase 7 done (2026-11-28); phases 8–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -263,6 +263,28 @@ users together. Separately, the current queue can be saved as a playlist.
      volume per zone, and quiet hours (e.g. the kids' room after 20:00: volume capped, no
      playing).
    - **Tests:** the limits on silent outputs; refusals with clear messages.
+
+   **Done (2026-11-28), as built:**
+   - `src/zonelimits.rs`: rules per speaker (output id, which stays when zones are grouped),
+     for "Listeners and guests", "Users and devices" or one person; a person's own rule for a
+     speaker wins over their role's. Admins are never limited. A zone of several speakers takes
+     the strictest. Kept in the settings table (`zone_limits`); `GET/PUT /api/zone-limits`
+     (admins).
+   - **May control** off: every write route of that zone is refused in the guard ("you may
+     only look at Kitchen, not control it"), and so is grouping it in or moving playback to it;
+     reading stays open.
+   - **Highest volume** (zone and speaker volume, steps too): refused above it ("the most you
+     may set in Kitchen is 40"); turning down from above it is fine.
+   - **Quiet hours** (local server time, over midnight when `to` comes first): a lower
+     highest volume, and with "no playing" only pausing, stopping, a lower volume and tidying
+     the queue (playing, resuming, adding, requests, skipping and seeking are refused, saying
+     until when).
+   - `/api/me` has `limits` (the rule per speaker for the person asking). The player bar shows
+     "View only" or "Quiet hours until 07:00 · volume up to 20", turns its controls off, and
+     the volume sliders stop at the limit. Settings → Users → Zone limits edits the rules.
+   - **Decided for you:** devices (kiosk screens, bridges) follow the "users" rules, guests the
+     "listeners" rules; the buttons and knob on a bridge (HEP Control) are not limited (they
+     are in the room).
 
 8. **Activity and avatars.**
    - Avatars (uploaded or initials with a colour) on queue items and playlist entries
