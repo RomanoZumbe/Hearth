@@ -215,6 +215,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/transfer", post(zone_transfer))
         .route("/api/zones/{id}/name", post(zone_rename))
         .route("/api/zones/{id}/icon", post(zone_icon))
+        .route("/api/zones/{id}/listen", post(crate::sessions::join).delete(crate::sessions::leave))
         .route("/api/ws", get(ws))
         .route("/api/endpoint", get(browser_endpoint))
         .route("/api/settings/playback", get(playback_get).put(playback_put))
@@ -550,6 +551,8 @@ struct ReportQuery {
     year: Option<i32>,
     /// Whose listening (multi-user): "me" (default), "all" or a user id; see `whose`.
     user: Option<String>,
+    /// With a person: "started" or "along" (listened along in a shared session); both by default.
+    how: Option<String>,
     /// people: the two people whose taste to compare.
     a: Option<i64>,
     b: Option<i64>,
@@ -594,7 +597,10 @@ async fn report(State(s): State<AppState>, Path(kind): Path<String>, axum::Exten
         (from, to) = (q.from, q.to);
     }
     let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
-    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium, user };
+    if q.how.as_deref().is_some_and(|h| h != "started" && h != "along") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "how: started or along".into()));
+    }
+    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium, user, how: q.how };
     let (a, b) = (q.a, q.b);
     let measure = q.measure.unwrap_or_else(|| "plays".into());
     if measure != "plays" && measure != "time" {

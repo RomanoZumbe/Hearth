@@ -42,6 +42,7 @@ pub mod permissions;
 pub mod plays;
 pub mod replaygain;
 pub mod services;
+pub mod sessions;
 pub mod settings;
 pub mod signalpath;
 pub mod snapcast;

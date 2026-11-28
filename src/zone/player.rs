@@ -319,7 +319,8 @@ struct TrackInfo {
     /// The file and its album (for its album/track EQ).
     path: String,
     album_id: i64,
-    /// Whose item it is (their own album/track EQ comes first; multi-user phase 9).
+    /// Who queued the item (their own album/track EQ comes first, or the session host's;
+    /// multi-user phases 9 and 10).
     user: Option<i64>,
     /// Album/track EQ per output id, as of `eq_gen`.
     item_eq: std::collections::HashMap<String, Arc<crate::eqassign::ItemEq>>,
@@ -1292,7 +1293,7 @@ impl Player {
                     (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" }, item.rg_measured)
                 });
                 let path = item.path.to_string_lossy().into_owned();
-                let user = self.eq_owner(item.added_by);
+                let user = item.added_by;
                 let item_eq = self.item_eqs(&path, item.album_id, user);
                 self.decode_info = Arc::new(TrackInfo { source: Some(source), replaygain, path, album_id: item.album_id, user, item_eq, eq_gen: crate::eqassign::generation() });
                 true
@@ -1305,22 +1306,24 @@ impl Player {
     }
 
     /// The album/track EQ of a file for each of this zone's outputs.
-    fn item_eqs(&self, path: &str, album_id: i64, user: Option<i64>) -> std::collections::HashMap<String, Arc<crate::eqassign::ItemEq>> {
+    fn item_eqs(&self, path: &str, album_id: i64, added_by: Option<i64>) -> std::collections::HashMap<String, Arc<crate::eqassign::ItemEq>> {
         if path.is_empty() {
             return Default::default();
         }
+        let user = self.eq_owner(added_by);
         self.sinks.iter().filter_map(|s| crate::eqassign::resolve(path, album_id, &s.output.id, user).map(|e| (s.output.id.clone(), e))).collect()
     }
 
-    /// Whose album/track EQ applies to an item: whoever queued or started it.
+    /// Whose album/track EQ applies to an item: the host of a shared listening session here,
+    /// else whoever queued or started it.
     fn eq_owner(&self, added_by: Option<i64>) -> Option<i64> {
-        added_by
+        crate::sessions::host(&self.zone_id).or(added_by)
     }
 
     /// Assignments or presets changed (or outputs joined): work out the decoded track's EQ again.
     fn refresh_item_eq(&mut self) {
         let generation = crate::eqassign::generation();
-        let stale = self.decode_info.eq_gen != generation || self.sinks.iter().any(|s| !self.decode_info.path.is_empty() && !self.decode_info.item_eq.contains_key(&s.output.id) && crate::eqassign::resolve(&self.decode_info.path, self.decode_info.album_id, &s.output.id, self.decode_info.user).is_some());
+        let stale = self.decode_info.eq_gen != generation || self.sinks.iter().any(|s| !self.decode_info.path.is_empty() && !self.decode_info.item_eq.contains_key(&s.output.id) && crate::eqassign::resolve(&self.decode_info.path, self.decode_info.album_id, &s.output.id, self.eq_owner(self.decode_info.user)).is_some());
         if !stale || self.decode_info.path.is_empty() {
             return;
         }

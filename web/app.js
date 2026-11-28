@@ -1684,7 +1684,9 @@ function playRow(p) {
   cover,
   h("span", { class: "play-text" },
     h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null,
-      p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null),
+      p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null,
+      // multi-user phase 10: in someone else's shared session
+      meUser() && p.along?.includes(meUser().id) && p.user_id !== meUser().id ? h("span", { class: "play-tag play-along", title: `${p.user_name || "Someone"} started it; you listened along` }, "listened along") : null),
     h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "),
       ME.mode === "users" && whoseParam() !== "me" ? h("span", { class: "play-who" }, ` · ${p.user_name || "a guest"}`) : null)),
   h("span", { class: "play-when small muted" },
@@ -2657,6 +2659,7 @@ function zpList() {
           acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-need": "control", "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
           acts.has("edit") ? h("button", { class: "btn ghost small", "data-need": "settings", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
           acts.has("eq") ? h("a", { class: "btn ghost small", "data-need": "settings", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
+        sessionStrip(z, sel ? "in-zp sel" : "in-zp"),
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
   });
   return [
@@ -3155,13 +3158,14 @@ function buildPlayer() {
     if (z) { P.volDragging = Date.now(); setZoneVolume(z.id, +P.vol.value); }
   });
   P.limit = h("span", { class: "zone-limit small", hidden: true });
+  P.session = h("span", { class: "p-session" });
 
   root.append(
     h("div", { class: "np" }, P.art, h("div", { style: { minWidth: 0 } }, P.title, P.sub)),
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
       h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
-    h("div", { class: "right" }, P.fmt, P.limit, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
+    h("div", { class: "right" }, P.fmt, P.limit, P.session, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
 }
 
@@ -3292,6 +3296,9 @@ function renderPlayer() {
     setRangeFill(P.vol);
   }
   P.vol.disabled = !z;
+  // shared listening: who is here, join / leave
+  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode]);
+  if (P.session.dataset.sig !== sig) { P.session.dataset.sig = sig; P.session.replaceChildren(...[sessionStrip(z, "in-bar")].filter(Boolean)); }
   // zone limits: view only, quiet hours (pausing still works), the highest volume
   const L = zoneLimits(z);
   $("#player").classList.toggle("zone-view-only", L.viewOnly);
@@ -3419,6 +3426,28 @@ async function renderActivity(_arg, token) {
     h("div", { class: "act-filters" }, zoneSel, userSel),
     list, more);
 }
+
+// ---------- shared listening (multi-user phase 10): "I'm listening here" ----------
+const listeningHere = (z) => !!meUser() && !!z?.session?.members.some((m) => m.id === meUser().id);
+async function toggleListening(z) {
+  const on = listeningHere(z);
+  await attempt(() => api(`/zones/${encodeURIComponent(z.id)}/listen`, { method: on ? "DELETE" : "POST" }), on ? `You left the listening in ${zoneLabel(z)}` : `You're listening in ${zoneLabel(z)}`);
+}
+/// Who is listening in a zone (avatars, the host first) and the join / leave button.
+function sessionStrip(z, cls = "") {
+  if (ME.mode !== "users" || !z) return null;
+  const members = z.session?.members || [];
+  const me = meUser();
+  if (!members.length && (!me || cls === "in-zp")) return null;
+  const on = listeningHere(z);
+  return h("div", { class: `session-strip ${cls}`, "data-zone": z.id },
+    members.length ? h("span", { class: "session-people", title: `Listening here: ${members.map((m) => `${m.name}${m.host ? " (host: their EQ applies)" : ""}`).join(", ")}` },
+      members.slice(0, 6).map((m) => avatar(PEOPLE.byId.get(m.id) || { id: m.id, name: m.name }, "sm")), members.length > 6 ? h("span", { class: "small muted" }, `+${members.length - 6}`) : null) : null,
+    me ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
+      onclick: (e) => { e.stopPropagation(); toggleListening(z); } }, icon("users"), on ? "Listening" : "I'm listening") : null);
+}
+// still here: the server drops people who don't say so for hours
+setInterval(() => { for (const z of S.zones.values()) if (listeningHere(z)) api(`/zones/${encodeURIComponent(z.id)}/listen`, { method: "POST" }).catch(() => {}); }, 10 * 60_000);
 
 // ---------- your song is up next (multi-user phase 8) ----------
 const UPNEXT = { told: new Set() };
@@ -5314,6 +5343,7 @@ function renderNow() {
       np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
       h("div", { class: "np-quality" }, quality),
       h("div", { class: "np-eq" }, itemEqChip(z)),
+      h("div", { class: "np-session" }, sessionStrip(z, "in-np")),
       progress,
       h("div", { class: "np-times" }, NP.ui.pos, NP.ui.dur),
       h("div", { class: "np-controls" },

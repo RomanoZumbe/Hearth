@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26), phases 7–9 done (2026-11-28); phases 10–11 planned.
+Status: phases 0–6 done (2026-11-26), phases 7–10 done (2026-11-28); phase 11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -360,6 +360,27 @@ users together. Separately, the current queue can be saved as a playlist.
     - **Where it shows:** the session's avatars in Now Playing and the zone panel.
     - **Tests:** joining and leaving, idle drop-out, plays counted for each member, the
       fairness with members.
+
+    **Done (2026-11-28), as built:**
+    - `src/sessions.rs`, in memory: `POST/DELETE /api/zones/{id}/listen` (people logged in;
+      saying it again means "still here"; joining a zone leaves any other). The first to join is
+      the host; when they leave, the next is. The zone's snapshot has `session` (members, host).
+      A session ends after its zone has been stopped 10 minutes; people drop out after 3 hours
+      without saying they're there (the web app says so every 10 minutes while they're in).
+      Joining is allowed in zones someone may only look at (it isn't controlling).
+    - **Plays:** `plays.along` keeps who else was there (also people who join during a play).
+      A person's history and reports include plays they listened along to; `how=started` or
+      `how=along` tells them apart; History marks "listened along"; the people report has
+      `along` per person.
+    - **Party mode:** with a session, requests of the people there come first and take turns
+      among themselves; the others' follow.
+    - **EQ:** the host's own album/track EQ applies to everything played in the zone while the
+      session lasts (phase 9).
+    - **Web:** "I'm listening" in the player bar, Now Playing and the zone panel, with the
+      people's avatars (the host first). On a kiosk: switch in with the PIN, then join.
+    - **Decided for you:** guests can't join (sessions are for people with accounts), so in a
+      session their party requests come after the members'. Someone who only listened along
+      (never started anything) isn't a row of their own in the people report.
 
 11. **Admin change log** (added 2026-11-26).
     - **What's logged:** every change an admin (or a user with rights) makes: metadata,

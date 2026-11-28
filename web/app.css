@@ -1600,6 +1600,15 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .act-kind svg { width: 14px; height: 14px; color: var(--text-3); }
 .act-at { white-space: nowrap; }
 .act-more { margin-top: 10px; }
+/* multi-user phase 10: shared listening */
+.session-strip { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.session-people { display: inline-flex; }
+.session-people .avatar { margin-left: -6px; box-shadow: 0 0 0 2px var(--bg); }
+.session-people .avatar:first-child { margin-left: 0; }
+.session-btn.on { color: var(--accent); border-color: var(--accent); }
+.session-strip.in-bar .session-btn { padding: 2px 8px; }
+.session-strip.in-zp { padding: 4px 10px 8px; }
+.np-session { margin-top: 8px; }
 @media (max-width: 720px) { .user-btn .ub-name { display: none; } .user-btn { padding: 3px; } }
 .user-menu .um-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px; }
 .user-menu .um-role { text-transform: capitalize; }

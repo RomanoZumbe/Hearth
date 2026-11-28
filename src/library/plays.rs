@@ -60,6 +60,8 @@ pub(super) fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let _ = c.execute("ALTER TABLE plays ADD COLUMN user_id INTEGER", []);
     let _ = c.execute("ALTER TABLE plays ADD COLUMN user_name TEXT", []);
     let _ = c.execute("CREATE INDEX IF NOT EXISTS plays_user ON plays(user_id, started)", []);
+    // multi-user phase 10: who else listened along in a shared session (",3,5,")
+    let _ = c.execute("ALTER TABLE plays ADD COLUMN along TEXT", []);
     // the live-input history of recognition phase 3 moves in (once)
     let has_heard: bool = c.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'heard'", [], |_| Ok(true)).optional()?.unwrap_or(false);
     if has_heard {
@@ -148,10 +150,19 @@ pub struct Play {
     pub user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_name: Option<String>,
+    /// Who listened along in a shared session (user ids; multi-user phase 10).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub along: Vec<i64>,
 }
 
 pub(super) const PLAY_COLS: &str = "id, kind, started, ended, played_ms, counted, skipped, track_id, album_id, title, artist, album, mbid, duration_ms,
-    zone_id, zone_name, outputs, input_id, input_name, source, player, codec, rate, bits, lossless, art, art_url, medium, user_id, user_name";
+    zone_id, zone_name, outputs, input_id, input_name, source, player, codec, rate, bits, lossless, art, art_url, medium, user_id, user_name, along";
+
+/// ",3,5," from user ids (what `plays.along` keeps; None for nobody).
+pub fn along_text(ids: &[i64]) -> Option<String> {
+    if ids.is_empty() { None } else { Some(format!(",{},", ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))) }
+}
+
 
 pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
     let id: i64 = r.get(0)?;
@@ -191,6 +202,7 @@ pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
         medium: r.get(27)?,
         user_id: r.get(28)?,
         user_name: r.get(29)?,
+        along: r.get::<_, Option<String>>(30)?.map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default(),
     })
 }
 
@@ -221,6 +233,8 @@ pub struct PlayStart {
     pub medium: Option<String>,
     pub user_id: Option<i64>,
     pub user_name: Option<String>,
+    /// ",3,5,": the others in a shared listening session.
+    pub along: Option<String>,
 }
 
 /// Which plays to list.
@@ -236,7 +250,7 @@ pub struct PlayFilter {
     pub before: Option<i64>,
     pub from: Option<i64>,
     pub to: Option<i64>,
-    /// One person's plays (multi-user).
+    /// One person's plays (multi-user): started by them or listened along.
     pub user: Option<i64>,
 }
 
@@ -253,11 +267,11 @@ impl Library {
     pub fn play_open(&self, p: &PlayStart) -> Result<i64> {
         let c = self.conn.lock();
         c.execute(
-            "INSERT INTO plays(kind, started, track_id, path, title, artist, album, album_artist, album_id, duration_ms, zone_id, zone_name, outputs, source, codec, rate, bits, lossless, art_url, input_id, input_name, medium, user_id, user_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+            "INSERT INTO plays(kind, started, track_id, path, title, artist, album, album_artist, album_id, duration_ms, zone_id, zone_name, outputs, source, codec, rate, bits, lossless, art_url, input_id, input_name, medium, user_id, user_name, along)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params![
                 p.kind, p.started, p.track_id, p.path, p.title, p.artist, p.album, p.album_artist, p.album_id, p.duration_ms, p.zone_id, p.zone_name,
-                p.outputs.to_string(), p.source, p.codec, p.rate, p.bits, p.lossless, p.art_url, p.input_id, p.input_name, p.medium, p.user_id, p.user_name
+                p.outputs.to_string(), p.source, p.codec, p.rate, p.bits, p.lossless, p.art_url, p.input_id, p.input_name, p.medium, p.user_id, p.user_name, p.along
             ],
         )?;
         Ok(c.last_insert_rowid())
@@ -271,6 +285,12 @@ impl Library {
             "UPDATE plays SET title = ?2, artist = ?3, album = ?4, duration_ms = COALESCE(?5, duration_ms), art_url = COALESCE(?6, art_url) WHERE id = ?1 AND ended IS NULL",
             params![id, title, artist, album, duration_ms, art_url],
         )?;
+        Ok(())
+    }
+
+    /// Who listened along (",3,5,"; multi-user phase 10).
+    pub fn play_set_along(&self, id: i64, along: Option<&str>) -> Result<()> {
+        self.conn.lock().execute("UPDATE plays SET along = ?2 WHERE id = ?1", params![id, along])?;
         Ok(())
     }
 
@@ -301,7 +321,7 @@ impl Library {
             "SELECT {PLAY_COLS} FROM plays p
               WHERE (?1 IS NULL OR kind = ?1) AND (?2 IS NULL OR zone_id = ?2) AND (?3 IS NULL OR input_id = ?3){on_outputs}
                 AND (?4 = 0 OR counted = 1 OR ended IS NULL) AND started < ?5 AND started >= ?6 AND started < ?7
-                AND (?9 IS NULL OR medium = ?9) AND (?10 IS NULL OR user_id = ?10)
+                AND (?9 IS NULL OR medium = ?9) AND (?10 IS NULL OR user_id = ?10 OR along LIKE '%,' || ?10 || ',%')
               ORDER BY started DESC, id DESC LIMIT ?8"
         ))?;
         let r = st.query_map(

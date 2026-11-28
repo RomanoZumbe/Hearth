@@ -269,7 +269,7 @@ pub fn require_output(s: &crate::api::AppState, who: &Who, output: &str, volume:
 /// or what only reads).
 pub fn zone_in_path(matched: &str, path: &str) -> Option<String> {
     let rest = matched.strip_prefix("/api/zones/{id}/")?;
-    if matches!(rest, "name" | "icon") {
+    if matches!(rest, "name" | "icon" | "listen") {
         return None;
     }
     let id = path.strip_prefix("/api/zones/")?.split('/').next()?;
