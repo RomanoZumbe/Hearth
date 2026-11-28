@@ -4,7 +4,9 @@ given, logging what it receives. Never produces sound.
 
 It models a device buffer: playback starts once 1 s of audio has arrived and then consumes it
 in real time; running dry counts as an underrun (a dropout). GET /stall?secs=N stops reading
-for N seconds, like a Wi-Fi stall. SSDP (port 1900) only with FAKE_SSDP=1; otherwise add it
+for N seconds, like a Wi-Fi stall. GET /drop stops the stream and goes to STOPPED without
+asking for it again (a speaker that ran dry and gave up); GET /takeover sets another URI, as
+if another app took the speaker over. SSDP (port 1900) only with FAKE_SSDP=1; otherwise add it
 via upnp_devices = ["http://127.0.0.1:18400/desc.xml"]."""
 import json, os, re, socket, struct, sys, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 18400
 UDN = "uuid:FAKE-RENDERER-0001"
 LOG = sys.argv[1]
-state = {"volume": 25, "muted": False, "events": [], "buffer": {}}
+state = {"volume": 25, "muted": False, "events": [], "buffer": {}, "transport": "STOPPED", "uri": ""}
 stall = {"until": 0.0}
 PREBUFFER = 1.0
 
@@ -97,6 +99,14 @@ class H(BaseHTTPRequestHandler):
             # Drop the stream and request it again, like a speaker that ran dry or lost Wi-Fi.
             log(ev="reconnect"); pull(state["uri"])
             self.send_response(204); self.end_headers(); return
+        if self.path.startswith("/drop"):
+            log(ev="drop"); state["transport"] = "STOPPED"
+            if current["stop"]: current["stop"].set()
+            self.send_response(204); self.end_headers(); return
+        if self.path.startswith("/takeover"):
+            log(ev="takeover"); state["uri"] = "x-sonos-http:other-app.mp3"; state["transport"] = "PLAYING"
+            if current["stop"]: current["stop"].set()
+            self.send_response(204); self.end_headers(); return
         if self.path.startswith("/stall"):
             secs = float(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("secs", ["3"])[0])
             stall["until"] = time.time() + secs
@@ -113,10 +123,14 @@ class H(BaseHTTPRequestHandler):
             meta_ok = "DIDL-Lite" in data
             log(ev="set_uri", url=url, didl=meta_ok); state["uri"] = url
         elif action == "Play":
-            log(ev="play"); pull(state["uri"])
+            log(ev="play"); state["transport"] = "PLAYING"; pull(state["uri"])
         elif action == "Stop":
-            log(ev="stop")
+            log(ev="stop"); state["transport"] = "STOPPED"
             if current["stop"]: current["stop"].set()
+        elif action == "GetTransportInfo":
+            out = f"<CurrentTransportState>{state['transport']}</CurrentTransportState>"
+        elif action == "GetMediaInfo":
+            out = f"<CurrentURI>{state['uri'].replace('&', '&amp;')}</CurrentURI>"
         elif action == "GetVolume":
             out = f"<CurrentVolume>{state['volume']}</CurrentVolume>"
         elif action == "SetVolume":
