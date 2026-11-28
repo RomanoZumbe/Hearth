@@ -1,6 +1,6 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **planned** (2026-11-28). Phase 1 identification and backup done; test firmware not yet written.
+Status: **phase 1 in progress** (2026-11-28): identification and backup done, test firmware built, not yet flashed.
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -63,6 +63,52 @@ All of this is to be implemented as a **plugin**.
 - **Elecrow's example repository** has no licence file. You said on 2026-11-28 that the
   example code is free for everybody to use, so we take what is useful (display init, pin
   setup), with a note of where it came from in the source.
+
+## Test firmware (phase 1, built 2026-11-28, not yet flashed)
+- **Where:** `plugins/knob/firmware/`, an ESP-IDF project.
+- **Toolchain:** `espressif/idf:v5.3.2` in Docker, LVGL 9.2.2 and espressif/led_strip 2.5.5
+  pinned through the component manager. Nothing is installed on the host.
+- **Taken from Elecrow's examples:**
+  - the panel init sequence (their bundled LovyanGFX `Panel_ST77961`, FreeBSD licence);
+  - the pins;
+  - the power rails: GPIO1/GPIO2 high before the panel, GPIO17 high for the LEDs, the power
+    LED on GPIO40 active low;
+  - the CST816T registers (0x15; 0xFA IRQ control, 0xFE no auto-sleep, a 6-byte read from
+    0x01);
+  - the knob wiring (A 45, B 42, push 41 active low).
+  - Elecrow's LovyanGFX config names the panel ST77961; the product page says JD9855. Both are
+    the same family, and the init sequence is what counts.
+  - The **LED ring is 8 WS2812 LEDs** on GPIO48, not a single RGB LED.
+- **Our own drivers:**
+  - the display is driven through `esp_lcd` SPI panel IO (CS 9, DC 3, mode 0) at **40 MHz**.
+    Elecrow uses 80 MHz, but these pins go through the GPIO matrix; raise it after testing.
+  - LVGL partial buffers in internal DMA RAM, RGB565 byte-swapped for the panel;
+  - the knob on the pulse counter (full quadrature, glitch filter);
+  - touch polled every 20 ms;
+  - the LED ring via RMT.
+- **Partition table:** a new standard 16 MB layout with **two OTA slots** (4 MB each) for
+  later updates through the bridge, plus 8 MB of storage. It is not the factory layout; the
+  factory image is restored from the backup.
+- **What it shows:**
+  - "Hearth knob test" and the firmware version;
+  - an orange ring with a large number that follow the knob (0–100, starting at 50);
+  - counters for presses, long presses (≥ 600 ms) and double presses (< 300 ms apart);
+  - a blue dot and coordinates where the screen is touched;
+  - the LED ring following the value (blue → red, dim).
+- **JSON events on the USB console:** every input is printed as one JSON line on
+  `/dev/ttyACM0`: `hello`, `turn` (steps, raw counts, value), `press_down`, `release` (ms),
+  `press`, `long_press`, `double_press`, `touch` (down, x, y).
+- **To check on the device:**
+  - the colours: red shown as blue means the RGB/BGR bit in 0x36 must flip;
+  - the counts per knob detent (assumed 4);
+  - the touch orientation;
+  - whether 80 MHz SPI is stable.
+- **Build:** `sg docker -c tools/knob/build.sh` produces `build/hearth-knob.bin` (629 KB) and
+  `build/hearth-knob-merged.bin` (757 KB, flash at 0x0).
+- **Flash (only after you agree):**
+  `uvx --from 'esptool==4.8.1' esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 write_flash 0x0 plugins/knob/firmware/build/hearth-knob-merged.bin`
+- **Restore the factory firmware:**
+  `esptool.py --chip esp32s3 --port /dev/ttyACM0 write_flash 0x0 hardware/knob/factory-flash-16MB.bin`
 
 ## Design
 
