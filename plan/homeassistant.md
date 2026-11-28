@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **phase 1 done** (2026-11-28); phases 2–6 planned
+Status: **phases 1–2 done** (2026-11-28); phases 3–6 planned
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -203,6 +203,41 @@ picking it up now.
      - `pytest-homeassistant-custom-component` in the test container against a real test
        Hearth server (silent fake devices);
      - config flow, entities appear, controls round-trip, grouping, reconnect.
+
+   **Done, as built (2026-11-28):**
+   - **Where:** `custom_components/hearth/` at the repository root, with `hacs.json`, so HACS
+     installs it from this repository. Tested with Home Assistant **2026.10.4**.
+   - **Setting up:** found over mDNS (asks to confirm; the server's id is the entry's unique
+     id, so a new address only updates it) or entered by hand (host, port, HTTPS). Then:
+     - a server **with users**: a menu, **Link** (the progress step shows the code; Home
+       Assistant polls until an admin approves or denies it in Hearth, or 10 minutes pass) or
+       **Enter an API token**;
+     - a server with only an **access key**: the key;
+     - an **open** server: nothing.
+   - **Is a token still good?** Checked with `/api/me` (a person, a device or the key),
+     because a wrong token from the home network still gets in as a guest when guests are on.
+     A token that stops working starts **reauth** (the same login choices; the entry reloads
+     with the new token).
+   - **Live updates:** one WebSocket (`local_push`): zone changes, positions (only jumps
+     update the state), speakers, scans, drafts, CD drives, inputs. It reconnects with backoff
+     (2 s to 60 s) and reads everything again; meanwhile the entities are unavailable. A small
+     ping every 30 s notices a dead connection.
+   - **A media player per speaker**, not per zone (your call, conservative): zones come and
+     go with grouping, speakers don't, as with Sonos in Home Assistant.
+     - Its own **volume and mute**; the **zone's** state, now playing (title, artist, album,
+       length, position; what a live input's source reports; a radio stream's song), queue
+       length, shuffle, repeat.
+     - **Covers** are fetched through the integration with the token (they need a login).
+     - **Sources:** live inputs and saved radio stations ("Radio: …").
+     - **Grouping:** `join` groups the speakers in Hearth, `unjoin` splits one off;
+       `group_members` lists the zone's speakers.
+     - Each speaker is its own device, under the server's device.
+   - **Tests:** suites `ha` (the server without users) and `halogin` (with users), in Home
+     Assistant's own test harness (`tests/ha`, pinned in `tests/ha/requirements.txt`; the
+     runner sets up `tests/ha/.venv` with uv on first use and skips, saying so, when it can't).
+     They cover setup by hand and by discovery, entities and devices, every control, grouping,
+     sources, track events, reconnecting, linking, a denied link, tokens, reauth and a login
+     refused at startup. Silent virtual outputs only.
 
 3. **Media browser, play media, services, sensors, events.**
    - The browse tree and `play_media` with enqueue modes.

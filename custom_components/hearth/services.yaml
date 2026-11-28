@@ -1,0 +1,43 @@
+play_search:
+  target:
+    entity:
+      integration: hearth
+      domain: media_player
+  fields:
+    query:
+      required: true
+      example: "genre:jazz year:>1990"
+      selector:
+        text:
+    enqueue:
+      default: replace
+      selector:
+        select:
+          options:
+            - play
+            - replace
+            - next
+            - add
+
+set_party_mode:
+  target:
+    entity:
+      integration: hearth
+      domain: media_player
+  fields:
+    enabled:
+      required: true
+      selector:
+        boolean:
+
+snapshot:
+  target:
+    entity:
+      integration: hearth
+      domain: media_player
+
+restore:
+  target:
+    entity:
+      integration: hearth
+      domain: media_player
