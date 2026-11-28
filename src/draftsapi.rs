@@ -219,6 +219,31 @@ async fn import(State(s): State<AppState>, axum::Extension(who): axum::Extension
         _ => None,
     };
     let (lib, settings) = (s.lib.clone(), s.zones.settings().clone());
+    // plugins (phase 5): each may change the draft's metadata, or stop the import
+    if crate::hooks::has("import") {
+        let lib = lib.clone();
+        let vetoed = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
+            for p in crate::hooks::plugins_with("import") {
+                let Some(draft) = lib.draft(id)? else { return Ok(None) };
+                let Some(answer) = crate::hooks::call(&p, "import", &json!({ "draft": draft })) else { continue };
+                if let Some(why) = crate::hooks::veto(&p, &answer) {
+                    return Ok(Some(why));
+                }
+                if answer.is_object() {
+                    match serde_json::from_value::<crate::library::drafts::DraftEdit>(answer) {
+                        Ok(edit) => lib.edit_draft(id, &edit)?,
+                        Err(e) => tracing::info!("plugin {p}: its import answer isn't a draft edit: {e}"),
+                    }
+                }
+            }
+            Ok(None)
+        })
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+        if let Some(why) = vetoed {
+            return Err(ApiError(StatusCode::CONFLICT, why));
+        }
+    }
     let r = tokio::task::spawn_blocking(move || drafts::import(&lib, &settings, id, conflict, by)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     match r {
         Ok(done) => {

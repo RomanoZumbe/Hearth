@@ -25,6 +25,9 @@ pub struct ScanStats {
     /// kept, not removed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unavailable: Vec<String>,
+    /// Tracks added or changed by this scan (for the plugins' `scan_track` hook).
+    #[serde(skip)]
+    pub changed: Vec<i64>,
 }
 
 pub(super) struct Meta {
@@ -471,10 +474,16 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
     for (_, w) in &walked {
         for f in &w.files {
             seen.insert(f.key.clone());
-            match index_file(&tx, &f.path, &f.key, f.mtime, f.size, &edits, false)? {
+            let r = index_file(&tx, &f.path, &f.key, f.mtime, f.size, &edits, false)?;
+            match r {
                 Some(true) => stats.updated += 1,
                 Some(false) => stats.added += 1,
                 None => {}
+            }
+            if r.is_some() {
+                if let Some(id) = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&f.key], |r| r.get(0)).optional()? {
+                    stats.changed.push(id);
+                }
             }
         }
     }
