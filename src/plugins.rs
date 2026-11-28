@@ -13,8 +13,13 @@
 //! - **Settings:** the manifest's `[settings]` are typed like theme files (numbers with ranges,
 //!   yes/no, short text, a choice of words), so the web app builds a form from them and values
 //!   are checked here.
+//! - **Backends** (phase 4): a plugin's `[backend] wasm` module runs in the server
+//!   (`crate::wasmhost`, the `plugins` Cargo feature). This module tells the runtime which
+//!   backends should run (`backends`) and keeps what it reports: running or not, events dropped,
+//!   the last lines it logged, and its last error. A backend that fails three times within ten
+//!   minutes is switched off, with that error shown in Settings → Plugins.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -411,7 +416,34 @@ pub struct Plugins {
     dir: PathBuf,
     conn: Mutex<Connection>,
     found: RwLock<Vec<Found>>,
+    /// What the backend runtime reports per plugin (not kept across restarts).
+    runtime: Mutex<HashMap<String, Runtime>>,
 }
+
+/// A backend's state as the runtime reports it.
+#[derive(Default)]
+struct Runtime {
+    status: Value,
+    log: VecDeque<String>,
+    /// When it failed recently (three within `FAULT_WINDOW` switch it off).
+    faults: VecDeque<std::time::Instant>,
+}
+
+/// A backend that should run: what the runtime needs to start it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackendSpec {
+    pub id: String,
+    pub wasm: PathBuf,
+    pub permissions: Vec<String>,
+    pub hosts: Vec<String>,
+    /// Changes when the module, its permissions or its settings change (the runtime restarts it).
+    pub fingerprint: String,
+}
+
+/// Lines of a backend's log kept for Settings → Plugins.
+const LOG_LINES: usize = 50;
+const FAULTS_MAX: usize = 3;
+const FAULT_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -440,7 +472,12 @@ impl Plugins {
                  PRIMARY KEY (plugin, scope, key)
              );",
         )?;
-        let p = Arc::new(Plugins { dir, conn: Mutex::new(conn), found: RwLock::new(vec![]) });
+        // phase 4: a backend's last error (shown until it is switched on again)
+        let has_err: bool = conn.prepare("SELECT 1 FROM pragma_table_info('plugins') WHERE name = 'backend_error'")?.exists([])?;
+        if !has_err {
+            conn.execute_batch("ALTER TABLE plugins ADD COLUMN backend_error TEXT NOT NULL DEFAULT ''")?;
+        }
+        let p = Arc::new(Plugins { dir, conn: Mutex::new(conn), found: RwLock::new(vec![]), runtime: Mutex::new(HashMap::new()) });
         p.rescan();
         Ok(p)
     }
@@ -532,6 +569,9 @@ impl Plugins {
                     "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
                     "approved": r.approved, "missing": missing,
                     "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
+                    "backend_error": self.backend_error(&m.id),
+                    "backend_status": self.runtime.lock().get(&m.id).map(|r| r.status.clone()).unwrap_or(Value::Null),
+                    "backend_log": self.runtime.lock().get(&m.id).map(|r| r.log.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
                     "roles": { "user": r.users, "listener": r.listeners },
                     "settings_schema": m.settings, "settings": Self::values(m, &r),
                 })
@@ -587,6 +627,11 @@ impl Plugins {
                 if let Some(p) = m.permissions.iter().find(|p| !r.approved.contains(*p)) {
                     return Err((StatusCode::CONFLICT, format!("approve its permissions first (\"{p}\")")));
                 }
+            }
+            if on && !r.enabled {
+                // switched on again: a fresh start for its backend
+                self.runtime.lock().entry(id.to_string()).or_default().faults.clear();
+                let _ = self.conn.lock().execute("UPDATE plugins SET backend_error = '' WHERE id = ?1", [id]);
             }
             r.enabled = on;
         }
@@ -691,6 +736,86 @@ impl Plugins {
             _ => "application/octet-stream",
         };
         Some((path, ct))
+    }
+
+    // ---------- for the backend runtime (crate::wasmhost) ----------
+
+    /// The backends that should run now: plugins switched on, compatible, permissions approved,
+    /// with a `[backend] wasm` module inside their folder.
+    pub fn backends(&self) -> Vec<BackendSpec> {
+        let found = self.found.read().clone();
+        found
+            .iter()
+            .filter_map(|f| {
+                let r = self.row(&f.id);
+                let m = Self::usable(f, &r)?;
+                let rel = m.wasm.as_ref()?;
+                let dir = f.dir.canonicalize().ok()?;
+                let wasm = f.dir.join(rel).canonicalize().ok()?;
+                if !wasm.starts_with(&dir) || !wasm.is_file() {
+                    return None;
+                }
+                let md = std::fs::metadata(&wasm).ok()?;
+                let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+                let settings = Value::Object(Self::values(&m, &r));
+                let fingerprint = format!("{}|{}|{}|{:?}|{}|{}", m.version, md.len(), mtime, m.permissions, m.hosts.join(","), settings);
+                Some(BackendSpec { id: m.id.clone(), wasm, permissions: m.permissions.clone(), hosts: m.hosts.clone(), fingerprint })
+            })
+            .collect()
+    }
+
+    /// A backend's settings, defaults filled in (the `settings_get` host function).
+    pub fn backend_settings(&self, id: &str) -> Value {
+        match self.get(id).and_then(|f| f.manifest.ok()) {
+            Some(m) => Value::Object(Self::values(&m, &self.row(id))),
+            None => Value::Object(Map::new()),
+        }
+    }
+
+    /// What the runtime reports about a backend (running, events dropped, …).
+    pub fn backend_status(&self, id: &str, status: Value) {
+        self.runtime.lock().entry(id.to_string()).or_default().status = status;
+    }
+
+    /// A line a backend logged (kept for Settings → Plugins, and in the server log).
+    pub fn backend_log(&self, id: &str, line: String) {
+        let mut rt = self.runtime.lock();
+        let r = rt.entry(id.to_string()).or_default();
+        if r.log.len() >= LOG_LINES {
+            r.log.pop_front();
+        }
+        r.log.push_back(line);
+    }
+
+    /// A backend failed (trapped, ran out of time or memory). Returns true when this was the
+    /// third time within ten minutes: the plugin has then been switched off.
+    pub fn backend_failed(&self, id: &str, error: &str) -> bool {
+        let now = std::time::Instant::now();
+        let off = {
+            let mut rt = self.runtime.lock();
+            let r = rt.entry(id.to_string()).or_default();
+            while r.faults.front().is_some_and(|t| now.duration_since(*t) > FAULT_WINDOW) {
+                r.faults.pop_front();
+            }
+            r.faults.push_back(now);
+            r.faults.len() >= FAULTS_MAX
+        };
+        let msg: String = error.chars().take(500).collect();
+        let _ = self.conn.lock().execute("UPDATE plugins SET backend_error = ?2 WHERE id = ?1", params![id, msg]);
+        self.backend_log(id, format!("error: {msg}"));
+        if off {
+            let mut r = self.row(id);
+            r.enabled = false;
+            let _ = self.save(id, &r);
+            self.backend_log(id, format!("switched off after {FAULTS_MAX} errors within {} minutes", FAULT_WINDOW.as_secs() / 60));
+            tracing::warn!("plugin {id}: switched off after {FAULTS_MAX} backend errors: {msg}");
+        }
+        off
+    }
+
+    /// A backend's last error ("" when none).
+    pub fn backend_error(&self, id: &str) -> String {
+        self.conn.lock().query_row("SELECT backend_error FROM plugins WHERE id = ?1", [id], |r| r.get(0)).optional().ok().flatten().unwrap_or_default()
     }
 
     /// Whether `id` is on and may keep data.

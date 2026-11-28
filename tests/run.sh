@@ -377,6 +377,22 @@ suite_pluginsgui() { d=$(plugins_dir gui); server basic "null_outputs = 1" "plug
 suite_pluginsafegui() { d=$(plugins_dir safe); server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/plugins.mjs web safe; }
 # the Milkdrop plugin that comes with Hearth (plugins/milkdrop), in a plugins folder of its own
 suite_milkdropgui() { d="$WORK/plugins-md-$$"; mkdir -p "$d"; cp -r "$ROOT/plugins/milkdrop" "$d/"; server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/milkdrop.mjs web "$ROOT"; }
+# Plugins plan, phase 4: plugin backends (WASM): the test plugin and the ListenBrainz example,
+# built for wasm32 in Docker (tools/build_wasm_plugins.sh), ListenBrainz played by a fake server
+suite_wasmplugins() {
+    if ! "$ROOT/tools/build_wasm_plugins.sh" > "$WORK/logs/wasmplugins-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugins failed, see %s\n' "$SUITE" "$WORK/logs/wasmplugins-build.log"; return
+    fi
+    d="$WORK/plugins-wasm-$$"; mkdir -p "$d"
+    for p in tests/plugins/wasmtest examples/plugins/listenbrainz; do
+        n=$(basename "$p"); mkdir -p "$d/$n"; cp "$ROOT/$p/plugin.toml" "$ROOT/$p/plugin.wasm" "$d/$n/"
+        [ -d "$ROOT/$p/web" ] && cp -r "$ROOT/$p/web" "$d/$n/"
+    done
+    sed -i 's/^hosts = \["api.listenbrainz.org"\]/hosts = ["api.listenbrainz.org", "127.0.0.1"]/' "$d/listenbrainz/plugin.toml"
+    fake python3 tests/fakes/fake_http.py 18700 "$WORK/http-fake.json"
+    export HEARTH_PLAYS_SCALE=10; server basic "null_outputs = 1" "plugins_dir = \"$d\""; unset HEARTH_PLAYS_SCALE
+    run python3 tests/api/wasmplugins.py "$WORK/http-fake.json"
+}
 suite_vujs()     { run node tests/ui/vujs.mjs; }
 suite_zonectlgui() { server basic "null_outputs = 3"; run node tests/ui/zonectl.mjs web; }
 suite_metaedit() {
@@ -642,7 +658,7 @@ suite_localmedia() {
 
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
+docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"
 SUITES=${*:-$ALL}
 

@@ -42,9 +42,23 @@ rustls-pki-types = { version = "1", features = ["std"] }
 argon2 = { version = "0.5", features = ["std"] }
 ring = "0.17"
 libc = "0.2"
+# WASM plugin backends (plugins plan, phase 4): Extism on wasmtime. Without Extism's filesystem
+# and HTTP host functions: plugins get no files, and HTTP goes through Hearth's own host
+# function (src/wasmhost.rs). wasmtime without its default features (no profiling agents,
+# component model, async or threads): only what Extism needs plus the runtime itself, which
+# keeps the binary smaller.
+extism = { version = "1.41.0", optional = true, default-features = false }
+wasmtime = { version = "49", optional = true, default-features = false, features = ["runtime", "std", "backtrace", "addr2line"] }
+
+[features]
+default = ["plugins"]
+# Run plugin backends (WASM). Off: plugins still install and run their web part.
+plugins = ["dep:extism", "dep:wasmtime"]
 
 [workspace]
 members = ["crates/hearth-core", "crates/hearth-bridge"]
+# Built for wasm32 on their own (tools/build_wasm_plugins.sh): the plugin SDK and plugins.
+exclude = ["crates/hearth-plugin", "examples/plugins", "tests/plugins"]
 # `cargo build` builds the server and the bridge.
 default-members = [".", "crates/hearth-bridge"]
 

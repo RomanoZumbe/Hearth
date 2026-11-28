@@ -1340,6 +1340,10 @@ function connect() {
     try { m = JSON.parse(ev.data); } catch { return; }
     onEvent(m);
     Plugins.emitEvent(m);
+    if (m.type === "plugin_notice") {
+      // a plugin backend's notification, for everyone or for this person
+      if (m.user == null || m.user === meUser()?.id) toast([m.title, m.body].filter(Boolean).join(": "));
+    }
     if (m.type === "plugins_changed") {
       loadPlugins();
       if (route().name === "settings" && route().arg === "plugins") renderSettings();
@@ -10619,12 +10623,25 @@ function pluginRow(p, redraw) {
       h("div", { style: { fontWeight: 600 } }, p.name, p.version ? h("span", { class: "muted small" }, ` ${p.version}`) : null),
       p.description ? h("div", { class: "small muted" }, p.description) : null,
       p.permissions?.length ? h("div", { class: "small muted plugin-perms" }, `Asks to: ${p.permissions.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join("; ")}.`) : null,
-      p.backend ? h("div", { class: "small muted" }, "Its server part needs a later version of Hearth; its pages work.") : null,
+      p.backend ? pluginBackendLine(p) : null,
       err ? h("div", { class: "small zp-warn plugin-error" }, err) : null,
+      p.backend_error ? h("div", { class: "small zp-warn plugin-backend-error" }, `Server part: ${p.backend_error}`) : null,
+      p.backend_log?.length ? h("details", { class: "plugin-log" }, h("summary", { class: "small" }, "Log"),
+        h("pre", { class: "small muted", style: { whiteSpace: "pre-wrap", maxHeight: "12em", overflow: "auto" } }, p.backend_log.slice(-20).join("\n"))) : null,
       p.error ? null : h("div", { class: "small plugin-roles" }, "Who may use it: admins,", role("user", "users"), role("listener", "listeners")),
       !p.error && p.settings_schema?.length ? pluginSettingsForm(p, put) : null),
     h("label", { class: "switch", title: p.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })),
     h("button", { class: "icon-btn sm", title: `Remove ${p.name}`, "aria-label": `Remove ${p.name}`, "data-action": "remove-plugin", onclick: () => removePlugin(p, redraw) }, icon("x")));
+}
+
+/** A plugin's server part (WASM, plugins plan phase 4): running or not, what it handled. */
+function pluginBackendLine(p) {
+  const st = p.backend_status || {};
+  if (!p.enabled) return h("div", { class: "small muted plugin-backend" }, "Has a server part (runs while it is on).");
+  if (!st.running) return h("div", { class: "small muted plugin-backend" }, "Server part: not running.");
+  const bits = [`${st.events || 0} events`, `${st.calls || 0} calls`];
+  if (st.dropped) bits.push(`${st.dropped} events dropped (too slow)`);
+  return h("div", { class: "small muted plugin-backend", "data-running": "1" }, `Server part running · ${bits.join(" · ")}`);
 }
 
 /** A plugin's settings form, built from its typed settings. */

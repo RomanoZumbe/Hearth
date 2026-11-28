@@ -27,6 +27,19 @@ struct Current {
     saved: Instant,
     /// Who listened along so far (people joining during the play count too; phase 10).
     along: Vec<i64>,
+    /// What plugins are told about this play (`play_info`).
+    info: serde_json::Value,
+}
+
+/// A play as plugins see it (events `play_started` / `play_ended`).
+pub fn play_info(id: i64, p: &PlayStart, along: &[i64]) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "kind": p.kind, "title": p.title, "artist": p.artist, "album": p.album,
+        "album_artist": p.album_artist, "track_id": p.track_id, "album_id": p.album_id,
+        "duration_ms": p.duration_ms, "zone_id": p.zone_id, "zone_name": p.zone_name,
+        "source": p.source, "started": p.started, "user_id": p.user_id, "user_name": p.user_name,
+        "along": along,
+    })
 }
 
 fn along_ids(t: &Option<String>) -> Vec<i64> {
@@ -149,8 +162,20 @@ impl Tracker {
     fn close(&mut self, zone: &str) {
         if let Some(mut c) = self.zones.remove(zone) {
             Self::tick(&mut c);
-            let _ = self.lib.play_close(c.id, chrono::Utc::now().timestamp_millis(), c.heard_ms);
+            let ended = chrono::Utc::now().timestamp_millis();
+            let counted = self.lib.play_close(c.id, ended, c.heard_ms).unwrap_or(false);
             let _ = self.events.send(Event::PlaysChanged);
+            let mut play = c.info;
+            if let Some(o) = play.as_object_mut() {
+                o.insert("ended".into(), ended.into());
+                o.insert("heard_ms".into(), c.heard_ms.into());
+                o.insert("counted".into(), counted.into());
+                o.insert("along".into(), serde_json::json!(c.along));
+                o.insert("title".into(), c.meta.0.clone().into());
+                o.insert("artist".into(), c.meta.1.clone().into());
+                o.insert("album".into(), c.meta.2.clone().into());
+            }
+            let _ = self.events.send(Event::PlayEnded { play });
         }
     }
 
@@ -210,8 +235,10 @@ impl Tracker {
         if let Ok(id) = self.lib.play_open(&start) {
             let meta = (start.title.clone(), start.artist.clone(), start.album.clone());
             let along = along_ids(&start.along);
-            self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now(), along });
+            let info = play_info(id, &start, &along);
+            self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now(), along, info: info.clone() });
             let _ = self.events.send(Event::PlaysChanged);
+            let _ = self.events.send(Event::PlayStarted { play: info });
         }
     }
 

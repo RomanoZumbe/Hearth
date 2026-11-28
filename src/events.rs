@@ -64,6 +64,14 @@ pub enum Event {
     /// An app asked to be linked, or a link was approved, denied or removed (admins reload
     /// Settings → Account → Linked apps).
     LinksChanged,
+    /// A play started in the listening history (what, where, whose): for plugins such as
+    /// scrobblers. `play` as in `crate::plays::play_info`.
+    PlayStarted { play: serde_json::Value },
+    /// A play ended: as `PlayStarted`, plus `ended`, `heard_ms` and `counted` (the Last.fm rule).
+    PlayEnded { play: serde_json::Value },
+    /// A plugin backend's notification: shown as a toast to `user` (a user id), or to everyone
+    /// when None.
+    PluginNotice { plugin: String, title: String, body: String, user: Option<i64> },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;
