@@ -18,6 +18,7 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 | **Tags** | Tag categories and every tag: rename, colour, move, merge, delete | [Tags](tags.md) |
 | **EQ presets** | Your own EQ curves | [EQ](eq.md#your-own-presets) |
 | **Devices** | This server's sound cards and inputs; every bridge with its cards, inputs, screen, controls, update and power; network speakers; volume source, volume range and sync per speaker; the Snapcast server and its clients; physical media | [Speakers](speakers.md), [Bridges](bridges.md) |
+| **Correction** | Per speaker: headroom, parametric EQ per channel, a convolution filter, speaker setup (crossover, levels, distances, polarity), the level test signal | [Correction and speaker setup](room-correction.md) |
 | **This Browser** | Use this browser as a speaker, and its name | [Speakers](speakers.md#browsers) |
 | **Sonos** | Stereo pairs | [Speakers](speakers.md#sonos) |
 | **Streaming** | TIDAL credentials, the Spotify account login, the Discogs token, the AcoustID key and silence settings | [Streaming](streaming-and-radio.md) |
