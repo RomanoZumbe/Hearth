@@ -19,3 +19,6 @@ __pycache__/
 
 # The Home Assistant tests' Python environment (tests/ha/requirements.txt)
 /tests/ha/.venv/
+
+# Firmware backups of devices (large; kept locally)
+/hardware/knob/*.bin

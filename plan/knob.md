@@ -1,7 +1,6 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **planned** (2026-11-28). Hardware details to be confirmed once the device is
-connected (phase 1).
+Status: **planned** (2026-11-28). Phase 1 identification and backup done; test firmware not yet written.
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -46,6 +45,25 @@ All of this is to be implemented as a **plugin**.
   in dBFS about 30 times a second. The web VU meter uses them, and so will the knob.
 - **Zone volume and limits:** `src/zone/*` with zone limits (multi-user phase 7). Knob turns
   go through the normal volume path, so limits and quiet hours apply.
+
+## Bring-up results (2026-11-28)
+- **USB:** native ESP32-S3 USB-Serial/JTAG (Espressif `303a:1001`), so the knob shows up as
+  `/dev/ttyACM0`. There is no bridge chip. Flashing and the serial link use the same port, and
+  esptool resets the chip by itself (no BOOT button needed).
+- **Chip:** ESP32-S3 (QFN56) revision v0.2, embedded 8 MB PSRAM (3.3 V), 40 MHz crystal,
+  MAC 44:bd:8d:71:d0:78.
+- **Flash:** 16 MB quad, manufacturer 0xba (Zbit), device 0x4018.
+- **Factory firmware:**
+  - an Arduino build (arduino-lib-builder, ESP-IDF v4.4.6);
+  - partitions: nvs 20 KB @0x9000, otadata 8 KB @0xe000, app0 10 MB @0x10000, spiffs
+    896 KB @0xa10000, coredump 64 KB @0xaf0000.
+- **Backup:** the full 16 MB image is at `hardware/knob/factory-flash-16MB.bin` (gitignored),
+  SHA-256 `8be671e99a0756dc9f91c09883f6df289c3104c941c5997f2f32650abb6318c2`. To restore:
+  `esptool.py --port /dev/ttyACM0 write_flash 0 factory-flash-16MB.bin`.
+- **Elecrow's example repository has no licence**, so none of its code is copied. The display
+  init (JD9855) and drivers are written from the controller's datasheet and the published pin
+  table, or taken from permissively licensed drivers (Espressif's `esp_lcd` components, LVGL
+  MIT).
 
 ## Design
 
