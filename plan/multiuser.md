@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26), phases 7–8 done (2026-11-28); phases 9–11 planned.
+Status: phases 0–6 done (2026-11-26), phases 7–9 done (2026-11-28); phases 10–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -333,6 +333,22 @@ users together. Separately, the current queue can be saved as a playlist.
      Anna's Warm").
    - **Tests:** the order of precedence (player unit tests and levels at the fake speaker),
      the owner rules per role, and the UI.
+
+   **Done (2026-11-28), as built:**
+   - People's own assignments are kept apart (`eq_assignments_own`, keyed by owner); the
+     household's table is unchanged. `crate::eqassign::resolve` takes whose item it is and goes
+     own track → own album → household track → household album; the player passes the item's
+     `added_by` (whoever queued or started it).
+   - A new ability **Own EQ for albums and tracks** (users yes, listeners no by default).
+     `PUT/DELETE /api/eq/assignments` take `for`: "everyone" (needs settings) or "me" (needs
+     the ability and a login); without it, admins mean everyone and others themselves. Listing
+     shows the household's and your own (admins don't see others' own).
+     `/api/eq/assignments/track/{id}?user=` says what applies to that person's item.
+   - The EQ window has "For: me / everyone" and marks rows "yours" / "everyone's"; the
+     Equalizer page's album/track mode has the same choice; listeners don't get EQ buttons.
+     Chips and the quality chain name a person's own EQ ("EQ · album · Uma's Warm").
+   - **Tested** by levels at the fake MPD speaker for each step of the order (no player unit
+     test: the store is global and needs a library) and the UI.
 
 10. **Shared listening sessions** (added 2026-11-26).
     - **Joining:** people join a zone's session ("I'm listening here") from the player bar,

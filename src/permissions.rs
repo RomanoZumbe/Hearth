@@ -59,13 +59,15 @@ pub enum Cap {
     Import,
     /// Settings, EQ, speakers, devices, bridges, inputs, services, rescans.
     Settings,
+    /// Your own EQ for an album or a track on a speaker (multi-user phase 9).
+    OwnEq,
     /// People, device tokens and access (always admins only; not in the matrix).
     Users,
 }
 
 /// The abilities in the matrix, in the order Settings shows them, with their names and the
 /// words for "your role may not …".
-pub const CAPS: [(Cap, &str, &str); 17] = [
+pub const CAPS: [(Cap, &str, &str); 18] = [
     (Cap::Play, "Play in a zone that's idle", "start playing here"),
     (Cap::Replace, "Replace what's playing", "replace what's playing; add it to the queue instead"),
     (Cap::Add, "Add to the queue", "add to the queue"),
@@ -83,6 +85,7 @@ pub const CAPS: [(Cap, &str, &str); 17] = [
     (Cap::Record, "Record live inputs", "record"),
     (Cap::Import, "Review and import recordings and rips", "review, import or discard recordings and rips"),
     (Cap::Settings, "Settings, EQ, speakers, devices, rescans", "change settings"),
+    (Cap::OwnEq, "Own EQ for albums and tracks", "set your own EQ for albums and tracks"),
 ];
 
 /// What users and listeners may do (admins: everything).
@@ -124,7 +127,7 @@ impl Default for Matrix {
     fn default() -> Self {
         use Cap::*;
         Matrix {
-            user: [Play, Add, Reorder, Pause, Control, Zones, Playlists, Favorites, Library, Alarms, Appearance, Record].into_iter().collect(),
+            user: [Play, Add, Reorder, Pause, Control, Zones, Playlists, Favorites, Library, Alarms, Appearance, Record, OwnEq].into_iter().collect(),
             listener: [Play, Add, Pause, Favorites].into_iter().collect(),
             known: all_caps(),
         }
@@ -220,6 +223,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/zone-limits"
         || path == "/api/people"
         || path == "/api/activity"
+        || path == "/api/eq/assignments"
     {
         return Dynamic;
     }

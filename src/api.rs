@@ -322,14 +322,15 @@ async fn albums(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     Ok(Json(json!(s.lib.albums(q.artist_id, q.q.as_deref())?)))
 }
 
-async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+async fn album(State(s): State<AppState>, Path(id): Path<i64>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
     let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
     let tracks = s.lib.album_tracks(id)?;
     let online_art = s.lib.album_art_is_remote(id)?;
     let cover = s.lib.cover_info(id)?;
     let edits = s.lib.album_edits(id)?;
-    let eq = crate::eqassign::list("album", id).unwrap_or_default();
-    let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>());
+    let me = who.user().map(|u| u.id);
+    let eq = crate::eqassign::list("album", id, me).unwrap_or_default();
+    let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>(), me);
     let origin = s.lib.album_origin(id)?;
     Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits, "eq": eq, "track_eq": track_eq, "origin": origin })))
 }
@@ -1900,6 +1901,33 @@ struct AssignQuery {
     album_id: Option<i64>,
     track_id: Option<i64>,
     output_id: Option<String>,
+    /// "me" (your own) or "everyone" (the household's; admins).
+    #[serde(rename = "for")]
+    for_whom: Option<String>,
+    /// Whose item (for what applies to a track): a user id.
+    user: Option<i64>,
+}
+
+/// Whose assignment a change is about (multi-user phase 9): "everyone" (the household's, for
+/// those who may change settings) or "me" (your own; for people who may set their own EQ).
+/// Without a choice: the household's for those who may change settings, else your own.
+fn eq_owner(s: &AppState, who: &crate::auth::Who, choice: Option<&str>) -> Result<Option<i64>, ApiError> {
+    use crate::permissions::{allowed, require, Cap};
+    let settings = s.zones.settings();
+    let me = who.user().map(|u| u.id);
+    let everyone = match choice {
+        Some("everyone") => true,
+        Some("me") => false,
+        None => allowed(settings, who, Cap::Settings) || me.is_none(),
+        Some(_) => return Err(ApiError(StatusCode::BAD_REQUEST, "for: me or everyone".into())),
+    };
+    if everyone {
+        require(settings, who, Cap::Settings)?;
+        return Ok(None);
+    }
+    let me = me.ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "log in to set your own EQ".into()))?;
+    require(settings, who, Cap::OwnEq)?;
+    Ok(Some(me))
 }
 
 fn assign_err(e: anyhow::Error) -> ApiError {
@@ -1907,19 +1935,30 @@ fn assign_err(e: anyhow::Error) -> ApiError {
     if m.starts_with("no such") { ApiError(StatusCode::NOT_FOUND, m) } else { ApiError(StatusCode::BAD_REQUEST, m) }
 }
 
-/// An album's or track's EQ on every speaker that has one.
-async fn eq_assignments(Query(q): Query<AssignQuery>) -> ApiResult<Value> {
+/// An album's or track's EQ on every speaker that has one: the household's and your own.
+async fn eq_assignments(Query(q): Query<AssignQuery>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
     let (kind, id) = match (q.album_id, q.track_id) {
         (Some(a), None) => ("album", a),
         (None, Some(t)) => ("track", t),
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "name either an album or a track".into())),
     };
-    let list = blocking(move || crate::eqassign::list(kind, id)).await.map_err(|e| ApiError(e.0, e.1))?;
+    let me = who.user().map(|u| u.id);
+    let list = blocking(move || crate::eqassign::list(kind, id, me)).await.map_err(|e| ApiError(e.0, e.1))?;
     Ok(Json(json!(list)))
 }
 
-async fn eq_assignment_set(State(s): State<AppState>, Json(b): Json<crate::eqassign::SetBody>) -> ApiResult<Value> {
-    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b))
+#[derive(Deserialize)]
+struct SetAssign {
+    #[serde(flatten)]
+    body: crate::eqassign::SetBody,
+    #[serde(rename = "for")]
+    for_whom: Option<String>,
+}
+
+async fn eq_assignment_set(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<SetAssign>) -> ApiResult<Value> {
+    let owner = eq_owner(&s, &who, b.for_whom.as_deref())?;
+    let b = b.body;
+    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b, owner))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;
@@ -1927,9 +1966,10 @@ async fn eq_assignment_set(State(s): State<AppState>, Json(b): Json<crate::eqass
     Ok(Json(json!(a)))
 }
 
-async fn eq_assignment_delete(State(s): State<AppState>, Query(q): Query<AssignQuery>) -> Result<StatusCode, ApiError> {
+async fn eq_assignment_delete(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<AssignQuery>) -> Result<StatusCode, ApiError> {
+    let owner = eq_owner(&s, &who, q.for_whom.as_deref())?;
     let out = q.output_id.clone().unwrap_or_default();
-    let removed = tokio::task::spawn_blocking(move || crate::eqassign::remove(q.album_id, q.track_id, &out))
+    let removed = tokio::task::spawn_blocking(move || crate::eqassign::remove(q.album_id, q.track_id, &out, owner))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;
@@ -1940,9 +1980,11 @@ async fn eq_assignment_delete(State(s): State<AppState>, Query(q): Query<AssignQ
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What applies to a track on each speaker (the track's own EQ, else its album's).
-async fn eq_for_track(Path(id): Path<i64>) -> ApiResult<Value> {
-    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id))
+/// What applies to a track on each speaker, when `user` queued it (theirs first, then the
+/// household's; the track's own EQ, else its album's).
+async fn eq_for_track(Path(id): Path<i64>, Query(q): Query<AssignQuery>) -> ApiResult<Value> {
+    let user = q.user;
+    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id, user))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;

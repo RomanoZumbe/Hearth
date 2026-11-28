@@ -497,7 +497,10 @@ const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
 /// everything). Elements marked `data-need="<ability>"` are hidden without it, those marked
 /// `data-need-off` are shown dimmed and can't be used.
 const can = (cap) => !Array.isArray(ME.can) || ME.can.includes(cap);
-const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "record", "import", "settings", "users"];
+const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "record", "import", "settings", "own_eq", "users"];
+/// Album/track EQ (multi-user phase 9): the household's ("for everyone", admins) or your own.
+const mayEqItems = () => can("settings") || (!!meUser() && can("own_eq"));
+const eqWhose = (e) => (e.owner_name ? `${e.owner_name}'s ${e.label}` : e.label);
 function applyCaps() {
   let st = document.getElementById("caps-style");
   if (!st) { st = document.createElement("style"); st.id = "caps-style"; document.head.append(st); }
@@ -3703,7 +3706,7 @@ async function renderAlbum(id, token) {
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
-      eqTrackButton(t),
+      mayEqItems() ? eqTrackButton(t) : null,
       selectButton(t),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
@@ -3734,10 +3737,10 @@ async function renderAlbum(id, token) {
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
-          h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ")),
+          mayEqItems() ? h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ") : null),
         albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
           title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
-          icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.label}`))) : null,
+          icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.owner ? `your ${a.label}` : a.label}`))) : null,
         Object.keys(edits).length ? h("div", { class: "small muted edits-note", style: { marginTop: "10px" } },
           `${plural(Object.keys(edits).length, "track")} edited in Hearth (your files are unchanged). `,
           h("a", { href: "#", "data-need": "metadata", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
@@ -4335,12 +4338,13 @@ async function savePresetFromEq(eq, suggested = "") {
 // ---------- EQ for an album or a track on one speaker ----------
 /// What applies to a track per speaker (track id → [{output_id, scope, label, replace, …}]).
 const EQFOR = new Map();
-function eqForTrack(trackId, then) {
+function eqForTrack(trackId, then, user) {
   if (!trackId) return [];
-  const c = EQFOR.get(trackId);
+  const key = user ? `${trackId}:${user}` : trackId;
+  const c = EQFOR.get(key);
   if (Array.isArray(c)) return c;
   if (!c) {
-    EQFOR.set(trackId, api(`/eq/assignments/track/${trackId}`).then((list) => { EQFOR.set(trackId, list || []); then?.(); }, () => EQFOR.set(trackId, [])));
+    EQFOR.set(key, api(`/eq/assignments/track/${trackId}${user ? `?user=${user}` : ""}`).then((list) => { EQFOR.set(key, list || []); then?.(); }, () => EQFOR.set(key, [])));
   }
   return [];
 }
@@ -4349,16 +4353,17 @@ function zoneItemEq(z) {
   const np = z?.now_playing;
   if (!np?.track_id || np.art_url) return [];
   const ids = new Set(z.outputs.map((o) => o.id));
-  return eqForTrack(np.track_id, () => { renderPlayer(); if (route().name === "now") npRefreshEq(); renderZonePanel(); if (route().name === "zones") renderZones(); }).filter((e) => ids.has(e.output_id));
+  // whose item it is decides whose EQ applies (multi-user phase 9)
+  return eqForTrack(np.track_id, () => { renderPlayer(); if (route().name === "now") npRefreshEq(); renderZonePanel(); if (route().name === "zones") renderZones(); }, np.added_by).filter((e) => ids.has(e.output_id));
 }
 /// A chip: "EQ: Warm" (one curve), "EQ: 2 speakers" (several); opens the EQ window.
 function itemEqChip(z, cls = "") {
   const list = zoneItemEq(z);
   if (!list.length) return null;
-  const labels = [...new Set(list.map((e) => e.label))];
+  const labels = [...new Set(list.map(eqWhose))];
   const np = z.now_playing;
   const scope = list.some((e) => e.scope === "track") ? "track" : "album";
-  return h("button", { class: `eq-item-chip ${cls}`, title: list.map((e) => `${outputName(e.output_id)}: ${e.label} (this ${e.scope}, ${e.replace ? "instead of" : "added to"} the speaker's EQ)`).join("\n"),
+  return h("button", { class: `eq-item-chip ${cls}`, title: list.map((e) => `${outputName(e.output_id)}: ${eqWhose(e)} (this ${e.scope}, ${e.replace ? "instead of" : "added to"} the speaker's EQ)`).join("\n"),
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); eqAssignModal(scope === "track" ? { kind: "track", id: np.track_id, title: np.title } : { kind: "album", id: np.album_id, title: np.album }); } },
   icon("eq"), labels.length === 1 ? labels[0] : `${list.length} speakers`);
 }
@@ -4370,14 +4375,23 @@ function eqAssignModal(item) {
     const q = item.kind === "album" ? `album_id=${item.id}` : `track_id=${item.id}`;
     const [list, presets] = await Promise.all([api(`/eq/assignments?${q}`).catch(() => []), getEqPresets(true)]);
     const outs = S.outputs.filter((o) => o.enabled !== false);
-    const existing = h("div", { class: "ea-list" }, list.length ? list.map((a) => h("div", { class: "ea-row", "data-output": a.output_id },
+    // multi-user phase 9: your own EQ ("for me") or the household's ("for everyone", admins)
+    const people = ME.mode === "users" && !!meUser();
+    const forWhom = people ? h("select", { class: "select", "aria-label": "For whom", "data-field": "for" },
+      can("own_eq") ? h("option", { value: "me" }, "For me (when I play it)") : null,
+      can("settings") ? h("option", { value: "everyone" }, "For everyone") : null) : null;
+    if (forWhom) forWhom.value = can("settings") ? "everyone" : "me";
+    const mayChange = (a) => (a.owner ? true : can("settings"));
+    const existing = h("div", { class: "ea-list" }, list.length ? list.map((a) => h("div", { class: "ea-row", "data-output": a.output_id, "data-owner": a.owner ? "me" : "everyone" },
       eqMiniCurve(a.eq, 60, 22),
-      h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, outputName(a.output_id)),
+      h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, outputName(a.output_id),
+        people ? h("span", { class: "badge ea-whose" }, a.owner ? "yours" : "everyone's") : null),
         h("div", { class: "small muted ellipsis" }, `${a.label} · ${a.mode === "replace" ? "instead of the speaker's EQ" : "added to the speaker's EQ"}`)),
-      h("button", { class: "btn ghost small", onclick: () => { spk.value = a.output_id; pick.value = a.preset_id ? `p:${a.preset_id}` : (EQ_PRESETS.some(([n]) => n === a.label) ? `b:${a.label}` : "keep"); keepEq = a.eq; keepLabel = a.label; modeOf(a.mode); preview(); } }, "Change"),
-      h("button", { class: "btn ghost small danger", title: `Remove the EQ on ${outputName(a.output_id)}`, onclick: async () => {
-        if (await attempt(() => api(`/eq/assignments?${q}&output_id=${encodeURIComponent(a.output_id)}`, { method: "DELETE" }).then(() => true), "EQ removed")) { EQFOR.clear(); closeModal(); eqAssignModal(item); }
-      } }, icon("x"), "Remove"))) : h("p", { class: "muted small" }, `No EQ for this ${item.kind} yet.`));
+      mayChange(a) ? h("button", { class: "btn ghost small", onclick: () => { spk.value = a.output_id; if (forWhom) forWhom.value = a.owner ? "me" : "everyone"; pick.value = a.preset_id ? `p:${a.preset_id}` : (EQ_PRESETS.some(([n]) => n === a.label) ? `b:${a.label}` : "keep"); keepEq = a.eq; keepLabel = a.label; modeOf(a.mode); preview(); } }, "Change") : null,
+      mayChange(a) ? h("button", { class: "btn ghost small danger", title: `Remove the EQ on ${outputName(a.output_id)}`, onclick: async () => {
+        const whose = people ? `&for=${a.owner ? "me" : "everyone"}` : "";
+        if (await attempt(() => api(`/eq/assignments?${q}&output_id=${encodeURIComponent(a.output_id)}${whose}`, { method: "DELETE" }).then(() => true), "EQ removed")) { EQFOR.clear(); closeModal(); eqAssignModal(item); }
+      } }, icon("x"), "Remove") : null)) : h("p", { class: "muted small" }, `No EQ for this ${item.kind} yet.`));
     // the form
     const spk = h("select", { class: "select", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id }, o.name)));
     const zoneOut = currentZone()?.outputs?.[0]?.id;
@@ -4403,14 +4417,15 @@ function eqAssignModal(item) {
     const save = async () => {
       const c = await curveFor();
       if (!c) return toast("That speaker has no EQ of its own to copy", true);
-      const body = { [item.kind === "album" ? "album_id" : "track_id"]: item.id, output_id: spk.value, mode: modeRep.checked ? "replace" : "add", ...(c.preset_id ? { preset_id: c.preset_id } : { eq: c.eq, label: c.label }) };
+      const body = { [item.kind === "album" ? "album_id" : "track_id"]: item.id, output_id: spk.value, mode: modeRep.checked ? "replace" : "add", ...(c.preset_id ? { preset_id: c.preset_id } : { eq: c.eq, label: c.label }), ...(forWhom ? { for: forWhom.value } : {}) };
       if (await attempt(() => api("/eq/assignments", { method: "PUT", body }), `EQ set for ${outputName(spk.value)}`)) { EQFOR.clear(); closeModal(); }
     };
     panel.append(h("h2", {}, item.kind === "album" ? "EQ for this album" : "EQ for this track"),
       h("p", { class: "small muted", style: { marginTop: 0 } }, `${item.title} — on the speakers you choose. A track's own EQ wins over its album's.`),
       existing,
       h("div", { class: "ph" }, "Set an EQ"),
-      h("div", { class: "ea-form" }, h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Speaker"), spk), h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Curve"), pick)),
+      h("div", { class: "ea-form" }, h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Speaker"), spk), h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Curve"), pick),
+        forWhom ? h("label", { class: "me-field" }, h("span", { class: "me-label" }, "For"), forWhom) : null),
       pv,
       h("div", { class: "ea-modes" }, h("label", { class: "wf-opt" }, modeAdd, h("span", {}, "Add to the speaker's own EQ", h("span", { class: "small muted" }, " (e.g. on top of room correction)"))),
         h("label", { class: "wf-opt" }, modeRep, h("span", {}, "Instead of the speaker's own EQ"))),
@@ -4440,10 +4455,12 @@ async function renderEq(arg, token) {
     ? (EQ.target === "album" ? { kind: "album", id: npItem.album_id, title: npItem.album } : { kind: "track", id: npItem.track_id, title: npItem.title })
     : null;
   EQ.assign = null;
+  // multi-user phase 9: the household's album/track EQ, or the admin's own
+  EQ.forWhom = ME.mode === "users" && meUser() ? (EQ.forWhom || "everyone") : null;
   if (EQ.item) {
     const list = await api(`/eq/assignments?${EQ.item.kind}_id=${EQ.item.id}`).catch(() => []);
     if (stale(token)) return;
-    EQ.assign = list.find((a) => a.output_id === output.id) || null;
+    EQ.assign = list.find((a) => a.output_id === output.id && !!a.owner === (EQ.forWhom === "me")) || null;
     EQ.mode = EQ.assign?.mode || "add";
     // a new album/track curve starts flat (added to the speaker's own, it changes nothing yet)
     EQ.eq = EQ.assign ? { ...eqClone(EQ.assign.eq), enabled: true } : { ...eqDefault(), enabled: true };
@@ -4560,7 +4577,7 @@ const eqSave = throttle(async () => {
     if (EQ.item) {
       // straight into the album's / track's EQ on this speaker (no preset needed)
       const item = EQ.item;
-      const r = await api("/eq/assignments", { method: "PUT", body: { [`${item.kind}_id`]: item.id, output_id: id, eq: { ...body, enabled: true }, label: "Own curve", mode: EQ.mode || "add" } });
+      const r = await api("/eq/assignments", { method: "PUT", body: { [`${item.kind}_id`]: item.id, output_id: id, eq: { ...body, enabled: true }, label: "Own curve", mode: EQ.mode || "add", ...(EQ.forWhom ? { for: EQ.forWhom } : {}) } });
       if (id === EQ.outputId && item === EQ.item && r) { EQ.saved = true; EQ.assign = r; EQFOR.clear(); eqRefreshTarget(); }
     } else {
       const r = await api(`/outputs/${encodeURIComponent(id)}/eq`, { method: "PUT", body });
@@ -4598,9 +4615,12 @@ function eqRefreshTarget() {
   box.replaceChildren(...[
     h("span", { class: "eq-target-what" }, EQ.assign ? `This ${EQ.item.kind}'s EQ on ${name} — changes are saved for it as you go.` : `No EQ for this ${EQ.item.kind} on ${name} yet — change the curve and it's saved for it.`),
     mode("add", "Added to the speaker's own EQ"), mode("replace", "Instead of the speaker's own EQ"),
+    EQ.forWhom ? h("label", { class: "eq-whose" }, h("span", { class: "small muted" }, "For "), h("select", { class: "select small", "aria-label": "For whom", "data-field": "for",
+      onchange: (e) => { EQ.forWhom = e.target.value; render(); } },
+      h("option", { value: "everyone", selected: EQ.forWhom === "everyone" }, "everyone"), h("option", { value: "me", selected: EQ.forWhom === "me" }, "me (when I play it)"))) : null,
     EQ.assign ? h("button", { class: "btn ghost small danger", onclick: async () => {
       const it = EQ.item;
-      if (await attempt(() => api(`/eq/assignments?${it.kind}_id=${it.id}&output_id=${encodeURIComponent(EQ.outputId)}`, { method: "DELETE" }).then(() => true), `EQ removed from this ${it.kind}`)) { EQFOR.clear(); render(); }
+      if (await attempt(() => api(`/eq/assignments?${it.kind}_id=${it.id}&output_id=${encodeURIComponent(EQ.outputId)}${EQ.forWhom ? `&for=${EQ.forWhom}` : ""}`, { method: "DELETE" }).then(() => true), `EQ removed from this ${it.kind}`)) { EQFOR.clear(); render(); }
     } }, icon("x"), `Remove this ${EQ.item.kind}'s EQ`) : null].filter(Boolean));
 }
 
@@ -5790,7 +5810,7 @@ function trackRow(t, i, onPlay, opts = {}) {
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
-      t.album_id ? eqTrackButton(t) : null,
+      t.album_id && mayEqItems() ? eqTrackButton(t) : null,
       t.album_id ? selectButton(t) : null,
       ...(opts.extra ? opts.extra(t, i) : [])),
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
