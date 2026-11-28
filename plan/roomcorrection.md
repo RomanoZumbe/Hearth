@@ -1,6 +1,6 @@
 # Plan: room correction and speaker setup
 
-Status: **planned** (2026-11-26; restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin)
+Status: **part A in progress**: phase 1 done (2026-11-28); phases 2–3 next. Part B (the plugin) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
 
 ## Goal
 - **Measure** a speaker in its room and **correct** it towards a target curve.
@@ -210,6 +210,23 @@ processing stages and importers").
        stage latency summed.
      - **Other suites:** API suite; jsdom UI suite; layout checks.
      - Silent virtual outputs only.
+
+   **Done, as built (2026-11-28, `6ca7139`):**
+   - `src/correction/` (named so because `crate::dsp` is hearth-core's sample conversion):
+     the `Correction` config (versioned JSON, table `output_correction`), the stage registry
+     `STAGES` (id, slot, factory, largest boost, latency) and the running `Chain`.
+   - Headroom, the PEQ stage (up to 20 bands per channel, both or one channel), bypass, the
+     10 ms crossfade on every change. A mono stream gets only the bands for both channels: it
+     can't tell left from right before the device duplicates it.
+   - Clipping: the player already detected it on the float signal; it is now judged after the
+     whole chain and counted per output (`clips` in the API, "clipped N times" on the page).
+   - The chain's latency comes from the config and is added to `effective_latency_ms`, which
+     `delay_plan` uses.
+   - The page is a new Settings tab, **Correction**, with a speaker picker (Settings has no
+     Speakers tab; each speaker in Settings → Devices got a *Correction* button). A signal path
+     step "Room correction · N bands".
+   - Tests: unit tests in `src/correction/mod.rs`; suites `correction` (levels measured at
+     the fake MPD speaker) and `correctiongui`.
 
 2. **Speaker setup stages.**
    - Levels, distances/delays (fractional), polarity, routing.
