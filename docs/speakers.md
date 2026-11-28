@@ -123,6 +123,14 @@ Hearth's own speakers get each chunk just in time, so volume and EQ still react 
 measured delay and drift show in the signal path. This hasn't been tried with real Sonos and
 MPD devices yet.
 
+## Correction and speaker setup
+
+Each speaker can have room correction (parametric EQ, a convolution filter) and a speaker setup
+(a subwoofer crossover, levels, polarity, distances), set in **Settings → Correction** or with
+the speaker's **Correction** button in Settings → Devices. The delay they add (about 5 ms for
+convolution, the farthest speaker's travel time) is counted by group sync. See
+[Correction and speaker setup](room-correction.md).
+
 ## Virtual outputs
 
 `null_outputs = 3` adds three silent outputs that play in real time and discard the audio:

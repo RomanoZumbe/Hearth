@@ -21,6 +21,7 @@ pub mod cdtoc;
 pub mod changelog;
 pub mod covers;
 pub mod drafts;
+pub mod correction;
 pub mod draftsapi;
 pub mod devsync;
 pub mod genres;

@@ -25,6 +25,8 @@
 
 - [Speakers](speakers.md): sound cards, Sonos, UPnP, MPD, Google Cast, Snapcast clients,
   browsers, mixed groups.
+- [Correction and speaker setup](room-correction.md): room correction filters (parametric
+  EQ, convolution), subwoofer crossovers, levels, distances, the level test signal.
 - [Bridges](bridges.md): `hearth-bridge` on other Linux machines.
 - [Android app](android.md): media controls, the phone as a speaker, sharing phone audio,
   calibration.
@@ -52,8 +54,10 @@
 
 ## Not built yet
 
-- **Room correction** (measuring rooms, target curves, convolution): planned in
-  [`plan/roomcorrection.md`](../plan/roomcorrection.md).
+- **Room correction, measuring:** measuring rooms with a microphone, target curves, importing
+  REW/Equalizer APO/AutoEQ filter text. Planned in
+  [`plan/roomcorrection.md`](../plan/roomcorrection.md). The correction chain itself is built:
+  see [Correction and speaker setup](room-correction.md).
 - **AirPlay** and **Squeezebox** speakers.
 
 ## About the screenshots

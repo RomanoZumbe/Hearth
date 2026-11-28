@@ -53,6 +53,13 @@ pub struct Output {
     range: parking_lot::Mutex<VolumeRange>,
     eq: parking_lot::RwLock<Option<Arc<crate::eq::EqSettings>>>,
     eq_version: std::sync::atomic::AtomicU64,
+    /// Room correction and speaker setup (`crate::correction`), after the content EQ.
+    correction: parking_lot::RwLock<Option<Arc<crate::correction::Correction>>>,
+    correction_version: std::sync::atomic::AtomicU64,
+    /// What the correction chain adds to the delay (DSP latency, farthest speaker), in ns.
+    correction_latency_ns: std::sync::atomic::AtomicI64,
+    /// Chunks that clipped at this output since Hearth started (float, after the whole chain).
+    clips: std::sync::atomic::AtomicU64,
     /// Measured delay from play-at time to sound in the room (ms; calibration with a phone).
     latency_ms: std::sync::atomic::AtomicI64,
     /// For self-buffering devices: the calibration was measured against the device's reported
@@ -87,6 +94,10 @@ pub struct OutputInfo {
     pub volume_max: u32,
     /// An equalizer is set and changes the sound.
     pub eq_active: bool,
+    /// Room correction or speaker setup is on and changes the sound.
+    pub correction_active: bool,
+    /// What the correction chain adds to the delay (ms; counted by group sync).
+    pub correction_latency_ms: f64,
     /// Measured play-at → sound delay (ms), 0 when not calibrated.
     pub latency_ms: i64,
     /// What the calibration was measured against: "position" (MPD/Sonos: the delay after
@@ -170,6 +181,10 @@ impl Output {
             range: parking_lot::Mutex::new(VolumeRange::default()),
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
+            correction: parking_lot::RwLock::new(None),
+            correction_version: std::sync::atomic::AtomicU64::new(0),
+            correction_latency_ns: std::sync::atomic::AtomicI64::new(0),
+            clips: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
             latency_after_position: AtomicBool::new(false),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
@@ -203,6 +218,10 @@ impl Output {
             range: parking_lot::Mutex::new(VolumeRange::default()),
             eq: parking_lot::RwLock::new(None),
             eq_version: std::sync::atomic::AtomicU64::new(0),
+            correction: parking_lot::RwLock::new(None),
+            correction_version: std::sync::atomic::AtomicU64::new(0),
+            correction_latency_ns: std::sync::atomic::AtomicI64::new(0),
+            clips: std::sync::atomic::AtomicU64::new(0),
             latency_ms: std::sync::atomic::AtomicI64::new(0),
             latency_after_position: AtomicBool::new(false),
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
@@ -253,6 +272,8 @@ impl Output {
             volume_min: self.range().min,
             volume_max: self.range().max,
             eq_active: self.eq().is_some_and(|e| e.is_active()),
+            correction_active: self.correction().is_some_and(|c| c.is_active()),
+            correction_latency_ms: self.correction_latency_ns() as f64 / 1e6,
             latency_ms: self.latency_ms(),
             latency_basis: (self.latency_ms() != 0).then(|| if self.latency_after_position() { "position" } else { "stream" }),
             recalibrate: !self.synced && matches!(self.kind, OutputKind::Mpd | OutputKind::Upnp) && self.latency_ms() != 0 && !self.latency_after_position(),
@@ -299,8 +320,40 @@ impl Output {
         }
     }
 
+    /// The delay group sync lines up: measured latency, fine-tuning by ear, and what the
+    /// correction chain adds (its DSP latency and the farthest speaker's distance).
     pub fn effective_latency_ms(&self) -> i64 {
-        self.latency_ms() + self.sync_offset_ms()
+        self.latency_ms() + self.sync_offset_ms() + (self.correction_latency_ns() + 500_000) / 1_000_000
+    }
+
+    pub fn correction(&self) -> Option<Arc<crate::correction::Correction>> {
+        self.correction.read().clone()
+    }
+
+    /// Bumped on every change of the correction, so players rebuild their chain.
+    pub fn correction_version(&self) -> u64 {
+        self.correction_version.load(Ordering::Relaxed)
+    }
+
+    pub fn set_correction(&self, c: Option<crate::correction::Correction>) {
+        let lat = c.as_ref().map_or(0, |c| c.latency_ns());
+        *self.correction.write() = c.map(Arc::new);
+        self.correction_latency_ns.store(lat, Ordering::Relaxed);
+        self.correction_version.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// What the correction chain adds to this output's delay (ns).
+    pub fn correction_latency_ns(&self) -> i64 {
+        self.correction_latency_ns.load(Ordering::Relaxed)
+    }
+
+    /// Count a clipped chunk (the signal went over full scale after the whole chain).
+    pub fn note_clip(&self) {
+        self.clips.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn clips(&self) -> u64 {
+        self.clips.load(Ordering::Relaxed)
     }
 
     pub fn eq(&self) -> Option<Arc<crate::eq::EqSettings>> {
@@ -529,6 +582,29 @@ mod tests {
         assert!(in_sync(&[tuned.clone(), synced("card", 0)]), "a speaker tuned by ear counts as lined up");
         card.set_sync_offset_ms(99_999);
         assert_eq!(card.sync_offset_ms(), SYNC_OFFSET_MAX);
+    }
+
+    #[test]
+    fn correction_latency_counts_in_group_sync() {
+        use crate::correction::speakers::{ChannelSetup, Role, Speakers};
+        let synced = |id: &str| Output::new(id.into(), id.into(), OutputKind::Null, Box::new(|| anyhow::bail!("x")));
+        let device = Output::new_device("sonos".into(), "sonos".into(), OutputKind::Upnp, None, 30, Box::new(|_, _| {}), Box::new(|| anyhow::bail!("x")), None);
+        device.set_latency_ms(1000);
+        // the mains 3.432 m from the seat (10 ms of travel), the sub (another output) at 0
+        let mains = synced("mains");
+        mains.set_correction(Some(crate::correction::Correction {
+            speakers: Speakers { role: Role::Mains, channels: vec![ChannelSetup { distance_cm: 343.2, ..Default::default() }; 2], ..Default::default() },
+            ..Default::default()
+        }));
+        let sub = synced("sub");
+        sub.set_correction(Some(crate::correction::Correction { speakers: Speakers { role: Role::Sub, ..Default::default() }, ..Default::default() }));
+        assert_eq!(mains.correction_latency_ns(), 10_000_000);
+        assert_eq!(mains.effective_latency_ms(), 10);
+        // with a Sonos at 1 s: the far mains start 10 ms before the sub
+        assert_eq!(delay_plan(&[device.clone(), mains.clone(), sub.clone()], 350_000_000), vec![0, 990_000_000, 1_000_000_000]);
+        // switched off (A/B): nothing added
+        mains.set_correction(Some(crate::correction::Correction { enabled: false, ..(*mains.correction().unwrap()).clone() }));
+        assert_eq!(mains.correction_latency_ns(), 0);
     }
 
     #[test]
