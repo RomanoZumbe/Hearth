@@ -154,19 +154,32 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
 - **Without Hearth:** if the link is silent, the knob shows "waiting for Hearth" plus its
   firmware version.
 
-### Bridge: USB serial passthrough (a small core feature)
-- **Discovery:** the bridge recognises the knob by its USB ids and a `hello` handshake, and
-  announces it to the server as a device of a plugin (new HEP messages: device announce,
-  data both ways, close).
-- **Permission:** passthrough only to plugins with a new `devices.serial` permission, for
-  devices matching the plugin's declared USB ids. Generic serial access is not allowed.
-- **Flashing through the bridge:**
-  - the plugin offers a firmware update;
-  - the bridge flashes with **espflash** (a Rust crate, MIT/Apache; no Python on the Pi);
-  - progress shows in Settings;
-  - it's only allowed for the declared device.
-- **Pi image:** a udev rule (stable `/dev/hearth-knob*` names, group access for the `hearth`
-  user).
+### Bridge: generic USB serial passthrough (a small core feature, no knob code)
+Decided 2026-11-28: **the bridge knows nothing about the knob.** Everything knob-specific
+lives in the plugin on the server.
+
+- **Declared by the plugin:**
+  - The manifest lists the USB ids it wants (`[devices] serial = ["303a:1001"]`).
+  - Once an admin approves the `devices.serial` permission, the server tells its bridges which
+    ids to offer and for which plugin.
+- **The bridge offers matching ports as plain serial devices:**
+  - device appeared or gone (USB id, serial number, port);
+  - open and close;
+  - set the speed;
+  - set DTR/RTS;
+  - bytes both ways.
+
+  These are new HEP messages. The bridge doesn't interpret the data: no handshake, no protocol
+  and no screens.
+- **The plugin does the rest:** the `hello` handshake, the protocol, menus and screens.
+- **Flashing: a generic ESP32 flasher in the bridge** (option 1). The bridge flashes an image
+  the server sends it, for a device a plugin declared, with **espflash** (Rust crate,
+  MIT/Apache; no Python on the Pi). Progress is reported to the server and shown in Settings.
+  It works for any ESP32-based device and isn't specific to the knob.
+- **No offline fallback:** with no knob code on the bridge, a knob whose bridge can't reach
+  the server shows "Waiting for Hearth" and does nothing else.
+- **Pi image:** a generic udev rule giving the `hearth` user access to USB serial devices
+  (ttyACM/ttyUSB), plus stable names by USB id.
 
 ### The knob plugin
 - **Backend (WASM):**
@@ -269,11 +282,14 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
        the LED ring in VU mode while `knobctl.py demo` runs, and how fast turning feels with
        the preview.
 
-3. **Bridge passthrough and flashing.**
-   - HEP device messages, USB id matching, the `devices.serial` permission, espflash
-     flashing with progress, the udev rule in the Pi image.
-   - **Tests:** a fake serial device (pty) on a test bridge; flashing tested against a fake
-     flasher. Never your Pi during tests.
+3. **Generic bridge passthrough and ESP32 flashing.**
+   - HEP serial-device messages and USB id matching from what plugins declare.
+   - The `devices.serial` permission and `[devices]` in the manifest.
+   - The generic espflash flasher with progress.
+   - The generic udev rule in the Pi image.
+   - No knob code in the bridge.
+   - **Tests:** a fake serial device (pty) on a test bridge, bytes round-trip unchanged, ids not
+     declared are not offered, flashing against a fake flasher. Never your Pi during tests.
 
 4. **The knob plugin (after plugin phases 4–5).**
    - **Backend:** sync, turns to volume, menus.
@@ -305,7 +321,7 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
   - `tests/api/knob.py`, `tests/ui/knobnav.mjs`, `tests/fakes/fake_knob.py`.
 - **Changed:**
   - `crates/hearth-core/src/proto.rs` (device passthrough messages);
-  - `crates/hearth-bridge` (USB serial discovery, passthrough, espflash);
+  - `crates/hearth-bridge` (generic USB serial passthrough, generic ESP32 flashing; nothing knob-specific);
   - `src/bridge.rs`, `src/plugins.rs` (`devices.serial`);
   - `tools/pi-image` (udev rule).
 
