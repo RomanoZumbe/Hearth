@@ -39,6 +39,9 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["server", "tokio", "service", "http1"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 rustls-pki-types = { version = "1", features = ["std"] }
+# Home Assistant's WebSocket API (a plain blocking client; TLS through rustls above)
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
 argon2 = { version = "0.5", features = ["std"] }
 ring = "0.17"
 libc = "0.2"

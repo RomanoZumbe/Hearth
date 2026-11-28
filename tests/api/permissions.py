@@ -77,7 +77,7 @@ CAN["guest"], CAN["device"] = CAN["listener"], CAN["user"]
 
 def need(method, path):
     """None: open (reads); 'dynamic': its handler decides (tested below); else the ability."""
-    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path.startswith(("/api/changelog", "/api/me", "/api/users", "/api/devices", "/api/links", "/api/linked")):
+    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path.startswith(("/api/changelog", "/api/me", "/api/users", "/api/devices", "/api/links", "/api/linked", "/api/homeassistant")):
         return "dynamic"
     if method == "GET":
         return None
@@ -136,6 +136,8 @@ check(f"every write route as every role: refused exactly where the role lacks th
 check("reads are open to every role", all(req(p, **auth)[0] == 200 for p in ("/api/albums", "/api/zones", "/api/playlists", "/api/tags") for auth in ROLES.values()))
 code, body = req(fill("/api/albums/{id}/cover"), "PUT", None, cookie=user)
 check("a refusal says what the role may not do", code == 403 and "your role may not edit metadata" in body["error"] and body["need"] == "metadata", body)
+# Home Assistant's address and token: even reading them needs the Settings ability
+check("Home Assistant settings: admins only, reading too", req("/api/homeassistant", cookie=user)[0] == 403 and req("/api/homeassistant", "PUT", {"url": "http://x:8123"}, cookie=user)[0] == 403 and req("/api/homeassistant", cookie=admin)[0] == 200)
 
 # ---- playback rules (a silent virtual output)
 zid = next(o["zone_id"] for o in req("/api/outputs", cookie=admin)[1] if o["kind"] == "null")

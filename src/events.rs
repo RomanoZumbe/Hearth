@@ -67,6 +67,8 @@ pub enum Event {
     /// An app asked to be linked, or a link was approved, denied or removed (admins reload
     /// Settings → Account → Linked apps).
     LinksChanged,
+    /// Home Assistant's connection or players changed (Settings → Home Assistant reloads).
+    HomeAssistantChanged,
     /// A play started in the listening history (what, where, whose): for plugins such as
     /// scrobblers. `play` as in `crate::plays::play_info`.
     PlayStarted { play: serde_json::Value },

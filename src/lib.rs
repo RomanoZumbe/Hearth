@@ -33,6 +33,7 @@ pub mod events;
 pub mod info;
 pub mod inputs;
 pub mod library;
+pub mod homeassistant;
 pub mod links;
 pub mod metadata;
 pub mod mbfill;

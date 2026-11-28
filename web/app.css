@@ -1881,3 +1881,10 @@ html.np-expanded .np-viz { padding: 0; }
 .plugin-device { margin-top: 2px; }
 .plugin-flash { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .plugin-flash progress { width: 140px; height: 6px; }
+
+/* Home Assistant plan, phase 5: Settings → Home Assistant */
+.ha-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; max-width: 640px; }
+.ha-form label { display: flex; flex-direction: column; gap: 4px; }
+.ha-form input { width: 100%; }
+.ha-status { margin-top: 6px; }
+.ha-native { color: var(--text-2); margin-top: 2px; }

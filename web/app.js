@@ -1469,6 +1469,11 @@ function onEvent(m) {
       if (card) { clearTimeout(onEvent.spTimer); onEvent.spTimer = setTimeout(() => paintSpotifyDevices(card), 150); }
       break;
     }
+    case "home_assistant_changed": {
+      const box = document.getElementById("ha-settings");
+      if (box && settingsHomeAssistant.paint) { clearTimeout(onEvent.haTimer); onEvent.haTimer = setTimeout(() => { if (!box.contains(document.activeElement)) settingsHomeAssistant.paint(); }, 300); }
+      break;
+    }
     case "links_changed":
       // an app asked to be linked: admins hear about it wherever they are
       if (ME.admin && ME.mode === "users") {
@@ -2660,7 +2665,7 @@ function spHealth(o) {
     hl.drift_ppm != null ? `its clock ${hl.drift_ppm >= 0 ? "+" : "−"}${Math.abs(hl.drift_ppm)} ppm` : null,
   ].filter(Boolean);
   let line = null;
-  if (["upnp", "cast", "mpd"].includes(kind)) {
+  if (["upnp", "cast", "mpd", "ha"].includes(kind)) {
     line = hl.interruptions ? `${plural(hl.interruptions, "stream restart")} since playback started${hl.recent_interruptions ? `, ${hl.recent_interruptions} in the last 30 s` : ""}` : "No stream restarts";
   } else if (kind === "local" || kind === "endpoint" || kind === "browser" || kind === "snapcast") {
     line = hl.dropouts
@@ -4714,7 +4719,7 @@ async function renderEq(arg, token) {
 
   const notes = [];
   if (zone.external) notes.push(`${zone.external} is streamed by the speakers themselves, so Hearth's EQ can't change it. It applies again when Hearth plays.`);
-  if (zone.outputs.length && zone.outputs.every((o) => ["upnp", "mpd", "cast"].includes(o.kind))) notes.push("Network speakers get several seconds of audio ahead (so Wi-Fi hiccups don't interrupt playback): EQ changes are heard after that delay. The curve and spectrum here update at once.");
+  if (zone.outputs.length && zone.outputs.every((o) => ["upnp", "mpd", "cast", "ha"].includes(o.kind))) notes.push("Network speakers get several seconds of audio ahead (so Wi-Fi hiccups don't interrupt playback): EQ changes are heard after that delay. The curve and spectrum here update at once.");
   if (zone.outputs.length > 1 && zone.outputs.every((o) => o.kind === "upnp")) notes.push("Grouped Sonos speakers get one shared stream, so the EQ of the speaker receiving it applies to all. Use “Copy to all” to be sure.");
 
   EQ.ui = {
@@ -8247,6 +8252,7 @@ const DEVICE_GROUPS = [
   ["upnp", "Network players", "UPnP / DLNA renderers and Sonos speakers found on your network."],
   ["cast", "Google Cast", "Chromecast, Nest speakers and Cast-enabled TVs or receivers. They buffer on their own; calibrate them in the app to group them with other speakers."],
   ["mpd", "MPD players", "Music Player Daemon on HiFiBerry OS, Volumio, moOde and similar players."],
+  ["ha", "Home Assistant players", "Media players Home Assistant reaches, chosen in Settings → Home Assistant. They buffer on their own, like MPD."],
   ["endpoint", "Other endpoints", "The Android app and other programs playing as Hearth speakers. They stay sample-synced with Hearth's other speakers."],
   ["browser", "Browsers", "Web browsers playing as speakers while Hearth is open in them. They stay in sync with the other Hearth speakers."],
   ["null", "Virtual outputs", "Silent test outputs."],
@@ -8265,6 +8271,7 @@ const SETTINGS_TABS = [
   ["browser", "This Browser"],
   ["sonos", "Sonos"],
   ["streaming", "Streaming"],
+  ["homeassistant", "Home Assistant"],
   ["import", "Import"],
 ];
 
@@ -8274,7 +8281,7 @@ function renderSettings() {
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
-  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", import: "settings" };
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
   const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
@@ -8282,7 +8289,7 @@ function renderSettings() {
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -8462,6 +8469,64 @@ function settingsEqPresets() {
       h("div", { class: "te-row", style: { marginTop: "12px" } }, fromBuiltin, h("a", { class: "btn ghost small", href: "#/eq" }, icon("eq"), "Open the Equalizer")));
   };
   draw();
+  return box;
+}
+
+// ---------- Settings → Home Assistant (Home Assistant plan, phase 5) ----------
+/// Home Assistant's address and access token, and which of its media players Hearth uses as
+/// outputs. The token is kept on the server and never shown again.
+function settingsHomeAssistant() {
+  const box = h("div", { id: "ha-settings", class: "settings-section" });
+  const paint = async () => {
+    let i;
+    try { i = await api("/homeassistant"); } catch (e) { box.replaceChildren(h("div", { class: "muted" }, e.message)); return; }
+    const url = h("input", { class: "rename-input ha-url", value: i.url, placeholder: "http://homeassistant.local:8123", "aria-label": "Home Assistant address" });
+    const token = h("input", { class: "rename-input ha-token", type: "password", autocomplete: "off", placeholder: i.token_set ? "saved (leave empty to keep it)" : "long-lived access token", "aria-label": "Access token" });
+    const status = h("div", { class: `small ha-status${i.error ? " zp-warn" : ""}`, "data-connected": i.connected ? "1" : "0" },
+      i.connected ? `Connected to Home Assistant ${i.version || ""}${i.location ? ` · ${i.location}` : ""}` : i.error ? `Not connected: ${i.error}` : i.status === "not set up" ? "Not set up yet." : `Status: ${i.status}`);
+    const result = h("div", { class: "small muted ha-test" });
+    const save = h("button", { class: "btn", "data-action": "ha-save", onclick: async () => {
+      const body = { url: url.value.trim() };
+      if (token.value.trim()) body.token = token.value.trim();
+      if (await attempt(() => api("/homeassistant", { method: "PUT", body }), "Saved")) setTimeout(paint, 800);
+    } }, "Save");
+    const test = h("button", { class: "btn ghost", "data-action": "ha-test", onclick: async () => {
+      result.textContent = "Testing…";
+      try {
+        const r = await api("/homeassistant/test", { method: "POST", body: { url: url.value.trim(), token: token.value.trim() } });
+        result.textContent = r.ok ? `Works: Home Assistant ${r.version}${r.location ? ` · ${r.location}` : ""}` : `Doesn't work: ${r.error}`;
+      } catch (e) { result.textContent = e.message; }
+    } }, "Test connection");
+    const forget = i.token_set ? h("button", { class: "btn ghost", "data-action": "ha-forget", onclick: async () => {
+      if (!confirm("Remove the saved token? Home Assistant's players leave Hearth.")) return;
+      if (await attempt(() => api("/homeassistant", { method: "PUT", body: { url: url.value.trim(), token: "" } }), "Token removed")) paint();
+    } }, "Remove token") : null;
+    const chosen = new Set(i.entities.filter((e) => e.enabled).map((e) => e.entity_id));
+    const players = i.entities.length ? h("div", { class: "ha-players" }, i.entities.map((e) => {
+      const cb = h("input", { type: "checkbox", checked: e.enabled, "data-entity": e.entity_id, "aria-label": `Use ${e.name} as a Hearth output` });
+      cb.addEventListener("change", async () => {
+        if (cb.checked) chosen.add(e.entity_id); else chosen.delete(e.entity_id);
+        await attempt(() => api("/homeassistant/outputs", { method: "PUT", body: { entity_ids: [...chosen] } }), cb.checked ? `${e.name} is a Hearth speaker now` : `${e.name} removed`);
+      });
+      return h("label", { class: "device-row ha-player", "data-entity": e.entity_id }, cb, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, e.name),
+        h("div", { class: "small muted" }, [e.entity_id, e.platform ? `integration ${e.platform}` : null, e.state].filter(Boolean).join(" · ")),
+        e.native ? h("div", { class: "small ha-native" }, `Hearth already plays to ${e.native} speakers directly: use this only if Hearth doesn't find it itself.`) : null));
+    })) : (i.connected ? h("div", { class: "muted small" }, "Home Assistant has no media players Hearth could use.") : null);
+    box.replaceChildren(
+      h("div", { class: "section-title" }, "Connection"),
+      h("div", { class: "small muted", style: { maxWidth: "620px", margin: "0 0 10px" } },
+        "Hearth can play to media players that only Home Assistant reaches. In Home Assistant, open your profile → Security → Long-lived access tokens, create one for Hearth and paste it here. The token stays on this server and isn't shown again."),
+      h("div", { class: "ha-form" }, h("label", {}, h("span", { class: "small muted" }, "Address"), url), h("label", {}, h("span", { class: "small muted" }, "Access token"), token)),
+      h("div", { class: "row-actions", style: { margin: "8px 0" } }, save, test, forget),
+      result, status,
+      h("div", { class: "section-title", style: { marginTop: "18px" } }, "Players as Hearth speakers"),
+      h("div", { class: "small muted", style: { maxWidth: "620px", margin: "0 0 8px" } },
+        `Each one you choose becomes a speaker in Hearth. Home Assistant tells it to play Hearth's stream; it buffers on its own, so it isn't sample-synced with Hearth's own speakers (calibrate it like MPD players).${i.hidden_hearth ? ` Hearth's own zones in Home Assistant (${i.hidden_hearth}) aren't listed.` : ""}`),
+      players);
+  };
+  settingsHomeAssistant.paint = paint;
+  paint();
   return box;
 }
 
