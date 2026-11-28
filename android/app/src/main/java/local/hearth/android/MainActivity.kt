@@ -273,6 +273,18 @@ class MainActivity : ComponentActivity() {
         }
 
         /** Whether the app already has a device token for this server (see setDeviceToken). */
+        /** Who is logged in (multi-user): "your song is up next" notifications are for them. */
+        @JavascriptInterface
+        fun setUser(id: Long) {
+            if (id >= 0) Prefs.setUserId(this@MainActivity, id)
+        }
+
+        @JavascriptInterface
+        fun upNextEnabled(): Boolean = Prefs.upNextEnabled(this@MainActivity)
+
+        @JavascriptInterface
+        fun setUpNext(on: Boolean) = Prefs.setUpNextEnabled(this@MainActivity, on)
+
         @JavascriptInterface
         fun hasDeviceToken(): Boolean = Prefs.deviceToken(this@MainActivity) != null
 

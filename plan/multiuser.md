@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26); phases 7–11 planned.
+Status: all phases done (0–6 on 2026-11-26, 7–11 on 2026-11-28).
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -264,6 +264,28 @@ users together. Separately, the current queue can be saved as a playlist.
      playing).
    - **Tests:** the limits on silent outputs; refusals with clear messages.
 
+   **Done (2026-11-28), as built:**
+   - `src/zonelimits.rs`: rules per speaker (output id, which stays when zones are grouped),
+     for "Listeners and guests", "Users and devices" or one person; a person's own rule for a
+     speaker wins over their role's. Admins are never limited. A zone of several speakers takes
+     the strictest. Kept in the settings table (`zone_limits`); `GET/PUT /api/zone-limits`
+     (admins).
+   - **May control** off: every write route of that zone is refused in the guard ("you may
+     only look at Kitchen, not control it"), and so is grouping it in or moving playback to it;
+     reading stays open.
+   - **Highest volume** (zone and speaker volume, steps too): refused above it ("the most you
+     may set in Kitchen is 40"); turning down from above it is fine.
+   - **Quiet hours** (local server time, over midnight when `to` comes first): a lower
+     highest volume, and with "no playing" only pausing, stopping, a lower volume and tidying
+     the queue (playing, resuming, adding, requests, skipping and seeking are refused, saying
+     until when).
+   - `/api/me` has `limits` (the rule per speaker for the person asking). The player bar shows
+     "View only" or "Quiet hours until 07:00 · volume up to 20", turns its controls off, and
+     the volume sliders stop at the limit. Settings → Users → Zone limits edits the rules.
+   - **Decided for you:** devices (kiosk screens, bridges) follow the "users" rules, guests the
+     "listeners" rules; the buttons and knob on a bridge (HEP Control) are not limited (they
+     are in the room).
+
 8. **Activity and avatars.**
    - Avatars (uploaded or initials with a colour) on queue items and playlist entries
      ("added by").
@@ -272,6 +294,27 @@ users together. Separately, the current queue can be saved as a playlist.
    - Notifications when your song is up next: in the browser, and as an Android
      notification.
    - **Tests:** API and UI.
+
+   **Done (2026-11-28), as built:**
+   - **Avatars:** `PUT/DELETE /api/me/avatar` (PNG, JPEG, WebP or GIF, at most 512 KB, checked
+     by its first bytes; the web app makes it 256 px first), admins for others under
+     `/api/users/{id}/avatar`, shown to everyone let in. `/api/people` gives everyone's name,
+     colour and picture version (no roles). Queue items and playlist entries show the picture
+     (or initials) with "added by"; Settings → Account adds or removes it; `people_changed`
+     redraws.
+   - **Activity feed** (`src/activity.rs`, `GET /api/activity`, the Activity page, live through
+     `activity_changed`): playing, adding (next/at the end), removing, moving, clearing,
+     skipping, stopping, party requests, approvals, taking back and skipping requests, and
+     playlist changes (made, added to, removed from, moved, renamed, visibility, deleted). Admins
+     see everything; others the zones (queues are shared), what they did, and playlists they
+     can see. Filters by zone and (admins) person; kept 90 days. Pausing, seeking and volume
+     aren't logged. Metadata and settings changes go to the admin change log (phase 11).
+   - **Up next:** when the item after the one playing in any zone is yours, the web app says so
+     once (a browser notification when the page isn't in front and you allowed them, else a
+     toast); Settings → Account switches it. The Android app posts a phone notification itself
+     (`UpNext.kt`, from the zone stream its media controls follow; the web app tells it who is
+     logged in with `HearthApp.setUser`), also in the background while the app's media service
+     runs.
 
 9. **Per-user album and track EQ** (added 2026-11-26).
    - **Who may set them:** users (not only admins) set their own EQ for an album or track
@@ -291,6 +334,22 @@ users together. Separately, the current queue can be saved as a playlist.
    - **Tests:** the order of precedence (player unit tests and levels at the fake speaker),
      the owner rules per role, and the UI.
 
+   **Done (2026-11-28), as built:**
+   - People's own assignments are kept apart (`eq_assignments_own`, keyed by owner); the
+     household's table is unchanged. `crate::eqassign::resolve` takes whose item it is and goes
+     own track → own album → household track → household album; the player passes the item's
+     `added_by` (whoever queued or started it).
+   - A new ability **Own EQ for albums and tracks** (users yes, listeners no by default).
+     `PUT/DELETE /api/eq/assignments` take `for`: "everyone" (needs settings) or "me" (needs
+     the ability and a login); without it, admins mean everyone and others themselves. Listing
+     shows the household's and your own (admins don't see others' own).
+     `/api/eq/assignments/track/{id}?user=` says what applies to that person's item.
+   - The EQ window has "For: me / everyone" and marks rows "yours" / "everyone's"; the
+     Equalizer page's album/track mode has the same choice; listeners don't get EQ buttons.
+     Chips and the quality chain name a person's own EQ ("EQ · album · Uma's Warm").
+   - **Tested** by levels at the fake MPD speaker for each step of the order (no player unit
+     test: the store is global and needs a library) and the UI.
+
 10. **Shared listening sessions** (added 2026-11-26).
     - **Joining:** people join a zone's session ("I'm listening here") from the player bar,
       the zone panel or a kiosk (PIN). A session ends when the zone stops for a while.
@@ -301,6 +360,27 @@ users together. Separately, the current queue can be saved as a playlist.
     - **Where it shows:** the session's avatars in Now Playing and the zone panel.
     - **Tests:** joining and leaving, idle drop-out, plays counted for each member, the
       fairness with members.
+
+    **Done (2026-11-28), as built:**
+    - `src/sessions.rs`, in memory: `POST/DELETE /api/zones/{id}/listen` (people logged in;
+      saying it again means "still here"; joining a zone leaves any other). The first to join is
+      the host; when they leave, the next is. The zone's snapshot has `session` (members, host).
+      A session ends after its zone has been stopped 10 minutes; people drop out after 3 hours
+      without saying they're there (the web app says so every 10 minutes while they're in).
+      Joining is allowed in zones someone may only look at (it isn't controlling).
+    - **Plays:** `plays.along` keeps who else was there (also people who join during a play).
+      A person's history and reports include plays they listened along to; `how=started` or
+      `how=along` tells them apart; History marks "listened along"; the people report has
+      `along` per person.
+    - **Party mode:** with a session, requests of the people there come first and take turns
+      among themselves; the others' follow.
+    - **EQ:** the host's own album/track EQ applies to everything played in the zone while the
+      session lasts (phase 9).
+    - **Web:** "I'm listening" in the player bar, Now Playing and the zone panel, with the
+      people's avatars (the host first). On a kiosk: switch in with the PIN, then join.
+    - **Decided for you:** guests can't join (sessions are for people with accounts), so in a
+      session their party requests come after the members'. Someone who only listened along
+      (never started anything) isn't a row of their own in the people report.
 
 11. **Admin change log** (added 2026-11-26).
     - **What's logged:** every change an admin (or a user with rights) makes: metadata,
@@ -320,6 +400,28 @@ users together. Separately, the current queue can be saved as a playlist.
       refuses with a clear message when something changed since.
     - **Tests:** each kind logged with before and after values; undo for each undoable
       kind; bulk undo; a refused undo after a later change.
+
+    **Done (2026-11-28), as built:**
+    - `src/changelog.rs`: a middleware inside the access guard. For the write routes it knows,
+      it reads the state before, lets the change happen, reads it after and writes an entry
+      (who, when, area, a sentence, a link into the web app, what was sent with secrets hidden,
+      before, after). It covers metadata (one track, the multi-edit window, album edits),
+      covers (the previous picture is kept with the entry), tags (made, on items, renamed;
+      deleting and merging are logged only), EQ (presets, the household's assignments, a
+      speaker's EQ; people's own EQ isn't logged), settings (playback, history, import,
+      recording, ripping), permissions and zone limits, and playlist deletions. Other admin
+      writes (people, devices, bridges, services, access, history deletions, Write to files,
+      rescans) are logged with what was sent.
+    - **Undo** (`POST /api/changelog/{id}/undo`, admins) goes through the same routes as the
+      admin asking (so the usual checks and live updates apply), and refuses when the thing
+      isn't as the change left it ("it changed since; undo the later change first"). A bulk
+      edit is one entry and one undo. Deleted playlists come back with their name, owner,
+      privacy and tracks for 30 days (who added each track isn't kept). The undo itself is
+      logged and the entry marked "undone by …".
+    - Settings → Change log (admins): filters by person, kind and time, details with before and
+      after, Undo, how long entries are kept (`PUT /api/changelog/settings`, default 365 days).
+    - **Decided for you:** deleting or merging tags, people, devices and history deletions
+      aren't undoable (logged only); the change log is for admins only.
 
 ## Further ideas (not planned)
 - **Continue here:** on the device or zone you're at, one tap picks up your own last queue

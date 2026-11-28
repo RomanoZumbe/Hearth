@@ -1586,6 +1586,34 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .avatar.lg { width: 44px; height: 44px; font-size: 16px; }
 .avatar.guest { background: var(--bg-hover, var(--line)); color: var(--text-2); }
 .avatar svg { width: 16px; height: 16px; }
+/* multi-user phase 8: pictures, small avatars in "added by", the activity feed */
+.avatar.pic { overflow: hidden; }
+.avatar.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar.sm { width: 24px; height: 24px; font-size: 10px; }
+.avatar.xs { width: 16px; height: 16px; font-size: 8px; vertical-align: -3px; margin-right: 1px; }
+.avatar.xs svg { width: 10px; height: 10px; }
+.pic-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.act-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.act-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.act-text { min-width: 0; overflow-wrap: anywhere; }
+.act-who { font-weight: 600; }
+.act-kind svg { width: 14px; height: 14px; color: var(--text-3); }
+.act-at { white-space: nowrap; }
+.act-more { margin-top: 10px; }
+/* multi-user phase 10: shared listening */
+.session-strip { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.session-people { display: inline-flex; }
+.session-people .avatar { margin-left: -6px; box-shadow: 0 0 0 2px var(--bg); }
+.session-people .avatar:first-child { margin-left: 0; }
+.session-btn.on { color: var(--accent); border-color: var(--accent); }
+.session-strip.in-bar .session-btn { padding: 2px 8px; }
+.session-strip.in-zp { padding: 4px 10px 8px; }
+.np-session { margin-top: 8px; }
+/* multi-user phase 11: the change log */
+.cl-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.cl-row.undone .cl-text > div:first-child { text-decoration: line-through; opacity: .6; }
+.cl-text { min-width: 0; overflow-wrap: anywhere; }
+.cl-details code { font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 720px) { .user-btn .ub-name { display: none; } .user-btn { padding: 3px; } }
 .user-menu .um-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 10px; }
 .user-menu .um-role { text-transform: capitalize; }
@@ -1636,6 +1664,15 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .pm-table td { padding: 6px 8px; border-top: 1px solid var(--line); }
 .pm-cell { text-align: center; width: 84px; }
 @media (max-width: 560px) { .pm-cell { width: 56px; } .pm-table th { font-size: 11px; } }
+/* zone limits (multi-user phase 7) */
+.zl-scroll { overflow-x: auto; max-width: 100%; }
+.zl-table { max-width: none; width: auto; }
+.zl-table td { white-space: nowrap; }
+.zl-table .num { width: 64px; }
+.zl-quiet { display: flex; gap: 4px; align-items: center; }
+.zl-quiet input { width: 96px; }
+.zone-limit { color: var(--text-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+#player.zone-view-only .transport, #player.zone-view-only .vol input { opacity: .35; pointer-events: none; }
 
 /* collaborative queue and playlists (multi-user phase 3) */
 .q-by { color: var(--text-3); }

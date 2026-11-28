@@ -135,6 +135,7 @@ async fn main() -> Result<()> {
     hearth::acoustid::start(lib.clone());
     hearth::plays::start(lib.clone(), zones.clone(), events.clone());
     hearth::party::start(zones.clone(), events.clone());
+    hearth::sessions::start(zones.clone());
     hearth::recorder::init(lib.clone(), zones.settings().clone(), events.clone());
     hearth::auth::migrate_favorites(&lib, zones.settings());
     {

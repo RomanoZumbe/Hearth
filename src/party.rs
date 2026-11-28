@@ -132,20 +132,27 @@ fn info_of(r: &Request) -> RequestInfo {
 /// Approved requests in the order they will play: each person's requests numbered from how many
 /// of theirs played already; lower number first, then more votes, then the earlier request.
 fn fair(p: &Party) -> Vec<u64> {
+    fair_among(p, None)
+}
+
+/// As [`fair`]; with a shared listening session (`present`: its people), requests of people who
+/// are there come first and take turns among themselves (multi-user phase 10).
+fn fair_among(p: &Party, present: Option<&std::collections::HashSet<String>>) -> Vec<u64> {
     let mut approved: Vec<&Request> = p.requests.iter().filter(|r| r.approved).collect();
     approved.sort_by_key(|r| (r.at, r.id));
     let mut nth: HashMap<&str, u32> = HashMap::new();
-    let mut keyed: Vec<(u32, i64, i64, u64)> = approved
+    let mut keyed: Vec<(bool, u32, i64, i64, u64)> = approved
         .iter()
         .map(|r| {
             let n = nth.entry(r.by_key.as_str()).or_insert(0);
             let turn = p.served.get(&r.by_key).copied().unwrap_or(0) + *n;
             *n += 1;
-            (turn, -(r.votes.len() as i64), r.at, r.id)
+            let away = present.is_some_and(|ps| !ps.contains(&r.by_key));
+            (away, turn, -(r.votes.len() as i64), r.at, r.id)
         })
         .collect();
     keyed.sort();
-    keyed.into_iter().map(|k| k.3).collect()
+    keyed.into_iter().map(|k| k.4).collect()
 }
 
 /// The zone's party for its snapshot (None: party mode is off).
@@ -158,7 +165,7 @@ pub fn info(zone: &str) -> Option<Info> {
         auto_approve: p.auto_approve,
         approvers: p.approvers,
         pending: p.requests.iter().filter(|r| !r.approved).map(info_of).collect(),
-        upcoming: fair(p).into_iter().filter_map(|id| by_id.get(&id).map(|r| info_of(r))).collect(),
+        upcoming: fair_among(p, crate::sessions::present_keys(zone).as_ref()).into_iter().filter_map(|id| by_id.get(&id).map(|r| info_of(r))).collect(),
     })
 }
 
@@ -234,7 +241,7 @@ pub fn on_zone(zones: &ZoneManager, z: &ZoneSnapshot) {
                 return; // it is queued; the zone was stopped by hand
             }
         }
-        let Some(first) = fair(p).first().copied() else { return };
+        let Some(first) = fair_among(p, crate::sessions::present_keys(&z.id).as_ref()).first().copied() else { return };
         let i = p.requests.iter().position(|r| r.id == first).expect("fair order lists requests");
         let mut r = p.requests.remove(i);
         *p.served.entry(r.by_key.clone()).or_insert(0) += 1;
@@ -372,10 +379,15 @@ pub async fn approve(State(s): State<AppState>, Extension(who): Extension<Who>, 
     if !may_approve(&zone, &who) {
         return Err(ApiError(StatusCode::FORBIDDEN, "you may not approve requests here".into()));
     }
+    let mut whose = None;
     if let Some(r) = parties().lock().get_mut(&zone).and_then(|p| p.requests.iter_mut().find(|r| r.id == id)) {
         r.approved = true;
+        whose = Some((r.by_name.clone().unwrap_or_else(|| "a guest".into()), crate::activity::what(&r.items)));
     }
     refresh(&s, &zone);
+    if let Some((by, what)) = whose {
+        crate::activity::log(&s, &who, "approve", Some(&zone), None, format!("approved {by}'s request for {what}"));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -390,9 +402,15 @@ pub async fn drop_request(State(s): State<AppState>, Extension(who): Extension<W
     if !approver && p.requests[i].by_key != key {
         return Err(ApiError(StatusCode::FORBIDDEN, "you may only take back your own requests".into()));
     }
-    p.requests.remove(i);
+    let r = p.requests.remove(i);
     drop(g);
     refresh(&s, &zone);
+    let what = crate::activity::what(&r.items);
+    if r.by_key == key {
+        crate::activity::log(&s, &who, "request_back", Some(&zone), None, format!("took back their request for {what}"));
+    } else {
+        crate::activity::log(&s, &who, "request_skip", Some(&zone), None, format!("skipped {}'s request for {what}", r.by_name.clone().unwrap_or_else(|| "a guest".into())));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -416,5 +434,8 @@ mod tests {
         assert_eq!(fair(&p), vec![4, 6, 5, 1, 2, 3]);
         p.requests[2].approved = false; // waiting ones don't play
         assert_eq!(fair(&p), vec![4, 6, 5, 1, 2]);
+        // a shared listening session with Leo and the guest: their requests first, then Lu's
+        let present: std::collections::HashSet<String> = ["leo".to_string(), "g".to_string()].into_iter().collect();
+        assert_eq!(fair_among(&p, Some(&present)), vec![6, 1, 2, 4, 5]);
     }
 }

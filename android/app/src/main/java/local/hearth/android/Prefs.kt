@@ -72,6 +72,13 @@ object Prefs {
 
     fun zone(ctx: Context): String? = of(ctx).getString(KEY_ZONE, null)
 
+    /** Who is logged in to the web app (a user id; 0: a guest or no accounts), for "up next". */
+    fun userId(ctx: Context): Long = of(ctx).getLong("user_id", 0)
+    fun setUserId(ctx: Context, id: Long) = of(ctx).edit().putLong("user_id", id).apply()
+    /** Tell the person when their song is up next (on by default). */
+    fun upNextEnabled(ctx: Context) = of(ctx).getBoolean("up_next", true)
+    fun setUpNextEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("up_next", on).apply()
+
     fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()
 
     /** "host", "host:port" or a full URL → "http://host:port". */

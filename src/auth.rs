@@ -273,7 +273,11 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         return next.run(req).await;
     }
     let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup");
-    let who = resolve(s.zones.settings(), req.headers(), req.uri().query(), peer_of(&req));
+    // made by the server on someone's behalf (undo in the change log)
+    let who = match req.extensions().get::<crate::changelog::Internal>() {
+        Some(i) => i.0.clone(),
+        None => resolve(s.zones.settings(), req.headers(), req.uri().query(), peer_of(&req)),
+    };
     if matches!(who, Who::Nobody) && !open {
         let users = users::any(s.zones.settings());
         let msg = if users { "please log in" } else { "access key required" };
@@ -284,6 +288,21 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         if let crate::permissions::Need::Cap(cap) = crate::permissions::route_need(req.method(), mp.as_str()) {
             if !crate::permissions::allowed(s.zones.settings(), &who, cap) {
                 return (StatusCode::FORBIDDEN, Json(json!({ "error": crate::permissions::refusal(cap), "need": cap }))).into_response();
+            }
+        }
+        // zone limits: speakers someone may only look at (multi-user phase 7)
+        let write = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+        if write {
+            let path = req.uri().path();
+            let refused = if let Some(zone) = crate::zonelimits::zone_in_path(mp.as_str(), path) {
+                crate::zonelimits::require_control(&s, &who, &zone).err()
+            } else if let Some(out) = crate::zonelimits::output_in_path(mp.as_str(), path) {
+                crate::zonelimits::require_output(&s, &who, &out, None).err()
+            } else {
+                None
+            };
+            if let Some(e) = refused {
+                return (e.0, Json(json!({ "error": e.1, "limit": true }))).into_response();
             }
         }
     }
@@ -481,6 +500,8 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,
+        // zone limits that apply to this person, per speaker (multi-user phase 7)
+        "limits": crate::zonelimits::for_me(settings, &who),
     })))
 }
 
@@ -568,7 +589,64 @@ pub async fn me_update(State(s): State<AppState>, Extension(who): Extension<Who>
         Ok(user)
     })
     .await?;
+    let _ = s.events.send(crate::events::Event::PeopleChanged);
     Ok(Json(json!(user)))
+}
+
+// ---- avatars and the people list (multi-user phase 8)
+
+/// Everyone's name, colour and picture version, for "added by" and the activity feed (anyone
+/// let in; no roles or logins).
+pub async fn people(State(s): State<AppState>) -> ApiResult<Value> {
+    let list: Vec<Value> = users::list(s.zones.settings())?.into_iter().map(|u| json!({ "id": u.id, "name": u.name, "color": u.color, "avatar": u.avatar })).collect();
+    Ok(Json(json!(list)))
+}
+
+/// Someone's picture (anyone let in).
+pub async fn avatar_get(State(s): State<AppState>, Path(id): Path<i64>) -> Response {
+    match users::avatar(s.zones.settings(), id) {
+        Ok(Some((mime, data))) => ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=31536000".to_string())], data).into_response(),
+        Ok(None) => not_found("picture").into_response(),
+        Err(e) => ApiError::from(e).into_response(),
+    }
+}
+
+fn set_avatar(s: &AppState, id: i64, body: &[u8]) -> ApiResult<Value> {
+    let v = users::set_avatar(s.zones.settings(), id, body).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let _ = s.events.send(crate::events::Event::PeopleChanged);
+    Ok(Json(json!({ "avatar": v })))
+}
+
+fn clear_avatar(s: &AppState, id: i64) -> Result<StatusCode, ApiError> {
+    users::clear_avatar(s.zones.settings(), id)?;
+    let _ = s.events.send(crate::events::Event::PeopleChanged);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Your own picture (PNG, JPEG, WebP or GIF, at most 512 KB).
+pub async fn my_avatar_put(State(s): State<AppState>, Extension(who): Extension<Who>, body: axum::body::Bytes) -> ApiResult<Value> {
+    let id = me_user(&who)?.id;
+    set_avatar(&s, id, &body)
+}
+
+pub async fn my_avatar_delete(State(s): State<AppState>, Extension(who): Extension<Who>) -> Result<StatusCode, ApiError> {
+    let id = me_user(&who)?.id;
+    clear_avatar(&s, id)
+}
+
+/// Someone else's picture: admins (or yourself).
+pub async fn avatar_put(State(s): State<AppState>, Extension(who): Extension<Who>, Path(id): Path<i64>, body: axum::body::Bytes) -> ApiResult<Value> {
+    if who.user().map(|u| u.id) != Some(id) {
+        admin(&who)?;
+    }
+    set_avatar(&s, id, &body)
+}
+
+pub async fn avatar_delete(State(s): State<AppState>, Extension(who): Extension<Who>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
+    if who.user().map(|u| u.id) != Some(id) {
+        admin(&who)?;
+    }
+    clear_avatar(&s, id)
 }
 
 pub async fn me_sessions(State(s): State<AppState>, Extension(who): Extension<Who>, headers: HeaderMap) -> ApiResult<Value> {
@@ -663,6 +741,7 @@ pub async fn user_update(State(s): State<AppState>, Extension(who): Extension<Wh
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(last_admin)?;
+    let _ = s.events.send(crate::events::Event::PeopleChanged);
     Ok(Json(json!(u)))
 }
 

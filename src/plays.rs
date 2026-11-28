@@ -25,6 +25,12 @@ struct Current {
     playing: bool,
     last_pos: u64,
     saved: Instant,
+    /// Who listened along so far (people joining during the play count too; phase 10).
+    along: Vec<i64>,
+}
+
+fn along_ids(t: &Option<String>) -> Vec<i64> {
+    t.as_deref().map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default()
 }
 
 /// Identity and details of what a zone plays (None: nothing to record).
@@ -46,6 +52,8 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
         started: chrono::Utc::now().timestamp_millis(),
         user_id: np.added_by,
         user_name: np.added_by_name.clone(),
+        // a shared listening session: the others listened along (multi-user phase 10)
+        along: crate::library::plays::along_text(&z.session.as_ref().map(|s| s.members.iter().map(|m| m.id).filter(|id| Some(*id) != np.added_by).collect::<Vec<_>>()).unwrap_or_default()),
         ..Default::default()
     };
     if let Some(input) = np.stream_url.as_deref().and_then(|u| u.strip_prefix("capture:")) {
@@ -168,6 +176,18 @@ impl Tracker {
                     c.meta = meta;
                     let _ = self.events.send(Event::PlaysChanged);
                 }
+                // someone joined the listening during the play: they listened along too
+                let mut along = c.along.clone();
+                for id in along_ids(&start.along) {
+                    if !along.contains(&id) {
+                        along.push(id);
+                    }
+                }
+                if along != c.along {
+                    let _ = self.lib.play_set_along(c.id, crate::library::plays::along_text(&along).as_deref());
+                    c.along = along;
+                    let _ = self.events.send(Event::PlaysChanged);
+                }
                 return;
             }
         }
@@ -189,7 +209,8 @@ impl Tracker {
         }
         if let Ok(id) = self.lib.play_open(&start) {
             let meta = (start.title.clone(), start.artist.clone(), start.album.clone());
-            self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now() });
+            let along = along_ids(&start.along);
+            self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now(), along });
             let _ = self.events.send(Event::PlaysChanged);
         }
     }

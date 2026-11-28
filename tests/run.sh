@@ -473,6 +473,9 @@ suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpre
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
 suite_eqassigngui() { server basic "null_outputs = 2"; run node tests/ui/eqassign.mjs web; }
+# multi-user phase 9: per-user album and track EQ (levels at the fake speaker; the EQ window)
+suite_eqown() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqown.mjs "$WORK/mpd-fake.json"; }
+suite_eqowngui() { server basic "null_outputs = 2"; run node tests/ui/eqown.mjs web; }
 suite_recognize() {
     : > "$WORK/covers-fake.log"
     fake python3 tests/fakes/fake_covers.py 18610 "$WORK/covers-fake.log"
@@ -576,6 +579,18 @@ suite_partygui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/
 # multi-user phase 6: favourites, preferences and "For you" per person
 suite_foryou()   { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; HEARTH_DB="$WORK/$SUITE-$$.db" run python3 tests/api/foryou.py; }
 suite_foryougui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; HEARTH_DB="$WORK/$SUITE-$$.db" run node tests/ui/foryou.mjs web; }
+# multi-user phase 7: zone permissions and limits (view only, highest volume, quiet hours)
+# multi-user phase 10: shared listening sessions (short times for ending and idling)
+suite_sessions()    { HEARTH_SESSION_END_SECS=6 HEARTH_SESSION_IDLE_SECS=10 server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/sessions.py; }
+suite_sessionsgui() { server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/sessions.mjs web; }
+# multi-user phase 11: the admin change log, with undo
+suite_changelog()    { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/changelog.py; }
+suite_changeloggui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/changelog.mjs web; }
+suite_zonelimits()    { server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/zonelimits.py; }
+# multi-user phase 8: avatars, the activity feed, "your song is up next"
+suite_activity()    { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/activity.py; }
+suite_activitygui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/activity.mjs web; }
+suite_zonelimitsgui() { server basic "null_outputs = 2" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/zonelimits.mjs web; }
 # the server's own system audio shows what its desktop player plays (fake busctl, a tone as the capture)
 suite_localmedia() {
     m="$WORK/localmedia-mpris.json"; echo '{"players": []}' > "$m"
@@ -585,7 +600,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"

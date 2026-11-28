@@ -49,6 +49,7 @@ class ZonePlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMainLoop
     override fun onZones(zones: Map<String, ZoneState>) {
         this.zones = HashMap(zones)
         invalidateState()
+        UpNext.check(ctx, zones.values)
         val z = zone()
         val cur = z?.current
         HearthWidget.update(ctx, HearthWidget.State(
