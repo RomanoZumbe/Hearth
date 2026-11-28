@@ -113,6 +113,7 @@ req(f"/api/zones/{zid}/control", "POST", {"action": "pause"}, cookie=leo)
 check("pausing isn't news", latest()["kind"] == "remove")
 req(f"/api/zones/{zid}/control", "POST", {"action": "stop"}, cookie=admin)
 check("stopping", latest()["kind"] == "stop" and latest()["text"] == "stopped playing", latest())
+wait(lambda: z()["state"] == "stopped")
 req(f"/api/zones/{zid}/queue", "DELETE", cookie=uma)
 check("clearing", latest()["kind"] == "clear" and latest()["who"] == "Uma", latest())
 

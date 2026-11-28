@@ -9247,7 +9247,8 @@ function applyLayout(rerender = false) {
     const links = new Map([...nav.querySelectorAll("a[data-route]")].map((a) => [a.dataset.route, a]));
     for (const id of navOrder()) { const a = links.get(id); if (a) { nav.append(a); a.hidden = hidden.has(id); } }
     const inBar = phoneBar();
-    for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id));
+    // (Activity, shown only with accounts, isn't part of the layout: on phones it's under More)
+    for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id) && !(id === "activity" && a.hidden));
     let more = $("#nav-more");
     const extras = inBar ? navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)) : [];
     if (extras.length && !more) {
@@ -9281,7 +9282,8 @@ function openNavMore(anchor) {
   popover(anchor, (pop) => {
     pop.append(h("div", { class: "ph" }, "More"),
       ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id) && navAllowed(id)).map((id) =>
-        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))),
+      ME.mode === "users" && ME.who ? h("a", { class: "pi", href: "#/activity", onclick: () => closePopover() }, icon("users"), h("span", { class: "grow" }, "Activity")) : null);
   });
 }
 
