@@ -26,5 +26,6 @@ __pycache__/
 # Plugin backends built by tools/build_wasm_plugins.sh
 /examples/plugins/*/plugin.wasm
 /tests/plugins/*/plugin.wasm
+/plugins/*/plugin.wasm
 /examples/plugins/*/target/
 /tests/plugins/*/target/

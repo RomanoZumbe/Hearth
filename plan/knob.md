@@ -1,6 +1,6 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **phases 1–3 done** (2026-11-28); phases 4–6 planned (phase 4 needs plugin phases 4–5).
+Status: **phases 1–4 done** (2026-11-28; phase 4 as a real WASM plugin); phases 5–6 planned.
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -362,6 +362,43 @@ lives in the plugin on the server.
      - menus play things on silent fake devices;
      - levels and covers arrive.
      - No real speakers, no volume changes on real devices.
+   - **Done, as built (2026-11-28):** a real plugin package, not compiled into Hearth (the
+     user turned down a built-in shortcut).
+     - **`plugins/knob/`:** `plugin.toml` (permissions `devices.serial` for `303a:1001`,
+       `zones.read`, `zones.control`, `library.read`, `audio.spectrum`, `events`, `storage`),
+       the backend crate (`src/lib.rs`, built to `plugin.wasm` by
+       `tools/build_wasm_plugins.sh`), the framing crate `proto/` (COBS + CRC16, unit tests
+       with the same frames as `knobctl.py`), and `web/main.js` (the Settings tab).
+     - **Backend:** opens declared knobs every 2 s scan (keep-alive pings at the same time,
+       so the knob never falls back to "Waiting for Hearth"); answers the knob's hello with
+       its settings, the zone's state and cover (150×150 RGB565 in 4000-byte chunks); sends
+       only what changed afterwards (on `zone_changed`); follows the first knob's zone's
+       levels.
+     - **Turns:** step × clicks, ×2 from 6 clicks/s, ×3 from 12, at most 10 at once,
+       clamped to 0–100, through the zone's volume control (limits apply). The answer
+       carries the volume the zone really has and `ack` = the turn's `seq`.
+     - **Buttons:** press play/pause, double press next, long press the menu; swipes
+       next/previous.
+     - **Menus:** play/pause, next, previous, Zone, favourite albums, playlists, radio,
+       inputs; submenus start with Back.
+     - **Which zone:** chosen in the knob's menu (kept per device), else the setting's zone
+       name, else the zone of the knob's bridge's own speaker, else the first zone.
+     - **Firmware updates:** when `firmware/build/hearth-knob-merged.bin` exists at build
+       time, `build.rs` puts it inside the plugin (with `PROJECT_VER`). The tab's **Update**
+       leaves `flash_request` in the plugin's shared storage; the backend picks it up within
+       2 s and has the bridge flash it at 0x0. Without a firmware build the plugin works
+       the same, without updates. The image isn't committed (775 KB, gitignored as before).
+     - **Decisions:** the knob acts as a device and follows the users' rules; when users may
+       not replace what plays (the default), a menu choice is queued to play next instead, and
+       the log says so (the admin can allow replacing in Users → Permissions). The knob's Zone
+       menu choice is kept per device in the plugin's shared storage, so it survives restarts; levels follow one zone per plugin (the first knob's);
+       covers only for library albums (radio and inputs show none).
+     - **Tests:** suite `knob`: the real bridge with a fake knob on a pty and the real plugin.
+       It checks nothing happens while off; hello, settings and state; title and cover when an
+       album plays; levels; a turn (+4, acknowledged), a fast turn (+10 at most), never above
+       100; pings; press pauses; the menu and a favourite album playing; switching off closes
+       the port. `proto` unit tests. Targeted suites only.
+     - **Kiosk navigation (phase 5)** is still to come.
 
 5. **Kiosk navigation mode.**
    - Focus navigation in the web UI driven by knob events; enter and leave; the face on the

@@ -532,6 +532,16 @@ serialbridge_suite() { # $1: bridge binary, $2: endpoint port
 }
 suite_serialbridge() { serialbridge_suite "$ROOT/target/release/hearth-bridge" 19387; }
 suite_serialbridgearm64() { export HEARTH_SLOW=4; serialbridge_suite "$ARM64/qemu/hearth-bridge" 19388; unset HEARTH_SLOW; }
+# knob plan, phase 4: the knob plugin (WASM) with a fake knob on a pty behind the real bridge
+suite_knob() {
+    if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/knob > "$WORK/logs/knob-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/knob-build.log"; return
+    fi
+    d="$WORK/plugins-knob-$$"; mkdir -p "$d/knob"
+    cp "$ROOT/plugins/knob/plugin.toml" "$ROOT/plugins/knob/plugin.wasm" "$d/knob/"; cp -r "$ROOT/plugins/knob/web" "$d/knob/"
+    server basic "null_outputs = 1" "endpoint_port = 19389" "plugins_dir = \"$d\""
+    HEARTH_EP_PORT=19389 run python3 tests/api/knob.py "$WORK"
+}
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -678,7 +688,7 @@ suite_localmedia() {
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins"
+docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins knob"
 SUITES=${*:-$ALL}
 
 say "unit tests"

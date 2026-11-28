@@ -62,6 +62,25 @@ pub fn on_event(input: String) -> FnResult<()> {
             notify("Test plugin", "a zone changed", None)?;
             bump("notified")?;
         }
+        "denied" => {
+            // phase 5 calls this plugin has no permission for: refused, never a trap
+            let r = |e: Result<String, Error>| match e {
+                Ok(v) => json!({ "ok": v }),
+                Err(e) => json!({ "error": e.to_string() }),
+            };
+            kv::set(
+                Scope::Shared,
+                "denied",
+                &json!({
+                    "zones": r(zones::list().map(|z| z.len().to_string())),
+                    "control": r(zones::control("zone-1", &json!({ "action": "pause" })).map(|_| String::new())),
+                    "library": r(get("/api/albums").map(|v| v.to_string())),
+                    "outside": r(get("/api/users").map(|v| v.to_string())),
+                    "levels": r(follow_levels("zone-1").map(|_| String::new())),
+                    "serial": r(serial::devices().map(|d| d.len().to_string())),
+                }),
+            )?;
+        }
         "nostorage" => {}
         _ => {}
     }

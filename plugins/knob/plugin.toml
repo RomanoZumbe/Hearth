@@ -1,0 +1,28 @@
+# The CrowPanel 1.46" rotary knob (knob plan, phase 4): plugged into a Hearth bridge by USB, it
+# shows the volume, a VU meter and what plays, and controls its zone. A real plugin: its backend
+# (plugin.wasm, built with tools/build_wasm_plugins.sh) speaks the knob's protocol
+# (firmware/PROTOCOL.md) through the bridge's USB serial passthrough. Off until an admin
+# switches it on and approves its permissions in Settings → Plugins.
+id = "knob"
+name = "Rotary knob"
+version = "1.0.0"
+hearth = 1
+description = "The CrowPanel 1.46\" ESP32 rotary display as a remote: turn for volume, press to pause, long press for menus; shows the volume, a VU meter and what plays. Plug it into a Hearth bridge by USB."
+permissions = ["devices.serial", "zones.read", "zones.control", "library.read", "audio.spectrum", "events", "storage"]
+
+[devices]
+serial = ["303a:1001"]
+
+[frontend]
+entry = "web/main.js"
+
+[backend]
+wasm = "plugin.wasm"
+
+[settings]
+zone = { kind = "text", label = "Zone it controls (a zone name; empty: the zone of the bridge it's plugged into)", default = "", max = 100 }
+step = { kind = "num", label = "Volume step per click", min = 1, max = 10, default = 2 }
+rest = { kind = "choice", label = "Screen when idle", options = [["now", "Now playing"], ["vu", "VU meter"], ["volume", "Volume"]], default = "now" }
+brightness = { kind = "num", label = "Brightness (%)", min = 5, max = 100, default = 80 }
+idle_s = { kind = "num", label = "Dim after (seconds, 0 = never)", min = 0, max = 3600, default = 60 }
+led = { kind = "choice", label = "LED ring", options = [["accent", "Accent colour"], ["volume", "Volume"], ["vu", "VU meter"], ["off", "Off"]], default = "accent" }

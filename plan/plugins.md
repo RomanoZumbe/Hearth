@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–4 done** (2026-11-28); phases 5–8 planned
+Status: **phases 1–4 done, phase 5 partly** (2026-11-28: zone, library, cover, level and serial host functions; hooks and routes deferred); phases 6–8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -534,6 +534,35 @@ settings and stops its background work. Its data stays.
      - a slow hook is skipped;
      - routes respect roles;
      - zone commands only on the fake devices.
+   - **Done, as built (2026-11-28, the parts the knob plugin needs; fast-tracked):**
+     - **Through Hearth's own API.** Zone and library calls are internal requests through the
+       API router (`changelog::call`) as a device principal "plugin <id>", so permissions,
+       zone limits, party mode and the Spotify takeover apply exactly as for the web app.
+     - **Host functions** (`src/wasmhost.rs`):
+       - `hearth_get(path)`: GETs from an allowlist (`READ_PATHS`): zones, outputs, inputs,
+         bridges (`zones.read`); albums, artists, tracks, search, query, playlists, favourites,
+         radio, tags, For you (`library.read`). Anything else is refused.
+       - `hearth_zone(zone, what, body)` (`zones.control`): POST to `control`, `queue`,
+         `radio`, `input` or `url` of a zone.
+       - `hearth_cover` (`library.read`): an album's cover cropped square and scaled
+         (≤ 400 px) as RGB565 or RGB888; decoded server-side with the `image` crate (JPEG and
+         PNG only, MIT/Apache, part of the `plugins` feature).
+       - `hearth_levels(zone)` (`audio.spectrum`): the zone's live levels pushed to the export
+         `on_levels` (~30/s, one feed per backend, dropped when the backend is busy).
+       - `hearth_serial_devices/open/write/set/close/flash/flash_status` (`devices.serial`):
+         knob phase 3's interface, scoped to the plugin. What a port receives is pushed to
+         the export `on_serial` by a reader thread per port.
+     - **Pushed calls** share the backend's queue with events (`Job::Call`), so a backend
+       handles one thing at a time. Ports and level feeds end with the instance (a failure,
+       a restart, the plugin switched off).
+     - **SDK** (`crates/hearth-plugin`): `get`, `zones::{list, post, control}`,
+       `cover_rgb565`, `follow_levels`/`levels`, `serial::*`, `b64`.
+     - **Deferred:** the synchronous hooks (`queue_add`, `track_start`/`track_end`,
+       `import`, `scan_track`, `search`) and plugin HTTP routes.
+     - **Tests:** `wasmplugins` checks every new call is refused without its permission (not
+       a trap) and that paths outside the allowlist are refused; the knob plugin's suite
+       (`knob`) exercises them end to end. Targeted suites only, no full run (the user's
+       fast-track rule until the knob plugin works end to end).
 
 6. **Plugin databases.**
    - A database file per plugin, with migrations.

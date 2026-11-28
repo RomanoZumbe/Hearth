@@ -218,7 +218,7 @@ async fn main() -> Result<()> {
     #[cfg(feature = "plugins")]
     if let Some(p) = &plugins {
         let data_dir = cfg.database.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-        hearth::wasmhost::start(p.clone(), events.clone(), data_dir);
+        hearth::wasmhost::start(p.clone(), events.clone(), data_dir, lib.clone());
     }
     if cfg.mdns_announce {
         hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
