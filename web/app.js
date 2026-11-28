@@ -1260,6 +1260,10 @@ function queue(body, msg) {
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
 function playService(service, kind, id, start = 0) {
+  if (service === "spotify") {
+    toast("Spotify plays through Hearth's Spotify devices: pick a \"Hearth – …\" device in the Spotify app. Starting Spotify from Hearth comes in a later update.", true);
+    return;
+  }
   const z = needZone();
   if (!z) return;
   if (!z.streaming) {
@@ -3376,8 +3380,10 @@ async function renderStreamingAlbum(svc, id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
           linkBtn),
-        z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
-          `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null))),
+        svc === "spotify" ? h("div", { class: "small muted", style: { marginTop: "10px" } },
+          "Spotify plays through Hearth's Spotify devices: pick a \"Hearth – …\" device in the Spotify app.")
+          : z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
+            `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null))),
     h("table", { class: "tracks" }, tbody));
 }
 
@@ -8252,13 +8258,12 @@ function inputRow(i) {
 // ---------- streaming service settings ----------
 const SERVICE_HELP = {
   tidal: ["developer.tidal.com", "https://developer.tidal.com/dashboard", "Create an app in the TIDAL developer dashboard and copy its Client ID and Client Secret."],
-  spotify: ["developer.spotify.com", "https://developer.spotify.com/dashboard", "Create an app in the Spotify developer dashboard (Web API) and copy its Client ID and Client Secret. The app owner needs Premium."],
 };
 
 async function renderServicesSettings(box) {
   await loadServices();
   const region = (navigator.language || "").split("-")[1]?.toUpperCase() || "US";
-  const cards = S.services.map((s) => {
+  const cards = S.services.filter((s) => SERVICE_HELP[s.service]).map((s) => {
     const [host, url, help] = SERVICE_HELP[s.service];
     const id = h("input", { placeholder: "Client ID", value: "", autocomplete: "off", "aria-label": `${s.name} client ID` });
     const secret = h("input", { type: "password", placeholder: s.configured ? "Client secret (unchanged)" : "Client secret", autocomplete: "new-password", "aria-label": `${s.name} client secret` });
@@ -8286,11 +8291,60 @@ async function renderServicesSettings(box) {
       h("label", {}, "Country (catalog region)", country),
       h("div", { class: "actions" }, save, remove));
   });
+  const spotify = h("div", { class: "service-card", id: "spotify-settings" });
   box.replaceChildren(
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Streaming services"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. Playback happens on Sonos speakers, which stream with the account linked in the Sonos app (Settings → Services in the Sonos app). Hearth's own outputs can't play these services: neither offers full-length streams to self-built apps."),
-    h("div", { class: "service-cards" }, cards));
+      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. TIDAL plays on Sonos speakers, which stream it with the account linked in the Sonos app (Settings → Services in the Sonos app). Spotify plays through Hearth itself: your zones appear as speakers in the Spotify app."),
+    h("div", { class: "service-cards" }, cards, spotify));
+  renderSpotifySettings(spotify);
+}
+
+/// Settings → Streaming → Spotify: your Spotify developer app's client ID, the address to
+/// register in it, and the account login (Spotify's own page; Hearth never sees the password).
+async function renderSpotifySettings(card) {
+  let info;
+  try { info = await api("/spotify"); } catch (e) { card.replaceChildren(h("h3", {}, "Spotify"), h("div", { class: "small muted" }, e.message)); return; }
+  const a = info.account;
+  const loopback = /^(127\.|\[::1\]|localhost$)/.test(location.hostname) || location.hostname === "::1";
+  const secure = location.protocol === "https:" || loopback;
+  const redirect = `${location.origin}/api/spotify/callback`;
+  const httpsUrl = info.https_port ? `https://${location.hostname}:${info.https_port}/#/settings/streaming` : null;
+  const copy = h("button", { class: "btn ghost small", onclick: async () => { try { await navigator.clipboard.writeText(redirect); toast("Copied"); } catch { toast("Copy not available here", true); } } }, "Copy");
+  const id = h("input", { placeholder: "Client ID", value: a.client_id || "", autocomplete: "off", "aria-label": "Spotify client ID", spellcheck: "false" });
+  const save = h("button", { class: "btn small" }, "Save");
+  save.addEventListener("click", async () => {
+    if (await attempt(() => api("/spotify", { method: "PUT", body: { client_id: id.value } }), "Client ID saved")) renderSpotifySettings(card);
+  });
+  const connect = h("button", { class: "btn primary small", disabled: !a.client_id || !secure }, a.connected ? "Log in again" : "Connect your Spotify account");
+  connect.addEventListener("click", () => { location.href = `/api/spotify/login?origin=${encodeURIComponent(location.origin)}`; });
+  const disconnect = a.connected ? h("button", { class: "btn ghost small", onclick: async () => {
+    if (!window.confirm("Log out of Spotify? Hearth's Spotify devices disappear from the Spotify app, and Spotify search stops, until you connect again.")) return;
+    await attempt(() => api("/spotify/account", { method: "DELETE" }), "Spotify disconnected");
+    await loadServices();
+    renderSpotifySettings(card);
+  } }, "Disconnect") : null;
+  const who = a.user ? (a.user.display_name || a.user.id) : "";
+  const premium = a.user?.product === "premium";
+  card.replaceChildren(
+    h("h3", {}, "Spotify", a.connected ? h("span", { class: "badge playing" }, "connected") : h("span", { class: "badge" }, "not set up")),
+    a.connected ? h("div", { class: "small muted sp-who" }, `Logged in as ${who}${a.user?.product ? ` · ${premium ? "Premium" : a.user.product}` : ""}${a.user?.country ? ` · catalog ${a.user.country}` : ""}`) : null,
+    a.connected && a.user && !premium ? h("div", { class: "small", style: { color: "var(--danger)" } }, "Playing on Hearth's Spotify devices needs Spotify Premium. Search and browsing work without it.") : null,
+    a.error ? h("div", { class: "small sp-error", style: { color: "var(--danger)" } }, a.error) : null,
+    h("div", { class: "small muted" },
+      "Hearth appears in the Spotify app as a speaker (Spotify Connect) and searches Spotify next to your library. You need Spotify Premium and your own free Spotify developer app (up to 5 Spotify users). ",
+      h("a", { href: "https://developer.spotify.com/dashboard", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--accent)" } }, "developer.spotify.com")),
+    h("ol", { class: "small sp-steps" },
+      h("li", {}, "Create an app in the Spotify developer dashboard, with the Web API and the Web Playback SDK."),
+      h("li", {}, "Add this Redirect URI to it: ", h("code", { class: "sp-redirect" }, redirect), " ", copy,
+        secure ? null : h("div", { class: "sp-insecure", style: { color: "var(--danger)" } },
+          "Spotify only accepts https addresses (or http://127.0.0.1). ",
+          httpsUrl ? h("a", { href: httpsUrl, style: { color: "var(--accent)" } }, "Open Hearth over https") : "Turn on https_listen in hearth.toml and open Hearth over https",
+          " and connect from there.")),
+      h("li", {}, "Copy the app's Client ID here (no secret is needed)."),
+      h("li", {}, "Connect your account: you log in on Spotify's own page.")),
+    h("label", {}, "Client ID", id),
+    h("div", { class: "actions" }, save, connect, disconnect));
 }
 
 // ---------- themes ----------

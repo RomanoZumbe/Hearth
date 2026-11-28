@@ -182,7 +182,8 @@ async fn main() -> Result<()> {
     if cfg.capture {
         hearth::capture::register_local(&cfg.name);
     }
-    let services = hearth::services::Services::new(settings.clone());
+    let spotify = hearth::spotify::Spotify::new(settings.clone());
+    let services = hearth::services::Services::new(settings.clone(), spotify.account.clone());
     // HTTPS next to HTTP; a bad certificate only disables HTTPS.
     let tls = cfg.https_listen.as_ref().and_then(|listen| {
         let data_dir = cfg.database.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
@@ -198,7 +199,7 @@ async fn main() -> Result<()> {
         }
     });
     let https_port = tls.as_ref().and_then(|t| t.3);
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port };
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, spotify, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port };
     api::start_scan(&state);
     {
         // the rip runs on its own thread: the scan is started inside the runtime

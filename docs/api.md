@@ -26,10 +26,13 @@ version 0 and may change.
 | GET | `/api/themes/{id}/{asset}` | a folder theme's wallpaper or font (fixed names, checked) |
 | GET, POST | `/api/appearance/profiles` | appearance profiles (`default` always exists); create `{name, from?}` |
 | GET, PUT, DELETE | `/api/appearance/profiles/{id}` | one profile; PUT `{name?, data?}` changes only the given keys (`theme`, `seek_style`, `grid_size`, `icon_set`, `layout`) |
-| GET / POST / DELETE | `/api/services`, `/api/services/{tidal\|spotify}` | status; `{client_id, client_secret, country}` (validated; secret never returned) |
+| GET / POST / DELETE | `/api/services`, `/api/services/tidal` | status (Spotify included); TIDAL `{client_id, client_secret, country}` (validated; secret never returned) |
+| GET / PUT | `/api/spotify` | the Spotify account (no tokens) and its devices; PUT `{client_id}` |
+| GET | `/api/spotify/login?origin=` | starts the account login (PKCE): redirects to Spotify; `/api/spotify/callback` finishes it |
+| DELETE | `/api/spotify/account` | log out of Spotify |
 | GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
-| POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: Sonos zones only |
+| POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: TIDAL on Sonos zones only |
 | GET | `/api/radio/search?q=` | Radio Browser directory |
 | GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
 | PUT | `/api/outputs/{id}/name` | `{name}`: rename an output everywhere (empty: the device's own name) |

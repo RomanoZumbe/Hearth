@@ -22,6 +22,8 @@ pub struct AppState {
     pub lib: Arc<Library>,
     pub themes_dir: std::path::PathBuf,
     pub services: Arc<crate::services::Services>,
+    /// The Spotify account and Hearth's Spotify Connect devices.
+    pub spotify: Arc<crate::spotify::Spotify>,
     pub hub: Arc<crate::stream::StreamHub>,
     pub upnp: Option<Arc<crate::upnp::Handle>>,
     pub zones: Arc<ZoneManager>,
@@ -170,6 +172,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
         .route("/api/sonos/separate", post(sonos_separate))
+        .route("/api/spotify", get(crate::spotify::web::status).put(crate::spotify::web::set_client))
+        .route("/api/spotify/login", get(crate::spotify::web::login))
+        .route("/api/spotify/callback", get(crate::spotify::web::callback))
+        .route("/api/spotify/account", axum::routing::delete(crate::spotify::web::disconnect))
         .route("/api/services", get(services_status))
         .route("/api/services/{svc}", post(service_configure).delete(service_remove))
         .route("/api/services/{svc}/search", get(service_search))

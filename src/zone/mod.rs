@@ -931,8 +931,9 @@ impl ZoneManager {
         self.snapshot(zone).ok_or_else(|| anyhow!("no such zone: {zone}"))
     }
 
-    /// Play a TIDAL/Spotify album or track on the zone's Sonos speakers, which stream it with
-    /// the account linked in the Sonos app. Only zones made entirely of Sonos speakers qualify.
+    /// Play a TIDAL album or track on the zone's Sonos speakers, which stream it with the
+    /// account linked in the Sonos app. Only zones made entirely of Sonos speakers qualify.
+    /// Spotify plays through Hearth's own Spotify Connect devices instead (`crate::spotify`).
     pub fn play_streaming(&self, zone: &str, service: &str, kind: &str, id: &str, title: &str, items: Vec<QueueItem>, start: usize) -> Result<()> {
         let outputs = {
             let zones = self.zones.lock();
@@ -942,7 +943,9 @@ impl ZoneManager {
         };
         let name = match service {
             "tidal" => "TIDAL",
-            "spotify" => "Spotify",
+            "spotify" => bail!(
+                "Spotify plays through Hearth's Spotify devices: pick this zone's device (\"Hearth – …\") in the Spotify app. Starting Spotify from Hearth comes in a later update."
+            ),
             _ => bail!("unknown service {service}"),
         };
         let Some((coord, followers)) = crate::output::upnp::sonos_group(&outputs) else {

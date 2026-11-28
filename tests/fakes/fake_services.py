@@ -26,6 +26,16 @@ T_TRACKS = [{"id": "1001", "type": "tracks", "attributes": {"title": "Singing Wi
             {"id": "1002", "type": "tracks", "attributes": {"title": "Black Magic Woman", "duration": "PT5M24S"},
              "relationships": {"albums": {"data": [{"id": "100", "type": "albums"}]}, "artists": {"data": [{"id": "7", "type": "artists"}]}}}]
 
+# ---- Spotify accounts (PKCE): codes handed out by /authorize, the tokens that are valid now.
+# Refresh tokens rotate on every refresh: only the latest one is accepted, so Hearth must keep
+# the new one. POST /spotify/control {"expire": true} invalidates the access tokens given out so
+# far (the next API call gets 401); {"revoke": true} also the refresh token (invalid_grant).
+SP = {"codes": {}, "access": set(), "refresh": None, "n": 0, "grants": []}
+
+def b64url_sha256(s):
+    import base64, hashlib
+    return base64.urlsafe_b64encode(hashlib.sha256(s.encode()).digest()).decode().rstrip("=")
+
 S_ALBUM = {"id": "abc", "name": "Origin of Symmetry", "album_type": "album", "release_date": "2001-06-18", "total_tracks": 2,
            "artists": [{"id": "m", "name": "Muse"}], "images": [{"url": "https://i.example/oos-640", "width": 640}]}
 S_TRACKS = [{"id": "t1", "name": "New Born", "track_number": 1, "disc_number": 1, "duration_ms": 363000, "artists": [{"id": "m", "name": "Muse"}]},
@@ -42,6 +52,36 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("content-length", 0)); body = self.rfile.read(n).decode()
         log(self.path, self.headers.get("authorization", ""))
+        if self.path == "/spotify/control":
+            c = json.loads(body or "{}")
+            if c.get("expire") or c.get("revoke"):
+                SP["access"].clear()
+            if c.get("revoke"):
+                SP["refresh"] = None
+            return self.send_json({"grants": SP["grants"]})
+        if self.path == "/spotify/accounts/api/token":
+            f = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
+            SP["grants"].append(f.get("grant_type"))
+            if self.headers.get("authorization"):
+                return self.send_json({"error": "invalid_request", "error_description": "no client secret with PKCE"}, 400)
+            if f.get("grant_type") == "authorization_code":
+                c = SP["codes"].pop(f.get("code", ""), None)
+                if not c:
+                    return self.send_json({"error": "invalid_grant", "error_description": "Invalid authorization code"}, 400)
+                if c["redirect_uri"] != f.get("redirect_uri") or c["client_id"] != f.get("client_id"):
+                    return self.send_json({"error": "invalid_grant", "error_description": "Invalid redirect URI"}, 400)
+                if b64url_sha256(f.get("code_verifier", "")) != c["challenge"]:
+                    return self.send_json({"error": "invalid_grant", "error_description": "code_verifier was incorrect"}, 400)
+            elif f.get("grant_type") == "refresh_token":
+                if not SP["refresh"] or f.get("refresh_token") != SP["refresh"] or f.get("client_id") != "testclient":
+                    return self.send_json({"error": "invalid_grant", "error_description": "Refresh token revoked"}, 400)
+            else:
+                return self.send_json({"error": "unsupported_grant_type"}, 400)
+            SP["n"] += 1
+            tok, ref = f"UTOKEN-{SP['n']}", f"REFRESH-{SP['n']}"
+            SP["access"].add(tok); SP["refresh"] = ref
+            return self.send_json({"access_token": tok, "token_type": "Bearer", "expires_in": 3600, "refresh_token": ref,
+                                   "scope": "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state"})
         if self.path in ("/tidal/token", "/spotify/token"):
             if "grant_type=client_credentials" not in body or not self.headers.get("authorization", "").startswith("Basic "):
                 return self.send_json({"error": "invalid_request"}, 400)
@@ -56,6 +96,19 @@ class H(BaseHTTPRequestHandler):
         log(self.path, auth)
         if p == "/stream.mp3":
             return self.stream()
+        if p == "/spotify/accounts/authorize":
+            g = {k: v[0] for k, v in q.items()}
+            back = g.get("redirect_uri", "")
+            if g.get("client_id") == "declines":
+                to = f"{back}?error=access_denied&state={urllib.parse.quote(g.get('state', ''))}"
+            elif g.get("response_type") != "code" or g.get("code_challenge_method") != "S256" or "streaming" not in g.get("scope", ""):
+                return self.send_json({"error": "bad authorize request"}, 400)
+            else:
+                code = f"CODE-{len(SP['codes']) + SP['n'] + 1}"
+                SP["codes"][code] = {"challenge": g.get("code_challenge"), "redirect_uri": back, "client_id": g.get("client_id")}
+                to = f"{back}?code={code}&state={urllib.parse.quote(g.get('state', ''))}"
+            self.send_response(302); self.send_header("location", to); self.send_header("content-length", "0"); self.end_headers()
+            return
         if p.startswith("/radio/"):
             st = {"stationuuid": "st-1", "name": "Hearth Test FM", "url": f"http://127.0.0.1:{PORT}/stream.mp3", "url_resolved": f"http://127.0.0.1:{PORT}/stream.mp3",
                   "favicon": "https://img.example/fm.png", "countrycode": "DE", "codec": "MP3", "bitrate": 128, "tags": "test"}
@@ -83,9 +136,13 @@ class H(BaseHTTPRequestHandler):
                 return J({"data": a, "included": [T_ALBUM, art("pa7", "santana")]})
             return J({"errors": [{"detail": "not found"}]})
         if p.startswith("/spotify/v1/"):
-            if auth != "Bearer TOKEN":
-                return self.send_json({"error": {"status": 401, "message": "Invalid access token"}}, 401)
+            if auth.removeprefix("Bearer ") not in SP["access"]:
+                return self.send_json({"error": {"status": 401, "message": "The access token expired"}}, 401)
             path = p[len("/spotify/v1"):]
+            if path == "/me":
+                return self.send_json({"id": "testuser", "display_name": "Test Listener", "product": "premium", "country": "DE"})
+            if path in ("/search", "/albums/abc") and q.get("market") != ["from_token"]:
+                return self.send_json({"error": {"status": 400, "message": "market should be from_token"}}, 400)
             if path == "/search":
                 return self.send_json({"albums": {"items": [S_ALBUM]}, "artists": {"items": [{"id": "m", "name": "Muse", "images": [{"url": "https://i.example/muse", "width": 640}]}]},
                                        "tracks": {"items": [dict(S_TRACKS[0], album=S_ALBUM)]}})

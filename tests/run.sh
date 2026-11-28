@@ -126,11 +126,19 @@ suite_services() {
     fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
     fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
     HEARTH_TIDAL_AUTH=http://127.0.0.1:18600/tidal/token HEARTH_TIDAL_API=http://127.0.0.1:18600/tidal/v2 \
-    HEARTH_SPOTIFY_AUTH=http://127.0.0.1:18600/spotify/token HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
+    HEARTH_SPOTIFY_ACCOUNTS=http://127.0.0.1:18600/spotify/accounts HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
     HEARTH_RADIO_API=http://127.0.0.1:18600/radio HEARTH_PLAYS_SCALE=100 \
         server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
     sleep 4 # Sonos discovery
     run node tests/ui/services.mjs web
+}
+# Spotify Connect plan, phase 2: the account login (PKCE) against fake Spotify accounts and Web
+# API servers; tokens refreshed and rotated; the catalog with the account's token.
+suite_spotify() {
+    fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
+    HEARTH_SPOTIFY_ACCOUNTS=http://127.0.0.1:18600/spotify/accounts HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
+        server basic "null_outputs = 1"
+    run python3 tests/api/spotify.py "$WORK/services-fake.json"
 }
 suite_pair()     {
     fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
@@ -585,7 +593,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"

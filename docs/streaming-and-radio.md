@@ -22,11 +22,16 @@ Hearth can browse the TIDAL and Spotify catalogues next to your own library:
 - **Artist and album pages** for streaming music, marked with the service.
 - **Add to library** links a streaming album or artist into your collection; it then shows
   among your albums with a badge.
-- **Playback happens on Sonos:** the speakers play TIDAL and Spotify through the accounts linked
-  in the Sonos app, and Hearth shows and controls what plays. The history records it.
-
-Neither service offers full streams to self-built apps, so Hearth's own speakers (sound cards,
-bridges, phones) can't play them.
+- **TIDAL plays on Sonos:** the speakers play TIDAL through the account linked in the Sonos
+  app, and Hearth shows and controls what plays. The history records it. TIDAL offers no full
+  streams to self-built apps, so Hearth's own speakers (sound cards, bridges, phones) can't
+  play it.
+- **Spotify plays through Hearth.** Hearth is becoming a Spotify Connect speaker: your zones
+  appear as devices ("Hearth – Kitchen") in the Spotify app and play on every kind of speaker,
+  Sonos included, in sync. This is being built
+  ([plan](../plan/spotify-connect.md)): the account login exists; the devices, what they
+  play, their controls and starting Spotify from Hearth's own pages follow. Spotify no
+  longer plays through the Sonos app's account.
 
 ### Setting up
 
@@ -35,11 +40,19 @@ Settings → Streaming. Each service needs an app of your own in its developer d
 ![Settings → Streaming](images/settings-streaming.png)
 
 - **TIDAL:** create an app at [developer.tidal.com](https://developer.tidal.com) and copy its
-  Client ID and Client Secret.
-- **Spotify:** create an app in the [Spotify developer dashboard](https://developer.spotify.com)
-  (Web API) and copy its Client ID and Client Secret. The app owner needs Premium.
-- Pick the **country** of the catalogue and press **Connect**. Hearth checks the credentials;
-  the secret is never shown again.
+  Client ID and Client Secret. Pick the **country** of the catalogue and press **Connect**.
+  Hearth checks the credentials; the secret is never shown again.
+- **Spotify:** you need Spotify Premium and a free app of your own (up to 5 Spotify users):
+  1. Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard),
+     with the Web API and the Web Playback SDK.
+  2. Add the **Redirect URI** that Settings → Streaming → Spotify shows (it ends in
+     `/api/spotify/callback`). Spotify only accepts https addresses there, or
+     `http://127.0.0.1`, so open Hearth over https (`https_listen` in `hearth.toml`) to do this.
+  3. Copy the app's **Client ID** into Hearth. No secret is needed.
+  4. Press **Connect your Spotify account** and log in on Spotify's own page. Hearth never sees
+     your password; it keeps a login token in its database, never in `hearth.toml` or logs.
+
+  The catalogue region is your account's own. **Disconnect** logs Hearth out of Spotify.
 
 ## Other keys in Settings → Streaming
 

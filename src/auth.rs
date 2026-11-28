@@ -272,7 +272,9 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
     if !path.starts_with("/api/") {
         return next.run(req).await;
     }
-    let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup");
+    // the Spotify login's return (checked by its one-time state; no cookie comes along on a
+    // navigation from Spotify's site)
+    let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup" | "/api/spotify/callback");
     let who = resolve(s.zones.settings(), req.headers(), req.uri().query(), peer_of(&req));
     if matches!(who, Who::Nobody) && !open {
         let users = users::any(s.zones.settings());
