@@ -45,6 +45,7 @@ extern "ExtismHost" {
     fn hearth_kv_set(scope: String, key: String, value: String) -> String;
     fn hearth_schedule(name: String, spec: String) -> String;
     fn hearth_notify(body: String) -> String;
+    fn hearth_message(body: String) -> String;
     fn hearth_http(request: String) -> String;
 }
 
@@ -164,6 +165,13 @@ pub fn unschedule(name: &str) -> Result<(), Error> {
 pub fn notify(title: &str, body: &str, user: Option<i64>) -> Result<(), Error> {
     let v = serde_json::json!({ "title": title, "body": body, "user": user });
     checked(unsafe { hearth_notify(v.to_string()) }?).map(|_| ())
+}
+
+/// A message to the plugin's own web part: browsers running it get `data` through
+/// `hearth.messages.on(fn)`. JSON, at most 16 KB. Every browser running the plugin gets it, so
+/// say in it whom it is for.
+pub fn message(data: &serde_json::Value) -> Result<(), Error> {
+    checked(unsafe { hearth_message(data.to_string()) }?).map(|_| ())
 }
 
 // ---------- HTTP ----------

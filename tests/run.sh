@@ -545,6 +545,19 @@ suite_knob() {
     server basic "null_outputs = 1" "endpoint_port = 19389" "plugins_dir = \"$d\""
     HEARTH_EP_PORT=19389 run python3 tests/api/knob.py "$WORK"
 }
+# knob plan, phase 5: the knob driving a bridge's screen (the plugin's web part on a kiosk page;
+# its backend's messages sent by a test-only route)
+suite_knobnavgui() {
+    if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/knob > "$WORK/logs/knobnav-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/knobnav-build.log"; return
+    fi
+    d="$WORK/plugins-knobnav-$$"; mkdir -p "$d/knob"
+    cp "$ROOT/plugins/knob/plugin.toml" "$ROOT/plugins/knob/plugin.wasm" "$d/knob/"; cp -r "$ROOT/plugins/knob/web" "$d/knob/"
+    export HEARTH_TEST_PLUGIN_MESSAGES=1
+    server basic "null_outputs = 2" "plugins_dir = \"$d\""
+    unset HEARTH_TEST_PLUGIN_MESSAGES
+    run node tests/ui/knobnav.mjs web
+}
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -698,7 +711,7 @@ suite_localmedia() {
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins knob"
+docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins knob knobnavgui"
 SUITES=${*:-$ALL}
 
 say "unit tests"

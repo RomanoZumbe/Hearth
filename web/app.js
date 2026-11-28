@@ -10912,6 +10912,14 @@ const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), saf
   } catch { return asked; }
 })() };
 
+/** `hearth.kiosk`: on a bridge's screen, its output and its bridge (from `screen`, or the
+ *  bridge part of a `br:<bridge>:<card>` output); null elsewhere. */
+function kioskInfo() {
+  if (!KIOSK) return null;
+  const fromOutput = /^br:([^:]+):/.exec(KIOSK.output || "")?.[1] || null;
+  return { output: KIOSK.output || null, bridge: KIOSK.screen || fromOutput };
+}
+
 /** Whether a running plugin was allowed a permission (built-in parts: everything). */
 function pluginMay(owner, perm) {
   if (!owner || owner === "core") return true;
@@ -10998,7 +11006,7 @@ async function loadPluginsNow() {
       const mod = await load(`${p.entry}?v=${encodeURIComponent(p.version)}`);
       if (typeof mod.activate !== "function") throw new Error("its module has no activate(hearth)");
       PLUG.mods.set(p.id, mod);
-      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions), audio: pluginAudio(p.permissions) });
+      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions), audio: pluginAudio(p.permissions), kiosk: kioskInfo() });
     } catch (e) {
       Plugins.reportError(p.id, e);
       deactivatePlugin(p.id);
@@ -11274,7 +11282,8 @@ function kioskStart() {
     if (!document.documentElement.classList.contains("np-expanded")) setTimeout(() => npSetExpanded(true), 0);
   };
   home();
-  for (const ev of ["pointerdown", "keydown", "touchstart", "wheel"]) addEventListener(ev, () => { KIOSK.lastTouch = Date.now(); }, { passive: true, capture: true });
+  // hearth:input: someone used the screen another way (a knob moving the focus, hearth.ui.focus)
+  for (const ev of ["pointerdown", "keydown", "touchstart", "wheel", "hearth:input"]) addEventListener(ev, () => { KIOSK.lastTouch = Date.now(); }, { passive: true, capture: true });
   // back to Now Playing, expanded, after a while without a touch
   setInterval(() => {
     const away = route().name !== "now" || !document.documentElement.classList.contains("np-expanded");

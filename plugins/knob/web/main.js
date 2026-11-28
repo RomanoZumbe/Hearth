@@ -3,8 +3,45 @@
 // plugin carries. The backend does the work: the button only leaves a request in the plugin's
 // shared storage ("flash_request"), which the backend picks up within two seconds and hands to
 // the bridge. Progress shows below (and in Settings → Plugins).
+//
+// Kiosk mode (knob plan, phase 5): on a bridge's screen, the knob plugged into that bridge can
+// drive the web UI ("Drive the screen" in the knob's menu). The backend sends what the knob
+// does as messages; here they move the app's focus ring (hearth.ui.focus): turn = next or
+// previous item, press = open it, long press = back, double press = leave.
 export function activate(hearth) {
   const { h, toast } = hearth.ui;
+  const kiosk = hearth.kiosk;
+  if (kiosk?.bridge) {
+    hearth.messages.on((m) => {
+      if (!m || m.kind !== "kiosk" || m.bridge !== kiosk.bridge) return; // another bridge's knob
+      const f = hearth.ui.focus;
+      switch (m.op) {
+        case "start":
+          f.start();
+          toast("The knob drives this screen: turn to move, press to open, long-press to go back, double-press to stop");
+          break;
+        case "stop":
+          f.stop();
+          break;
+        case "move":
+          if (!f.active()) f.start();
+          f.move(m.steps || 0);
+          break;
+        case "activate":
+          if (!f.active()) f.start();
+          // the page may change: keep the ring on what is there next
+          if (f.activate()) setTimeout(() => f.active() && f.move(0), 400);
+          break;
+        case "back":
+          if (!f.active()) f.start();
+          f.back();
+          setTimeout(() => f.active() && f.move(0), 400);
+          break;
+        default:
+          break;
+      }
+    });
+  }
   hearth.settings.tab({
     title: "Rotary knob",
     async render(view) {

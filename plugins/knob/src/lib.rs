@@ -54,6 +54,10 @@ struct Knob {
     /// Radio stations of the open radio menu, by uuid (the zone needs the whole station).
     stations: HashMap<String, Value>,
     ping: u64,
+    /// Kiosk mode (knob plan, phase 5): the knob drives the web UI on its bridge's screen
+    /// instead of the volume (turn: move the focus, press: open, long press: back, double
+    /// press: leave).
+    kiosk: bool,
 }
 
 #[derive(Default)]
@@ -201,7 +205,8 @@ fn update(handle: u32, k: &mut Knob, zones: &[Value], full: bool) {
         return;
     };
     k.zone_id = z["id"].as_str().unwrap_or("").to_string();
-    let (now, album) = state_of(z);
+    let (mut now, album) = state_of(z);
+    now.insert("mode".into(), json!(if k.kiosk { "kiosk" } else { "normal" }));
     let mut out = serde_json::Map::new();
     out.insert("t".into(), json!("state"));
     for (key, v) in &now {
@@ -291,26 +296,75 @@ fn open_menu(handle: u32, k: &mut Knob, which: &str) {
         }
         _ => {
             let playing = k.sent.get("playing").and_then(Value::as_bool).unwrap_or(false);
-            (
-                "Hearth",
-                vec![
-                    item("playpause", if playing { "Pause" } else { "Play" }, if playing { "pause" } else { "play" }),
-                    item("next", "Next", "next"),
-                    item("prev", "Previous", "prev"),
-                    item("zones", "Zone", "speaker"),
-                    item("favs", "Favourite albums", "star"),
-                    item("pls", "Playlists", "playlist"),
-                    item("radio", "Radio", "radio"),
-                    item("inputs", "Inputs", "input"),
-                    item("close", "Close", "close"),
-                ],
-            )
+            let mut v = vec![
+                item("playpause", if playing { "Pause" } else { "Play" }, if playing { "pause" } else { "play" }),
+                item("next", "Next", "next"),
+                item("prev", "Previous", "prev"),
+                item("zones", "Zone", "speaker"),
+                item("favs", "Favourite albums", "star"),
+                item("pls", "Playlists", "playlist"),
+                item("radio", "Radio", "radio"),
+                item("inputs", "Inputs", "input"),
+            ];
+            // only where there is a screen to drive: the knob's bridge shows Hearth
+            if bridge_has_screen(&k.bridge) {
+                v.push(item("kiosk", "Drive the screen", "screen"));
+            }
+            v.push(item("close", "Close", "close"));
+            ("Hearth", v)
         }
     };
     if k.menus.last().map(String::as_str) != Some(which) {
         k.menus.push(which.to_string());
     }
     send(handle, &json!({ "t": "menu", "title": title, "items": items, "sel": if items.len() > 1 && which != "main" { 1 } else { 0 } }));
+}
+
+// ---------- kiosk mode (knob plan, phase 5) ----------
+
+/// Whether a bridge shows Hearth on a screen (it reports `display`).
+fn bridge_has_screen(bridge: &str) -> bool {
+    get("/api/bridges")
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .any(|b| b["id"].as_str() == Some(bridge) && b["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "display")))
+}
+
+/// Tell the plugin's web part on the knob's bridge screen what to do (`hearth.messages.on`).
+fn kiosk_say(k: &Knob, data: Value) {
+    let mut m = json!({ "kind": "kiosk", "bridge": k.bridge, "device": k.device });
+    if let (Some(obj), Value::Object(extra)) = (m.as_object_mut(), data) {
+        obj.extend(extra);
+    }
+    if let Err(e) = message(&m) {
+        warn(&format!("knob: kiosk: {e}"));
+    }
+}
+
+fn kiosk_set(handle: u32, k: &mut Knob, on: bool) {
+    k.kiosk = on;
+    k.sent.insert("mode".into(), json!(if on { "kiosk" } else { "normal" }));
+    send(handle, &json!({ "t": "state", "mode": if on { "kiosk" } else { "normal" } }));
+    kiosk_say(k, json!({ "op": if on { "start" } else { "stop" } }));
+    info(&format!("knob {}: {} the screen of {}", k.device, if on { "drives" } else { "stops driving" }, k.bridge));
+}
+
+/// The knob's input while it drives the screen.
+fn kiosk_input(handle: u32, k: &mut Knob, m: &Value) {
+    match m["t"].as_str().unwrap_or("") {
+        "turn" => {
+            let steps = m["steps"].as_i64().unwrap_or(0).clamp(-20, 20);
+            if steps != 0 {
+                kiosk_say(k, json!({ "op": "move", "steps": steps }));
+            }
+        }
+        "press" => kiosk_say(k, json!({ "op": "activate" })),
+        "long_press" => kiosk_say(k, json!({ "op": "back" })),
+        "double_press" => kiosk_set(handle, k, false),
+        _ => {}
+    }
 }
 
 fn close_menu(handle: u32, k: &mut Knob) {
@@ -353,6 +407,11 @@ fn choose(handle: u32, k: &mut Knob, id: &str) {
             return;
         }
         "close" => {}
+        "kiosk" => {
+            close_menu(handle, k);
+            kiosk_set(handle, k, true);
+            return;
+        }
         "playpause" => control(k, "play_pause"),
         "next" => control(k, "next"),
         "prev" => control(k, "previous"),
@@ -409,6 +468,10 @@ fn turned(handle: u32, k: &mut Knob, steps: i64, speed: f64, seq: i64, zones: &[
 }
 
 fn handle_msg(handle: u32, k: &mut Knob, m: &Value) {
+    if k.kiosk && matches!(m["t"].as_str(), Some("turn" | "press" | "long_press" | "double_press")) {
+        kiosk_input(handle, k, m);
+        return;
+    }
     match m["t"].as_str().unwrap_or("") {
         "hello" => {
             k.fw = m["fw"].as_str().unwrap_or("").to_string();
@@ -541,7 +604,12 @@ pub fn on_serial(input: String) -> FnResult<()> {
             info(&format!("knob {}: closed ({why})", m.handle));
         }
         if m.closed.is_some() {
-            with_state(|s| s.knobs.remove(&m.handle));
+            // unplugged while driving the screen: the screen lets go too
+            if let Some(k) = with_state(|s| s.knobs.remove(&m.handle)) {
+                if k.kiosk {
+                    kiosk_say(&k, json!({ "op": "stop" }));
+                }
+            }
             write_status();
         }
         return Ok(());

@@ -951,12 +951,23 @@ fn changed(s: &AppState) {
 }
 
 pub fn routes(r: Router<AppState>) -> Router<AppState> {
-    r.route("/api/plugins", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::max(ZIP_MAX + (1 << 20))))
+    let r = r.route("/api/plugins", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::max(ZIP_MAX + (1 << 20))))
         .route("/api/plugins/active", get(active))
         .route("/api/plugins/{id}", axum::routing::put(update).delete(remove))
         .route("/api/plugins/{id}/storage/{scope}", get(storage_keys))
         .route("/api/plugins/{id}/storage/{scope}/{key}", get(storage_get).put(storage_put).delete(storage_delete))
-        .route("/plugins/{id}/{*path}", get(file))
+        .route("/plugins/{id}/{*path}", get(file));
+    // tests: send a plugin's backend message (`hearth_message`) without a backend
+    if std::env::var("HEARTH_TEST_PLUGIN_MESSAGES").as_deref() == Ok("1") {
+        r.route("/api/plugins/{id}/test-message", axum::routing::post(test_message))
+    } else {
+        r
+    }
+}
+
+async fn test_message(State(s): State<AppState>, axum::extract::Path(id): axum::extract::Path<String>, Json(data): Json<Value>) -> StatusCode {
+    let _ = s.events.send(Event::PluginMessage { plugin: id, data });
+    StatusCode::NO_CONTENT
 }
 
 async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {

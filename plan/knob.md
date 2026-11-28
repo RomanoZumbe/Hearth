@@ -1,6 +1,7 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **phases 1–4 done** (2026-11-28; phase 4 as a real WASM plugin); phases 5–6 planned.
+Status: **all phases done** (2026-11-28; phase 4 as a real WASM plugin, phase 5 kiosk
+navigation, phase 6 docs).
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -398,18 +399,60 @@ lives in the plugin on the server.
        album plays; levels; a turn (+4, acknowledged), a fast turn (+10 at most), never above
        100; pings; press pauses; the menu and a favourite album playing; switching off closes
        the port. `proto` unit tests. Targeted suites only.
-     - **Kiosk navigation (phase 5)** is still to come.
+     - **Kiosk navigation (phase 5)** came next (below).
 
 5. **Kiosk navigation mode.**
    - Focus navigation in the web UI driven by knob events; enter and leave; the face on the
      knob.
    - **Tests:** a jsdom UI suite (focus moves through albums, opens, goes back) and layout
      shots of the focus ring.
+   - **Done, as built (2026-11-28):**
+     - **Generic pieces, not knob code:**
+       - **Server → web part messages:** a new host function `hearth_message(json)` (SDK
+         `message(data)`, no permission, at most 16 KB) sends a `plugin_message` event. The web
+         app hands it only to that plugin's `hearth.messages.on(fn)` (and its own
+         `events.on`), never to other plugins.
+       - **`hearth.kiosk`:** `{ output, bridge }` on a bridge's screen (bridge from `screen=`,
+         else from a `br:<bridge>:…` output), `null` elsewhere.
+       - **`hearth.ui.focus`:** a ring (`.hearth-focus`) moved through what can be clicked in
+         the current view (an open modal or popover first): `start`, `move(n)`, `activate`
+         (a click), `back` (history back), `stop`. It fires `hearth:input`, which the kiosk
+         counts as a touch, so it doesn't jump back to Now Playing while someone browses.
+     - **The knob plugin:**
+       - **Menu entry:** "Drive the screen" appears only when the knob's bridge reports
+         `display`.
+       - **In kiosk mode** the backend sends the knob `mode: "kiosk"`, which the firmware
+         already had as its kiosk face with the volume on the rim, so **no firmware change** was
+         needed. It also sends messages `{ kind: "kiosk", bridge, device, op }` with `start`,
+         `move` (steps), `activate`, `back` and `stop`. A turn moves the focus instead of the
+         volume, a press opens, a long press goes back (no knob menu), and a double press
+         leaves.
+       - **Unplugging:** unplugging the knob while it drives the screen sends `stop`.
+       - **The web part:** active only when `hearth.kiosk.bridge` matches the message's
+         bridge. A turn after `stop` restarts the ring, since the knob may still be in kiosk
+         mode after a page reload.
+     - **Tests:**
+       - **`knob` suite, extended (bridge started with a display):** the menu offers it; the
+         kiosk face; `start`; a turn → `move` with the volume unchanged; a press → `activate`
+         with playback untouched; a long press → `back` with no menu; a double press → `stop`
+         and the normal face; then turns change the volume again.
+       - **New `knobnavgui` (jsdom kiosk page, the real plugin's web part; messages sent by a
+         test-only route behind `HEARTH_TEST_PLUGIN_MESSAGES=1`):** start, move ±1, another
+         bridge ignored, onto an album card, press opens the album, back, stop, restart, and
+         plugin off → nothing.
+       - **`layoutshots`:** the ring round an album card, a 3 px outline with a glow, on
+         screen.
 
 6. **Documentation.**
    - `docs/knob.md`: what it does, connecting it, settings, flashing, restoring the factory
      firmware.
    - The Pi image docs and README updated (docs-after-plans).
+   - **Done, as built (2026-11-28):**
+     - `docs/knob.md`: "Driving the screen", plus flashing by hand and restoring the factory
+       firmware from `hardware/knob/factory-flash-16MB.bin`;
+     - `docs/plugins.md`: `hearth.messages`, `hearth.kiosk`, `hearth.ui.focus`, `message()`;
+     - `docs/pi-image.md`: USB devices for plugins, the knob;
+     - README feature list: plugins, the knob.
 
 ## Critical files
 - **New:**

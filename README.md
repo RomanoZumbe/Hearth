@@ -40,12 +40,19 @@ subscription.
 - **Make it yours:** about 30 themes, a theme editor, layout presets, icon sets, wave themes,
   appearance profiles per device.
 - **Radio and streaming:** internet radio on every zone; TIDAL and Spotify catalogues. TIDAL
-  plays on Sonos; Spotify Connect (your zones as speakers in the Spotify app) is being built.
+  plays on Sonos; with Spotify Connect your speakers appear in the Spotify app (Premium and your
+  own Spotify developer app; still to be tried with a real account).
 - **Raspberry Pi image:** flash a card and a Pi becomes a speaker with a touch screen, buttons,
   a volume knob and an IR remote, or the Hearth server itself.
 - **Home Assistant:** every speaker as a media player, your library in its media browser,
   announcements and text-to-speech on Hearth speakers, and Home Assistant's own players as
   Hearth speakers.
+- **Plugins:** add pages, buttons, Now Playing visualizers (Milkdrop, with the community
+  presets, also as the Now Playing background) and server parts in WebAssembly, with
+  permissions an admin approves.
+- **A rotary knob with a screen:** the CrowPanel 1.46" display on a bridge's USB port shows the
+  volume, a VU meter and what plays, controls its zone, and can drive the bridge's screen
+  (a plugin; see [the knob](docs/knob.md)).
 
 | Now Playing | Zones |
 |---|---|

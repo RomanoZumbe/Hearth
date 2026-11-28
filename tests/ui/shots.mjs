@@ -692,6 +692,15 @@ for (const [w, hgt] of [[1280, 900], [390, 844]]) {
   m = await page(`people-${w}`, `${BASE}/#/history/people`, w, hgt, pplProbe, 3000, { cookie: sess, storage: { "hearth.reports": JSON.stringify({ period: "all" }) } });
   check(`History → People (${w}px): the cards, nothing wider than the screen`, m && m.cards.length === 5 && !m.hscroll && m.maxR <= m.vw + 1, m);
 }
+// The focus ring a knob moves on a bridge's screen (knob plan, phase 5; hearth.ui.focus): on an
+// album card on a kiosk-sized screen, clearly drawn and not clipped by the grid
+const focusProbe = `() => { ${H} const el = q(".hearth-focus"); const cs = el && getComputedStyle(el);
+  return { vw: innerWidth, vh: innerHeight, box: box(el), outline: cs && cs.outlineStyle, width: cs && parseFloat(cs.outlineWidth), shadow: cs && cs.boxShadow }; }`;
+m = await page("focus-ring-1280", `${BASE}/#/albums`, 1280, 800, focusProbe, 2800, {
+  cookie: sess,
+  before: async (_send, ev) => { await ev(`(() => { const a = document.querySelector("#view .card[data-album]"); a?.classList.add("hearth-focus"); a?.scrollIntoView({ block: "nearest" }); return !!a; })()`); await sleep(300); },
+});
+check("the knob's focus ring: drawn round an album card (3 px outline and a glow), on screen", m?.box && m.outline === "solid" && m.width >= 3 && m.shadow && m.shadow !== "none" && m.box.l >= 0 && m.box.r <= m.vw + 1 && m.box.t >= 0 && m.box.b <= m.vh + 1, m);
 function hitJs(a, b) { return a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 && b.t < a.b - 1; }
 console.log(JSON.stringify({ failures }));
 process.exit(0);
