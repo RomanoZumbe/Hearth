@@ -86,7 +86,7 @@ def need(method, path):
         return "dynamic"  # (phase 3: owners, collaboration and "added by" decide; tests/api/collab.py)
     table = [
         (("/api/zones/{id}/queue/{index}", "/api/zones/{id}/queue/move"), "reorder"),
-        (("/api/zones/{id}/sleep", "/api/outputs/{id}/volume"), "control"),
+        (("/api/zones/{id}/sleep", "/api/outputs/{id}/volume", "/api/zones/{id}/announce"), "control"),
         (("/api/zones/{id}/snapshot",), "pause"),
         (("/api/zones/{id}/group", "/api/zones/{id}/ungroup", "/api/zones/{id}/split", "/api/zones/{id}/transfer"), "zones"),
         (("/api/media", "/api/media/{id}", "/api/inputs/{id}/media", "/api/inputs/{id}/medium"), "library"),
