@@ -58,6 +58,8 @@ version 0 and may change.
 | GET | `/api/zones`, `/api/zones/{id}` | |
 | POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, mode: replace\|next\|append, start?}` |
 | DELETE | `/api/zones/{id}/queue[/{index}]` | |
+| POST | `/api/zones/{id}/announce` | `{url, volume?, mode?: duck\|pause, chime?}`: play an announcement (TTS, a chime) on top of the music or alone; the music comes back afterwards. http(s) on the local network only, ≤ 10 MB, ≤ 5 min. Answers `{starts_at_ms, duration_ms, mode}`; the zone shows `announcing` while it plays |
+| GET / PUT | `/api/zones/{id}/announce/settings` | the zone's announcement defaults `{mode, duck_db, chime, volume}`, plus `max_volume` (PUT: admins) |
 | POST | `/api/zones/{id}/control` | `{action: play\|pause\|play_pause\|stop\|next\|previous}`, `{action:"jump",index}`, `{action:"seek",position_ms}`, `{action:"repeat",mode}`, `{action:"shuffle",enabled}`, `{action:"volume",volume}` |
 | POST | `/api/zones/{id}/group` | `{zones:[…]}` or `{outputs:[…]}` |
 | POST | `/api/zones/{id}/ungroup` | |

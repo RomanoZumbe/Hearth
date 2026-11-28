@@ -79,6 +79,9 @@ struct OpenSink {
     /// frames added (negative: dropped) since to keep up with the reference device.
     base_delay: Option<i64>,
     slip: i64,
+    /// The announcement this output is mixing in: (clip id, its start on this output). A
+    /// buffering device that got the request late starts it later than Hearth's own outputs.
+    ann: Option<(u64, i64)>,
 }
 
 /// The filters before an album/track EQ change, faded out over `left` frames so it doesn't click.
@@ -213,11 +216,21 @@ fn follow_device<'a>(s: &mut OpenSink, target: i64, sync: &crate::devsync::DevSy
 
 /// Write one chunk to an output: its delay, volume and EQ applied. Returns (clipped, EQ
 /// switched on or off).
-fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format, scaled: &mut Vec<f32>, info: &TrackInfo) -> (bool, bool) {
+fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format, scaled: &mut Vec<f32>, info: &TrackInfo, ann: Option<&crate::announcements::Clip>) -> (bool, bool) {
     if s.health.delay_ns.is_some_and(|d| (d - delay).abs() > 15_000_000) {
         s.health.quiet_until = Some(Instant::now() + Duration::from_secs(3));
     }
     s.health.delay_ns = Some(delay);
+    // an announcement: where it starts on this output, and whether this chunk touches it
+    let ch_n = fmt.channels.max(1) as usize;
+    let ann = ann.and_then(|c| {
+        if s.ann.map(|a| a.0) != Some(c.id) {
+            s.ann = Some((c.id, c.start_ns.max(play_at)));
+        }
+        let start = s.ann.map(|a| a.1).unwrap_or(c.start_ns);
+        crate::announcements::overlaps(c, start, play_at, pcm.len() / ch_n, fmt.rate).then(|| (c, start, crate::announcements::output_gain(&s.output, c.volume)))
+    });
+    let ref_at = play_at;
     let play_at = play_at + delay;
     let gain = s.output.gain();
     let was = (s.eq.active(), s.item_eq.active());
@@ -247,7 +260,7 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
     let eq_changed = was != (s.eq.active(), s.item_eq.active()) || s.chain.version() != corr_version;
     let corr = s.output.correction();
     s.chain.update(corr_version, corr.as_deref(), fmt.rate, ch);
-    let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() && !s.chain.active() {
+    let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() && !s.chain.active() && ann.is_none() {
         (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
     } else {
         scaled.clear();
@@ -277,6 +290,10 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
             if f.left == 0 {
                 s.xfade = None;
             }
+        }
+        // an announcement goes on top here: after the content EQ, before the room correction
+        if let Some((c, start, g)) = ann {
+            crate::announcements::mix(c, start, ref_at, fmt.rate, ch, scaled, g);
         }
         // the room correction and speaker setup, then clipping is judged on what the device gets
         s.chain.process(scaled);
@@ -391,6 +408,13 @@ pub(super) struct Player {
     /// The measured start: Hearth's outputs play this much (ns) behind Hearth's clock, like
     /// the slowest device; the faster devices got the difference as silence.
     sync_lock: Option<i64>,
+    /// The announcement playing (see `crate::announcements`) and the ones waiting.
+    announcement: Option<Arc<crate::announcements::Clip>>,
+    ann_queue: VecDeque<Arc<crate::announcements::Clip>>,
+    /// Playing an announcement alone: the zone plays nothing, or paused for it.
+    ann_only: bool,
+    /// The music was paused for the announcement: play on afterwards.
+    ann_resume: bool,
 }
 
 /// Starting a group on silence (group sync phase 5).
@@ -445,6 +469,10 @@ impl Player {
             sync_lock: None,
             sync_ref: None,
             sync_published: Instant::now(),
+            announcement: None,
+            ann_queue: VecDeque::new(),
+            ann_only: false,
+            ann_resume: false,
         }
     }
 
@@ -468,9 +496,23 @@ impl Player {
                     }
                 }
                 if self.state.lock().play_state == PlayState::Playing {
+                    self.check_announcement();
                     self.step();
                 }
+            } else if self.ann_only {
+                while let Ok(cmd) = self.rx.try_recv() {
+                    if !self.handle(cmd) {
+                        return self.shutdown();
+                    }
+                }
+                if self.ann_only {
+                    self.step_announcement();
+                }
             } else {
+                if self.announcement.is_some() {
+                    // paused or stopped during a ducked announcement: it ends with the music
+                    self.drop_announcements();
+                }
                 match self.rx.recv_timeout(Duration::from_millis(500)) {
                     Ok(cmd) => {
                         if !self.handle(cmd) {
@@ -518,7 +560,7 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, chain: crate::correction::Chain::new(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0 }),
+                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, chain: crate::correction::Chain::new(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0, ann: None }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -526,6 +568,17 @@ impl Player {
 
     /// Returns false when the player should exit.
     fn handle(&mut self, cmd: Cmd) -> bool {
+        let cmd = match cmd {
+            Cmd::Announce(clip) => {
+                self.announce(clip);
+                return true;
+            }
+            other => other,
+        };
+        // anything that changes playback ends an announcement played alone
+        if self.ann_only && !matches!(cmd, Cmd::Refresh | Cmd::SetRepeat(_) | Cmd::SetShuffle(_)) {
+            self.cut_announcement();
+        }
         let ext = self.state.lock().external.clone();
         if let Some(ext) = ext {
             if let Some(cmd) = self.handle_external(cmd, &ext) {
@@ -718,6 +771,8 @@ impl Player {
                 }
             }
             Cmd::Refresh => {}
+            // taken care of at the top of `handle`
+            Cmd::Announce(clip) => self.announce(clip),
         }
         self.emit_zone();
         true
@@ -1534,6 +1589,7 @@ impl Player {
             self.refresh_item_eq();
         }
         let info = self.decode_info.clone();
+        let ann = self.announcement.clone();
         let mut eq_changed = false;
         let mut clipped = false;
         let delays = self.delays();
@@ -1552,18 +1608,18 @@ impl Player {
             let (c, e) = match target {
                 Some(_) if s.output.synced => {
                     let (chunk, eff) = follow_delay(s, delay, pcm, fmt);
-                    write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled, &info)
+                    write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
                 }
                 Some(t) if Some(&s.output.id) != self.sync_ref.as_ref() => {
                     match crate::devsync::get(&s.output.id).filter(|d| d.active()) {
                         Some(sync) => {
                             let chunk = follow_device(s, t, &sync, pcm, fmt);
-                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled, &info)
+                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
                         }
-                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info),
+                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info, ann.as_deref()),
                     }
                 }
-                _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info),
+                _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info, ann.as_deref()),
             };
             clipped |= c;
             eq_changed |= e;
@@ -1582,6 +1638,182 @@ impl Player {
         }
     }
 
+    // ---------- announcements (see crate::announcements) ----------
+
+    fn announce(&mut self, clip: Arc<crate::announcements::Clip>) {
+        if self.state.lock().external.is_some() {
+            // the speakers play their own music service: Hearth isn't in their audio path
+            tracing::warn!("zone {}: announcement skipped, the speakers play their own service", self.zone_id);
+            return;
+        }
+        if self.announcement.is_some() {
+            self.ann_queue.push_back(clip);
+        } else {
+            self.begin_announcement(clip);
+        }
+        self.publish_announcing();
+    }
+
+    fn begin_announcement(&mut self, clip: Arc<crate::announcements::Clip>) {
+        let playing = self.state.lock().play_state == PlayState::Playing;
+        if playing && clip.mode == crate::announcements::Mode::Duck {
+            // outputs written to directly already have the music up to the zone's write
+            // position: the announcement can only start after that
+            let horizon = self.lead_ns + self.ahead_ns();
+            let direct = self.sinks.iter().any(|s| !s.failed && self.lead_ns + output_ahead_ns(&s.output) >= horizon);
+            let written_to = self.play_time(self.written).unwrap_or(0);
+            let clip = if direct && written_to > clip.start_ns { Arc::new(clip.starting_at(written_to)) } else { clip };
+            self.announcement = Some(clip);
+        } else {
+            if playing {
+                self.pause_now();
+                self.ann_resume = true;
+            }
+            self.start_announcement_alone(clip);
+        }
+        self.publish_announcing();
+        self.emit_zone();
+    }
+
+    /// Play an announcement with nothing else: the outputs get silence with it mixed in.
+    fn start_announcement_alone(&mut self, clip: Arc<crate::announcements::Clip>) {
+        let fmt = Format { rate: crate::announcements::RATE, channels: 2 };
+        if self.format != Some(fmt) {
+            for s in &mut self.sinks {
+                if let Err(e) = s.sink.configure(fmt) {
+                    tracing::error!("output {}: {e:#}", s.output.id);
+                    s.failed = true;
+                }
+            }
+            self.format = Some(fmt);
+        }
+        let start = clock::now_ns() + self.lead_ns;
+        self.stream_start = Some(start);
+        self.written = 0;
+        for s in &mut self.sinks {
+            s.base_delay = None;
+            s.slip = 0;
+            s.held.clear();
+        }
+        let clip = if clip.start_ns < start { Arc::new(clip.starting_at(start)) } else { clip };
+        self.announcement = Some(clip);
+        self.ann_only = true;
+    }
+
+    /// Where the announcement ends (reference time) on the output that started it last.
+    fn announcement_end(&self, c: &crate::announcements::Clip) -> i64 {
+        let start = self.sinks.iter().filter(|s| !s.failed).filter_map(|s| s.ann.filter(|a| a.0 == c.id).map(|a| a.1)).max().unwrap_or(c.start_ns);
+        start + c.len_ns() + crate::announcements::RAMP_NS
+    }
+
+    /// While playing: a ducked announcement that has been heard everywhere is done.
+    fn check_announcement(&mut self) {
+        if self.ann_only {
+            return;
+        }
+        let Some(c) = self.announcement.clone() else { return };
+        if clock::now_ns() > self.announcement_end(&c) + self.output_delay_ns() + 300_000_000 {
+            self.announcement = None;
+            for s in &mut self.sinks {
+                s.ann = None;
+            }
+            self.next_announcement();
+        }
+    }
+
+    /// An announcement played alone: write silence with it mixed in until it's over and heard.
+    fn step_announcement(&mut self) {
+        self.release_held();
+        let (Some(c), Some(fmt)) = (self.announcement.clone(), self.format) else {
+            return self.finish_announcement_alone();
+        };
+        let now = clock::now_ns();
+        let end = self.announcement_end(&c);
+        let t = self.play_time(self.written).unwrap_or(now);
+        if t >= end {
+            let heard = end + self.output_delay_ns() + 200_000_000;
+            if now >= heard && self.sinks.iter().all(|s| s.held.is_empty()) {
+                self.finish_announcement_alone();
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            return;
+        }
+        if t - now > self.lead_ns + self.ahead_ns() {
+            std::thread::sleep(Duration::from_millis(5));
+            return;
+        }
+        let frames = (fmt.rate / 50).max(1) as usize;
+        let silence = vec![0.0f32; frames * fmt.channels as usize];
+        self.write_chunk(t, &silence, fmt);
+    }
+
+    fn finish_announcement_alone(&mut self) {
+        for s in &mut self.sinks {
+            s.held.clear();
+            s.sink.drain();
+            s.ann = None;
+        }
+        self.stream_start = None;
+        self.written = 0;
+        self.announcement = None;
+        self.ann_only = false;
+        self.next_announcement();
+    }
+
+    /// The next waiting announcement, or back to the music if it was paused for this one.
+    fn next_announcement(&mut self) {
+        if let Some(n) = self.ann_queue.pop_front() {
+            let start = clock::now_ns() + self.lead_ns;
+            let clip = if n.start_ns < start { Arc::new(n.starting_at(start)) } else { n };
+            return self.begin_announcement(clip);
+        }
+        let resume = std::mem::take(&mut self.ann_resume);
+        self.publish_announcing();
+        if resume {
+            self.handle(Cmd::Play);
+        }
+        self.emit_zone();
+    }
+
+    /// Something else was asked for while an announcement played alone: stop it at once.
+    fn cut_announcement(&mut self) {
+        for s in &mut self.sinks {
+            s.held.clear();
+            s.sink.flush();
+            s.ann = None;
+        }
+        self.stream_start = None;
+        self.written = 0;
+        self.announcement = None;
+        self.ann_queue.clear();
+        self.ann_only = false;
+        self.ann_resume = false;
+        self.publish_announcing();
+    }
+
+    fn drop_announcements(&mut self) {
+        self.announcement = None;
+        self.ann_queue.clear();
+        self.ann_resume = false;
+        for s in &mut self.sinks {
+            s.ann = None;
+        }
+        self.publish_announcing();
+        self.emit_zone();
+    }
+
+    fn publish_announcing(&mut self) {
+        let info = self.announcement.as_ref().map(|c| {
+            let end = self.announcement_end(c);
+            let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            let now = clock::now_ns();
+            let start = end - c.len_ns() - crate::announcements::RAMP_NS;
+            crate::announcements::Info { mode: c.mode, start_ms: now_ms + (start - now) / 1_000_000, until_ms: now_ms + (end - now) / 1_000_000, pending: self.ann_queue.len() }
+        });
+        self.state.lock().announcing = info;
+    }
+
     /// Hand held-back audio to Hearth's own outputs once it is within their write-ahead.
     fn release_held(&mut self) {
         if self.sinks.iter().all(|s| s.held.is_empty()) {
@@ -1592,6 +1824,7 @@ impl Player {
         let delays = self.delays();
         let priming = self.priming.is_some();
         let locked = self.sync_lock.is_some();
+        let ann = self.announcement.clone();
         let (mut clipped_at, mut eq_changed) = (None, false);
         for (s, delay) in self.sinks.iter_mut().zip(delays) {
             if s.failed {
@@ -1611,9 +1844,9 @@ impl Player {
                 let (t, pcm, info) = s.held.pop_front().unwrap();
                 let (c, e) = if locked && s.output.synced {
                     let (chunk, eff) = follow_delay(s, delay, &pcm, fmt);
-                    write_to(s, t, eff, &chunk, fmt, &mut self.scaled, &info)
+                    write_to(s, t, eff, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
                 } else {
-                    write_to(s, t, delay, &pcm, fmt, &mut self.scaled, &info)
+                    write_to(s, t, delay, &pcm, fmt, &mut self.scaled, &info, ann.as_deref())
                 };
                 eq_changed |= e;
                 if c {

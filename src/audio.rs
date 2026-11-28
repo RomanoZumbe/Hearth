@@ -282,6 +282,36 @@ impl Decoder {
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title), source })
     }
 
+    /// Decode audio held in memory (an announcement fetched in full). `ext` is a hint
+    /// ("mp3", "wav", …) from the content type or the address.
+    pub fn open_bytes(bytes: Vec<u8>, ext: Option<&str>) -> Result<Self> {
+        let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+        let mut hint = Hint::new();
+        if let Some(e) = ext {
+            hint.with_extension(e);
+        }
+        let format = symphonia::default::get_probe()
+            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+            .context("not an audio file Hearth can read")?;
+        let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio in the file"))?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or_else(|| anyhow!("missing audio codec parameters"))?;
+        let decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .context("unsupported codec")?;
+        let track_id = track.id;
+        let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false, live: None };
+        Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None, source })
+    }
+
+    /// The HTTP agent for audio from the network (radio, announcements).
+    pub fn http_agent() -> ureq::Agent {
+        stream_agent()
+    }
+
     /// Open a live input (a device's system audio or an audio input).
     pub fn open_capture(id: &str) -> Result<Self> {
         let (rx, src) = crate::capture::open(id)?;

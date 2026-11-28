@@ -95,6 +95,11 @@ cast = true
 # Assistant's integration find it without an address.
 # mdns_announce = true
 
+# Announcements (Home Assistant's TTS and "announce"): the loudest they may play (0-100),
+# and whether addresses outside the local network may be fetched.
+# announce_max_volume = 60
+# announce_allow_public = false
+
 # Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
 null_outputs = 0
 
