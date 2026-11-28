@@ -37,9 +37,30 @@
 //! with `hearth.storage.user`). Host functions answer `error: …` instead of trapping when a
 //! permission is missing or a value is refused.
 //!
-//! Phase 5 adds zone and library access, hooks and routes; device access for plugins that
-//! declare `devices.serial` (a USB serial device on a bridge, see `plan/knob.md`) registers its
-//! host functions in `host_functions` below in the same way.
+//! Phase 5 (the parts a device plugin such as the knob needs):
+//!
+//! | function | permission | does |
+//! |---|---|---|
+//! | `hearth_get(path)` | `zones.read` / `library.read` | a GET through Hearth's own API (see `READ_PATHS`) → `{"status", "body"}` |
+//! | `hearth_zone(zone, what, json)` | `zones.control` | POST `/api/zones/<zone>/<what>` (`control`, `queue`, `radio`, `input`, `url`) → `{"status", "body"}` |
+//! | `hearth_cover(json)` | `library.read` | `{"album_id", "w", "h", "fmt": "rgb565le" or "rgb888"}` → the cover cropped square and scaled, base64 |
+//! | `hearth_levels(zone)` | `audio.spectrum` | the zone's live levels to `on_levels` (~30/s); `""` stops |
+//! | `hearth_serial_devices()` | `devices.serial` | the declared USB devices plugged into bridges, JSON |
+//! | `hearth_serial_open(device, baud)` | `devices.serial` | a handle; what arrives goes to `on_serial` |
+//! | `hearth_serial_write(handle, base64)` | `devices.serial` | send bytes |
+//! | `hearth_serial_set(handle, json)` | `devices.serial` | `{"dtr", "rts", "baud"}` |
+//! | `hearth_serial_close(handle)` | `devices.serial` | close |
+//! | `hearth_serial_flash(device, base64, offset)` | `devices.serial` | have the bridge flash an ESP32 image |
+//! | `hearth_serial_flash_status(device)` | `devices.serial` | how that flash goes, JSON or `null` |
+//!
+//! Zone and library calls go through Hearth's own API as the plugin (a device principal,
+//! "plugin <id>"), so permissions, zone limits, party mode and the Spotify takeover apply
+//! exactly as they do for the web app. Pushed calls (`on_serial`, `on_levels`) come through the
+//! same queue as events, so a backend handles one thing at a time; ports and level
+//! subscriptions end with the instance (a failure, a restart, switching the plugin off).
+//!
+//! Deferred from phase 5: synchronous hooks (queue_add, track_start, import, scan, search)
+//! and plugin HTTP routes.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -53,7 +74,9 @@ use extism::{host_fn, Function, Manifest, Plugin, PluginBuilder, UserData, Wasm,
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 
+use crate::auth::Who;
 use crate::events::{Event, EventTx};
+use crate::library::Library;
 use crate::plugins::{BackendSpec, Plugins};
 
 /// One call may take this long.
@@ -76,6 +99,8 @@ pub struct Host {
     events: EventTx,
     cache: Option<PathBuf>,
     runners: Mutex<HashMap<String, Runner>>,
+    lib: Arc<Library>,
+    rt: tokio::runtime::Handle,
 }
 
 struct Runner {
@@ -88,12 +113,15 @@ struct Runner {
 
 enum Job {
     Event(Arc<str>),
+    /// A pushed call: an export (`on_serial`, `on_levels`) with its JSON.
+    Call { export: &'static str, input: String },
     Stop,
 }
 
 /// Start the runtime: backends of plugins that are on start now, and follow every change.
-pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path) -> Arc<Host> {
-    let host = Arc::new(Host { plugins, events: events.clone(), cache: cache_config(data_dir), runners: Mutex::new(HashMap::new()) });
+/// Called from within the tokio runtime (zone and library calls are made through it).
+pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path, lib: Arc<Library>) -> Arc<Host> {
+    let host = Arc::new(Host { plugins, events: events.clone(), cache: cache_config(data_dir), runners: Mutex::new(HashMap::new()), lib, rt: tokio::runtime::Handle::current() });
     host.sync();
     let h = host.clone();
     let mut rx = events.subscribe();
@@ -149,8 +177,8 @@ impl Host {
             let stop = Arc::new(AtomicBool::new(false));
             let dropped = Arc::new(AtomicU64::new(0));
             let wants_events = spec.permissions.iter().any(|p| p == "events");
-            let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop: stop.clone(), dropped: dropped.clone(), wants_events };
-            let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop, dropped };
+            let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop: stop.clone(), dropped: dropped.clone(), lib: self.lib.clone(), rt: self.rt.clone(), jobs: tx.clone() };
+            let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events };
             let id = spec.id.clone();
             match std::thread::Builder::new().name(format!("plugin-{}", spec.id)).spawn(move || worker.run(rx)) {
                 Ok(_) => {
@@ -189,9 +217,13 @@ struct Worker {
     cache: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     dropped: Arc<AtomicU64>,
+    lib: Arc<Library>,
+    rt: tokio::runtime::Handle,
+    /// The backend's own queue, for pushed calls (serial data, levels).
+    jobs: SyncSender<Job>,
 }
 
-/// What the host functions of one backend share.
+/// What the host functions of one backend instance share.
 struct Ctx {
     id: String,
     permissions: Vec<String>,
@@ -199,11 +231,52 @@ struct Ctx {
     plugins: Arc<Plugins>,
     events: EventTx,
     schedules: Arc<Mutex<Vec<Schedule>>>,
+    lib: Arc<Library>,
+    rt: tokio::runtime::Handle,
+    jobs: SyncSender<Job>,
+    /// False once this instance is gone: its port readers and level feed stop.
+    alive: Arc<AtomicBool>,
+    ports: HashMap<u32, Arc<crate::serial::Port>>,
+    /// The zone whose levels go to `on_levels`, and the flag that ends that feed.
+    levels: Option<(String, Arc<AtomicBool>)>,
 }
 
 impl Ctx {
     fn may(&self, p: &str) -> bool {
         self.permissions.iter().any(|x| x == p)
+    }
+
+    /// Who the plugin is to Hearth's API: a device, so it follows the users' rules and limits.
+    fn who(&self) -> Who {
+        Who::Device { id: None, label: format!("plugin {}", self.id) }
+    }
+}
+
+impl Drop for Ctx {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Relaxed);
+        if let Some((_, stop)) = self.levels.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.ports.clear();
+    }
+}
+
+/// Put a pushed call on a backend's queue, waiting while it's full (as long as `alive`).
+fn push(jobs: &SyncSender<Job>, alive: &AtomicBool, export: &'static str, input: String) -> bool {
+    let mut job = Job::Call { export, input };
+    loop {
+        match jobs.try_send(job) {
+            Ok(()) => return true,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(j)) => {
+                if !alive.load(Ordering::Relaxed) {
+                    return false;
+                }
+                job = j;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 
@@ -271,6 +344,14 @@ impl Worker {
                         if plugin.function_exists("on_event") {
                             calls += 1;
                             plugin.call::<&str, &str>("on_event", &text).map(|_| ()).map_err(|e| format!("on_event: {e:#}"))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    Some(Job::Call { export, input }) => {
+                        if plugin.function_exists(export) {
+                            calls += 1;
+                            plugin.call::<&str, &str>(export, &input).map(|_| ()).map_err(|e| format!("{export}: {e:#}"))
                         } else {
                             Ok(())
                         }
@@ -349,6 +430,12 @@ impl Worker {
             plugins: self.plugins.clone(),
             events: self.events.clone(),
             schedules: schedules.clone(),
+            lib: self.lib.clone(),
+            rt: self.rt.clone(),
+            jobs: self.jobs.clone(),
+            alive: Arc::new(AtomicBool::new(true)),
+            ports: HashMap::new(),
+            levels: None,
         };
         let mut b = PluginBuilder::new(manifest).with_wasi(false).with_functions(host_functions(ctx));
         b = match &self.cache {
@@ -394,6 +481,17 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_schedule", 2, &data, hearth_schedule),
         func("hearth_notify", 1, &data, hearth_notify),
         func("hearth_http", 1, &data, hearth_http),
+        func("hearth_get", 1, &data, hearth_get),
+        func("hearth_zone", 3, &data, hearth_zone),
+        func("hearth_cover", 1, &data, hearth_cover),
+        func("hearth_levels", 1, &data, hearth_levels),
+        func("hearth_serial_devices", 0, &data, hearth_serial_devices),
+        func("hearth_serial_open", 2, &data, hearth_serial_open),
+        func("hearth_serial_write", 2, &data, hearth_serial_write),
+        func("hearth_serial_set", 2, &data, hearth_serial_set),
+        func("hearth_serial_close", 1, &data, hearth_serial_close),
+        func("hearth_serial_flash", 3, &data, hearth_serial_flash),
+        func("hearth_serial_flash_status", 1, &data, hearth_serial_flash_status),
     ]
 }
 
@@ -409,6 +507,12 @@ fn with_ctx<R>(data: &UserData<Ctx>, f: impl FnOnce(&Ctx) -> R) -> Result<R, ext
     let c = data.get()?;
     let c = c.lock().map_err(|_| extism::Error::msg("plugin context poisoned"))?;
     Ok(f(&c))
+}
+
+fn with_ctx_mut<R>(data: &UserData<Ctx>, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, extism::Error> {
+    let c = data.get()?;
+    let mut c = c.lock().map_err(|_| extism::Error::msg("plugin context poisoned"))?;
+    Ok(f(&mut c))
 }
 
 /// A storage scope a backend may use: "shared" or "u:<user id>".
@@ -570,6 +674,296 @@ host_fn!(hearth_http(data: Ctx; request: String) -> String {
                 c.plugins.backend_log(&c.id, format!("http: {e}"));
                 format!("error: {e}")
             }
+        }
+    })
+});
+
+// ---------- phase 5: zones, library, covers, levels ----------
+
+/// What `hearth_get` may read, and the permission each needs. A path matches when it is one of
+/// these or continues with `/` or `?`.
+const READ_PATHS: &[(&str, &str)] = &[
+    ("/api/zones", "zones.read"),
+    ("/api/outputs", "zones.read"),
+    ("/api/inputs", "zones.read"),
+    ("/api/bridges", "zones.read"),
+    ("/api/albums", "library.read"),
+    ("/api/artists", "library.read"),
+    ("/api/tracks", "library.read"),
+    ("/api/search", "library.read"),
+    ("/api/query", "library.read"),
+    ("/api/playlists", "library.read"),
+    ("/api/favorites", "library.read"),
+    ("/api/radio", "library.read"),
+    ("/api/tags", "library.read"),
+    ("/api/foryou", "library.read"),
+];
+
+/// The permission a read needs, or None when the path isn't one plugins may read.
+fn read_permission(path: &str) -> Option<&'static str> {
+    if path.contains("..") || path.contains('#') || path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    READ_PATHS.iter().find_map(|(p, perm)| {
+        let rest = path.strip_prefix(p)?;
+        (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')).then_some(*perm)
+    })
+}
+
+/// What `hearth_zone` may post to, under `/api/zones/<zone>/`.
+const ZONE_ACTIONS: &[&str] = &["control", "queue", "radio", "input", "url"];
+
+fn api_answer(c: &Ctx, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
+    let (status, v) = c.rt.block_on(crate::changelog::call(&c.who(), method, uri, body));
+    json!({ "status": status.as_u16(), "body": v }).to_string()
+}
+
+host_fn!(hearth_get(data: Ctx; path: String) -> String {
+    with_ctx(&data, |c| {
+        let Some(perm) = read_permission(&path) else {
+            return format!("error: plugins can't read {path}");
+        };
+        if !c.may(perm) {
+            return format!("error: needs the {perm} permission");
+        }
+        api_answer(c, axum::http::Method::GET, &path, None)
+    })
+});
+
+host_fn!(hearth_zone(data: Ctx; zone: String, what: String, body: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("zones.control") {
+            return "error: needs the zones.control permission".into();
+        }
+        if zone.is_empty() || zone.len() > 200 || !zone.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b)) {
+            return "error: not a zone id".into();
+        }
+        if !ZONE_ACTIONS.contains(&what.as_str()) {
+            return format!("error: what is one of {}", ZONE_ACTIONS.join(", "));
+        }
+        let body: Value = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(_) => return "error: the body isn't JSON".into(),
+        };
+        api_answer(c, axum::http::Method::POST, &format!("/api/zones/{zone}/{what}"), Some(&body))
+    })
+});
+
+/// An album's cover cropped to a centred square and scaled to `w`×`h`, as RGB565
+/// (little-endian) or RGB888 bytes.
+fn cover_pixels(lib: &Library, album: i64, w: u32, h: u32, fmt: &str) -> Result<Vec<u8>, String> {
+    let (bytes, _) = lib.album_art(album).map_err(|e| e.to_string())?.ok_or("no cover")?;
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("the cover can't be read: {e}"))?;
+    let side = img.width().min(img.height());
+    let img = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+    let rgb = img.resize_exact(w, h, image::imageops::FilterType::Triangle).to_rgb8();
+    Ok(match fmt {
+        "rgb888" => rgb.into_raw(),
+        _ => {
+            let mut out = Vec::with_capacity((w * h * 2) as usize);
+            for p in rgb.pixels() {
+                let v = ((p[0] as u16 & 0xF8) << 8) | ((p[1] as u16 & 0xFC) << 3) | (p[2] as u16 >> 3);
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out
+        }
+    })
+}
+
+host_fn!(hearth_cover(data: Ctx; request: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("library.read") {
+            return "error: needs the library.read permission".into();
+        }
+        let r: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
+        let Some(album) = r["album_id"].as_i64() else { return "error: album_id".into() };
+        let (w, h) = (r["w"].as_u64().unwrap_or(150) as u32, r["h"].as_u64().unwrap_or(150) as u32);
+        if !(1..=400).contains(&w) || !(1..=400).contains(&h) {
+            return "error: w and h are 1 to 400".into();
+        }
+        let fmt = r["fmt"].as_str().unwrap_or("rgb565le");
+        if !["rgb565le", "rgb888"].contains(&fmt) {
+            return "error: fmt is rgb565le or rgb888".into();
+        }
+        match cover_pixels(&c.lib, album, w, h, fmt) {
+            Ok(px) => crate::services::base64(&px),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+/// How often the level feed looks for a new frame (the analyzer makes one every ~33 ms).
+const LEVELS_EVERY: Duration = Duration::from_millis(30);
+
+host_fn!(hearth_levels(data: Ctx; zone: String) -> String {
+    with_ctx_mut(&data, |c| {
+        if !c.may("audio.spectrum") {
+            return "error: needs the audio.spectrum permission".into();
+        }
+        if let Some((_, stop)) = c.levels.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        if zone.is_empty() {
+            return String::new();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        c.levels = Some((zone.clone(), stop.clone()));
+        let (jobs, alive) = (c.jobs.clone(), c.alive.clone());
+        let started = std::thread::Builder::new().name(format!("plugin-{}-levels", c.id)).spawn(move || {
+            let listener = crate::analyzer::listen(&zone);
+            let mut last = None;
+            while !stop.load(Ordering::Relaxed) && alive.load(Ordering::Relaxed) {
+                std::thread::sleep(LEVELS_EVERY);
+                let Some(f) = listener.analyzer().current() else { continue };
+                if last == Some(f.seq) {
+                    continue;
+                }
+                last = Some(f.seq);
+                let ch = |i: usize| {
+                    let rms = f.ch_rms_db.get(i).or(f.ch_rms_db.first()).copied().unwrap_or(f.rms_db);
+                    let peak = f.ch_peak_db.get(i).or(f.ch_peak_db.first()).copied().unwrap_or(f.peak_db);
+                    json!([rms, peak])
+                };
+                let v = json!({ "zone": zone, "l": ch(0), "r": ch(1) }).to_string();
+                // levels are only worth something now: a busy backend just misses some
+                let _ = jobs.try_send(Job::Call { export: "on_levels", input: v });
+            }
+        });
+        match started {
+            Ok(_) => String::new(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+// ---------- phase 5: USB serial devices on bridges (`devices.serial`, knob plan) ----------
+
+host_fn!(hearth_serial_devices(data: Ctx;) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        json!(crate::serial::devices(&c.id)).to_string()
+    })
+});
+
+host_fn!(hearth_serial_open(data: Ctx; device: String, baud: String) -> String {
+    with_ctx_mut(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        let baud: u32 = baud.trim().parse().unwrap_or(115_200);
+        let port = match crate::serial::open(&c.id, &device, baud) {
+            Ok(p) => Arc::new(p),
+            Err(e) => return format!("error: {e:#}"),
+        };
+        let handle = port.handle();
+        // the reader holds the port only while it reads, so closing (dropping it from `ports`)
+        // really closes it
+        let weak = Arc::downgrade(&port);
+        c.ports.insert(handle, port);
+        let (jobs, alive) = (c.jobs.clone(), c.alive.clone());
+        let _ = std::thread::Builder::new().name(format!("plugin-{}-serial", c.id)).spawn(move || {
+            while alive.load(Ordering::Relaxed) {
+                let Some(port) = weak.upgrade() else { break };
+                let ev = port.read(Duration::from_millis(200));
+                drop(port);
+                let msg = match ev {
+                    None => continue,
+                    Some(crate::serial::PortEvent::Data(d)) => json!({ "handle": handle, "data": crate::services::base64(&d) }),
+                    Some(crate::serial::PortEvent::Closed(why)) => json!({ "handle": handle, "closed": why }),
+                    Some(crate::serial::PortEvent::Error(e)) => json!({ "handle": handle, "error": e }),
+                };
+                let closed = msg.get("closed").is_some();
+                if !push(&jobs, &alive, "on_serial", msg.to_string()) || closed {
+                    break;
+                }
+            }
+        });
+        handle.to_string()
+    })
+});
+
+fn port_of(c: &Ctx, handle: &str) -> Result<Arc<crate::serial::Port>, String> {
+    let h: u32 = handle.trim().parse().map_err(|_| "not a port handle".to_string())?;
+    c.ports.get(&h).cloned().ok_or_else(|| "no such open port".to_string())
+}
+
+host_fn!(hearth_serial_write(data: Ctx; handle: String, bytes: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        let port = match port_of(c, &handle) {
+            Ok(p) => p,
+            Err(e) => return format!("error: {e}"),
+        };
+        let Some(bytes) = crate::services::unbase64(&bytes) else { return "error: the data isn't base64".into() };
+        match port.write(&bytes) {
+            Ok(()) => String::new(),
+            Err(e) => format!("error: {e:#}"),
+        }
+    })
+});
+
+host_fn!(hearth_serial_set(data: Ctx; handle: String, settings: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        let port = match port_of(c, &handle) {
+            Ok(p) => p,
+            Err(e) => return format!("error: {e}"),
+        };
+        let v: Value = serde_json::from_str(&settings).unwrap_or(Value::Null);
+        let (dtr, rts) = (v["dtr"].as_bool(), v["rts"].as_bool());
+        let mut r = Ok(());
+        if dtr.is_some() || rts.is_some() {
+            r = port.set_lines(dtr, rts);
+        }
+        if let (Ok(()), Some(baud)) = (&r, v["baud"].as_u64()) {
+            r = port.set_baud(baud as u32);
+        }
+        match r {
+            Ok(()) => String::new(),
+            Err(e) => format!("error: {e:#}"),
+        }
+    })
+});
+
+host_fn!(hearth_serial_close(data: Ctx; handle: String) -> String {
+    with_ctx_mut(&data, |c| {
+        if let Ok(h) = handle.trim().parse::<u32>() {
+            c.ports.remove(&h);
+        }
+        String::new()
+    })
+});
+
+host_fn!(hearth_serial_flash(data: Ctx; device: String, image: String, offset: String) -> String {
+    with_ctx_mut(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        let Some(image) = crate::services::unbase64(&image) else { return "error: the image isn't base64".into() };
+        let offset: u32 = offset.trim().parse().unwrap_or(0);
+        // the bridge closes the port to flash; let go of ours to that device first
+        c.ports.retain(|_, p| p.device != device);
+        match crate::serial::flash(&c.id, &device, image, offset) {
+            Ok(()) => String::new(),
+            Err(e) => format!("error: {e:#}"),
+        }
+    })
+});
+
+host_fn!(hearth_serial_flash_status(data: Ctx; device: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("devices.serial") {
+            return "error: needs the devices.serial permission".into();
+        }
+        match crate::serial::flash_status(&device) {
+            Some(f) if f.plugin == c.id => json!(f).to_string(),
+            _ => "null".into(),
         }
     })
 });

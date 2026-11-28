@@ -186,6 +186,15 @@ Docker for the example plugins, or for the folders you give it.
 | `every(name, secs)`, `cron(name, expr)`, `unschedule` | `hearth_schedule(name, spec)` | – | call `tick(name)` every N seconds, or by a cron expression (`m h dom mon dow`, the server's local time) |
 | `notify(title, body, user)` | `hearth_notify(json)` | `notify` | a toast in the web app, for one person or everyone |
 | `http::get/post_json/request` | `hearth_http(json)` | `http` | HTTP, only to the hosts in `[backend] hosts` (`"*.example.org"` for subdomains); no redirects, 10 s and 4 MB per response; a refused request is an error, not a crash |
+| `get(path)`, `zones::list()` | `hearth_get(path)` | `zones.read` / `library.read` | read Hearth's API: `/api/zones`, `/api/outputs`, `/api/inputs`, `/api/bridges` (`zones.read`); `/api/albums`, `/api/artists`, `/api/tracks`, `/api/search`, `/api/query`, `/api/playlists`, `/api/favorites`, `/api/radio`, `/api/tags`, `/api/foryou` (`library.read`); nothing else |
+| `zones::control(zone, json)`, `zones::post(zone, what, json)` | `hearth_zone(zone, what, json)` | `zones.control` | tell a zone what to do: `control` (play, pause, next, volume …), `queue`, `radio`, `input`, `url`; zone limits and party mode apply |
+| `cover_rgb565(album, w, h)` | `hearth_cover(json)` | `library.read` | an album's cover cropped square and scaled (up to 400 px), as RGB565 bytes |
+| `follow_levels(zone)` | `hearth_levels(zone)` | `audio.spectrum` | a zone's live levels arrive at the export `on_levels` (~30 a second); `""` stops |
+| `serial::devices/open/write/set_lines/close/flash/flash_status` | `hearth_serial_*` | `devices.serial` | the USB devices the plugin declares, on bridges; what a port receives arrives at the export `on_serial` |
+
+Zone and library calls are made through Hearth's own API **as the plugin** (a device, so it
+follows the users' rules), so permissions, zone limits, party mode and Spotify behave exactly as
+in the web app. A device plugin built on all this: the [rotary knob](knob.md) (`plugins/knob`).
 
 **Events** are the ones the web app gets over `/api/ws` (`zone_changed`, `scan_finished`,
 `playlist_changed`, …) plus two for scrobblers: `play_started` and `play_ended` with the play

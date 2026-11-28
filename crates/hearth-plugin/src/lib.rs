@@ -260,3 +260,197 @@ pub fn raw(input: &str) -> Result<Value, Error> {
     panic_to_log();
     Ok(serde_json::from_str(input)?)
 }
+
+// ---------- base64 (serial data and covers travel as base64) ----------
+
+/// Standard base64 with padding.
+pub mod b64 {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub fn encode(input: &[u8]) -> String {
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for c in input.chunks(3) {
+            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            out.push(T[(n >> 18) as usize & 63] as char);
+            out.push(T[(n >> 12) as usize & 63] as char);
+            out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+            out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        }
+        out
+    }
+
+    /// None when it isn't base64.
+    pub fn decode(input: &str) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(input.len() / 4 * 3);
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for &b in input.as_bytes() {
+            let v = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' | b'\n' | b'\r' => continue,
+                _ => return None,
+            };
+            acc = acc << 6 | v as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+            }
+        }
+        Some(out)
+    }
+}
+
+// ---------- zones and the library (phase 5) ----------
+
+#[host_fn("extism:host/user")]
+extern "ExtismHost" {
+    fn hearth_get(path: String) -> String;
+    fn hearth_zone(zone: String, what: String, body: String) -> String;
+    fn hearth_cover(request: String) -> String;
+    fn hearth_levels(zone: String) -> String;
+    fn hearth_serial_devices() -> String;
+    fn hearth_serial_open(device: String, baud: String) -> String;
+    fn hearth_serial_write(handle: String, data: String) -> String;
+    fn hearth_serial_set(handle: String, settings: String) -> String;
+    fn hearth_serial_close(handle: String) -> String;
+    fn hearth_serial_flash(device: String, image: String, offset: String) -> String;
+    fn hearth_serial_flash_status(device: String) -> String;
+}
+
+/// The answer of a call through Hearth's API: an HTTP status and the JSON body.
+fn api_body(answer: String) -> Result<Value, Error> {
+    let v: Value = serde_json::from_str(&checked(answer)?)?;
+    let status = v["status"].as_u64().unwrap_or(0);
+    if (200..300).contains(&status) {
+        Ok(v["body"].clone())
+    } else {
+        let msg = v["body"]["error"].as_str().map(str::to_string).unwrap_or_else(|| v["body"].to_string());
+        Err(Error::msg(format!("HTTP {status}: {msg}")))
+    }
+}
+
+/// Read from Hearth's API as the plugin: `/api/zones…`, `/api/outputs…`, `/api/inputs…`,
+/// `/api/bridges…` (`zones.read`) or `/api/albums…`, `/api/artists…`, `/api/tracks…`,
+/// `/api/search…`, `/api/query…`, `/api/playlists…`, `/api/favorites…`, `/api/radio…`,
+/// `/api/tags…`, `/api/foryou…` (`library.read`).
+pub fn get(path: &str) -> Result<Value, Error> {
+    api_body(unsafe { hearth_get(path.into()) }?)
+}
+
+/// Zones: what plays, and telling them what to do (`zones.read`, `zones.control`). Commands go
+/// through Hearth's API as the plugin, so zone limits and party mode apply.
+pub mod zones {
+    use super::*;
+
+    /// Every zone (as `/api/zones` gives them).
+    pub fn list() -> Result<Vec<Value>, Error> {
+        Ok(get("/api/zones")?.as_array().cloned().unwrap_or_default())
+    }
+
+    /// POST `/api/zones/<zone>/<what>`: `what` is `control`, `queue`, `radio`, `input` or `url`.
+    pub fn post(zone: &str, what: &str, body: &Value) -> Result<Value, Error> {
+        api_body(unsafe { hearth_zone(zone.into(), what.into(), body.to_string()) }?)
+    }
+
+    /// A control: `{"action": "play_pause"}`, `{"action": "next"}`, `{"action": "volume", "volume": 40}` …
+    pub fn control(zone: &str, body: &Value) -> Result<(), Error> {
+        post(zone, "control", body).map(|_| ())
+    }
+}
+
+/// An album's cover, cropped square and scaled to `w`×`h` (at most 400), as RGB565
+/// little-endian bytes (`library.read`).
+pub fn cover_rgb565(album_id: i64, w: u32, h: u32) -> Result<Vec<u8>, Error> {
+    let req = serde_json::json!({ "album_id": album_id, "w": w, "h": h, "fmt": "rgb565le" });
+    let s = checked(unsafe { hearth_cover(req.to_string()) }?)?;
+    b64::decode(&s).ok_or_else(|| Error::msg("bad cover data"))
+}
+
+/// The live levels of a zone arrive at the export `on_levels` (about 30 a second) until this
+/// is called with another zone or `""` (`audio.spectrum`).
+pub fn follow_levels(zone: &str) -> Result<(), Error> {
+    checked(unsafe { hearth_levels(zone.into()) }?).map(|_| ())
+}
+
+/// What `on_levels` receives: per channel [rms, peak] in dBFS.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Levels {
+    pub zone: String,
+    pub l: [f32; 2],
+    pub r: [f32; 2],
+}
+
+pub fn levels(input: &str) -> Result<Levels, Error> {
+    Ok(serde_json::from_str(input)?)
+}
+
+// ---------- USB serial devices on bridges (`devices.serial`) ----------
+
+/// USB serial devices the plugin declared (`[devices] serial`), plugged into Hearth's bridges.
+/// What an open port receives arrives at the export `on_serial` (see [`serial::message`]).
+pub mod serial {
+    use super::*;
+
+    /// The declared devices plugged in now (`id`, `bridge`, `bridge_name`, `vid`, `pid`,
+    /// `serial`, `product`, `port`, `open_by`).
+    pub fn devices() -> Result<Vec<Value>, Error> {
+        let s = checked(unsafe { hearth_serial_devices() }?)?;
+        Ok(serde_json::from_str::<Value>(&s)?.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Open a device (by its `id`); the handle names it in `on_serial` and the calls below.
+    pub fn open(device: &str, baud: u32) -> Result<u32, Error> {
+        let s = checked(unsafe { hearth_serial_open(device.into(), baud.to_string()) }?)?;
+        s.trim().parse().map_err(|_| Error::msg(format!("odd handle {s}")))
+    }
+
+    pub fn write(handle: u32, data: &[u8]) -> Result<(), Error> {
+        checked(unsafe { hearth_serial_write(handle.to_string(), b64::encode(data)) }?).map(|_| ())
+    }
+
+    /// Set the modem lines (`None` leaves one as it is).
+    pub fn set_lines(handle: u32, dtr: Option<bool>, rts: Option<bool>) -> Result<(), Error> {
+        let v = serde_json::json!({ "dtr": dtr, "rts": rts });
+        checked(unsafe { hearth_serial_set(handle.to_string(), v.to_string()) }?).map(|_| ())
+    }
+
+    pub fn close(handle: u32) {
+        let _ = unsafe { hearth_serial_close(handle.to_string()) };
+    }
+
+    /// Have the bridge flash an ESP32 image at `offset` (in the background; the port closes).
+    pub fn flash(device: &str, image: &[u8], offset: u32) -> Result<(), Error> {
+        checked(unsafe { hearth_serial_flash(device.into(), b64::encode(image), offset.to_string()) }?).map(|_| ())
+    }
+
+    /// How a flash of this plugin's goes (`state`, `done`, `total`, `message`), or `Null`.
+    pub fn flash_status(device: &str) -> Result<Value, Error> {
+        let s = checked(unsafe { hearth_serial_flash_status(device.into()) }?)?;
+        Ok(serde_json::from_str(&s).unwrap_or(Value::Null))
+    }
+
+    /// What `on_serial` received.
+    #[derive(Clone, Debug, Default)]
+    pub struct Message {
+        pub handle: u32,
+        pub data: Vec<u8>,
+        /// The port closed (unplugged, the bridge went, a flash took it), and why.
+        pub closed: Option<String>,
+        pub error: Option<String>,
+    }
+
+    pub fn message(input: &str) -> Result<Message, Error> {
+        let v: Value = serde_json::from_str(input)?;
+        Ok(Message {
+            handle: v["handle"].as_u64().unwrap_or(0) as u32,
+            data: v["data"].as_str().and_then(b64::decode).unwrap_or_default(),
+            closed: v["closed"].as_str().map(str::to_string),
+            error: v["error"].as_str().map(str::to_string),
+        })
+    }
+}

@@ -11,6 +11,6 @@ wasm = "plugin.wasm"
 hosts = ["127.0.0.1"]
 
 [settings]
-mode = { kind = "choice", label = "Mode", options = ["normal", "trap", "trap_init", "spin", "memory", "http", "notify"], default = "normal" }
+mode = { kind = "choice", label = "Mode", options = ["normal", "trap", "trap_init", "spin", "memory", "http", "notify", "denied"], default = "normal" }
 url_ok = { kind = "text", label = "Allowed address", default = "", max = 200 }
 url_bad = { kind = "text", label = "Address not allowed", default = "", max = 200 }
