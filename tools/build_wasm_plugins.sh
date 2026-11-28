@@ -11,7 +11,7 @@ IMAGE=hearth-wasm-build
 docker build -q -t "$IMAGE" tools/wasm > /dev/null
 REG="${CARGO_HOME:-$HOME/.cargo}/registry"
 mkdir -p "$REG" target/wasm/cargo
-CRATES=${*:-"examples/plugins/listenbrainz tests/plugins/wasmtest"}
+CRATES=${*:-"examples/plugins/listenbrainz examples/plugins/ratings tests/plugins/wasmtest tests/plugins/hooktest"}
 for crate in $CRATES; do
     name=$(sed -n 's/^name = "\(.*\)"/\1/p' "$crate/Cargo.toml" | head -1)
     docker run --rm -u "$(id -u):$(id -g)" \

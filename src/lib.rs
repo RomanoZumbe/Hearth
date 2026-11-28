@@ -45,6 +45,7 @@ pub mod mpd;
 pub mod output;
 pub mod party;
 pub mod permissions;
+pub mod hooks;
 pub mod plugins;
 #[cfg(feature = "plugins")]
 pub mod wasmhost;

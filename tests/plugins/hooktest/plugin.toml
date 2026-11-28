@@ -1,0 +1,18 @@
+# Test plugin for tests/api/wasmhooks.py (plugins plan, phases 5 and 6): every hook, routes for
+# users, and its own database with migrations and Hearth's library attached read-only.
+id = "hooktest"
+name = "Hook test"
+version = "1.0.0"
+hearth = 1
+description = "Answers every hook as its settings say, and checks what its database may reach."
+permissions = ["hooks", "storage", "library.read"]
+
+[backend]
+wasm = "plugin.wasm"
+hooks = ["queue_add", "track_start", "track_end", "import", "scan_track", "search"]
+routes = "user"
+
+[settings]
+queue = { kind = "choice", label = "queue_add", options = ["pass", "veto", "drop_first", "slow"], default = "pass" }
+import_suffix = { kind = "text", label = "Added to an imported album's name", default = "", max = 40 }
+tag = { kind = "text", label = "Tag for scanned tracks", default = "", max = 40 }

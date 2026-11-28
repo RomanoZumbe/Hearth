@@ -210,6 +210,105 @@ Last.fm rule: at least 30 s, and half its length or 4 minutes).
 64 MB. A server part that can't keep up loses the newest events (shown as dropped), never the
 server's time. After a failure Hearth starts it afresh (`init` runs again).
 
+### Hooks: changing or stopping actions
+
+With the `hooks` permission, a server part can step into some of Hearth's actions. It lists them
+in its manifest and exports `hook_<name>`:
+
+```toml
+permissions = ["hooks"]
+
+[backend]
+wasm = "plugin.wasm"
+hooks = ["queue_add", "search"]
+```
+
+```rust
+#[plugin_fn]
+pub fn hook_queue_add(input: String) -> FnResult<String> {
+    let q: Value = serde_json::from_str(&input)?;
+    if q["items"].as_array().map_or(0, |a| a.len()) > 500 {
+        return Ok(hooks::veto("that's a lot at once"));
+    }
+    Ok(hooks::pass())
+}
+```
+
+| hook | gets | may answer |
+|---|---|---|
+| `queue_add` | `{zone, mode, party, user, items}` before something is queued | `hooks::veto(why)` (refused, people see why), `hooks::keep(&[indices])` (only those items, in that order) |
+| `track_start`, `track_end` | the play (as the `play_started` / `play_ended` events) | nothing: they only tell |
+| `import` | `{draft}` before a Review draft is filed | a veto, or changes like a draft edit: `{"album": …, "album_artist": …, "year": …, "genre": …, "tracks": [{"id", "title", "artist"}]}` |
+| `scan_track` | `{track, path}` for each track a scan added or changed | `hooks::tags(&["name"])`: tags for the track |
+| `search` | `{query}` | `hooks::results(&[(title, subtitle, url)])`: added to `/api/search` as `plugins` |
+
+Several plugins with the same hook are asked one after the other (by id), each with what the one
+before left. **Hearth waits at most 200 ms** for each: a plugin that is slower, busy, fails or
+answers nonsense is skipped and the action goes ahead as if it weren't there. The plugin's log
+says so.
+
+### Routes: the plugin's own API
+
+`routes` in `[backend]` gives the plugin URLs of its own, `/api/plugins/<id>/r/<path>`, answered
+by its export `http`. Its web part reaches them with `hearth.backend("<path>", opts)`.
+
+```toml
+[backend]
+wasm = "plugin.wasm"
+routes = "user"          # who may call them: "any" (whoever may use the plugin), "user", "admin"
+```
+
+```rust
+#[plugin_fn]
+pub fn http(input: String) -> FnResult<String> {
+    let req = Request::parse(&input)?;          // method, path, query, body, user, role
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/hello") => Ok(respond(200, &json!({ "you": req.user }))),
+        _ => Ok(respond(404, &json!({ "error": "no such route" }))),
+    }
+}
+```
+
+Hearth checks first that the plugin is on and that the person may use it (Users → Permissions)
+with the role `routes` asks for; the plugin is told who asks (`user`: id and name, or null for
+guests and devices) and their role. Answers are JSON or plain text (never pages that would run as
+Hearth), the request body at most 1 MB, and a route has 6 seconds.
+
+### Its own database
+
+With `storage`, a server part gets its own SQLite database, `plugin-data/<id>.db` next to
+Hearth's. Its `migrations/` folder holds SQL files named by number (`001-init.sql`,
+`002-…`); each runs once, in order, when the server part starts.
+
+With `library.read`, **Hearth's library is attached read-only** as `hearth`, so the plugin's
+tables can be joined with it:
+
+```rust
+let rows = db::query(
+    "SELECT a.title, avg(r.stars) FROM ratings r JOIN hearth.albums a ON a.id = r.album_id GROUP BY a.id",
+    &[],
+)?;
+db::exec("INSERT INTO ratings (user_id, album_id, stars) VALUES (?1, ?2, ?3)", &[json!(user), json!(album), json!(4)])?;
+```
+
+| SDK (Rust) | host function | permission | does |
+|---|---|---|---|
+| `db::exec(sql, params)` | `hearth_db_exec(sql, params)` | `storage` | one statement → rows changed, the last id |
+| `db::query(sql, params)` | `hearth_db_query(sql, params)` | `storage` | → columns and rows (at most 10 000; blobs as `{"b64": …}`) |
+
+What it can read of Hearth's: `artists`, `albums`, `tracks`, `track_artists`, `tags`,
+`tag_links`, `tag_categories`, `playlists`, `playlist_tracks`, `favorites`, `origins`, and with
+`history.read` also `plays`. **Users, sessions, settings, keys and credentials can't be read,**
+nothing of Hearth's can be written or dropped, and `ATTACH`, `DETACH` and pragmas on Hearth's
+database are refused. A statement may run 2 seconds; the database may grow to 256 MB.
+
+Removing a plugin in Settings → Plugins asks whether to keep its data: its stored values and its
+database go, or stay for when it is installed again.
+
+The example [`examples/plugins/ratings`](../examples/plugins/ratings) rates albums: its own
+table (a migration), joined with album titles from Hearth's library, routes for reading and
+rating (only people can rate), and stars on the album page (a slot).
+
 The example [`examples/plugins/listenbrainz`](../examples/plugins/listenbrainz) submits plays
 to ListenBrainz: a server part (events, each person's token from their own stored value, HTTP,
 a retry schedule) and a web part (a Settings tab where each person enters their token).
