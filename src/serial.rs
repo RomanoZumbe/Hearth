@@ -192,16 +192,22 @@ pub fn set_claims(claims: Vec<(String, Vec<String>)>) {
         let closed: Vec<(u32, Open)> = lost.into_iter().filter_map(|h| r.handles.remove(&h).map(|o| (h, o))).collect();
         ((before != after).then_some(after), closed)
     };
+    let none_closed = closed.is_empty();
     for (h, o) in closed {
         let _ = crate::bridge::send_to(&o.bridge, Msg::SerialCtl(SerialCtl { handle: h, action: "close".into(), ..Default::default() }));
         let _ = o.tx.send(PortEvent::Closed("the plugin may no longer use it".into()));
     }
+    let something = offer.is_some() || !none_closed;
     if let Some(ids) = offer {
         for key in crate::bridge::online_with("serial") {
             let _ = crate::bridge::send_to(&key, Msg::SerialOffer(proto::SerialOffer { ids: ids.clone() }));
         }
     }
-    changed(false);
+    // only when the offer or the open ports really changed: listing the plugins re-sends the
+    // claims, and an event every time made Settings → Plugins re-render itself in a loop
+    if something {
+        changed(false);
+    }
 }
 
 /// A bridge with the `serial` feature connected: tell it what to offer.

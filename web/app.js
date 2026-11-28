@@ -1360,10 +1360,10 @@ function connect() {
     }
     if (m.type === "plugins_changed") {
       loadPlugins();
-      if (route().name === "settings" && route().arg === "plugins") renderSettings();
+      redrawPluginsTab();
     }
     // a USB device on a bridge came or went, or a firmware update moved on
-    if (m.type === "serial_changed" && route().name === "settings" && route().arg === "plugins") renderSettings();
+    if (m.type === "serial_changed") redrawPluginsTab();
   };
   ws.onclose = () => {
     conn.dataset.state = "closed";
@@ -11028,6 +11028,15 @@ function pluginDevices(p) {
       : null,
     ...s.flashes.filter((f) => !s.devices.some((d) => d.id === f.device)).map(flashLine));
 }
+/** Settings → Plugins again after a plugin or device event: at most every 0.4 s, and only while
+ *  that tab is still the one shown (events can come in bursts). */
+function redrawPluginsTab() {
+  clearTimeout(redrawPluginsTab.timer);
+  redrawPluginsTab.timer = setTimeout(() => {
+    if (route().name === "settings" && route().arg === "plugins") renderSettings();
+  }, 400);
+}
+
 /** A plugin's server part (WASM, plugins plan phase 4): running or not, what it handled. */
 function pluginBackendLine(p) {
   const st = p.backend_status || {};
