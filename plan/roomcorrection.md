@@ -1,6 +1,6 @@
 # Plan: room correction and speaker setup
 
-Status: **part A in progress**: phase 1 done (2026-11-28); phases 2–3 next. Part B (the plugin) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
+Status: **part A in progress**: phases 1–2 done (2026-11-28); phase 3 next. Part B (the plugin) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
 
 ## Goal
 - **Measure** a speaker in its room and **correct** it towards a target curve.
@@ -238,6 +238,33 @@ processing stages and importers").
      - **Unit:** LR4 mains + sub sum flat; delay accuracy; polarity.
      - **Null-output suite:** the sub on a second output is in sync.
      - **UI suite.**
+
+   **Done, as built (2026-11-28):**
+   - `src/correction/speakers.rs`: the role (full range, mains, sub), Linkwitz-Riley
+     crossovers LR2/LR4/LR8 as cascaded Butterworth biquads with the exact Q values, routing
+     (swap, mono), level and polarity per channel, and distances. Nearer channels are delayed
+     with 4-point Lagrange interpolation for fractional samples.
+   - **Sub on another output only.** A sub on a third channel of the same card would need the
+     sink to open more channels than the stream has, so it isn't built. The sub output gets the
+     mono sum low-passed; group it with the mains.
+   - The farthest speaker's travel time is the output's acoustic latency, added to its
+     effective latency. In a group, the far mains start earlier than a sub next to the seat.
+   - **The test signal** (`src/correction/testtone.rs`, `POST/DELETE
+     /api/outputs/{id}/test-tone`) is pink noise on one channel or both. Its limits are in the
+     core:
+     - the level must be confirmed;
+     - at most −20 dBFS RMS, with a 1 s fade in;
+     - at most 30 s;
+     - only on a speaker alone in its zone and idle.
+
+     Tests only check the refusals; it is never played there. The output's volume isn't
+     changed by it: the page asks to turn the amplifier down first.
+   - The page: a *Speaker setup* section with role, crossover, a row per channel and the test
+     signal. A signal path step "Speaker setup".
+   - Tests: unit tests (LR4/LR8 sums flat, LR2 flat with one side inverted, sub mono sum,
+     delay accuracy to 2e-4 including half a frame, polarity/level/routing, checks);
+     `delay_plan` with correction latency; suite `speakersetup` (two null outputs: the far
+     mains "Played 10 ms early", the sub not; test signal refusals); `correctiongui` extended.
 
 3. **The convolution stage.**
    - Uniform partitioned FFT convolution (overlap-save; partition size per output, e.g.

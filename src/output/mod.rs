@@ -585,6 +585,29 @@ mod tests {
     }
 
     #[test]
+    fn correction_latency_counts_in_group_sync() {
+        use crate::correction::speakers::{ChannelSetup, Role, Speakers};
+        let synced = |id: &str| Output::new(id.into(), id.into(), OutputKind::Null, Box::new(|| anyhow::bail!("x")));
+        let device = Output::new_device("sonos".into(), "sonos".into(), OutputKind::Upnp, None, 30, Box::new(|_, _| {}), Box::new(|| anyhow::bail!("x")), None);
+        device.set_latency_ms(1000);
+        // the mains 3.432 m from the seat (10 ms of travel), the sub (another output) at 0
+        let mains = synced("mains");
+        mains.set_correction(Some(crate::correction::Correction {
+            speakers: Speakers { role: Role::Mains, channels: vec![ChannelSetup { distance_cm: 343.2, ..Default::default() }; 2], ..Default::default() },
+            ..Default::default()
+        }));
+        let sub = synced("sub");
+        sub.set_correction(Some(crate::correction::Correction { speakers: Speakers { role: Role::Sub, ..Default::default() }, ..Default::default() }));
+        assert_eq!(mains.correction_latency_ns(), 10_000_000);
+        assert_eq!(mains.effective_latency_ms(), 10);
+        // with a Sonos at 1 s: the far mains start 10 ms before the sub
+        assert_eq!(delay_plan(&[device.clone(), mains.clone(), sub.clone()], 350_000_000), vec![0, 990_000_000, 1_000_000_000]);
+        // switched off (A/B): nothing added
+        mains.set_correction(Some(crate::correction::Correction { enabled: false, ..(*mains.correction().unwrap()).clone() }));
+        assert_eq!(mains.correction_latency_ns(), 0);
+    }
+
+    #[test]
     fn volume_range_mapping() {
         let r = VolumeRange::new(20, 40).unwrap();
         assert_eq!((r.to_device(0), r.to_device(1), r.to_device(50), r.to_device(100)), (0, 20, 30, 40));

@@ -55,8 +55,24 @@ await go("#/settings/devices"); await sleep(600);
 const drow = [...$$(".device-row")].find((r) => r.dataset.output === second.id);
 check("Settings → Devices: \"correction on\" and the button marked", /correction on/.test(text(drow?.querySelector(".dmeta"))) && drow.querySelector(".corr-btn.on"), text(drow?.querySelector(".dmeta")));
 
-// remove all
+// speaker setup (phase 2)
 drow.querySelector(".corr-btn").click(); await sleep(700);
+check("speaker setup: full range by default, a row per channel", $(".corr-role")?.value === "full" && $$(".corr-chan").length === 2 && !$('input[aria-label="Crossover frequency"]'));
+change($('input[aria-label="Left distance"]'), "343.2");
+check("a distance: saved, and the page says what it adds", await until(async () => { const c = await corr(second.id); return c.correction?.speakers?.channels?.[0]?.distance_cm === 343.2 && Math.abs(c.latency_ms - 10) < 0.01; }) && await until(() => /adds 10\.0 ms/.test(text($(".corr-status")))), text($(".corr-status")));
+change($(".corr-role"), "sub");
+check("a subwoofer: one channel, the crossover shown, saved", await until(async () => (await corr(second.id)).correction?.speakers?.role === "sub") && $$(".corr-chan").length === 1 && /Sub/.test(text($(".corr-chan"))) && !!$('input[aria-label="Crossover frequency"]'));
+change($('select[aria-label="Crossover slope"]'), "2");
+check("…LR2: the page says to invert the sub", await until(async () => (await corr(second.id)).correction?.speakers?.crossover?.order === 2) && /invert the sub/.test(text($(".corr-speakers"))));
+let asked = "";
+w.confirm = (msg) => { asked = msg; return false; };
+[...$$(".corr-tone button")].find((b) => /Test signal/.test(text(b))).click(); await sleep(400);
+const z = (await api("/zones")).find((zz) => zz.outputs.some((o) => o.id === second.id));
+check("the test signal asks first (level, turn the amplifier down) and plays nothing when declined", /pink noise at -30 dBFS/.test(asked) && /amplifier down/.test(asked) && z.state !== "playing", asked);
+check("…the level can't be set above −20 dBFS", $('input[aria-label="Test signal level"]').max === "-20");
+w.confirm = () => true;
+
+// remove all
 [...$$(".corr-head button")].find((b) => /Remove all/.test(text(b))).click();
 check("Remove all: nothing left", await until(async () => (await corr(second.id)).correction === null) && await until(() => /No bands yet/.test(text($(".corr-bands")))));
 

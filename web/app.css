@@ -1862,3 +1862,7 @@ html.np-expanded .np-viz { padding: 0; }
 .corr-legend { display: flex; gap: 14px; margin-top: 4px; }
 .corr-legend .right { color: var(--text-2); }
 .corr-btn.on { color: var(--accent); }
+.corr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.corr-chan { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0; }
+.corr-chan b { min-width: 3.5em; }
+.corr-tone { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }

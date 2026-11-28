@@ -10316,7 +10316,7 @@ async function fillCorrection(body, id) {
   };
   const remove = h("button", { class: "btn ghost small", onclick: async () => {
     if (!window.confirm(`Remove all correction and speaker settings of ${out?.name || id}?`)) return;
-    try { info = await api(`/outputs/${encodeURIComponent(id)}/correction`, { method: "DELETE" }); c = corrDefault(); paintStatus(); paintBands(); loadOutputs(); toast("Correction removed"); } catch (e) { toast(e.message, true); }
+    try { await api(`/outputs/${encodeURIComponent(id)}/correction`, { method: "DELETE" }); loadOutputs(); toast("Correction removed"); fillCorrection(body, id); } catch (e) { toast(e.message, true); }
   } }, "Remove all");
 
   paintBands();
@@ -10332,7 +10332,69 @@ async function fillCorrection(body, id) {
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Parametric EQ"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, `Up to ${info.max_bands_per_channel} bands per channel, each on both channels or one.`),
-      curveBox, table));
+      curveBox, table),
+    corrSpeakersSection(c, info, id, () => changed()));
+}
+
+/// Settings → Correction, speaker setup: what the speaker is (full range, mains, sub), the
+/// crossover, per-channel level, distance and polarity, routing, and the level test signal.
+function corrSpeakersSection(c, info, id, changed) {
+  const s = c.speakers = { role: "full", crossover: { freq: 80, order: 4 }, channels: [], swap: false, mono: false, ...(c.speakers || {}) };
+  s.crossover = { freq: 80, order: 4, ...(s.crossover || {}) };
+  const namesOf = () => (s.role === "sub" ? ["Sub"] : ["Left", "Right"]);
+  while (s.channels.length < namesOf().length) s.channels.push({ level_db: 0, distance_cm: 0, invert: false });
+  const box = h("div", { class: "settings-group corr-speakers" });
+  const paint = () => {
+    const names = namesOf();
+    const role = h("select", { class: "corr-role", "aria-label": "What this speaker is" },
+      [["full", "Full range"], ["mains", "Main speakers (with a sub)"], ["sub", "Subwoofer"]].map(([v, l]) => h("option", { value: v, selected: s.role === v }, l)));
+    role.addEventListener("change", () => { s.role = role.value; if (s.role === "sub") s.channels = s.channels.slice(0, 1); else while (s.channels.length < 2) s.channels.push({ level_db: 0, distance_cm: 0, invert: false }); changed(); paint(); });
+    const xf = h("input", { type: "number", min: 40, max: 200, step: 1, value: s.crossover.freq, class: "corr-num", "aria-label": "Crossover frequency" });
+    xf.addEventListener("change", () => { s.crossover.freq = Math.max(40, Math.min(200, +xf.value || 80)); changed(); });
+    const xo = h("select", { "aria-label": "Crossover slope" }, [[2, "LR2 · 12 dB/oct"], [4, "LR4 · 24 dB/oct"], [8, "LR8 · 48 dB/oct"]].map(([v, l]) => h("option", { value: v, selected: s.crossover.order === v }, l)));
+    xo.addEventListener("change", () => { s.crossover.order = +xo.value; changed(); paint(); });
+    const rows = s.channels.slice(0, names.length).map((ch, i) => {
+      const lvl = h("input", { type: "number", min: -20, max: 6, step: 0.5, value: ch.level_db || 0, class: "corr-num", "aria-label": `${names[i]} level` });
+      lvl.addEventListener("change", () => { ch.level_db = Math.max(-20, Math.min(6, +lvl.value || 0)); changed(); });
+      const dist = h("input", { type: "number", min: 0, max: 3000, step: 1, value: ch.distance_cm || 0, class: "corr-num", "aria-label": `${names[i]} distance` });
+      dist.addEventListener("change", () => { ch.distance_cm = Math.max(0, Math.min(3000, +dist.value || 0)); changed(); });
+      const inv = h("input", { type: "checkbox", checked: !!ch.invert, "aria-label": `${names[i]} polarity inverted` });
+      inv.addEventListener("change", () => { ch.invert = inv.checked; changed(); });
+      return h("div", { class: "corr-chan", "data-channel": i }, h("b", {}, names[i]),
+        h("label", {}, "Level ", lvl, " dB"), h("label", {}, "Distance ", dist, " cm"), h("label", {}, inv, " Inverted"));
+    });
+    const swap = h("input", { type: "checkbox", checked: !!s.swap, "aria-label": "Swap left and right" });
+    swap.addEventListener("change", () => { s.swap = swap.checked; changed(); });
+    const mono = h("input", { type: "checkbox", checked: !!s.mono, "aria-label": "Mono" });
+    mono.addEventListener("change", () => { s.mono = mono.checked; changed(); });
+    box.replaceChildren(
+      h("div", { class: "section-title" }, "Speaker setup"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+        "Distances are from your seat: nearer speakers are delayed so every speaker's sound arrives together, and group sync counts the farthest one. A subwoofer on another speaker output gets the mono sum below the crossover; set the main speakers to “Main speakers” with the same crossover and group them with it."),
+      h("div", { class: "corr-row" }, h("label", {}, "This speaker is ", role)),
+      s.role !== "full" ? h("div", { class: "corr-row" }, h("label", {}, "Crossover ", xf, " Hz"), xo,
+        s.crossover.order === 2 ? h("span", { class: "small muted" }, "LR2: invert the sub's polarity for a flat sum") : null) : null,
+      ...rows,
+      s.role !== "sub" ? h("div", { class: "corr-row" }, h("label", {}, swap, " Swap left and right"), h("label", {}, mono, " Mono")) : null,
+      corrTestTone(s, info, id, names));
+  };
+  paint();
+  return box;
+}
+
+/// The level test signal: pink noise on one channel, at a level the person confirms.
+function corrTestTone(s, info, id, names) {
+  const t = info.test_tone || { max_level_db: -20, default_level_db: -30, max_seconds: 30 };
+  const chan = h("select", { "aria-label": "Test signal channel" }, (s.role === "sub" ? [["both", "Sub"]] : [["left", "Left"], ["right", "Right"], ["both", "Both"]]).map(([v, l]) => h("option", { value: v }, l)));
+  const level = h("input", { type: "number", min: -60, max: t.max_level_db, step: 1, value: t.default_level_db, class: "corr-num", "aria-label": "Test signal level" });
+  const start = h("button", { class: "btn ghost small", onclick: async () => {
+    const db = Math.min(t.max_level_db, +level.value || t.default_level_db);
+    if (!window.confirm(`Play pink noise at ${db} dBFS on ${names.length === 1 ? "the sub" : chan.options[chan.selectedIndex].text.toLowerCase()} for 10 seconds? Turn your amplifier down first.`)) return;
+    await attempt(() => post(`/outputs/${encodeURIComponent(id)}/test-tone`, { channel: chan.value, level_db: db, seconds: 10, confirm: true }), "Test signal playing");
+  } }, icon("play"), "Test signal");
+  const stop = h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/outputs/${encodeURIComponent(id)}/test-tone`, { method: "DELETE" })) }, "Stop");
+  return h("div", { class: "corr-row corr-tone" }, chan, h("label", {}, level, " dBFS"), start, stop,
+    h("span", { class: "small muted" }, `at most ${t.max_level_db} dBFS and ${t.max_seconds} s; the speaker must be alone and not playing`));
 }
 
 /// Device volume range: the 0–100 slider everywhere else is mapped onto [min, max].

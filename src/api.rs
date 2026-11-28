@@ -167,6 +167,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
         .route("/api/outputs/{id}/correction", get(output_correction_get).put(output_correction_put).delete(output_correction_delete))
+        .route("/api/outputs/{id}/test-tone", post(output_test_tone).delete(output_test_tone_stop))
         .route("/api/eq/presets", get(eq_presets).post(eq_preset_create))
         .route("/api/eq/assignments", get(eq_assignments).put(eq_assignment_set).delete(eq_assignment_delete))
         .route("/api/eq/assignments/track/{id}", get(eq_for_track))
@@ -2075,8 +2076,30 @@ async fn output_correction_get(State(s): State<AppState>, Path(id): Path<String>
         "clips": out.clips(),
         "stages": stages,
         "max_bands_per_channel": crate::correction::MAX_PEQ_PER_CHANNEL,
+        "test_tone": { "max_level_db": crate::correction::testtone::MAX_LEVEL_DB, "default_level_db": crate::correction::testtone::DEFAULT_LEVEL_DB, "max_seconds": crate::correction::testtone::MAX_SECONDS },
         "channels": 2,
     })))
+}
+
+/// Pink noise on one speaker for setting levels, within the core's limits (confirmed level,
+/// at most −20 dBFS, at most 30 s, alone in an idle zone): see `crate::correction::testtone`.
+async fn output_test_tone(State(s): State<AppState>, Path(id): Path<String>, Json(r): Json<crate::correction::testtone::Request>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || crate::correction::testtone::start(&zones, &id2, &r))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "playing": true, "max_level_db": crate::correction::testtone::MAX_LEVEL_DB })))
+}
+
+async fn output_test_tone_stop(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let stopped = tokio::task::spawn_blocking(move || crate::correction::testtone::stop(&zones, &id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(json!({ "stopped": stopped })))
 }
 
 async fn output_correction_put(State(s): State<AppState>, Path(id): Path<String>, Json(c): Json<crate::correction::Correction>) -> ApiResult<Value> {
