@@ -1,6 +1,6 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **phase 1 in progress** (2026-11-28): identification and backup done, test firmware built, not yet flashed.
+Status: **phases 1–2 done** (2026-11-28); phases 3–6 planned (phase 4 needs plugin phases 4–5).
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -205,6 +205,9 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
      push and LED.
    - **Flashing only after you say so.** The factory image can be restored from the backup.
    - **Result:** the hardware table above confirmed or corrected in this plan.
+   - **Done, as built (2026-11-28):** the test firmware (0.1.0-test) was flashed with your OK.
+     You confirmed the display colours, knob direction and steps, button, touch orientation and
+     LED ring.
 
 2. **Firmware: protocol and screens.**
    - The protocol, the volume, VU, now playing and menu screens, idle behaviour, the LED.
@@ -215,6 +218,56 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
        Python;
      - an on-device check that you do by eye, with my screenshots off the device where
        possible.
+   - **Done, as built (2026-11-28), firmware 0.2.0:**
+     - **Protocol** (`plugins/knob/firmware/PROTOCOL.md`):
+       - **Framing:** COBS + CRC-16/CCITT-FALSE, `version | type | payload | crc` per packet,
+         0x00-delimited. A receiver resyncs at the next 0x00, so ROM boot text or a reset in
+         the middle of a frame costs one frame.
+       - **Frame types:** MSG (JSON with `t`), BLOB (covers in, snapshots out; 11-byte
+         header) and LOG (ESP-IDF logs, wrapped so they never mix into the data).
+       - **Messages:** host → knob `state`, `levels`, `cover`, `menu`, `settings`, `ping`,
+         `hello`, `snapshot`, `inject`. Knob → host `hello`, `turn` (steps, speed, seq),
+         `press`, `long_press`, `double_press`, `touch` (tap/swipe), `menu_select`,
+         `menu_back`, `pong`, `snapshot`.
+       - **Volume preview:** turns carry a `seq`, and the host's `state` acknowledges the last
+         one it applied (`ack`). The knob shows the host's volume plus the turns not yet
+         acknowledged, so the number moves at once and never jumps back.
+     - **Screens:**
+       - waiting (spinner, firmware version, device id);
+       - volume (270° ring, a 96 px number, zone; muted dims it);
+       - VU (two arcs with peak dots, attack 30 ms / release 300 ms, peak hold 1.2 s then
+         20 dB/s);
+       - now playing (a round 150 px cover, title, artist, album, the position on the rim);
+       - menus (a round five-row list, the highlighted row in the accent colour, a scroll arc);
+       - the kiosk face.
+     - **Behaviour:**
+       - idle dims, then the screen turns off; it wakes on input or when playback starts;
+       - LED ring modes: off, accent, volume, VU.
+       - Settings aren't stored on the knob; the host sends them on connect.
+     - **Text:** Montserrat (OFL) rendered on the device with LVGL's TinyTTF, so umlauts and
+       all Latin-1/Extended-A letters show. The built-in LVGL fonts are ASCII only. Kerning is
+       off, because TinyTTF's kerning lookup in Montserrat took seconds per line and tripped
+       the watchdog.
+     - **Main task stack:** raised to 16 KB.
+     - **Debug messages:** `snapshot` sends the screen (RGB565) for checking without looking.
+       `inject` acts as if the knob or screen were used, for unattended tests.
+     - **Tools:**
+       - `tools/knob/knobctl.py` (stdlib only): `monitor`, `demo`, `menu`, `snapshot`,
+         `send`, `inject`;
+       - `tools/knob/screens.py` puts every screen up and saves PNGs.
+     - **Tests:**
+       - `tools/knob/test_proto.py` (7 tests: CRC check value, round trips, resync after
+         garbage and damage, split reads, blob header, PNG). It also builds the firmware's
+         `frame.c` with the host's compiler (`test_frame.c`: self-checks plus byte-for-byte
+         comparison with the Python encoder).
+       - `tools/knob/test_device.py` (8 tests against the real knob, skipped without one):
+         hello, ping, turn with seq, buttons, touch, menu (scroll, select, tap, back), cover +
+         snapshot, bad input ignored.
+     - **Screenshots** from the device: `plugins/knob/firmware/docs/` (waiting, volume,
+       volume-muted, vu, now, menu, kiosk).
+     - **For you to check by eye:** the idle dimming and screen-off (default 60 s / 120 s),
+       the LED ring in VU mode while `knobctl.py demo` runs, and how fast turning feels with
+       the preview.
 
 3. **Bridge passthrough and flashing.**
    - HEP device messages, USB id matching, the `devices.serial` permission, espflash

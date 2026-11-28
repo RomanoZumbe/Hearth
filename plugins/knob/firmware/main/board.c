@@ -2,6 +2,8 @@
 // details come from.
 #include "board.h"
 
+#include <string.h>
+
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
@@ -248,8 +250,26 @@ void board_leds_init(void) {
     }
 }
 
-void board_leds_fill(uint8_t r, uint8_t g, uint8_t b) {
+static uint8_t led_now[LED_COUNT][3], led_next[LED_COUNT][3];
+static bool led_valid;
+
+void board_leds_set(int i, uint8_t r, uint8_t g, uint8_t b) {
+    if (i < 0 || i >= LED_COUNT) return;
+    led_next[i][0] = r;
+    led_next[i][1] = g;
+    led_next[i][2] = b;
+}
+
+void board_leds_show(void) {
     if (!strip) return;
-    for (int i = 0; i < LED_COUNT; i++) led_strip_set_pixel(strip, i, r, g, b);
+    if (led_valid && memcmp(led_now, led_next, sizeof led_now) == 0) return; // nothing changed
+    for (int i = 0; i < LED_COUNT; i++) led_strip_set_pixel(strip, i, led_next[i][0], led_next[i][1], led_next[i][2]);
     led_strip_refresh(strip);
+    memcpy(led_now, led_next, sizeof led_now);
+    led_valid = true;
+}
+
+void board_leds_fill(uint8_t r, uint8_t g, uint8_t b) {
+    for (int i = 0; i < LED_COUNT; i++) board_leds_set(i, r, g, b);
+    board_leds_show();
 }

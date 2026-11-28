@@ -57,3 +57,6 @@ bool board_switch_pressed(void);
 
 void board_leds_init(void);
 void board_leds_fill(uint8_t r, uint8_t g, uint8_t b);
+/** Set one LED (shown with board_leds_show; unchanged colours aren't resent). */
+void board_leds_set(int i, uint8_t r, uint8_t g, uint8_t b);
+void board_leds_show(void);
