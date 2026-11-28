@@ -156,7 +156,7 @@ fn sync_dir(dir: &Path) {
 }
 
 /// A plain HTTP/1.1 GET of at most `max` bytes (the server's own web port on the LAN).
-fn http_get(addr: SocketAddr, path: &str, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn http_get(addr: SocketAddr, path: &str, max: u64) -> Result<Vec<u8>> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).with_context(|| format!("connecting to {addr}"))?;
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
     let host = match addr {

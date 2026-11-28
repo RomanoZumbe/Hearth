@@ -1870,3 +1870,9 @@ html.np-expanded .np-viz { padding: 0; }
 .corr-chan b { min-width: 3.5em; }
 .corr-tone { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .corr-fir-info b { font-weight: 600; }
+
+/* knob plan, phase 3: USB devices a plugin uses on bridges, and firmware updates */
+.plugin-devices { margin-top: 4px; }
+.plugin-device { margin-top: 2px; }
+.plugin-flash { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.plugin-flash progress { width: 140px; height: 6px; }

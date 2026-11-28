@@ -1,7 +1,7 @@
 #!/bin/bash -e
 # The hearth user and services (runs inside the image).
 id hearth > /dev/null 2>&1 || useradd --system --home-dir /var/lib/hearth --create-home --shell /usr/sbin/nologin hearth
-usermod -aG audio,video,render,input,cdrom hearth
+usermod -aG audio,video,render,input,cdrom,dialout hearth
 install -d -o hearth -g hearth /var/lib/hearth
 systemctl enable hearth-setup.service hearth-bridge.service hearth-kiosk.service hearth-ir.service hearth-server.service
 # the first-boot partition grow would take the space meant for /data

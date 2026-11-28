@@ -462,6 +462,9 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
     })?;
     tracing::info!("bridge connected: {} ({key}) from {peer}{}", hello.name, if same_machine { ", on this server's machine" } else { "" });
     conn.send(Msg::Welcome { server: server_name.to_string() })?;
+    if hello.features.iter().any(|f| f == "serial") {
+        crate::serial::bridge_online(&key);
+    }
 
     let ours = |r: &Registry| r.online.get(&key).is_some_and(|o| Arc::ptr_eq(&o.conn, &conn));
     let result = (|| -> Result<()> {
@@ -572,12 +575,23 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                     }
                 }
                 m @ (Msg::CdEvent(_) | Msg::CdAudio { .. }) => crate::ripper::from_bridge(&key, m),
+                // USB serial devices for plugins (crate::serial; the bridge only passes them through)
+                Msg::SerialDevices(d) => {
+                    if with(|r| Ok(ours(r)))? {
+                        crate::serial::bridge_devices(&key, d);
+                    }
+                }
+                Msg::SerialEvent(e) => crate::serial::bridge_event(&key, e),
+                Msg::SerialData { handle, data } => crate::serial::bridge_data(&key, handle, data),
                 other => tracing::debug!("bridge {key}: unexpected {other:?}"),
             }
         }
     })();
 
     conn.alive.store(false, Ordering::Relaxed);
+    if with(|r| Ok(ours(r))).unwrap_or(false) {
+        crate::serial::bridge_gone(&key);
+    }
     let _ = with(|r| {
         if ours(r) {
             crate::recognize::clear_prefix(&format!("bi:{key}:"));
@@ -1284,6 +1298,27 @@ pub fn update(key: &str) -> Result<String> {
         notify(r);
         Ok(b.version)
     })
+}
+
+/// The server's web port (bridges download from it), once set.
+pub fn web_port() -> Option<u16> {
+    WEB.get().map(|w| w.0)
+}
+
+/// Send a message to a connected bridge's control connection.
+pub fn send_to(key: &str, m: Msg) -> Result<()> {
+    let conn = with(|r| Ok(r.online.get(key).map(|o| o.conn.clone())))?.ok_or_else(|| anyhow!("bridge {key} is not connected"))?;
+    conn.send(m).map_err(|e| anyhow!("bridge {key} unreachable: {e}"))
+}
+
+/// Connected bridges with this Hello feature.
+pub fn online_with(feature: &str) -> Vec<String> {
+    with(|r| Ok(r.online.iter().filter(|(_, o)| o.has(feature)).map(|(k, _)| k.clone()).collect())).unwrap_or_default()
+}
+
+/// A bridge's name as shown (its custom name, else what it reported).
+pub fn name_of(key: &str) -> String {
+    with(|r| Ok(r.saved.get(key).map(display_name))).ok().flatten().unwrap_or_else(|| key.to_string())
 }
 
 /// Forget a bridge that isn't connected (its settings are deleted).

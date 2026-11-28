@@ -130,6 +130,15 @@ recommended.
   `extra.toml` and pick it in Settings → Import.
 - The `hearth` user is in the `cdrom` group for the drives.
 
+## USB serial devices
+
+Plugins can use USB serial devices plugged into a bridge Pi (for example an ESP32-based knob
+with a screen). The bridge passes them through to the server: it reports the ones whose USB
+ids a switched-on plugin declares, opens them when the plugin asks, and can update the firmware
+of ESP32-based ones. It doesn't interpret their data. `72-hearth-serial.rules` puts `ttyACM*`
+and `ttyUSB*` devices in the `dialout` group (the `hearth` user is a member) and gives each a
+stable name under `/dev/hearth-serial/` (vendor id, product id, serial number).
+
 ## Read-only system
 
 The system partition is read-only (overlayroot), so cutting the power can't damage it. Writes go

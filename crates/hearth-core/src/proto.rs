@@ -45,10 +45,19 @@
 //! | 30 CdCommand    | srv→br | JSON [`CdCommand`]: read the TOC, read a track, cancel, eject |
 //! | 31 CdEvent      | br→srv | JSON [`CdEvent`]: the TOC (cd-info's output), a track's progress, done, an error |
 //! | 32 CdAudio      | br→srv | `u8 drive index, u8 track, u64 byte offset, u32 CRC-32, 16-bit stereo PCM` |
+//! | 33 SerialOffer  | srv→br | JSON [`SerialOffer`]: which USB serial devices (vendor:product ids) to offer (feature `serial`) |
+//! | 34 SerialDevices | br→srv | JSON [`SerialDevices`]: the matching devices plugged in now (on every change) |
+//! | 35 SerialCtl    | srv→br | JSON [`SerialCtl`]: open, close, set the speed or the DTR/RTS lines of a device |
+//! | 36 SerialData   | both   | `u32 handle, bytes`: the device's bytes, passed through unchanged |
+//! | 37 SerialEvent  | br→srv | JSON [`SerialEvent`]: opened, closed, an error, a flash's progress |
+//! | 38 SerialFlash  | srv→br | JSON [`SerialFlash`]: download this image from the server and flash it (ESP32 boot ROM) |
 //!
 //! Bridge Hello `features` say what else the machine can do: `display` (its screen follows
 //! [`BridgeConfig::display`]), `brightness` (the screen has a backlight), `power` (message 23),
-//! `update` (message 25; Hello `arch` says which build it needs), `controls` (message 27).
+//! `update` (message 25; Hello `arch` says which build it needs), `controls` (message 27),
+//! `cd` (messages 29–32), `serial` (messages 33–38: USB serial devices passed through to the
+//! server's plugins; the bridge doesn't interpret their bytes). Servers send messages only to
+//! bridges with the matching feature, so older bridges never see them.
 //!
 //! Each enabled card plays over its own endpoint connection: a normal Hello with `parent` (the
 //! bridge id) and `device`; those connections don't do time sync (the control connection's
@@ -191,6 +200,104 @@ pub struct CdEvent {
     pub problems: u32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
+}
+
+/// Message 33: the USB serial devices the server's plugins declared, as `vvvv:pppp` (hex
+/// vendor and product id; `vvvv:*` for any product of a vendor). Replaces the previous offer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialOffer {
+    pub ids: Vec<String>,
+}
+
+/// Whether `p` is a USB id pattern: `vvvv:pppp` or `vvvv:*`, lowercase hex.
+pub fn valid_usb_pattern(p: &str) -> bool {
+    let hex4 = |s: &str| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    matches!(p.split_once(':'), Some((v, d)) if hex4(v) && (d == "*" || hex4(d)))
+}
+
+/// Whether a device with these ids (lowercase hex) matches a pattern.
+pub fn usb_id_matches(pattern: &str, vid: &str, pid: &str) -> bool {
+    match pattern.split_once(':') {
+        Some((v, "*")) => v == vid,
+        Some((v, d)) => v == vid && d == pid,
+        None => false,
+    }
+}
+
+/// Message 34: the offered USB serial devices plugged into the bridge now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialDevices {
+    pub devices: Vec<SerialDevice>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialDevice {
+    /// Stable on this bridge: `vvvv:pppp:<serial number, else the port>`.
+    pub id: String,
+    /// Lowercase hex, 4 digits each.
+    pub vid: String,
+    pub pid: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub serial: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub manufacturer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub product: String,
+    /// The port on the bridge, e.g. `ttyACM0`.
+    pub port: String,
+}
+
+/// Message 35: what the server wants done with a device. `handle` is chosen by the server at
+/// `open` and names the open port in later messages and in [`Msg::SerialData`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialCtl {
+    pub handle: u32,
+    /// "open" (needs `dev`; `baud`, default 115200), "close", "baud", "lines" (`dtr`, `rts`).
+    pub action: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dev: String,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub baud: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dtr: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rts: Option<bool>,
+}
+
+/// Message 37: what happened to an open port or a flash.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialEvent {
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub handle: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dev: String,
+    /// "opened", "closed", "error", "flash"
+    pub kind: String,
+    /// flash: "downloading", "connecting", "writing", "verifying", "done", "failed"
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// flash: bytes written so far, of `total`.
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+/// Message 38: flash an image onto a device through the ESP32 boot ROM (any ESP32-based
+/// device). The bridge downloads it from the server's web port and checks size and SHA-256,
+/// like [`Update`]. An open port on that device is closed first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SerialFlash {
+    pub dev: String,
+    pub http_port: u16,
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+    /// Flash address the image starts at (0 for a merged image).
+    #[serde(default)]
+    pub offset: u32,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -424,6 +531,13 @@ pub enum Msg {
     CdCommand(CdCommand),
     CdEvent(CdEvent),
     CdAudio { drive: u8, track: u8, offset: u64, crc: u32, data: Vec<u8> },
+    SerialOffer(SerialOffer),
+    SerialDevices(SerialDevices),
+    SerialCtl(SerialCtl),
+    /// Bytes of an open serial port, either way.
+    SerialData { handle: u32, data: Vec<u8> },
+    SerialEvent(SerialEvent),
+    SerialFlash(SerialFlash),
 }
 
 /// Audio encoding requested by an endpoint.
@@ -682,6 +796,32 @@ impl Msg {
                 p.extend(data);
                 32
             }
+            Msg::SerialOffer(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                33
+            }
+            Msg::SerialDevices(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                34
+            }
+            Msg::SerialCtl(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                35
+            }
+            Msg::SerialData { handle, data } => {
+                p.reserve(4 + data.len());
+                p.extend(handle.to_le_bytes());
+                p.extend(data);
+                36
+            }
+            Msg::SerialEvent(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                37
+            }
+            Msg::SerialFlash(x) => {
+                p.extend(serde_json::to_vec(x).unwrap());
+                38
+            }
             Msg::InputData { index, format, captured_at, data } => {
                 p.reserve(11 + data.len());
                 p.extend(index.to_le_bytes());
@@ -807,6 +947,17 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
             }
             Msg::CdAudio { drive: p[0], track: p[1], offset: u64::from_le_bytes(p[2..10].try_into().unwrap()), crc: u32::from_le_bytes(p[10..14].try_into().unwrap()), data: p[14..].to_vec() }
         }
+        33 => Msg::SerialOffer(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        34 => Msg::SerialDevices(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        35 => Msg::SerialCtl(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        36 => {
+            if p.len() < 4 {
+                return Err(bad("short serial data"));
+            }
+            Msg::SerialData { handle: u32::from_le_bytes(p[0..4].try_into().unwrap()), data: p[4..].to_vec() }
+        }
+        37 => Msg::SerialEvent(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
+        38 => Msg::SerialFlash(serde_json::from_slice(p).map_err(|e| bad(&e.to_string()))?),
         _ => return Err(bad("unknown message type")),
     })
 }
@@ -841,6 +992,19 @@ mod tests {
         }
         assert!(decode_body(&[]).is_err());
         assert!(decode_body(&[6, 1, 2]).is_err(), "short audio frame");
+        assert!(decode_body(&[36, 1, 2]).is_err(), "short serial data");
+    }
+
+    #[test]
+    fn usb_patterns() {
+        assert!(valid_usb_pattern("303a:1001") && valid_usb_pattern("1a86:*"));
+        for bad in ["303A:1001", "303a", "303a:10011", "zz3a:1001", "303a:*1", ":1001", "*:*"] {
+            assert!(!valid_usb_pattern(bad), "{bad}");
+        }
+        assert!(usb_id_matches("303a:1001", "303a", "1001"));
+        assert!(usb_id_matches("303a:*", "303a", "4001"));
+        assert!(!usb_id_matches("303a:1001", "303a", "1002"));
+        assert!(!usb_id_matches("1a86:*", "303a", "1001"));
     }
 
     #[test]
@@ -939,6 +1103,13 @@ mod tests {
             Msg::CdCommand(CdCommand { drive: "sr0".into(), action: "read".into(), track: 3, secure: true, offset: Some(6) }),
             Msg::CdEvent(CdEvent { drive: "sr0".into(), kind: "toc".into(), cdinfo: Some("x".into()), ..Default::default() }),
             Msg::CdAudio { drive: 0, track: 3, offset: 1 << 33, crc: crc32(b"abc"), data: vec![1, 2, 3, 4] },
+            Msg::SerialOffer(SerialOffer { ids: vec!["303a:1001".into(), "1a86:*".into()] }),
+            Msg::SerialDevices(SerialDevices { devices: vec![SerialDevice { id: "303a:1001:44BD".into(), vid: "303a".into(), pid: "1001".into(), serial: "44BD".into(), port: "ttyACM0".into(), ..Default::default() }] }),
+            Msg::SerialCtl(SerialCtl { handle: 7, action: "lines".into(), dtr: Some(false), rts: Some(true), ..Default::default() }),
+            Msg::SerialData { handle: 7, data: vec![0, 255, 10, 13, 0] },
+            Msg::SerialData { handle: u32::MAX, data: vec![] },
+            Msg::SerialEvent(SerialEvent { dev: "303a:1001:44BD".into(), kind: "flash".into(), state: "writing".into(), done: 4096, total: 774_992, ..Default::default() }),
+            Msg::SerialFlash(SerialFlash { dev: "303a:1001:44BD".into(), http_port: 9330, path: "/serial/flash/abc.bin".into(), sha256: "00".repeat(32), size: 3, offset: 0 }),
             Msg::InputData { index: 3, format: SampleFormat::S24, captured_at: -5, data: vec![1, 2, 3] },
         ];
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);

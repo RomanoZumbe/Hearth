@@ -29,6 +29,7 @@ pub mod cd;
 pub mod keys;
 pub use hearth_core::mpris;
 pub mod screen;
+pub mod serial;
 pub mod update;
 
 /// What this bridge offers and how it connects.
@@ -196,6 +197,8 @@ struct Shared {
     mixers: Mutex<HashMap<String, Option<Mixer>>>,
     /// The media-player watcher runs (while the system sound is sent).
     meta_watch: AtomicBool,
+    /// USB serial devices passed through to the server's plugins (see [`serial`]).
+    serial: Arc<serial::Serial>,
 }
 
 impl Shared {
@@ -313,6 +316,9 @@ fn features(opts: &Options) -> Vec<String> {
     if cd::available() {
         f.push("cd".to_string());
     }
+    if serial::available() {
+        f.push("serial".to_string());
+    }
     f
 }
 
@@ -356,22 +362,32 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         arch: Some(std::env::consts::ARCH.to_string()),
     };
     proto::write_msg(&mut &stream, &Msg::Hello(hello))?;
-    let sh = Arc::new(Shared {
-        addr,
-        opts: opts.clone(),
-        id: id.to_string(),
-        writer: Mutex::new(stream.try_clone()?),
-        offset: Arc::new(AtomicI64::new(0)),
-        synced: Arc::new(AtomicBool::new(false)),
-        running: AtomicBool::new(true),
-        sent: Mutex::new(proto::Devices::default()),
-        inputs: Mutex::new(HashMap::new()),
-        config: Mutex::new(proto::BridgeConfig::default()),
-        cards: Mutex::new(HashMap::new()),
-        captures: Mutex::new(HashMap::new()),
-        controls: Mutex::new(HashMap::new()),
-        mixers: Mutex::new(HashMap::new()),
-        meta_watch: AtomicBool::new(false),
+    let writer = stream.try_clone()?;
+    let sh = Arc::new_cyclic(|me: &std::sync::Weak<Shared>| {
+        let (w1, w2) = (me.clone(), me.clone());
+        let serial = serial::Serial::new(
+            Arc::new(move |m| w1.upgrade().is_some_and(|s| s.send(m).is_ok())),
+            Arc::new(move || w2.upgrade().is_some_and(|s| s.running.load(Ordering::Relaxed))),
+            addr,
+        );
+        Shared {
+            addr,
+            opts: opts.clone(),
+            id: id.to_string(),
+            writer: Mutex::new(writer),
+            offset: Arc::new(AtomicI64::new(0)),
+            synced: Arc::new(AtomicBool::new(false)),
+            running: AtomicBool::new(true),
+            sent: Mutex::new(proto::Devices::default()),
+            inputs: Mutex::new(HashMap::new()),
+            config: Mutex::new(proto::BridgeConfig::default()),
+            cards: Mutex::new(HashMap::new()),
+            captures: Mutex::new(HashMap::new()),
+            controls: Mutex::new(HashMap::new()),
+            mixers: Mutex::new(HashMap::new()),
+            meta_watch: AtomicBool::new(false),
+            serial,
+        }
     });
 
     *CURRENT.lock() = Some(sh.clone());
@@ -411,6 +427,9 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     if cd::available() {
                         let (s1, s2) = (sh.clone(), sh.clone());
                         cd::watch(Arc::new(move |m| s1.send(m).is_ok()), Arc::new(move || s2.running.load(Ordering::Relaxed)));
+                    }
+                    if serial::available() {
+                        sh.serial.watch();
                     }
                 }
                 Msg::TimeResp { t1, t2, t3 } => {
@@ -457,6 +476,10 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     let s1 = sh.clone();
                     cd::command(Arc::new(move |m| s1.send(m).is_ok()), c);
                 }
+                Msg::SerialOffer(o) => sh.serial.set_offer(o.ids),
+                Msg::SerialCtl(c) => sh.serial.control(c),
+                Msg::SerialData { handle, data } => sh.serial.data(handle, data),
+                Msg::SerialFlash(f) => sh.serial.flash(f),
                 Msg::Ping => {}
                 other => tracing::debug!("unexpected {other:?}"),
             }

@@ -55,6 +55,9 @@ pub enum Event {
     DraftsChanged { count: i64 },
     /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
     RipsChanged,
+    /// A USB serial device on a bridge came or went, was opened or closed, or a flash moved on:
+    /// Settings → Plugins reads `/api/serial`.
+    SerialChanged,
     /// The Spotify account or a Spotify device changed (started, ready, stopped, failed):
     /// clients read `/api/spotify`.
     SpotifyChanged,
