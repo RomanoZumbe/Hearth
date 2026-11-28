@@ -91,6 +91,10 @@ cast = true
 # snapcast_port = 1704
 # snapcast_announce = true
 
+# Hearth announces itself on the network (mDNS _hearth._tcp) so apps such as Home
+# Assistant's integration find it without an address.
+# mdns_announce = true
+
 # Virtual outputs that play in real time and discard audio. Handy for testing zones and grouping.
 null_outputs = 0
 

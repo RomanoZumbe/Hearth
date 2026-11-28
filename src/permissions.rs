@@ -226,6 +226,8 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/eq/assignments"
         || path.starts_with("/api/changelog")
         || path.starts_with("/api/plugins/{id}/storage")
+        || path.starts_with("/api/links")
+        || path.starts_with("/api/linked")
     {
         return Dynamic;
     }
@@ -246,7 +248,9 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     let p = path;
     let cap = match p {
         // playback: handlers decide between playing, replacing and adding, or pausing and skipping
-        "/api/zones/{id}/queue" | "/api/zones/{id}/radio" | "/api/zones/{id}/input" | "/api/zones/{id}/play_service" | "/api/zones/{id}/control" => return Dynamic,
+        "/api/zones/{id}/queue" | "/api/zones/{id}/radio" | "/api/zones/{id}/input" | "/api/zones/{id}/play_service" | "/api/zones/{id}/control" | "/api/zones/{id}/url" | "/api/zones/{id}/restore" => return Dynamic,
+        // saving a zone's state for later changes nothing
+        "/api/zones/{id}/snapshot" => Pause,
         // by item id: whoever queued it, or those who may reorder (the handler checks)
         "/api/zones/{id}/queue/item/{uid}" | "/api/zones/{id}/queue/move_item" => return Dynamic,
         // shared listening: anyone logged in joins and leaves (the handlers check)

@@ -195,6 +195,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/radio/stations/{uuid}", axum::routing::delete(radio_remove))
         .route("/api/zones/{id}/play_service", post(zone_play_service))
         .route("/api/zones/{id}/radio", post(zone_radio))
+        .route("/api/zones/{id}/url", post(zone_url))
+        .route("/api/zones/{id}/snapshot", post(zone_snapshot_save))
+        .route("/api/zones/{id}/restore", post(zone_snapshot_restore))
+        .route("/api/links", get(crate::links::list).post(crate::links::ask))
+        .route("/api/links/{id}", get(crate::links::poll).delete(crate::links::deny))
+        .route("/api/links/{id}/approve", post(crate::links::approve))
+        .route("/api/linked/{id}", axum::routing::delete(crate::links::unlink))
         .route("/api/inputs", get(inputs))
         .route("/api/bridges", get(bridges))
         .route("/api/bridges/{id}", axum::routing::put(bridge_rename).delete(bridge_forget))
@@ -299,13 +306,15 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
     let users = crate::users::any(s.zones.settings());
     // Without the key or a login: just enough for clients to recognise the server and log in.
     if matches!(who, crate::auth::Who::Nobody) {
-        return Ok(Json(json!({ "name": "Hearth", "version": env!("CARGO_PKG_VERSION"), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
+        return Ok(Json(json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": env!("CARGO_PKG_VERSION"), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
     }
     Ok(Json(json!({
         "auth": s.access_key.is_some() || users,
         "users": users,
         "authorized": true,
         "name": "Hearth",
+        "id": crate::announce::server_id(s.zones.settings()),
+        "server_name": s.server_name,
         "version": env!("CARGO_PKG_VERSION"),
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
         "library": s.lib.stats()?,
@@ -2442,6 +2451,134 @@ async fn zone_radio(
     let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
     Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct UrlBody {
+    url: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    art_url: Option<String>,
+    #[serde(default)]
+    mode: QueueMode,
+}
+
+/// Play (or queue) an audio file or stream by its address, e.g. something Home Assistant's
+/// media browser picked.
+async fn zone_url(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<UrlBody>) -> ApiResult<Value> {
+    may_play(&s, &who, &zone, matches!(b.mode, QueueMode::Replace))?;
+    let mut item = url_item(&b.url, b.title.as_deref(), b.artist.as_deref(), b.art_url.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    added_by(std::slice::from_mut(&mut item), &who);
+    let desc = item.title.clone();
+    let replace = matches!(b.mode, QueueMode::Replace);
+    let cmd = match b.mode {
+        QueueMode::Replace => Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true },
+        QueueMode::Next => Cmd::InsertNext(vec![item]),
+        QueueMode::Append => Cmd::Append(vec![item]),
+    };
+    s.zones.send(&zone, cmd)?;
+    crate::activity::log(&s, &who, if replace { "play" } else { "add" }, Some(&zone), None, if replace { format!("played {desc}") } else { format!("added {desc}") });
+    Ok(Json(json!({ "queued": 1 })))
+}
+
+/// Queue item for an audio file or stream at an address.
+pub fn url_item(url: &str, title: Option<&str>, artist: Option<&str>, art_url: Option<&str>) -> anyhow::Result<QueueItem> {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 4096 {
+        anyhow::bail!("only http(s) addresses can be played");
+    }
+    let name = title.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| {
+        let tail = url.split(['?', '#']).next().unwrap_or(url).rsplit('/').find(|p| !p.is_empty()).unwrap_or(url);
+        percent_decode(tail)
+    });
+    Ok(QueueItem {
+        track_id: 0,
+        title: name.chars().take(200).collect(),
+        artist: artist.map(str::to_string).unwrap_or_default(),
+        album: String::new(),
+        album_id: 0,
+        duration_ms: 0,
+        path: Default::default(),
+        art_url: art_url.filter(|a| a.starts_with("http://") || a.starts_with("https://")).map(str::to_string),
+        source: Some("url".into()),
+        stream_url: Some(url.to_string()),
+        replaygain: None,
+        rg_measured: false,
+        uid: 0, added_by: None, added_by_name: None, added_at: None,
+    })
+}
+
+/// `%20` and friends in the last part of an address, for a readable title.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A zone's state saved by an app (Home Assistant's `hearth.snapshot`), to put back later.
+#[derive(Clone)]
+struct Saved {
+    items: Vec<QueueItem>,
+    index: usize,
+    position_ms: u64,
+    playing: bool,
+    repeat: Repeat,
+    shuffle: bool,
+    volumes: Vec<(String, u32, bool)>,
+}
+
+/// Saved states by the zone's home speaker (stable across grouping).
+fn saved() -> &'static parking_lot::Mutex<std::collections::HashMap<String, Saved>> {
+    static S: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, Saved>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+async fn zone_snapshot_save(State(s): State<AppState>, Path(zone): Path<String>) -> ApiResult<Value> {
+    let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    let volumes = z.outputs.iter().map(|o| (o.id.clone(), o.volume, o.muted)).collect();
+    let st = Saved { items: z.queue.clone(), index: z.index.unwrap_or(0), position_ms: z.position_ms, playing: z.state == crate::zone::PlayState::Playing, repeat: z.repeat, shuffle: z.shuffle, volumes };
+    saved().lock().insert(z.home.clone(), st);
+    Ok(Json(json!({ "saved": z.home, "items": z.queue.len() })))
+}
+
+async fn zone_snapshot_restore(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> Result<StatusCode, ApiError> {
+    let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
+    let st = saved().lock().get(&z.home).cloned().ok_or_else(|| not_found("saved state"))?;
+    may_play(&s, &who, &zone, true)?;
+    for (out, vol, _) in &st.volumes {
+        if s.zones.output(out).is_some_and(|o| *vol > o.volume()) {
+            crate::zonelimits::require_output(&s, &who, out, Some(*vol))?;
+        }
+    }
+    for (out, vol, muted) in &st.volumes {
+        if let Some(o) = s.zones.output(out) {
+            o.set_volume(*vol);
+            o.set_muted(*muted);
+        }
+    }
+    s.zones.send(&zone, Cmd::SetRepeat(st.repeat))?;
+    s.zones.send(&zone, Cmd::SetShuffle(st.shuffle))?;
+    if st.items.is_empty() {
+        s.zones.send(&zone, Cmd::Clear)?;
+    } else {
+        s.zones.send(&zone, Cmd::SetQueue { items: st.items, start: st.index, position_ms: st.position_ms, play: st.playing })?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Queue item for an internet radio station.

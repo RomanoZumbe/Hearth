@@ -208,6 +208,9 @@ async fn main() -> Result<()> {
             None
         }
     };
+    if cfg.mdns_announce {
+        hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
+    }
     let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, spotify, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port, plugins };
     api::start_scan(&state);
     {

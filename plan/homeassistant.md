@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **planned** (2026-11-28)
+Status: **phases 1–3 done** (2026-11-28); phases 4–6 planned
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -161,6 +161,39 @@ picking it up now.
    - **Tests:** API suite (link flow, approval, revocation, play URL, snapshot/restore) and a
      unit test of the mDNS TXT records.
 
+   **Done, as built (2026-11-28):**
+   - **mDNS** (`src/announce.rs`): `_hearth._tcp` with TXT `id` (a stable server id, made once
+     and kept in the settings database), `version`, `api` = 1 and `https_port`. Config
+     `mdns_announce` (default on); the test servers set it off. `/api/status` also gives `id`
+     and `server_name`, also before logging in.
+   - **Stable ids:** zone ids (`zone-N`) change with restarts and grouping, so every zone
+     snapshot now has `home`, its first speaker's output id, which survives grouping and
+     ungrouping. The integration makes a media player per *speaker* (as HA does for Sonos)
+     and follows its zone through `home` and the zone's outputs.
+   - **Link requests** (`src/links.rs`): `POST /api/links` (no login) gives an id, a poll
+     secret and a six-digit code; `GET /api/links/{id}?poll=` says pending, approved (the token,
+     handed out once), denied or expired (10 minutes). Admins list them (`GET /api/links`),
+     approve one for a person (`POST /api/links/{id}/approve {user_id}`), deny it, and unlink
+     an app (`DELETE /api/linked/{id}`). The token is a session of kind `link`, acting as that
+     person with their role and zone limits. At most 10 requests wait, 3 per address. A
+     `links_changed` event toasts admins wherever they are.
+   - **Where (your call, conservative):** Linked apps sits in **Settings → Users** next to
+     devices and permissions, because only admins approve links. The plan said Settings →
+     Account.
+   - **Only with users:** a server without users has no link requests (409): it's open, or the
+     integration asks for the access key.
+   - **Play an address:** `POST /api/zones/{id}/url {url, title?, mode}`, http(s) only, plays
+     or queues (replace, next, append) an audio file or stream; the title defaults to the
+     file name.
+   - **Save and restore:** `POST /api/zones/{id}/snapshot` keeps the zone's queue, track,
+     position, play state, shuffle, repeat and speaker volumes in memory (by its home speaker);
+     `POST /api/zones/{id}/restore` puts them back, within the person's rights and limits.
+   - **Gaps checked:** enqueue modes already existed (replace, next, append). Paging the
+     browser is done in the integration (long lists split by first letter), so the API stayed
+     as it is.
+   - **Tests:** `links` (36 checks), `linksgui` (the Linked apps page), unit tests for the TXT
+     records, the server id and link codes.
+
 2. **The integration: setup and players.**
    - `custom_components/hearth/` with `manifest.json` (zeroconf), config flow (discovered or
      manual; link request or token), reauth, the WebSocket coordinator.
@@ -171,11 +204,72 @@ picking it up now.
        Hearth server (silent fake devices);
      - config flow, entities appear, controls round-trip, grouping, reconnect.
 
+   **Done, as built (2026-11-28):**
+   - **Where:** `custom_components/hearth/` at the repository root, with `hacs.json`, so HACS
+     installs it from this repository. Tested with Home Assistant **2026.10.4**.
+   - **Setting up:** found over mDNS (asks to confirm; the server's id is the entry's unique
+     id, so a new address only updates it) or entered by hand (host, port, HTTPS). Then:
+     - a server **with users**: a menu, **Link** (the progress step shows the code; Home
+       Assistant polls until an admin approves or denies it in Hearth, or 10 minutes pass) or
+       **Enter an API token**;
+     - a server with only an **access key**: the key;
+     - an **open** server: nothing.
+   - **Is a token still good?** Checked with `/api/me` (a person, a device or the key),
+     because a wrong token from the home network still gets in as a guest when guests are on.
+     A token that stops working starts **reauth** (the same login choices; the entry reloads
+     with the new token).
+   - **Live updates:** one WebSocket (`local_push`): zone changes, positions (only jumps
+     update the state), speakers, scans, drafts, CD drives, inputs. It reconnects with backoff
+     (2 s to 60 s) and reads everything again; meanwhile the entities are unavailable. A small
+     ping every 30 s notices a dead connection.
+   - **A media player per speaker**, not per zone (your call, conservative): zones come and
+     go with grouping, speakers don't, as with Sonos in Home Assistant.
+     - Its own **volume and mute**; the **zone's** state, now playing (title, artist, album,
+       length, position; what a live input's source reports; a radio stream's song), queue
+       length, shuffle, repeat.
+     - **Covers** are fetched through the integration with the token (they need a login).
+     - **Sources:** live inputs and saved radio stations ("Radio: …").
+     - **Grouping:** `join` groups the speakers in Hearth, `unjoin` splits one off;
+       `group_members` lists the zone's speakers.
+     - Each speaker is its own device, under the server's device.
+   - **Tests:** suites `ha` (the server without users) and `halogin` (with users), in Home
+     Assistant's own test harness (`tests/ha`, pinned in `tests/ha/requirements.txt`; the
+     runner sets up `tests/ha/.venv` with uv on first use and skips, saying so, when it can't).
+     They cover setup by hand and by discovery, entities and devices, every control, grouping,
+     sources, track events, reconnecting, linking, a denied link, tokens, reauth and a login
+     refused at startup. Silent virtual outputs only.
+
 3. **Media browser, play media, services, sensors, events.**
    - The browse tree and `play_media` with enqueue modes.
    - `hearth.*` services, the sensors and switches, events on HA's bus, diagnostics.
    - **Tests:** browse paging, playing each kind of item, every service, events fired on fake
      zone changes.
+
+   **Done, as built (2026-11-28):**
+   - **Media browser:** Albums, Artists, Playlists, Tags, Radio, Live inputs, Favourites, For
+     you (recently added, played lately, you might like, new to you), plus Home Assistant's own
+     media sources when they are loaded. Albums and artists are split by first letter when
+     there are more than 200. Covers come through the integration.
+   - **Play media:** `hearth://album|track|playlist|tag|artist|radio|input/<id>`,
+     `hearth://search/<query>` (Hearth's search syntax), plain http(s) addresses and media
+     sources (resolved to an address). An artist plays their albums, then their tracks on
+     other albums. Enqueue: play and replace replace the queue, next plays next, add goes to
+     the end.
+   - **Services:** `hearth.play_search` (query, enqueue), `hearth.set_party_mode`,
+     `hearth.snapshot` and `hearth.restore` (saved in Hearth, by the zone's home speaker).
+   - **Sensors and switches:** Library (tracks; albums, artists, hours as attributes), Drafts in
+     Review, one per CD drive (state, album, track, progress), Scanning library, and Party mode
+     per speaker (for its zone).
+   - **Events:** `hearth_track_started` / `hearth_track_ended` (zone, home speaker, entity,
+     title, artist, album, track id), `hearth_draft_added` (count), `hearth_rip_finished`
+     (drive, album, draft id).
+   - **Diagnostics:** the server's status, zones, speakers, drafts, drives and input names,
+     without the token.
+   - **Not yet:** announcements (`announce: true`) belong to phase 4, so the players don't
+     claim that feature.
+   - **Tests:** in the `ha` suite: browsing (letters, covers, playlists, For you), playing each
+     kind of item with the enqueue modes, every service, the party switch, the scanning sensor,
+     a test draft (count and event), diagnostics.
 
 4. **Announcements.**
    - The announcement layer in the player: duck or pause, then continue; chime; volume and cap;

@@ -1,0 +1,73 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Hearth",
+        "description": "The address of your Hearth server.",
+        "data": { "host": "Host", "port": "Port", "ssl": "Use HTTPS" }
+      },
+      "zeroconf_confirm": {
+        "title": "Hearth found",
+        "description": "Add the Hearth server {name}?"
+      },
+      "login": {
+        "title": "Log in to Hearth",
+        "description": "Hearth has user accounts. Link Home Assistant (an admin approves it in Hearth), or enter an API token made in Hearth under Settings → Account.",
+        "menu_options": { "link": "Link (approve in Hearth)", "token": "Enter an API token" }
+      },
+      "token": {
+        "title": "Hearth login",
+        "description": "Enter the {kind}.",
+        "data": { "token": "Token" }
+      },
+      "reauth_confirm": {
+        "title": "Log in to Hearth again",
+        "description": "Hearth no longer accepts Home Assistant's login (it was unlinked or the token was revoked)."
+      }
+    },
+    "progress": {
+      "approve": "In Hearth, open Settings → Users → Linked apps and approve Home Assistant. Check that it shows the code **{code}**."
+    },
+    "error": {
+      "cannot_connect": "Hearth can't be reached at that address.",
+      "not_hearth": "That isn't a Hearth server.",
+      "invalid_auth": "Hearth didn't accept that token."
+    },
+    "abort": {
+      "already_configured": "This Hearth server is already set up.",
+      "cannot_connect": "Hearth can't be reached.",
+      "not_hearth": "That isn't a Hearth server.",
+      "link_denied": "The link was denied in Hearth.",
+      "link_expired": "The link request ran out before it was approved. Try again.",
+      "link_refused": "Hearth refused the link request: {error}",
+      "reauth_successful": "Logged in again."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "library": { "name": "Library" },
+      "review": { "name": "Drafts in Review" },
+      "drive": { "name": "CD drive {name}" }
+    },
+    "binary_sensor": { "scanning": { "name": "Scanning library" } },
+    "switch": { "party_mode": { "name": "Party mode" } }
+  },
+  "services": {
+    "play_search": {
+      "name": "Play a search",
+      "description": "Plays what a search in Hearth finds, in Hearth's search syntax.",
+      "fields": {
+        "query": { "name": "Search", "description": "For example: genre:jazz year:>1990" },
+        "enqueue": { "name": "Enqueue", "description": "Replace the queue, play next or add to the end." }
+      }
+    },
+    "set_party_mode": {
+      "name": "Set party mode",
+      "description": "Switches party mode on or off in the speaker's zone.",
+      "fields": { "enabled": { "name": "On", "description": "Party mode on or off." } }
+    },
+    "snapshot": { "name": "Save the zone", "description": "Saves the zone's queue, position, shuffle, repeat and speaker volumes in Hearth." },
+    "restore": { "name": "Restore the zone", "description": "Puts back what Save the zone saved." }
+  }
+}

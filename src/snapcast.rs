@@ -461,12 +461,13 @@ fn apply(cfg: Config) {
     announce(ctx, cfg);
 }
 
-fn mdns() -> Option<&'static mdns_sd::ServiceDaemon> {
+/// The process's mDNS daemon (shared with Hearth's own announcement, see `crate::announce`).
+pub(crate) fn mdns() -> Option<&'static mdns_sd::ServiceDaemon> {
     static D: OnceLock<Option<mdns_sd::ServiceDaemon>> = OnceLock::new();
     D.get_or_init(|| match mdns_sd::ServiceDaemon::new() {
         Ok(d) => Some(d),
         Err(e) => {
-            tracing::warn!("Snapcast server: no mDNS announcement: {e}");
+            tracing::warn!("no mDNS announcements: {e}");
             None
         }
     })

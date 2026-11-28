@@ -61,6 +61,9 @@ pub enum Event {
     /// A plugin was installed, removed, switched on or off, or its settings changed: web apps
     /// load `/api/plugins/active` again.
     PluginsChanged,
+    /// An app asked to be linked, or a link was approved, denied or removed (admins reload
+    /// Settings → Account → Linked apps).
+    LinksChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

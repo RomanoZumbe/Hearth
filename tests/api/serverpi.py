@@ -52,7 +52,7 @@ text = hs.server_toml(cfg, os.path.join(TMP, "data"), "hearth", extra=f"endpoint
 text = (text.replace('"0.0.0.0:9330"', f'"127.0.0.1:{http_port}"').replace("/opt/hearth/share/web", ROOT + "/web")
         .replace("/opt/hearth/share/themes", ROOT + "/themes").replace('"/media/hearth"', json.dumps(os.path.join(TMP, "media"))))
 # silent: no network discovery of real speakers, no online lookups
-text += "upnp = false\ncast = false\nmpd = false\nsnapcast_announce = false\nonline_artwork = false\nonline_info = false\nonline_genres = false\naudio_analysis = false\n"
+text += "upnp = false\ncast = false\nmpd = false\nsnapcast_announce = false\nmdns_announce = false\nonline_artwork = false\nonline_info = false\nonline_genres = false\naudio_analysis = false\n"
 conf = os.path.join(TMP, "hearth.toml")
 open(conf, "w").write(text)
 # an album "on the USB drive"

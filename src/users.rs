@@ -474,6 +474,27 @@ pub fn sessions(settings: &Settings, user_id: i64) -> Result<Vec<SessionInfo>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Every session of one kind across people (linked apps), with whose it is.
+pub fn sessions_of_kind(settings: &Settings, kind: &str) -> Result<Vec<serde_json::Value>> {
+    let c = settings.conn();
+    let mut st = c.prepare(
+        "SELECT substr(s.hash, 1, 16), s.label, s.created, s.last_seen, u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.kind = ?1 AND (s.expires IS NULL OR s.expires > ?2) ORDER BY s.created",
+    )?;
+    let rows = st.query_map(params![kind, now()], |r| {
+        Ok(serde_json::json!({ "id": r.get::<_, String>(0)?, "label": r.get::<_, String>(1)?, "created": r.get::<_, i64>(2)?, "last_seen": r.get::<_, i64>(3)?, "user_id": r.get::<_, i64>(4)?, "user": r.get::<_, String>(5)? }))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// End one session of a kind by its id (whoever's it is). Returns how many.
+pub fn revoke_of_kind(settings: &Settings, kind: &str, id: &str) -> Result<usize> {
+    if id.len() != 16 {
+        return Ok(0);
+    }
+    Ok(settings.conn().execute("DELETE FROM sessions WHERE kind = ?1 AND substr(hash, 1, 16) = ?2", params![kind, id])?)
+}
+
 /// End a user's sessions: all, those of one kind, or one by id. Returns how many.
 pub fn revoke(settings: &Settings, user_id: i64, kind: Option<&str>, id: Option<&str>) -> Result<usize> {
     let c = settings.conn();

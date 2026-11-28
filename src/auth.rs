@@ -220,7 +220,7 @@ pub fn resolve(settings: &Settings, headers: &HeaderMap, query: Option<&str>, pe
         return Who::User { user, session };
     }
     if let Some(k) = given.as_deref() {
-        if let Some((user, session)) = users::session_user(settings, k).filter(|(_, kind)| kind == "api") {
+        if let Some((user, session)) = users::session_user(settings, k).filter(|(_, kind)| kind == "api" || kind == crate::links::KIND) {
             return Who::User { user, session };
         }
         if let Some(d) = device_for(settings, k) {
@@ -273,10 +273,13 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         return next.run(req).await;
     }
     // the Spotify login's return (checked by its one-time state; no cookie comes along on a
-    // navigation from Spotify's site) and the Spotify devices' player pages (checked by each
-    // device's secret key)
+    // navigation from Spotify's site), the Spotify devices' player pages (checked by each
+    // device's secret key), and linked apps asking and polling before they have a token
+    // (crate::links)
     let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup" | "/api/spotify/callback")
-        || (path.starts_with("/api/spotify/devices/") && path.ends_with("/socket"));
+        || (path.starts_with("/api/spotify/devices/") && path.ends_with("/socket"))
+        || (path == "/api/links" && req.method() == axum::http::Method::POST)
+        || (path.starts_with("/api/links/") && req.method() == axum::http::Method::GET && path.matches('/').count() == 3);
     // made by the server on someone's behalf (undo in the change log)
     let who = match req.extensions().get::<crate::changelog::Internal>() {
         Some(i) => i.0.clone(),

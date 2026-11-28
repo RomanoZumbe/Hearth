@@ -16,3 +16,6 @@ hearth.db-*
 # Themes made in the app (Settings → Appearance → Customise) when themes_dir is this folder
 /themes/custom-*
 __pycache__/
+
+# The Home Assistant tests' Python environment (tests/ha/requirements.txt)
+/tests/ha/.venv/

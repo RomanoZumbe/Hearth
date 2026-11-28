@@ -96,6 +96,10 @@ pub struct Config {
     /// without a server address find it.
     #[serde(default = "default_true")]
     pub snapcast_announce: bool,
+    /// Announce Hearth itself on the network (mDNS `_hearth._tcp`), so apps such as Home
+    /// Assistant's integration find it.
+    #[serde(default = "default_true")]
+    pub mdns_announce: bool,
     /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]

@@ -1,0 +1,4 @@
+# The Home Assistant integration's tests (tests/run.sh suite "ha"). Set up once:
+#   uv venv -p 3.14 tests/ha/.venv && VIRTUAL_ENV=tests/ha/.venv uv pip install -r tests/ha/requirements.txt
+# (or point HEARTH_HA_PYTHON at a Python that has these). Pinned: Home Assistant 2026.10.4.
+pytest-homeassistant-custom-component==0.13.375

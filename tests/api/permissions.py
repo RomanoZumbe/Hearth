@@ -77,16 +77,17 @@ CAN["guest"], CAN["device"] = CAN["listener"], CAN["user"]
 
 def need(method, path):
     """None: open (reads); 'dynamic': its handler decides (tested below); else the ability."""
-    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path.startswith(("/api/changelog", "/api/me", "/api/users", "/api/devices")):
+    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path.startswith(("/api/changelog", "/api/me", "/api/users", "/api/devices", "/api/links", "/api/linked")):
         return "dynamic"
     if method == "GET":
         return None
-    if path in ("/api/zones/{id}/queue", "/api/zones/{id}/radio", "/api/zones/{id}/input", "/api/zones/{id}/play_service", "/api/zones/{id}/control",
+    if path in ("/api/zones/{id}/queue", "/api/zones/{id}/radio", "/api/zones/{id}/input", "/api/zones/{id}/play_service", "/api/zones/{id}/control", "/api/zones/{id}/url", "/api/zones/{id}/restore",
                 "/api/zones/{id}/queue/item/{uid}", "/api/zones/{id}/queue/move_item", "/api/zones/{id}/listen") or path.startswith(("/api/playlists", "/api/zones/{id}/party")):
         return "dynamic"  # (phase 3: owners, collaboration and "added by" decide; tests/api/collab.py)
     table = [
         (("/api/zones/{id}/queue/{index}", "/api/zones/{id}/queue/move"), "reorder"),
         (("/api/zones/{id}/sleep", "/api/outputs/{id}/volume"), "control"),
+        (("/api/zones/{id}/snapshot",), "pause"),
         (("/api/zones/{id}/group", "/api/zones/{id}/ungroup", "/api/zones/{id}/split", "/api/zones/{id}/transfer"), "zones"),
         (("/api/media", "/api/media/{id}", "/api/inputs/{id}/media", "/api/inputs/{id}/medium"), "library"),
         (("/api/artists/{id}/image", "/api/albums/{id}/cover", "/api/albums/{id}/cover/pick", "/api/albums/{id}/meta"), "metadata"),

@@ -1,0 +1,14 @@
+{
+  "domain": "hearth",
+  "name": "Hearth",
+  "after_dependencies": ["media_source"],
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/RomanoZumbe/Hearth/blob/main/plan/homeassistant.md",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/RomanoZumbe/Hearth/issues",
+  "requirements": [],
+  "version": "0.1.0",
+  "zeroconf": ["_hearth._tcp.local."]
+}
