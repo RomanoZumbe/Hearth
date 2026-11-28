@@ -38,6 +38,8 @@ const zone = (await call("/zones", { cookie: admin })).json.find((z) => z.output
 w.localStorage.setItem("hearth.zone", zone.id);
 const album = (await call("/albums", { cookie: admin })).json.find((a) => a.title === "Long Tones");
 await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: album.id, mode: "replace" }, cookie: uma });
+check("starting the album made Uma a listener there", await until(async () => ((await call(`/zones/${zone.id}`, { cookie: admin })).json.session?.members || []).map((m) => m.name).join() === "Uma"));
+await call(`/zones/${zone.id}/listen`, { method: "DELETE", cookie: uma }); // (she steps out, for what follows)
 await import(`${WEB}/app.js`);
 await sleep(800);
 await login("Leo", "leo-pass-1");
@@ -67,7 +69,12 @@ check("History: the play, marked 'listened along'", await until(() => !!row() &&
 
 await go("#/albums"); await sleep(300);
 barBtn().click();
-check("leaving", await until(async () => (await members()).join() === "Uma") && await until(() => /I'm listening/.test(text(barBtn()))));
+check("leaving: in a stopped zone the button goes away", await until(async () => (await members()).join() === "Uma") && await until(() => !barBtn()));
+await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: album.id, mode: "replace" }, cookie: uma });
+check("…and is back while something plays there", await until(() => !!barBtn() && /I'm listening/.test(text(barBtn()))));
+const lq = await call(`/zones/${zone.id}/queue`, { method: "POST", body: { track_ids: [(await call(`/albums/${album.id}`, { cookie: admin })).json.tracks[0].id], mode: "append" }, cookie: cookieHeader() });
+check("adding a track makes Leo a listener: the button says Listening", lq.status === 200 && await until(() => /Listening/.test(text(barBtn())) && barBtn().getAttribute("aria-pressed") === "true"));
+await call(`/zones/${zone.id}/control`, { method: "POST", body: { action: "stop" }, cookie: admin });
 check("no JS errors", errors.length === 0, errors.join(" | "));
 console.log(JSON.stringify({ failures }));
 process.exit(0);

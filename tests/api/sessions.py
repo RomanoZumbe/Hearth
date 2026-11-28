@@ -145,11 +145,25 @@ req(f"/api/zones/{z2}/queue", "POST", {"album_id": long["id"], "mode": "replace"
 wait(lambda: zone(z2)["state"] == "playing")
 join(z2, uma)
 join(z2, leo)
-check("both listening in a playing zone", members(z2) == ["Uma", "Leo"])
-for _ in range(12):  # Leo keeps saying he's there; Uma doesn't
+check("starting the album made the admin a listener; then both joined", members(z2) == ["Admin", "Uma", "Leo"], members(z2))
+for _ in range(12):  # Leo keeps saying he's there; the others don't
     time.sleep(1)
     join(z2, leo)
 check("idle people drop out; the next one is the host", members(z2) == ["Leo"] and zone(z2)["session"]["host"] == ids["Leo"], zone(z2).get("session"))
 req(f"/api/zones/{z2}/control", "POST", {"action": "stop"}, cookie=admin)
+
+# ---- listening by itself: starting playback or adding to the queue
+wait(lambda: zone(z1).get("session") is None and zone(z2).get("session") is None, 12)
+req(f"/api/zones/{z1}/queue", "POST", {"album_id": long["id"], "mode": "replace"}, cookie=leo)
+check("Leo starts an album: he is listening there, the host", wait(lambda: members(z1) == ["Leo"]) and zone(z1)["session"]["host"] == ids["Leo"], zone(z1).get("session"))
+req(f"/api/zones/{z1}/queue", "POST", {"track_ids": [otracks[0]["id"]], "mode": "append"}, cookie=uma)
+check("Uma adds a track: she is listening too", wait(lambda: members(z1) == ["Leo", "Uma"]), members(z1))
+req(f"/api/zones/{z1}/control", "POST", {"action": "pause"}, cookie=leo)
+leave(z1, uma)
+req(f"/api/zones/{z1}/control", "POST", {"action": "play"}, cookie=uma)
+check("Uma presses play: back in", wait(lambda: members(z1) == ["Leo", "Uma"]), members(z1))
+req(f"/api/zones/{z1}/control", "POST", {"action": "pause"}, cookie=admin)
+check("pausing doesn't make you a listener", "Admin" not in members(z1), members(z1))
+req(f"/api/zones/{z1}/control", "POST", {"action": "stop"}, cookie=admin)
 
 print(json.dumps({"ok": ok, "fail": fail}))

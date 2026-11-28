@@ -30,6 +30,10 @@ data class ZoneState(
     val outputIds: List<String>,
     val external: String?,
     val liveTitle: String?,
+    /** Party mode is on in this zone. */
+    val party: Boolean = false,
+    /** Who is listening here (shared listening): user ids. */
+    val listeners: List<Long> = emptyList(),
 ) {
     val playing get() = state == "playing"
     val current get() = queue.getOrNull(index)
@@ -173,6 +177,8 @@ class HearthClient(val baseUrl: String, private val key: String? = null) {
             outputIds = outIds,
             external = z.optString("external").takeIf { it.isNotEmpty() && !z.isNull("external") },
             liveTitle = z.optString("live_title").takeIf { it.isNotEmpty() && !z.isNull("live_title") },
+            party = z.has("party") && !z.isNull("party"),
+            listeners = z.optJSONObject("session")?.optJSONArray("members")?.let { m -> (0 until m.length()).map { m.getJSONObject(it).optLong("id") } } ?: emptyList(),
         )
     }
 

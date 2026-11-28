@@ -81,7 +81,7 @@ export function activate(hearth) {
 |---|---|
 | `hearth.routes.add(name, { title, icon, nav, render(view, arg) })` | a page at `#/p/<id>/<name>[/<arg>]`, with a nav link when `nav` |
 | `hearth.slots.add(slot, render(ctx))` | content in `player.buttons`, `now.actions`, `now.panel`, `now.overlay`, `album.actions`, `artist.actions`, `queue.actions`, `zone.panel` |
-| `hearth.visualizers.add({ id, name, waveform, create(canvas, feed) })` | a Now Playing view; `create` returns `{ frame(dt, t), resize(w, h), destroy() }`; `feed` has `spectrum()`, `levels()`, `wave()`, `zone()`, `item()`, and `waveform()` (see below) |
+| `hearth.visualizers.add({ id, name, waveform, background, create(canvas, feed, opts) })` | a Now Playing view; `create` returns `{ frame(dt, t), resize(w, h), destroy() }`; `feed` has `spectrum()`, `levels()`, `wave()`, `zone()`, `item()`, and `waveform()` (see below). With `background: true` it is also offered as the Now Playing *background*, behind the usual view; `opts.mode` is then `"background"` (otherwise `"view"`), so it can leave out its own controls |
 | `hearth.audio.spectrum(zoneId)` / `.waveform(zoneId)` | a zone's live analysis as an async iterator of frames (`for await … of`, `break` stops it); needs `audio.spectrum` / `audio.waveform` |
 | `hearth.menus.track({ label, icon, run(track) })` | an action on track rows (`track.id`) |
 | `hearth.settings.values()` / `hearth.settings.tab({ title, render(box) })` | its settings; its own Settings tab |
@@ -210,6 +210,11 @@ Milkdrop draws Winamp's Milkdrop presets in Now Playing. It comes with Hearth, i
 the live waveform, and storage for presets and favourites. Then open Now Playing, press the
 Display button and pick **Milkdrop** as the view. A screen with its own appearance profile
 (a Pi kiosk, for example) can use it as its view too, and **F** shows it full window.
+
+**Behind Now Playing.** Milkdrop can also be the *background* of the usual Now Playing view
+(Display button → Background → Milkdrop): it runs full size behind the cover, titles and
+controls, a little dimmed, instead of the blurred cover and the spectrum strip. Its control bar
+is hidden there; `[`, `]` and `\` still change the preset. Light mode applies as in the view.
 
 **What you see.** butterchurn, a WebGL 2 version of Milkdrop 2, draws the preset with the
 zone's waveform. Because the waveform comes from the server timed to the speakers, the picture

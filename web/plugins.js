@@ -129,7 +129,7 @@ export function addVisualizer(owner, v) {
   const id = v.builtin ? v.id : `${owner}:${v.id}`;
   // `waveform: true`: it reads feed.waveform() (the raw samples; only for plugins allowed
   // audio.waveform), so the app asks the server for them while it is shown
-  return add(reg.visualizers, id, { owner, id, name: String(v.name || v.id), builtin: !!v.builtin, create: v.create, waveform: !!v.waveform });
+  return add(reg.visualizers, id, { owner, id, name: String(v.name || v.id), builtin: !!v.builtin, create: v.create, waveform: !!v.waveform, background: !!v.background });
 }
 
 // ---------- the `hearth` object a plugin gets ----------

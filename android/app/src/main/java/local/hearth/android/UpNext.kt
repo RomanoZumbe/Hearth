@@ -12,11 +12,17 @@ import androidx.core.app.NotificationCompat
 /**
  * "Your song is up next" (multi-user plan, phase 8): when the item after the one playing in a
  * zone was queued by the person logged in to the app, a phone notification says so, once per
- * item. The person comes from the web app (`HearthApp.setUser`); guests get none.
+ * item. Only in a zone that is shared: party mode is on, someone else queued something, or
+ * someone else is listening there (in your own zone every next track is yours). The person
+ * comes from the web app (`HearthApp.setUser`); guests get none.
  */
 object UpNext {
     private const val CHANNEL = "up_next"
     private val told = HashSet<Long>()
+
+    /** Whether a zone's queue is shared with others (the same rule as the web app's). */
+    fun shared(z: ZoneState, userId: Long): Boolean =
+        z.party || z.queue.any { it.addedBy != 0L && it.addedBy != userId } || z.listeners.any { it != userId }
 
     /** The zones whose next item is the user's and hasn't been told yet (marks them told). */
     fun due(zones: Collection<ZoneState>, userId: Long, told: MutableSet<Long>): List<Pair<ZoneState, QueueEntry>> {
@@ -25,7 +31,7 @@ object UpNext {
         for (z in zones) {
             if (!z.playing || z.index < 0) continue
             val next = z.queue.getOrNull(z.index + 1) ?: continue
-            if (next.addedBy != userId || next.uid == 0L || !told.add(next.uid)) continue
+            if (next.addedBy != userId || next.uid == 0L || !shared(z, userId) || !told.add(next.uid)) continue
             out += z to next
         }
         return out

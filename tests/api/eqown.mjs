@@ -107,6 +107,9 @@ check("Uma can't remove the household's", r.status === 403, r);
 await set(uma, { album_id: album.id, eq: flat(-1), label: "Mine again" });
 d = await levelNear(-1);
 check("(her own album EQ again: −1 dB)", Math.abs(d + 1) < 0.8, d);
+// (starting playback made Uma a listener there, the host, whose EQ would apply to everything:
+// she steps out first, so this is just another person's item)
+await api(`/api/zones/${zone.id}/listen`, "DELETE", null, uma);
 await api(`/api/zones/${zone.id}/queue`, "POST", { album_id: album.id, mode: "replace" }, admin);
 d = await levelNear(-8, 0.8, 12000);
 check("the admin starts it again: their item, Uma's own EQ doesn't apply (the household's track EQ, −8 dB)", Math.abs(d + 8) < 0.8, d);

@@ -296,6 +296,20 @@ function setNpSide(v, fromProfile = false) {
   if (route().name === "now") { NP.key = null; render(); }
   if (!fromProfile) savePref({ np_side: v });
 }
+/// What fills the usual Now Playing view's background: the blurred cover (or artist picture), or
+/// a visualizer that can run behind it (`background: true`, e.g. Milkdrop). A plugin's background
+/// that isn't loaded (yet) falls back to the cover; the choice is kept.
+const npBackgrounds = () => [["cover", "Cover"], ...Plugins.visualizers().filter((v) => v.background).map((v) => [v.id, v.name])];
+function npBackground() {
+  const v = store.get("hearth.npBackground", "cover");
+  return npBackgrounds().some(([k]) => k === v) ? v : "cover";
+}
+function setNpBackground(v, fromProfile = false) {
+  if (v !== "cover" && !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(v)) return;
+  store.set("hearth.npBackground", v);
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_background: v });
+}
 function setNpSpectrum(v, fromProfile = false) {
   if (!NP_SPECTRA.some(([k]) => k === v)) return;
   store.set("hearth.npSpectrum", v);
@@ -1165,7 +1179,7 @@ function settingsAccount() {
       h("div", { class: "section-title" }, "Notifications"),
       h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, upnext, h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Tell me when my song is up next"),
-        h("div", { class: "small muted" }, "When something you queued plays next in any zone. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
+        h("div", { class: "small muted" }, "When something you queued plays next in a zone you share: party mode is on, someone else added songs, or someone else is listening there. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Password"),
       h("form", { class: "people-form change-password", onsubmit: changePw },
@@ -3467,7 +3481,8 @@ function renderPlayer() {
   }
   P.vol.disabled = !z;
   // shared listening: who is here, join / leave
-  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode]);
+  // (whether it plays too: the button only shows where something plays)
+  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode, z?.state === "playing" || (z?.state === "paused" && (z?.queue || []).length > 0)]);
   if (P.session.dataset.sig !== sig) { P.session.dataset.sig = sig; P.session.replaceChildren(...[sessionStrip(z, "in-bar")].filter(Boolean)); }
   // zone limits: view only, quiet hours (pausing still works), the highest volume
   const L = zoneLimits(z);
@@ -3609,11 +3624,14 @@ function sessionStrip(z, cls = "") {
   const members = z.session?.members || [];
   const me = meUser();
   if (!members.length && (!me || cls === "in-zp")) return null;
+  // the button only where there's something to listen to: playing, or paused with a queue
+  const active = z.state === "playing" || (z.state === "paused" && (z.queue || []).length > 0);
+  if (!members.length && !active) return null;
   const on = listeningHere(z);
   return h("div", { class: `session-strip ${cls}`, "data-zone": z.id },
     members.length ? h("span", { class: "session-people", title: `Listening here: ${members.map((m) => `${m.name}${m.host ? " (host: their EQ applies)" : ""}`).join(", ")}` },
       members.slice(0, 6).map((m) => avatar(PEOPLE.byId.get(m.id) || { id: m.id, name: m.name }, "sm")), members.length > 6 ? h("span", { class: "small muted" }, `+${members.length - 6}`) : null) : null,
-    me ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
+    me && (active || on) ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
       onclick: (e) => { e.stopPropagation(); toggleListening(z); } }, icon("users"), on ? "Listening" : "I'm listening") : null);
 }
 // still here: the server drops people who don't say so for hours
@@ -3624,11 +3642,20 @@ const UPNEXT = { told: new Set() };
 const upNextOn = () => store.get("hearth.upnext", "on") === "on";
 /// When the item after the one playing in a zone is one you queued: say so (a notification when
 /// the page isn't in front and you allowed them; the Android app posts its own).
+/// Whether a zone's queue is shared, so "your song is up next" is worth saying: party mode is on,
+/// someone else queued something, or someone else is listening there. In your own zone, filled
+/// by you alone, every next track is yours: no point in saying so.
+function queueShared(z, me) {
+  if (z.party) return true;
+  if ((z.queue || []).some((q) => q.added_by != null && q.added_by !== me.id)) return true;
+  return !!z.session?.members?.some((m) => m.id !== me.id);
+}
 function checkUpNext(z) {
   const me = meUser();
   if (!me || !upNextOn() || z.state !== "playing" || z.index == null) return;
   const next = z.queue[z.index + 1];
   if (!next || next.added_by !== me.id || !next.uid || UPNEXT.told.has(next.uid)) return;
+  if (!queueShared(z, me)) return;
   UPNEXT.told.add(next.uid);
   if (window.HearthApp?.setUser) return; // the app's notification
   const title = "Your song is up next", body = `${next.title}${next.artist ? ` · ${next.artist}` : ""} in ${zoneLabel(z)}`;
@@ -5493,7 +5520,8 @@ function renderNow() {
   NP.vu.opts = vuSettings();
   const viz = Plugins.visualizer(display);
   if (viz && !viz.builtin) return npPluginView(root, viz, z, np);
-  npDropViz();
+  // a background visualizer keeps running across redraws of the usual view (a new track)
+  if (!(NP.viz?.mode === "background" && display === "cover" && NP.viz.id === npBackground())) npDropViz();
   if (display === "vu") {
     // the cover's colour for the meter's accents, read from the picture without showing it
     if (coverUrl && npColors() === "cover") {
@@ -5511,6 +5539,19 @@ function renderNow() {
     return;
   }
   NP.ui.vu = null;
+  // a visualizer behind the usual view (instead of the blurred cover and the spectrum strip)
+  const bgViz = npBackground() !== "cover" ? Plugins.visualizer(npBackground()) : null;
+  if (bgViz && !bgViz.builtin) {
+    root.dataset.background = "viz";
+    let canvas = NP.viz?.id === bgViz.id && NP.viz.mode === "background" ? NP.viz.canvas : null;
+    if (!canvas) {
+      npDropViz();
+      canvas = h("canvas", { class: "np-viz-canvas", "aria-hidden": "true" });
+    }
+    root.prepend(h("div", { class: "np-viz-bg", "data-viz": bgViz.id }, canvas));
+    NP.ui.bgCanvas = canvas;
+    NP.ui.bgViz = bgViz;
+  } else if (NP.viz) npDropViz();
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
@@ -5533,7 +5574,13 @@ function renderNow() {
     npSidePanel(z, np)),
   NP.ui.canvas, npPluginOverlay(z, np));
   show(root);
-  npConnect(z.id);
+  const bgv = NP.ui.bgViz;
+  npConnect(z.id, !!bgv && !!bgv.waveform && pluginMay(bgv.owner, "audio.waveform"));
+  if (bgv && !NP.viz) {
+    let inst = null;
+    try { inst = bgv.create(NP.ui.bgCanvas, npFeed(bgv.owner), { mode: "background" }) || {}; } catch (e) { Plugins.reportError(bgv.owner, e); inst = { failed: true }; }
+    NP.viz = { id: bgv.id, owner: bgv.owner, canvas: NP.ui.bgCanvas, inst, w: 0, h: 0, mode: "background" };
+  }
   npLoadEq(z);
   cancelAnimationFrame(NP.raf);
   NP.raf = requestAnimationFrame(npFrame);
@@ -5557,7 +5604,8 @@ function openDisplayPanel(anchor) {
         npDisplay() === "cover" ? [
           seg("Right side", "dp-side", NP_SIDES, npSide(), (k) => setNpSide(k)),
           npSide() === "next" ? seg("How many", "dp-next", [1, 2, 3, 4, 5, 6].map((n) => [String(n), String(n)]), String(npNextCount()), (k) => setNpNext(k)) : null,
-          seg("Spectrum", "dp-spectrum", NP_SPECTRA, npSpectrum(), (k) => setNpSpectrum(k)),
+          npBackgrounds().length > 1 ? seg("Background", "dp-background", npBackgrounds(), npBackground(), (k) => setNpBackground(k)) : null,
+          npBackground() === "cover" ? seg("Spectrum", "dp-spectrum", NP_SPECTRA, npSpectrum(), (k) => setNpSpectrum(k)) : null,
           h("p", { class: "dp-note" }, "The right side shows on wide, short screens (like a Pi's bar display), in the expanded view."),
         ] : null,
         npDisplay() === "vu" || npSide() === "vu" ? [
@@ -5754,9 +5802,10 @@ function npFrame(t) {
     bass = n ? bass / n : 0;
   }
   NP.ui.root.style.setProperty("--np-beat", bass.toFixed(3));
+  if (NP.ui.bgViz) npVizFrame(dt, t);
   if (NP.ui.vu) npVu(live ? NP.levels : null, dt, t);
   else {
-    npDraw(live);
+    if (!NP.ui.bgViz) npDraw(live);
     if (NP.ui.sideVu) npVu(live ? NP.levels : null, dt, t, NP.ui.sideVu, NP.vuSide);
     npClock();
   }
@@ -10090,6 +10139,7 @@ async function applyProfileData(data = {}) {
   if (typeof data.np_display === "string" && data.np_display !== npDisplay()) { setNpDisplay(data.np_display, true); changed = true; }
   if (typeof data.np_side === "string" && data.np_side !== npSide()) { setNpSide(data.np_side, true); changed = true; }
   if (typeof data.np_spectrum === "string" && data.np_spectrum !== npSpectrum()) { setNpSpectrum(data.np_spectrum, true); changed = true; }
+  if (typeof data.np_background === "string" && data.np_background !== store.get("hearth.npBackground", "cover")) { setNpBackground(data.np_background, true); changed = true; }
   if (typeof data.np_next === "number" && data.np_next !== npNextCount()) { setNpNext(data.np_next, true); changed = true; }
   if (data.vu && typeof data.vu === "object" && JSON.stringify(Vu.settings(data.vu)) !== JSON.stringify(vuSettings())) { setVuSettings(data.vu, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
@@ -10112,6 +10162,7 @@ function localPrefs() {
     if (localStorage.getItem("hearth.npDisplay") !== null) out.np_display = npDisplay();
     if (localStorage.getItem("hearth.npSide") !== null) out.np_side = npSide();
     if (localStorage.getItem("hearth.npSpectrum") !== null) out.np_spectrum = npSpectrum();
+    if (localStorage.getItem("hearth.npBackground") !== null) out.np_background = store.get("hearth.npBackground", "cover");
     if (localStorage.getItem("hearth.npNext") !== null) out.np_next = npNextCount();
     if (localStorage.getItem("hearth.vu") !== null) out.vu = vuSettings();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
@@ -10731,7 +10782,7 @@ function npFeed(owner) {
 function npPluginView(root, viz, z, np) {
   root.dataset.display = "plugin";
   root.append(npViewButtons());
-  let canvas = NP.viz?.id === viz.id ? NP.viz.canvas : null;
+  let canvas = NP.viz?.id === viz.id && NP.viz.mode === "view" ? NP.viz.canvas : null;
   if (!canvas) {
     npDropViz();
     canvas = h("canvas", { class: "np-viz-canvas", role: "img", "aria-label": `${viz.name}: ${np.title} · ${np.artist}` });
@@ -10742,8 +10793,8 @@ function npPluginView(root, viz, z, np) {
   npConnect(z.id, !!viz.waveform && pluginMay(viz.owner, "audio.waveform"));
   if (!NP.viz) {
     let inst = null;
-    try { inst = viz.create(canvas, npFeed(viz.owner)) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
-    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0 };
+    try { inst = viz.create(canvas, npFeed(viz.owner), { mode: "view" }) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
+    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0, mode: "view" };
   }
   cancelAnimationFrame(NP.raf);
   NP.raf = requestAnimationFrame(npFrame);
