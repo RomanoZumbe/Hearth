@@ -55,6 +55,9 @@ pub enum Event {
     DraftsChanged { count: i64 },
     /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
     RipsChanged,
+    /// An app asked to be linked, or a link was approved, denied or removed (admins reload
+    /// Settings → Account → Linked apps).
+    LinksChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **planned** (2026-11-28)
+Status: **phase 1 done** (2026-11-28); phases 2–6 planned
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -160,6 +160,39 @@ picking it up now.
      snapshot/restore).
    - **Tests:** API suite (link flow, approval, revocation, play URL, snapshot/restore) and a
      unit test of the mDNS TXT records.
+
+   **Done, as built (2026-11-28):**
+   - **mDNS** (`src/announce.rs`): `_hearth._tcp` with TXT `id` (a stable server id, made once
+     and kept in the settings database), `version`, `api` = 1 and `https_port`. Config
+     `mdns_announce` (default on); the test servers set it off. `/api/status` also gives `id`
+     and `server_name`, also before logging in.
+   - **Stable ids:** zone ids (`zone-N`) change with restarts and grouping, so every zone
+     snapshot now has `home`, its first speaker's output id, which survives grouping and
+     ungrouping. The integration makes a media player per *speaker* (as HA does for Sonos)
+     and follows its zone through `home` and the zone's outputs.
+   - **Link requests** (`src/links.rs`): `POST /api/links` (no login) gives an id, a poll
+     secret and a six-digit code; `GET /api/links/{id}?poll=` says pending, approved (the token,
+     handed out once), denied or expired (10 minutes). Admins list them (`GET /api/links`),
+     approve one for a person (`POST /api/links/{id}/approve {user_id}`), deny it, and unlink
+     an app (`DELETE /api/linked/{id}`). The token is a session of kind `link`, acting as that
+     person with their role and zone limits. At most 10 requests wait, 3 per address. A
+     `links_changed` event toasts admins wherever they are.
+   - **Where (your call, conservative):** Linked apps sits in **Settings → Users** next to
+     devices and permissions, because only admins approve links. The plan said Settings →
+     Account.
+   - **Only with users:** a server without users has no link requests (409): it's open, or the
+     integration asks for the access key.
+   - **Play an address:** `POST /api/zones/{id}/url {url, title?, mode}`, http(s) only, plays
+     or queues (replace, next, append) an audio file or stream; the title defaults to the
+     file name.
+   - **Save and restore:** `POST /api/zones/{id}/snapshot` keeps the zone's queue, track,
+     position, play state, shuffle, repeat and speaker volumes in memory (by its home speaker);
+     `POST /api/zones/{id}/restore` puts them back, within the person's rights and limits.
+   - **Gaps checked:** enqueue modes already existed (replace, next, append). Paging the
+     browser is done in the integration (long lists split by first letter), so the API stayed
+     as it is.
+   - **Tests:** `links` (36 checks), `linksgui` (the Linked apps page), unit tests for the TXT
+     records, the server id and link codes.
 
 2. **The integration: setup and players.**
    - `custom_components/hearth/` with `manifest.json` (zeroconf), config flow (discovered or

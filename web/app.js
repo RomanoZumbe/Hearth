@@ -856,6 +856,7 @@ function settingsUsers() {
         h("button", { class: "btn primary", type: "submit" }, "Add"))),
     permissionsEditor(),
     zoneLimitsEditor(),
+    linkedAppsEditor(),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Device tokens"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
@@ -864,6 +865,43 @@ function settingsUsers() {
       h("form", { class: "rename-row add-device", style: { marginTop: "10px", maxWidth: "520px" }, onsubmit: addDevice }, dLabel, h("button", { class: "btn primary small", type: "submit" }, "Add device")),
       devToken));
   load().catch((e) => toast(e.message, true));
+  return box;
+}
+
+/// Settings → Users → Linked apps (Home Assistant plan, phase 1): apps that asked for access
+/// (approve them for a person after comparing the code the app shows), and those linked so far.
+const LINKS = { reload: null };
+function linkedAppsEditor() {
+  const box = h("div", { class: "settings-group linked-apps" }, h("div", { class: "section-title" }, "Linked apps"));
+  const body = h("div", {}, h("div", { class: "muted small" }, "Loading…"));
+  box.append(h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+    "Apps such as Home Assistant ask for access here instead of you typing a password into them. Check that the code matches the one the app shows, then choose who it acts as: it gets that person's rights and limits."), body);
+  const draw = async () => {
+    const [r, people] = await Promise.all([api("/links"), api("/users").catch(() => [])]);
+    const pending = r.pending.map((p) => {
+      const who = h("select", { class: "select small", "aria-label": `${p.app} acts as`, "data-field": "user" },
+        people.filter((u) => !u.disabled).map((u) => h("option", { value: u.id, selected: u.id === meUser()?.id }, `${u.name} (${u.role})`)));
+      return h("div", { class: "device-row link-request", "data-link": p.id },
+        h("div", { class: "grow" },
+          h("div", { style: { fontWeight: 600 } }, p.name ? `${p.app} (${p.name})` : p.app),
+          h("div", { class: "small muted" }, `Code ${p.code}`, p.from ? ` · from ${p.from}` : "")),
+        who,
+        h("button", { class: "btn primary small", "data-action": "approve-link", onclick: () => attempt(() => post(`/links/${p.id}/approve`, { user_id: +who.value }), `${p.app} linked`).then(draw) }, "Approve"),
+        h("button", { class: "btn ghost small", "data-action": "deny-link", onclick: () => attempt(() => api(`/links/${p.id}`, { method: "DELETE" }), "Denied").then(draw) }, "Deny"));
+    });
+    const linked = r.linked.map((l) => h("div", { class: "device-row linked-app", "data-linked": l.id },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, l.label),
+        h("div", { class: "small muted" }, `Acts as ${l.user} · linked ${new Date(l.created * 1000).toLocaleDateString()}`)),
+      h("button", { class: "btn ghost small", "data-action": "unlink", onclick: () => window.confirm(`Unlink ${l.label}? It stops working until it is linked again.`) && attempt(() => api(`/linked/${l.id}`, { method: "DELETE" }), "Unlinked").then(draw) }, "Unlink")));
+    body.replaceChildren(...[
+      pending.length ? h("div", { class: "sub-title" }, "Asking for access") : null, ...pending,
+      linked.length ? h("div", { class: "sub-title" }, "Linked") : null, ...linked,
+      !pending.length && !linked.length ? h("div", { class: "muted small" }, "No apps linked yet. In Home Assistant, add the Hearth integration and choose to link it.") : null,
+    ].filter(Boolean));
+  };
+  LINKS.reload = () => box.isConnected ? draw().catch(() => {}) : (LINKS.reload = null);
+  draw().catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
   return box;
 }
 
@@ -1387,6 +1425,13 @@ function onEvent(m) {
     case "rips_changed":
       clearTimeout(onEvent.ripTimer);
       onEvent.ripTimer = setTimeout(loadRips, 100);
+      break;
+    case "links_changed":
+      // an app asked to be linked: admins hear about it wherever they are
+      if (ME.admin && ME.mode === "users") {
+        if (LINKS.reload) LINKS.reload();
+        else api("/links").then((r) => { if (r.pending.length > (onEvent.linksWaiting || 0)) toast(`${r.pending.at(-1).app} asks to be linked: Settings → Users → Linked apps`); onEvent.linksWaiting = r.pending.length; }).catch(() => {});
+      }
       break;
     case "drafts_changed":
       setDraftBadge(m.count);

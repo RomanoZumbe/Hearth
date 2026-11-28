@@ -306,7 +306,11 @@ pub struct OutputDelay {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ZoneSnapshot {
+    /// Changes on restarts and with grouping; `home` doesn't.
     pub id: String,
+    /// The zone's first speaker (output id): stable across restarts, grouping and ungrouping,
+    /// so apps (Home Assistant) can follow a zone by it.
+    pub home: String,
     pub name: String,
     pub outputs: Vec<OutputInfo>,
     pub state: PlayState,
@@ -385,6 +389,7 @@ impl ZoneState {
     pub fn snapshot(&self, id: &str) -> ZoneSnapshot {
         ZoneSnapshot {
             id: id.to_string(),
+            home: self.outputs.first().map(|o| o.id.clone()).unwrap_or_default(),
             name: self.names.name(&self.outputs),
             default_name: self.names.default_name(&self.outputs),
             external: self.external.as_ref().map(|e| e.label.clone()),
