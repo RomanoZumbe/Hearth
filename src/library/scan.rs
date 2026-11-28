@@ -21,6 +21,10 @@ pub struct ScanStats {
     pub updated: u64,
     pub removed: u64,
     pub total: u64,
+    /// Music folders that couldn't be read (an unmounted or stale share): their tracks were
+    /// kept, not removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<String>,
 }
 
 pub(super) struct Meta {
@@ -78,6 +82,71 @@ pub fn split_artists(s: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A short silent WAV file (16-bit mono, 8 kHz, 0.1 s).
+    fn wav(path: &Path) {
+        let data = vec![0u8; 1600];
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&8000u32.to_le_bytes());
+        b.extend_from_slice(&16000u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        b.extend_from_slice(&data);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn tracks(lib: &Library) -> i64 {
+        lib.conn.lock().query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn missing_or_empty_music_folder_keeps_its_tracks() {
+        let base = std::env::temp_dir().join(format!("hearth-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let music = base.join("music");
+        let other = base.join("other");
+        wav(&music.join("A/One/01.wav"));
+        wav(&music.join("A/One/02.wav"));
+        wav(&other.join("B/Two/01.wav"));
+        let lib = Library::open(Path::new(":memory:"), vec![music.clone(), other.clone()]).unwrap();
+        let s = lib.scan(|_| {}).unwrap();
+        assert_eq!((s.added, tracks(&lib)), (3, 3));
+
+        // a file really removed: gone from the library
+        std::fs::remove_file(music.join("A/One/02.wav")).unwrap();
+        let s = lib.scan(|_| {}).unwrap();
+        assert_eq!((s.removed, tracks(&lib)), (1, 2));
+        assert!(s.unavailable.is_empty());
+
+        // the folder disappears (an unmounted share): nothing removed, reported
+        let away = base.join("away");
+        std::fs::rename(&music, &away).unwrap();
+        let s = lib.scan(|_| {}).unwrap();
+        assert_eq!((s.removed, tracks(&lib)), (0, 2), "tracks of a missing folder are kept");
+        assert_eq!(s.unavailable, vec![music.display().to_string()]);
+
+        // an empty mount point looks the same
+        std::fs::create_dir_all(&music).unwrap();
+        let s = lib.scan(|_| {}).unwrap();
+        assert_eq!((s.removed, tracks(&lib)), (0, 2), "tracks of an empty folder are kept");
+
+        // back again: everything as before, the other folder untouched throughout
+        std::fs::remove_dir(&music).unwrap();
+        std::fs::rename(&away, &music).unwrap();
+        let s = lib.scan(|_| {}).unwrap();
+        assert_eq!((s.added, s.removed, tracks(&lib)), (0, 0, 2));
+        assert!(s.unavailable.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn artist_splitting() {
@@ -311,37 +380,98 @@ pub(super) fn reindex(tx: &Transaction<'_>, paths: &[String], edits: &super::edi
     tidy(tx)
 }
 
+/// How long a music folder may take to answer before it counts as unavailable (a hard NFS
+/// mount whose server is gone blocks instead of failing).
+const ROOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a music folder can be listed right now, and has anything in it. Runs in its own
+/// thread so a hanging mount can't block the scan.
+fn root_readable(root: &Path) -> bool {
+    let root = root.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let ok = std::fs::read_dir(&root).map(|mut d| d.next().is_some_and(|e| e.is_ok())).unwrap_or(false);
+        let _ = tx.send(ok);
+    });
+    rx.recv_timeout(ROOT_TIMEOUT).unwrap_or(false)
+}
+
+/// A file found by the walk.
+struct Found {
+    path: PathBuf,
+    key: String,
+    mtime: i64,
+    size: i64,
+}
+
+/// What one music folder holds, read without the database lock: its audio files, and the
+/// folders that couldn't be read completely (their tracks must not be taken as removed).
+struct Walked {
+    files: Vec<Found>,
+    broken: Vec<PathBuf>,
+}
+
+fn walk(root: &Path, examined: &mut u64, progress: &mut impl FnMut(u64)) -> Walked {
+    let mut out = Walked { files: Vec::new(), broken: Vec::new() };
+    for entry in WalkDir::new(root).follow_links(true) {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                // an unreadable folder (or file): nothing below it counts as gone
+                out.broken.push(e.path().map(Path::to_path_buf).unwrap_or_else(|| root.to_path_buf()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !entry.file_type().is_file() || !is_audio(path) {
+            continue;
+        }
+        *examined += 1;
+        if *examined % 200 == 0 {
+            progress(*examined);
+        }
+        let Ok(md) = entry.metadata() else {
+            out.broken.push(path.to_path_buf());
+            continue;
+        };
+        let mtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+        out.files.push(Found { key: path.to_string_lossy().into_owned(), path: path.to_path_buf(), mtime, size: md.len() as i64 });
+    }
+    out
+}
+
 pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanStats> {
     let mut stats = ScanStats::default();
-    let mut seen: HashSet<String> = HashSet::new();
     let mut examined = 0u64;
+
+    // Walk the folders first, without holding the database: a slow or hanging share then
+    // can't block everything else. A folder that can't be read at all, or is suddenly empty,
+    // is skipped entirely (an unmounted share looks exactly like that); its tracks are kept.
+    let mut walked: Vec<(PathBuf, Walked)> = Vec::new();
+    let mut keep_under: Vec<PathBuf> = Vec::new();
+    for root in &lib.music_dirs {
+        if !root_readable(root) {
+            tracing::warn!("music folder {} can't be read (not mounted?): skipped, its tracks are kept", root.display());
+            stats.unavailable.push(root.display().to_string());
+            keep_under.push(root.clone());
+            continue;
+        }
+        let w = walk(root, &mut examined, &mut progress);
+        if !w.broken.is_empty() {
+            tracing::warn!("{} folder(s) under {} couldn't be read; their tracks are kept", w.broken.len(), root.display());
+        }
+        keep_under.extend(w.broken.iter().cloned());
+        walked.push((root.clone(), w));
+    }
 
     let mut conn = lib.conn.lock();
     let tx = conn.transaction()?;
     let edits = super::edits::load(&tx)?;
-
-    for root in &lib.music_dirs {
-        for entry in WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if !entry.file_type().is_file() || !is_audio(path) {
-                continue;
-            }
-            examined += 1;
-            if examined % 200 == 0 {
-                progress(examined);
-            }
-            let Ok(md) = entry.metadata() else { continue };
-            let mtime = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            let size = md.len() as i64;
-            let key = path.to_string_lossy().into_owned();
-            seen.insert(key.clone());
-
-            match index_file(&tx, path, &key, mtime, size, &edits, false)? {
+    let mut seen: HashSet<String> = HashSet::new();
+    for (_, w) in &walked {
+        for f in &w.files {
+            seen.insert(f.key.clone());
+            match index_file(&tx, &f.path, &f.key, f.mtime, f.size, &edits, false)? {
                 Some(true) => stats.updated += 1,
                 Some(false) => stats.added += 1,
                 None => {}
@@ -349,11 +479,14 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
         }
     }
 
-    // Drop tracks whose files disappeared, then orphaned albums/artists.
+    // Drop tracks whose files disappeared, then orphaned albums/artists. Only tracks under a
+    // folder that was read completely count as gone.
     let stale: Vec<(i64, String)> = {
         let mut st = tx.prepare("SELECT id, path FROM tracks")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.filter_map(|r| r.ok()).filter(|(_, p): &(i64, String)| !seen.contains(p)).collect()
+        rows.filter_map(|r| r.ok())
+            .filter(|(_, p): &(i64, String)| !seen.contains(p) && !keep_under.iter().any(|k| Path::new(p).starts_with(k)))
+            .collect()
     };
     for (id, _) in &stale {
         tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;

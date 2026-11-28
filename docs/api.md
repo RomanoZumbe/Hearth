@@ -1,0 +1,61 @@
+# HTTP API
+
+The web app talks to the server over a REST API under `/api` and a WebSocket at `/api/ws`. You
+can use the same API from scripts: with accounts, make an API token in Settings → Account and
+send it as `Authorization: Bearer <token>`; with only a shared key, send the key the same way.
+
+The table lists the main routes. It isn't complete: the web app's code (`web/app.js`) and the
+server's routes (`src/api.rs` and the `*api.rs` files) are the full reference. The API is
+version 0 and may change.
+
+| Method | Path | Body / query |
+|---|---|---|
+| GET | `/api/status`, `/api/library/stats` | |
+| POST | `/api/library/scan` | |
+| GET | `/api/artists`, `/api/albums` | `?q=`, `?artist_id=` |
+| GET | `/api/albums/{id}`, `/api/albums/{id}/art`, `/api/tracks/{id}` | |
+| GET / DELETE | `/api/albums/{id}/art`, `/api/artists/{id}/image` | DELETE removes a wrong downloaded image (never refetched) |
+| GET, POST | `/api/waves` | wave themes (look per `shape`/`colors`/`effects`, variants); save own `{id?, name, look}` |
+| POST / DELETE / GET | `/api/waves/import`, `/api/waves/{id}`, `/api/waves/{id}/export`, `/api/waves/{id}/{asset}` | import TOML, remove own, download, sprite |
+| GET | `/api/themes` | themes from the themes folder (with looks, variants and asset names) |
+| POST | `/api/themes` | save a theme made in the app (`{id?, name, variant, colors, look, layout_preset?, from?}`); bundled themes are refused |
+| POST | `/api/themes/import` | add a theme from TOML text |
+| DELETE | `/api/themes/{id}` | remove a theme made in the app |
+| GET | `/api/themes/{id}/export` | download a theme's TOML file |
+| PUT | `/api/themes/{id}/wallpaper` | upload a wallpaper (WebP/JPEG/PNG/AVIF, ≤ 8 MB) for a theme made in the app |
+| GET | `/api/themes/{id}/{asset}` | a folder theme's wallpaper or font (fixed names, checked) |
+| GET, POST | `/api/appearance/profiles` | appearance profiles (`default` always exists); create `{name, from?}` |
+| GET, PUT, DELETE | `/api/appearance/profiles/{id}` | one profile; PUT `{name?, data?}` changes only the given keys (`theme`, `seek_style`, `grid_size`, `icon_set`, `layout`) |
+| GET / POST / DELETE | `/api/services`, `/api/services/{tidal\|spotify}` | status; `{client_id, client_secret, country}` (validated; secret never returned) |
+| GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
+| GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
+| POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: Sonos zones only |
+| GET | `/api/radio/search?q=` | Radio Browser directory |
+| GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
+| PUT | `/api/outputs/{id}/name` | `{name}`: rename an output everywhere (empty: the device's own name) |
+| POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
+| POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
+| GET | `/api/bridges` | bridges (connected or remembered) with their cards and inputs, plus `server` (this server's own devices) |
+| PUT / DELETE | `/api/bridges/{id}` | `{name}` (empty: the name it reports) / forget a bridge that isn't connected |
+| PUT | `/api/bridges/{id}/devices/{dev}` | `{enabled?, name?, format?, device_volume?}` for a card (`format`: f32, s24, s16, flac; `device_volume`: use the card's own mixer) or input; `server` = this server's devices |
+| GET | `/api/zones/{id}/sync` | per output: `clock` (`hearth`, `measured`, `device`), `calibrated_ms`, and for MPD/Sonos while they play `measured` (`method`, `delay_ms`, `drift_ppm`, `accuracy_ms`, `samples`, `span_s`, `stream_start_unix_ms`) |
+| GET / PUT | `/api/settings/snapcast` | Snapcast server: `{enabled, port, codec: flac\|pcm, announce}` (PUT: any of them); GET adds `running`, `announced`, `error` and the connected `clients` |
+| GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
+| POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
+| POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
+| GET | `/api/search?q=` | |
+| GET | `/api/outputs` | all devices incl. hidden ones (`enabled`, `zone_id`) |
+| POST | `/api/outputs/{id}/enabled` | `{enabled}`: hide/show a device (persisted) |
+| POST | `/api/outputs/{id}/volume` | `{volume}` \| `{delta}` \| `{muted}` |
+| GET | `/api/sonos/household` | Sonos players and stereo pairs (all households) |
+| POST | `/api/sonos/pair` | `{left, right}` output ids: bond two identical speakers |
+| POST | `/api/sonos/separate` | `{output}`: split a stereo pair |
+| GET | `/api/zones`, `/api/zones/{id}` | |
+| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, mode: replace\|next\|append, start?}` |
+| DELETE | `/api/zones/{id}/queue[/{index}]` | |
+| POST | `/api/zones/{id}/control` | `{action: play\|pause\|play_pause\|stop\|next\|previous}`, `{action:"jump",index}`, `{action:"seek",position_ms}`, `{action:"repeat",mode}`, `{action:"shuffle",enabled}`, `{action:"volume",volume}` |
+| POST | `/api/zones/{id}/group` | `{zones:[…]}` or `{outputs:[…]}` |
+| POST | `/api/zones/{id}/ungroup` | |
+| POST | `/api/zones/{id}/split` | `{output}` |
+| POST | `/api/zones/{id}/transfer` | `{to}` |
+| WS | `/api/ws` | sends full zone state on connect, then `zone_changed`, `zone_removed`, `position`, `scan_*` |
