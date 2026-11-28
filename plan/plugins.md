@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–2 done** (2026-11-28); phases 3–8 planned
+Status: **phases 1–3 done** (2026-11-28); phases 4–8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -374,6 +374,63 @@ settings and stops its background work. Its data stays.
    - **Tests:** a unit test of the feed's framing; a UI test with jsdom that stubs WebGL
      (the plugin loads, gets frames, changes presets). Rendering itself is checked by
      screenshot in a real headless browser where available.
+
+   **Done, as built:**
+   - **The waveform feed** (`src/analyzer.rs`, `src/api.rs`):
+     - `/api/zones/{id}/spectrum?pcm=1` adds `pcm` to each frame: base64 of the newest
+       **1024** samples per channel, left block then right, as bytes with 128 as silence.
+       That is what butterchurn reads (its analyser's `fftSize`), so it gets exactly what a
+       Web Audio analyser would give it. The plan's "576 samples" was Winamp's own size.
+     - The stereo samples are kept only while a `?pcm=1` listener is connected
+       (`listen_pcm`); other spectrum clients get the same small frames as before.
+     - The frames are timed to when the audio is heard, like the spectrum.
+   - **The web app** (`web/app.js`, `web/plugins.js`):
+     - `visualizers.add({ …, waveform: true })` makes the app connect with `?pcm=1` while that
+       view is shown;
+     - `feed.waveform()` returns `{ left, right, rate, live }`;
+     - `hearth.audio.spectrum(zoneId)` / `.waveform(zoneId)` are async iterators.
+     - Both are only for plugins with the `audio.spectrum` / `audio.waveform` permission.
+   - **`plugins/milkdrop`:** it comes with Hearth, sits in the default plugins folder, and is
+     off until an admin switches it on.
+     - **Libraries:** butterchurn 2.6.7 and milkdrop-preset-converter 0.1.2, both MIT,
+       vendored unchanged with their licences. butterchurn gets a stand-in AudioContext that
+       only knows the sample rate, so nothing plays or records in the browser.
+     - **Controls** (over the view): previous, next, random (also `[`, `]`, `\`); favourites
+       per person; changing by itself on or off; favourites only; a preset pinned to the zone
+       (shared).
+     - **Settings:** seconds per preset, blend, random order, light mode (half resolution and
+       half the frame rate; automatic for `deviceMemory ≤ 1`).
+     - **Uploads:** Settings → Milkdrop converts `.milk` in the browser and keeps `.json`
+       presets in the plugin's shared storage, with an index and hashed keys, because keys
+       allow only letters, digits and `.-_`. Files that fail are listed.
+     - **No WebGL 2:** the view says so instead.
+     - **Docs:** `docs/plugins.md` (Milkdrop and the live waveform).
+   - **Presets and licences, as found:**
+     - butterchurn, butterchurn-presets and milkdrop-preset-converter (with everything it
+       bundles: hlslparser-js, milkdrop-eel-parser, milkdrop-preset-utils, lodash,
+       babel-runtime) are all MIT.
+     - The *presets* in butterchurn-presets were written by many Milkdrop authors over the
+       years, and mostly carry no licence of their own. The MIT file covers the collection,
+       not clearly each author's work.
+     - So no community presets are shipped. The plugin comes with three presets written for
+       Hearth (MIT), and admins upload packs they choose. **For you:** if you want a pack
+       shipped, that's your call after checking it.
+   - **Tests:**
+     - **Unit:** `analyzer::pcm_frames_only_when_asked_left_then_right` covers no pcm without a
+       pcm listener, the left and right blocks, mono copied, and small frames again after.
+     - **`milkdropgui` (jsdom, WebGL and butterchurn stubbed, the real converter):**
+       - the plugin's helpers;
+       - approve, switch on and load;
+       - Milkdrop as a view, with the `?pcm=1` socket and real waveform frames reaching
+         butterchurn (1024 samples, not silent);
+       - preset changes by button, key, random and timer;
+       - favourite and pin in storage;
+       - the zone's pinned preset on reopening;
+       - uploads (a `.milk` converted, a `.json` kept, broken files listed) and removal;
+       - the note without WebGL 2;
+       - switching off removes the view and the `pcm` socket.
+     - **Not checked:** rendering itself. No headless browser with WebGL is installed here,
+       and none was added. Check it on a real screen.
 
 4. **WASM runtime.**
    - Extism in the server (`plugins` feature): loading, the module cache, memory and time

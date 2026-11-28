@@ -42,9 +42,29 @@ pub struct Frame {
     /// The waveform being heard (oscilloscope view): `WAVE_POINTS` samples of about 25 ms,
     /// starting at a rising zero crossing so consecutive frames line up; −127..127 = full scale.
     pub wave: Vec<i8>,
+    /// The raw waveform for visualizers that want it (Milkdrop): the newest `PCM_SAMPLES`
+    /// samples of the left channel, then of the right (mono is copied), 0..255 with 128 as
+    /// silence, like a Web Audio analyser's byte time-domain data. Empty unless a listener
+    /// asked for it (`listen_pcm`).
+    #[serde(skip)]
+    pub pcm: Vec<u8>,
 }
 
 pub const WAVE_POINTS: usize = 192;
+/// Samples per channel in `Frame::pcm`: what butterchurn reads (its analyser's fftSize, 2 × 512).
+pub const PCM_SAMPLES: usize = 1024;
+
+/// The newest `PCM_SAMPLES` stereo samples as bytes: left block, then right block.
+fn pcm_bytes(ring: &VecDeque<[f32; 2]>) -> Vec<u8> {
+    let byte = |v: f32| (128.0 + v * 127.0).round().clamp(0.0, 255.0) as u8;
+    let mut out = vec![128u8; PCM_SAMPLES * 2];
+    let skip = PCM_SAMPLES.saturating_sub(ring.len());
+    for (i, [l, r]) in ring.iter().rev().take(PCM_SAMPLES).rev().enumerate() {
+        out[skip + i] = byte(*l);
+        out[PCM_SAMPLES + skip + i] = byte(*r);
+    }
+    out
+}
 
 /// A steady oscilloscope trace: find a rising zero crossing near the start of the newest
 /// `span + search` samples and average `span` samples after it down to `WAVE_POINTS`.
@@ -117,6 +137,8 @@ const MAX_CH: usize = 8;
 struct State {
     rate: u32,
     ring: VecDeque<f32>,
+    /// The newest stereo samples (left, right) for `Frame::pcm`, kept only while asked for.
+    stereo: VecDeque<[f32; 2]>,
     since_hop: usize,
     /// Per-channel peak and sum of squares since the last frame.
     ch_peak: [f32; MAX_CH],
@@ -130,6 +152,8 @@ struct State {
 
 pub struct ZoneAnalyzer {
     listeners: AtomicUsize,
+    /// Listeners that also want the raw waveform (`Frame::pcm`).
+    pcm_listeners: AtomicUsize,
     seq: AtomicU64,
     state: Mutex<State>,
     /// (heard-at time, frame) waiting for their moment.
@@ -142,10 +166,12 @@ impl ZoneAnalyzer {
         let window = (0..FFT_SIZE).map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (FFT_SIZE - 1) as f64).cos()).collect();
         Self {
             listeners: AtomicUsize::new(0),
+            pcm_listeners: AtomicUsize::new(0),
             seq: AtomicU64::new(0),
             state: Mutex::new(State {
                 rate: 0,
                 ring: VecDeque::with_capacity(FFT_SIZE),
+                stereo: VecDeque::with_capacity(PCM_SAMPLES),
                 since_hop: 0,
                 ch_peak: [0.0; MAX_CH],
                 ch_sum2: [0.0; MAX_CH],
@@ -173,6 +199,7 @@ impl ZoneAnalyzer {
         if st.rate != rate || st.channels != channels.min(MAX_CH) {
             st.rate = rate;
             st.ring.clear();
+            st.stereo.clear();
             st.since_hop = 0;
             st.channels = channels.min(MAX_CH);
             st.ch_peak = [0.0; MAX_CH];
@@ -180,7 +207,18 @@ impl ZoneAnalyzer {
             st.ch_count = 0;
         }
         let hop = (rate as usize / 30).max(256);
+        let want_pcm = self.pcm_listeners.load(Ordering::Relaxed) > 0;
+        if !want_pcm && !st.stereo.is_empty() {
+            st.stereo.clear();
+        }
         for (i, frame) in samples.chunks_exact(channels).enumerate() {
+            if want_pcm {
+                if st.stereo.len() == PCM_SAMPLES {
+                    st.stereo.pop_front();
+                }
+                let l = frame[0];
+                st.stereo.push_back([l, if channels > 1 { frame[1] } else { l }]);
+            }
             let mono = frame.iter().sum::<f32>() / channels as f32;
             for (c, s) in frame.iter().take(MAX_CH).enumerate() {
                 st.ch_peak[c] = st.ch_peak[c].max(s.abs());
@@ -195,7 +233,7 @@ impl ZoneAnalyzer {
             if st.since_hop >= hop && st.ring.len() == FFT_SIZE {
                 st.since_hop = 0;
                 let heard_at = play_at + clock::frames_to_ns(i as u64 + 1, rate);
-                let frame = self.analyze(&mut st);
+                let frame = self.analyze(&mut st, want_pcm);
                 let mut p = self.pending.lock();
                 p.push_back((heard_at, Arc::new(frame)));
                 while p.len() > MAX_QUEUE {
@@ -205,7 +243,8 @@ impl ZoneAnalyzer {
         }
     }
 
-    fn analyze(&self, st: &mut State) -> Frame {
+    fn analyze(&self, st: &mut State, want_pcm: bool) -> Frame {
+        let pcm = if want_pcm { pcm_bytes(&st.stereo) } else { Vec::new() };
         let db1 = |x: f64| ((20.0 * x.max(1e-9).log10()).max(FLOOR_DB) * 10.0).round() as f32 / 10.0;
         let n = st.ch_count.max(1) as f64;
         let ch_peak_db: Vec<f32> = (0..st.channels).map(|c| db1(st.ch_peak[c] as f64)).collect();
@@ -256,6 +295,7 @@ impl ZoneAnalyzer {
             ch_peak_db,
             ch_rms_db,
             wave,
+            pcm,
         }
     }
 
@@ -276,12 +316,13 @@ impl ZoneAnalyzer {
         *self.latest.lock() = None;
         let mut st = self.state.lock();
         st.ring.clear();
+        st.stereo.clear();
         st.since_hop = 0;
     }
 }
 
 /// Keeps the analyzer running while held (one per watching client).
-pub struct Listener(Arc<ZoneAnalyzer>);
+pub struct Listener(Arc<ZoneAnalyzer>, bool);
 
 impl Listener {
     pub fn analyzer(&self) -> &ZoneAnalyzer {
@@ -292,6 +333,9 @@ impl Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.0.listeners.fetch_sub(1, Ordering::Relaxed);
+        if self.1 {
+            self.0.pcm_listeners.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -308,12 +352,57 @@ pub fn for_zone(zone_id: &str) -> Arc<ZoneAnalyzer> {
 pub fn listen(zone_id: &str) -> Listener {
     let a = for_zone(zone_id);
     a.listeners.fetch_add(1, Ordering::Relaxed);
-    Listener(a)
+    Listener(a, false)
+}
+
+/// Like [`listen`], and the frames carry the raw waveform (`Frame::pcm`) while held.
+pub fn listen_pcm(zone_id: &str) -> Listener {
+    let a = for_zone(zone_id);
+    a.listeners.fetch_add(1, Ordering::Relaxed);
+    a.pcm_listeners.fetch_add(1, Ordering::Relaxed);
+    Listener(a, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcm_frames_only_when_asked_left_then_right() {
+        let a = Arc::new(ZoneAnalyzer::new());
+        let rate = 48_000u32;
+        // left: a 1 kHz sine at half scale; right: silent
+        let samples: Vec<f32> = (0..rate as usize / 2)
+            .flat_map(|i| [(0.5 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32, 0.0])
+            .collect();
+        let past = clock::now_ns() - 10_000_000_000;
+        a.feed(&samples, 2, rate, past);
+        assert!(a.current().expect("frame").pcm.is_empty(), "no pcm without a pcm listener");
+
+        a.pcm_listeners.fetch_add(1, Ordering::Relaxed);
+        a.feed(&samples, 2, rate, past);
+        let f = a.current().expect("frame");
+        assert_eq!(f.pcm.len(), 2 * PCM_SAMPLES);
+        let (l, r) = f.pcm.split_at(PCM_SAMPLES);
+        let (lo, hi) = (*l.iter().min().unwrap(), *l.iter().max().unwrap());
+        assert!((60..=68).contains(&lo) && (188..=196).contains(&hi), "left swings ±0.5: {lo}..{hi}");
+        assert!(r.iter().all(|&b| b == 128), "right is silent");
+        // the newest samples: the last byte is the last left sample of the frame's window
+        assert!(l.windows(2).any(|w| w[0] < 128 && w[1] >= 128), "a rising crossing inside 1024 samples of 1 kHz");
+
+        // mono is copied to both blocks
+        let mono: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        a.reset();
+        a.feed(&mono, 1, rate, past);
+        let f = a.current().expect("frame");
+        assert_eq!(&f.pcm[..PCM_SAMPLES], &f.pcm[PCM_SAMPLES..]);
+
+        // the last pcm listener gone: frames are small again
+        a.pcm_listeners.fetch_sub(1, Ordering::Relaxed);
+        a.reset();
+        a.feed(&samples, 2, rate, past);
+        assert!(a.current().expect("frame").pcm.is_empty());
+    }
 
     #[test]
     fn sine_shows_up_in_its_band_at_the_right_level() {

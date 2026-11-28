@@ -127,7 +127,9 @@ export function owners() {
 export function addVisualizer(owner, v) {
   if (!v || !nameOk(v.id) || (!v.builtin && typeof v.create !== "function")) throw new Error("visualizers.add: needs an id ([a-z0-9-]) and create(canvas, feed)");
   const id = v.builtin ? v.id : `${owner}:${v.id}`;
-  return add(reg.visualizers, id, { owner, id, name: String(v.name || v.id), builtin: !!v.builtin, create: v.create });
+  // `waveform: true`: it reads feed.waveform() (the raw samples; only for plugins allowed
+  // audio.waveform), so the app asks the server for them while it is shown
+  return add(reg.visualizers, id, { owner, id, name: String(v.name || v.id), builtin: !!v.builtin, create: v.create, waveform: !!v.waveform });
 }
 
 // ---------- the `hearth` object a plugin gets ----------
@@ -188,6 +190,9 @@ export function makeApi(owner, extra = {}) {
       queueMicrotask(() => guard(owner, fn, host.zone() || null));
       return off;
     },
+    /** Live analysis of a zone, timed to what is heard (async iterators; `break` stops them):
+     *  audio.spectrum(zoneId) with audio.spectrum, audio.waveform(zoneId) with audio.waveform. */
+    audio: extra.audio || null,
     api: (path, opts) => host.api(path, opts),
     backend: (path = "", opts) => host.api(`/plugins/${owner}/${String(path).replace(/^\//, "")}`, opts),
     storage: extra.storage || null,

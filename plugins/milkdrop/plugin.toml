@@ -1,0 +1,20 @@
+# Milkdrop: Winamp's Milkdrop presets in Now Playing (butterchurn, WebGL 2), fed with the zone's
+# live waveform from the server. Comes with Hearth and starts switched off: an admin switches it
+# on in Settings → Plugins (approving its permissions), then picks "Milkdrop" as the Now Playing
+# view (or for a screen's appearance profile).
+id = "milkdrop"
+name = "Milkdrop"
+version = "1.0.0"
+hearth = 1
+description = "Winamp's Milkdrop visualizations in Now Playing, following the music on the speakers. Add your own .milk presets on its Settings tab."
+permissions = ["audio.waveform", "storage"]
+
+[frontend]
+entry = "web/main.js"
+
+[settings]
+auto = { kind = "bool", label = "Change presets by themselves", default = true }
+preset_seconds = { kind = "num", label = "Seconds per preset", min = 5, max = 600, default = 30 }
+blend_seconds = { kind = "num", label = "Blend between presets (seconds)", min = 0, max = 10, default = 2.7 }
+shuffle = { kind = "bool", label = "Random order", default = true }
+light = { kind = "choice", label = "Light mode (smaller picture, half the frame rate)", options = [["auto", "Automatic (small devices such as a Pi 3)"], ["on", "Always"], ["off", "Never"]], default = "auto" }
