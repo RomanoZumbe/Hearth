@@ -1,0 +1,1031 @@
+//! Plugins (plugins plan, phase 2): packages in `plugins_dir`, one folder per plugin named by
+//! its id, each with a `plugin.toml` manifest. This phase runs their **frontend** (an ES module
+//! the web app loads); backends (WASM) and their databases come in later phases.
+//!
+//! - **Installing:** admins put a folder into `plugins_dir`, or upload a `.zip` in Settings →
+//!   Plugins. A plugin starts switched off; it is switched on once an admin approved the
+//!   permissions it asks for. An update that asks for more is switched off until those are
+//!   approved too.
+//! - **State** (switched on, approved permissions, settings values, which roles may use it) is
+//!   kept in the database (`plugins`); small JSON values a plugin keeps per user or shared live
+//!   in `plugin_storage`.
+//! - **Files:** a plugin's `web/` folder is served at `/plugins/<id>/web/…` while it is on.
+//! - **Settings:** the manifest's `[settings]` are typed like theme files (numbers with ranges,
+//!   yes/no, short text, a choice of words), so the web app builds a form from them and values
+//!   are checked here.
+
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{anyhow, bail, Result};
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use parking_lot::{Mutex, RwLock};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::api::{ApiError, ApiResult, AppState};
+use crate::auth::Who;
+use crate::events::Event;
+use crate::users::Role;
+
+/// The plugin API version this Hearth runs (`hearth = 1` in a manifest).
+pub const API_VERSION: u32 = 1;
+
+/// Every permission a plugin may ask for (see `plan/plugins.md`), with what it allows.
+pub const PERMISSIONS: &[(&str, &str)] = &[
+    ("storage", "Keep its own data"),
+    ("library.read", "Read the library (artists, albums, tracks, tags, playlists, favourites)"),
+    ("history.read", "Read the listening history"),
+    ("library.write", "Edit metadata, tags and playlists"),
+    ("zones.read", "See the zones"),
+    ("zones.control", "Control the zones (play, pause, skip, queue, volume)"),
+    ("audio.spectrum", "Read the live spectrum of a zone"),
+    ("audio.waveform", "Read the live waveform of a zone"),
+    ("events", "Receive server events"),
+    ("hooks", "Change or stop actions before they happen"),
+    ("http", "Connect to the internet hosts it names"),
+    ("notify", "Show notifications"),
+    ("audio.capture", "Record from an input while its own tool runs"),
+    ("outputs.test_signal", "Play test signals on a speaker (under Hearth's volume cap)"),
+];
+
+/// Limits of an uploaded zip.
+const ZIP_MAX: usize = 30 << 20;
+const UNZIPPED_MAX: u64 = 60 << 20;
+const FILES_MAX: usize = 2000;
+/// Limits of a plugin's stored values.
+const VALUE_MAX: usize = 64 << 10;
+const KEYS_MAX: i64 = 500;
+
+// ---------- the manifest ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawManifest {
+    id: String,
+    name: String,
+    version: String,
+    hearth: u32,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    permissions: Vec<String>,
+    frontend: Option<RawFrontend>,
+    backend: Option<RawBackend>,
+    #[serde(default)]
+    settings: toml::Table,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFrontend {
+    entry: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackend {
+    wasm: Option<String>,
+    #[serde(default)]
+    hosts: Vec<String>,
+}
+
+/// One typed setting: the web app builds its form from these.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SettingDef {
+    pub key: String,
+    /// "num", "bool", "text" or "choice".
+    pub kind: &'static str,
+    pub label: String,
+    pub default: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// text: the longest value; lines > 1 is a multi-line field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_len: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    /// choice: [value, label] pairs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub hearth: u32,
+    pub description: String,
+    pub permissions: Vec<String>,
+    /// The frontend module, relative to the plugin's folder (always under `web/`).
+    pub entry: Option<String>,
+    pub wasm: Option<String>,
+    pub hosts: Vec<String>,
+    pub settings: Vec<SettingDef>,
+}
+
+pub fn valid_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 41 && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && s != "core"
+}
+
+/// A relative path inside a plugin: no `..`, no absolute paths, no backslashes.
+fn safe_rel(p: &str) -> bool {
+    !p.is_empty() && !p.starts_with('/') && !p.contains('\\') && !p.contains('\0') && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+fn setting(key: &str, v: &toml::Value) -> Result<SettingDef> {
+    let t = v.as_table().ok_or_else(|| anyhow!("settings.{key}: a table like {{ kind = \"num\", … }}"))?;
+    let s = |k: &str| t.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let n = |k: &str| t.get(k).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)));
+    let label = s("label").unwrap_or_else(|| key.to_string());
+    if label.chars().count() > 120 {
+        bail!("settings.{key}: the label is too long");
+    }
+    let mut d = SettingDef { key: key.into(), kind: "text", label, default: Value::Null, min: None, max: None, max_len: None, lines: None, options: vec![] };
+    match s("kind").as_deref() {
+        Some("num") => {
+            let (min, max) = (n("min").unwrap_or(f64::MIN), n("max").unwrap_or(f64::MAX));
+            if min > max {
+                bail!("settings.{key}: min is above max");
+            }
+            let def = n("default").unwrap_or(min.max(0.0).min(max));
+            if !(min..=max).contains(&def) {
+                bail!("settings.{key}: the default is outside min…max");
+            }
+            d.kind = "num";
+            d.min = n("min");
+            d.max = n("max");
+            d.default = json!(def);
+        }
+        Some("bool") => {
+            d.kind = "bool";
+            d.default = json!(t.get("default").and_then(|v| v.as_bool()).unwrap_or(false));
+        }
+        Some("text") | None => {
+            let max_len = n("max").map(|m| m as usize).unwrap_or(500).clamp(1, 10_000);
+            let lines = n("lines").map(|l| l as u32).unwrap_or(1).clamp(1, 20);
+            let def = s("default").unwrap_or_default();
+            if def.chars().count() > max_len {
+                bail!("settings.{key}: the default is longer than max");
+            }
+            d.kind = "text";
+            d.max_len = Some(max_len);
+            d.lines = Some(lines);
+            d.default = json!(def);
+        }
+        Some("choice") => {
+            let opts = t.get("options").and_then(|v| v.as_array()).ok_or_else(|| anyhow!("settings.{key}: options = [\"a\", \"b\"] or [[\"a\", \"Label\"], …]"))?;
+            for o in opts {
+                let pair = match o {
+                    toml::Value::String(v) => (v.clone(), v.clone()),
+                    toml::Value::Array(a) if a.len() == 2 => match (a[0].as_str(), a[1].as_str()) {
+                        (Some(v), Some(l)) => (v.to_string(), l.to_string()),
+                        _ => bail!("settings.{key}: an option is [value, label]"),
+                    },
+                    _ => bail!("settings.{key}: an option is a word or [value, label]"),
+                };
+                d.options.push(pair);
+            }
+            if d.options.is_empty() || d.options.len() > 50 {
+                bail!("settings.{key}: 1 to 50 options");
+            }
+            let def = s("default").unwrap_or_else(|| d.options[0].0.clone());
+            if !d.options.iter().any(|(v, _)| *v == def) {
+                bail!("settings.{key}: the default isn't one of the options");
+            }
+            d.kind = "choice";
+            d.default = json!(def);
+        }
+        Some(k) => bail!("settings.{key}: unknown kind \"{k}\" (num, bool, text, choice)"),
+    }
+    Ok(d)
+}
+
+/// Read and check a manifest. `dir`, when given, is checked too (the entry file exists).
+pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
+    let raw: RawManifest = toml::from_str(text).map_err(|e| anyhow!("plugin.toml: {}", e.message()))?;
+    if !valid_id(&raw.id) {
+        bail!("id \"{}\": lowercase letters, digits and dashes, at most 41", raw.id);
+    }
+    if raw.name.trim().is_empty() || raw.name.chars().count() > 80 {
+        bail!("name: 1 to 80 characters");
+    }
+    if raw.version.is_empty() || raw.version.len() > 32 || !raw.version.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)) {
+        bail!("version: like 1.0.0");
+    }
+    if raw.description.chars().count() > 500 {
+        bail!("description: at most 500 characters");
+    }
+    let mut perms = Vec::new();
+    for p in &raw.permissions {
+        if !PERMISSIONS.iter().any(|(k, _)| k == p) {
+            bail!("unknown permission \"{p}\"");
+        }
+        if !perms.contains(p) {
+            perms.push(p.clone());
+        }
+    }
+    let entry = match raw.frontend {
+        Some(f) => {
+            if !safe_rel(&f.entry) || !f.entry.starts_with("web/") || !(f.entry.ends_with(".js") || f.entry.ends_with(".mjs")) {
+                bail!("frontend.entry: a .js file under web/");
+            }
+            if let Some(d) = dir {
+                if !d.join(&f.entry).is_file() {
+                    bail!("frontend.entry: {} is missing", f.entry);
+                }
+            }
+            Some(f.entry)
+        }
+        None => None,
+    };
+    let (wasm, hosts) = match raw.backend {
+        Some(b) => {
+            if let Some(w) = &b.wasm {
+                if !safe_rel(w) || !w.ends_with(".wasm") {
+                    bail!("backend.wasm: a .wasm file in the plugin");
+                }
+            }
+            for h in &b.hosts {
+                if h.is_empty() || h.len() > 253 || !h.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-') {
+                    bail!("backend.hosts: \"{h}\" isn't a host name");
+                }
+            }
+            (b.wasm, b.hosts)
+        }
+        None => (None, vec![]),
+    };
+    let mut settings = Vec::new();
+    for (k, v) in &raw.settings {
+        if k.is_empty() || k.len() > 40 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            bail!("settings: \"{k}\" isn't a valid key");
+        }
+        settings.push(setting(k, v)?);
+    }
+    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, settings })
+}
+
+/// A settings value checked against its definition.
+fn check_value(d: &SettingDef, v: &Value) -> Result<Value, String> {
+    let bad = |m: &str| Err(format!("{}: {m}", d.key));
+    match d.kind {
+        "num" => match v.as_f64() {
+            Some(n) if d.min.is_none_or(|m| n >= m) && d.max.is_none_or(|m| n <= m) && n.is_finite() => Ok(json!(n)),
+            _ => bad("a number in range"),
+        },
+        "bool" => v.as_bool().map(Value::Bool).ok_or(()).or_else(|_| bad("true or false")),
+        "choice" => match v.as_str() {
+            Some(s) if d.options.iter().any(|(o, _)| o == s) => Ok(json!(s)),
+            _ => bad("one of the options"),
+        },
+        _ => match v.as_str() {
+            Some(s) if s.chars().count() <= d.max_len.unwrap_or(500) && !s.chars().any(|c| c.is_control() && !(c == '\n' && d.lines.unwrap_or(1) > 1)) => Ok(json!(s)),
+            _ => bad("text, not too long"),
+        },
+    }
+}
+
+// ---------- zip ----------
+
+/// The files of a zip (stored or deflated entries), checked: no paths outside it, no links,
+/// size limits. A zip of the plugin's folder (everything under one top folder) is unwrapped.
+pub fn unzip(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let u16_at = |o: usize| -> Result<u16> { data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(|| anyhow!("not a zip file")) };
+    let u32_at = |o: usize| -> Result<u32> { data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or_else(|| anyhow!("not a zip file")) };
+    if data.len() < 22 {
+        bail!("not a zip file");
+    }
+    // the end of central directory record, within the last 64 KiB (a comment may follow it)
+    let from = data.len().saturating_sub(22 + 65535);
+    let eocd = (from..=data.len() - 22).rev().find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or_else(|| anyhow!("not a zip file"))?;
+    let count = u16_at(eocd + 10)? as usize;
+    let mut at = u32_at(eocd + 16)? as usize;
+    if count == 0xffff || at == 0xffff_ffff {
+        bail!("zip64 files aren't supported");
+    }
+    if count > FILES_MAX {
+        bail!("too many files (at most {FILES_MAX})");
+    }
+    let mut out = Vec::new();
+    let mut total = 0u64;
+    for _ in 0..count {
+        if u32_at(at)? != 0x0201_4b50 {
+            bail!("damaged zip file");
+        }
+        let flags = u16_at(at + 8)?;
+        let method = u16_at(at + 10)?;
+        let crc = u32_at(at + 16)?;
+        let csize = u32_at(at + 20)? as usize;
+        let usize_ = u32_at(at + 24)? as u64;
+        let (nlen, xlen, clen) = (u16_at(at + 28)? as usize, u16_at(at + 30)? as usize, u16_at(at + 32)? as usize);
+        let attrs = u32_at(at + 38)?;
+        let local = u32_at(at + 42)? as usize;
+        let name = std::str::from_utf8(data.get(at + 46..at + 46 + nlen).ok_or_else(|| anyhow!("damaged zip file"))?).map_err(|_| anyhow!("a file name isn't UTF-8"))?.to_string();
+        at += 46 + nlen + xlen + clen;
+        if flags & 1 != 0 {
+            bail!("encrypted zip files aren't supported");
+        }
+        if (attrs >> 16) & 0o170000 == 0o120000 {
+            bail!("{name}: links aren't allowed");
+        }
+        if name.ends_with('/') {
+            continue; // a folder
+        }
+        if !safe_rel(&name) {
+            bail!("{name}: a path outside the plugin");
+        }
+        total += usize_;
+        if total > UNZIPPED_MAX {
+            bail!("unpacked it would be more than {} MB", UNZIPPED_MAX >> 20);
+        }
+        if u32_at(local)? != 0x0403_4b50 {
+            bail!("damaged zip file");
+        }
+        let start = local + 30 + u16_at(local + 26)? as usize + u16_at(local + 28)? as usize;
+        let raw = data.get(start..start + csize).ok_or_else(|| anyhow!("damaged zip file"))?;
+        let bytes = match method {
+            0 => raw.to_vec(),
+            8 => {
+                let mut v = Vec::with_capacity(usize_.min(1 << 20) as usize);
+                flate2::read::DeflateDecoder::new(raw).take(usize_ + 1).read_to_end(&mut v).map_err(|_| anyhow!("{name}: damaged"))?;
+                v
+            }
+            m => bail!("{name}: compression method {m} isn't supported (use deflate)"),
+        };
+        if bytes.len() as u64 != usize_ {
+            bail!("{name}: damaged");
+        }
+        let mut h = flate2::Crc::new();
+        h.update(&bytes);
+        if h.sum() != crc {
+            bail!("{name}: damaged (checksum)");
+        }
+        out.push((name, bytes));
+    }
+    // a zip of the plugin's folder: everything under one top folder, plugin.toml inside it
+    if !out.iter().any(|(n, _)| n == "plugin.toml") {
+        let top = out.first().and_then(|(n, _)| n.split_once('/')).map(|(t, _)| format!("{t}/"));
+        if let Some(top) = top {
+            if out.iter().all(|(n, _)| n.starts_with(&top)) && out.iter().any(|(n, _)| *n == format!("{top}plugin.toml")) {
+                for (n, _) in out.iter_mut() {
+                    *n = n[top.len()..].to_string();
+                }
+            }
+        }
+    }
+    if !out.iter().any(|(n, _)| n == "plugin.toml") {
+        bail!("no plugin.toml in the zip");
+    }
+    Ok(out)
+}
+
+// ---------- the plugins ----------
+
+/// A plugin folder as found.
+#[derive(Clone)]
+struct Found {
+    id: String,
+    dir: PathBuf,
+    manifest: Result<Manifest, String>,
+}
+
+/// Its state in the database.
+#[derive(Clone, Default)]
+struct Row {
+    enabled: bool,
+    approved: BTreeSet<String>,
+    settings: Map<String, Value>,
+    users: bool,
+    listeners: bool,
+}
+
+pub struct Plugins {
+    dir: PathBuf,
+    conn: Mutex<Connection>,
+    found: RwLock<Vec<Found>>,
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+impl Plugins {
+    /// `db`: the database file (":memory:" in tests); `dir`: `plugins_dir`.
+    pub fn open(db: &Path, dir: PathBuf) -> Result<Arc<Self>> {
+        let conn = Connection::open(db)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS plugins (
+                 id           TEXT PRIMARY KEY,
+                 enabled      INTEGER NOT NULL DEFAULT 0,
+                 approved     TEXT NOT NULL DEFAULT '[]',   -- JSON list of permissions
+                 settings     TEXT NOT NULL DEFAULT '{}',   -- JSON object
+                 users        INTEGER NOT NULL DEFAULT 1,   -- users may use it (admins always)
+                 listeners    INTEGER NOT NULL DEFAULT 0,   -- listeners and guests may use it
+                 installed_at INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE IF NOT EXISTS plugin_storage (
+                 plugin TEXT NOT NULL,
+                 scope  TEXT NOT NULL,                      -- 'shared' or 'u:<user id>'
+                 key    TEXT NOT NULL,
+                 value  TEXT NOT NULL,                      -- JSON
+                 PRIMARY KEY (plugin, scope, key)
+             );",
+        )?;
+        let p = Arc::new(Plugins { dir, conn: Mutex::new(conn), found: RwLock::new(vec![]) });
+        p.rescan();
+        Ok(p)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Look at the plugins folder again (a folder added or changed by hand).
+    pub fn rescan(&self) {
+        let mut found = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || !e.path().is_dir() {
+                    continue;
+                }
+                let dir = e.path();
+                let manifest = std::fs::read_to_string(dir.join("plugin.toml"))
+                    .map_err(|_| "no plugin.toml".to_string())
+                    .and_then(|t| parse_manifest(&t, Some(&dir)).map_err(|e| e.to_string()))
+                    .and_then(|m| if m.id == name { Ok(m) } else { Err(format!("the folder must be named like its id ({})", m.id)) });
+                found.push(Found { id: name, dir, manifest });
+            }
+        }
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        *self.found.write() = found;
+    }
+
+    fn get(&self, id: &str) -> Option<Found> {
+        self.found.read().iter().find(|f| f.id == id).cloned()
+    }
+
+    fn row(&self, id: &str) -> Row {
+        let c = self.conn.lock();
+        c.query_row("SELECT enabled, approved, settings, users, listeners FROM plugins WHERE id = ?1", [id], |r| {
+            Ok(Row {
+                enabled: r.get::<_, i64>(0)? != 0,
+                approved: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+                settings: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default(),
+                users: r.get::<_, i64>(3)? != 0,
+                listeners: r.get::<_, i64>(4)? != 0,
+            })
+        })
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(Row { users: true, ..Default::default() })
+    }
+
+    fn save(&self, id: &str, r: &Row) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO plugins(id, enabled, approved, settings, users, listeners, installed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, approved = excluded.approved, settings = excluded.settings,
+                 users = excluded.users, listeners = excluded.listeners",
+            params![id, r.enabled as i64, serde_json::to_string(&r.approved)?, serde_json::to_string(&r.settings)?, r.users as i64, r.listeners as i64, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Settings values with the defaults filled in.
+    fn values(m: &Manifest, r: &Row) -> Map<String, Value> {
+        m.settings.iter().map(|d| (d.key.clone(), r.settings.get(&d.key).and_then(|v| check_value(d, v).ok()).unwrap_or_else(|| d.default.clone()))).collect()
+    }
+
+    fn usable(f: &Found, r: &Row) -> Option<Manifest> {
+        let m = f.manifest.as_ref().ok()?;
+        (r.enabled && m.hearth == API_VERSION && m.permissions.iter().all(|p| r.approved.contains(p))).then(|| m.clone())
+    }
+
+    /// Everything about every plugin (Settings → Plugins).
+    pub fn list(&self) -> Vec<Value> {
+        let found = self.found.read().clone();
+        found.iter().map(|f| self.describe(f)).collect()
+    }
+
+    fn describe(&self, f: &Found) -> Value {
+        let r = self.row(&f.id);
+        match &f.manifest {
+            Err(e) => json!({ "id": f.id, "name": f.id, "error": e, "enabled": false, "compatible": false }),
+            Ok(m) => {
+                let missing: Vec<&String> = m.permissions.iter().filter(|p| !r.approved.contains(*p)).collect();
+                let compatible = m.hearth == API_VERSION;
+                json!({
+                    "id": m.id, "name": m.name, "version": m.version, "description": m.description, "hearth": m.hearth,
+                    "compatible": compatible,
+                    "error": if compatible { Value::Null } else { json!(format!("written for plugin API {}, this Hearth runs {API_VERSION}", m.hearth)) },
+                    "enabled": r.enabled && compatible && missing.is_empty(),
+                    "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
+                    "approved": r.approved, "missing": missing,
+                    "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
+                    "roles": { "user": r.users, "listener": r.listeners },
+                    "settings_schema": m.settings, "settings": Self::values(m, &r),
+                })
+            }
+        }
+    }
+
+    /// The plugins `who` runs in the web app.
+    pub fn active(&self, who: &Who) -> Vec<Value> {
+        let found = self.found.read().clone();
+        found
+            .iter()
+            .filter_map(|f| {
+                let r = self.row(&f.id);
+                let m = Self::usable(f, &r)?;
+                let entry = m.entry.as_ref()?;
+                if !may_use(who, &r) {
+                    return None;
+                }
+                Some(json!({ "id": m.id, "name": m.name, "version": m.version, "entry": format!("/plugins/{}/{entry}", m.id), "settings": Self::values(&m, &r), "permissions": m.permissions }))
+            })
+            .collect()
+    }
+
+    /// Change a plugin: approve permissions, switch on or off, settings, roles.
+    pub fn update(&self, id: &str, body: &Value) -> Result<Value, (StatusCode, String)> {
+        let f = self.get(id).ok_or((StatusCode::NOT_FOUND, "no such plugin".into()))?;
+        let m = f.manifest.clone().map_err(|e| (StatusCode::CONFLICT, format!("it can't be used: {e}")))?;
+        let mut r = self.row(id);
+        if let Some(a) = body.get("approve").and_then(|v| v.as_array()) {
+            r.approved = a.iter().filter_map(|v| v.as_str()).filter(|p| m.permissions.iter().any(|q| q == p)).map(str::to_string).collect();
+        }
+        if let Some(s) = body.get("settings").and_then(|v| v.as_object()) {
+            for (k, v) in s {
+                let d = m.settings.iter().find(|d| d.key == *k).ok_or((StatusCode::BAD_REQUEST, format!("no setting \"{k}\"")))?;
+                let v = check_value(d, v).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                r.settings.insert(k.clone(), v);
+            }
+        }
+        if let Some(roles) = body.get("roles") {
+            if let Some(u) = roles.get("user").and_then(|v| v.as_bool()) {
+                r.users = u;
+            }
+            if let Some(l) = roles.get("listener").and_then(|v| v.as_bool()) {
+                r.listeners = l;
+            }
+        }
+        if let Some(on) = body.get("enabled").and_then(|v| v.as_bool()) {
+            if on {
+                if m.hearth != API_VERSION {
+                    return Err((StatusCode::CONFLICT, format!("written for plugin API {}, this Hearth runs {API_VERSION}", m.hearth)));
+                }
+                if let Some(p) = m.permissions.iter().find(|p| !r.approved.contains(*p)) {
+                    return Err((StatusCode::CONFLICT, format!("approve its permissions first (\"{p}\")")));
+                }
+            }
+            r.enabled = on;
+        }
+        self.save(id, &r).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(self.describe(&f))
+    }
+
+    /// Install (or update) from a zip. Returns the plugin and the permissions it newly asks for.
+    pub fn install(&self, zip: &[u8]) -> Result<(Value, Vec<String>)> {
+        if zip.len() > ZIP_MAX {
+            bail!("the zip is larger than {} MB", ZIP_MAX >> 20);
+        }
+        let files = unzip(zip)?;
+        let text = files.iter().find(|(n, _)| n == "plugin.toml").map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let m = parse_manifest(&text, None)?;
+        if let Some(e) = &m.entry {
+            if !files.iter().any(|(n, _)| n == e) {
+                bail!("frontend.entry: {e} is missing");
+            }
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        let tmp = self.dir.join(format!(".incoming-{}-{}", m.id, now()));
+        let write = || -> Result<()> {
+            for (name, bytes) in &files {
+                let path = tmp.join(name);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, bytes)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = write() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        let target = self.dir.join(&m.id);
+        let old = self.dir.join(format!(".old-{}-{}", m.id, now()));
+        if target.exists() {
+            std::fs::rename(&target, &old)?;
+        }
+        if let Err(e) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::rename(&old, &target);
+            return Err(e.into());
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        // asks for more than was approved: off until approved
+        let mut r = self.row(&m.id);
+        let new: Vec<String> = m.permissions.iter().filter(|p| !r.approved.contains(*p)).cloned().collect();
+        if !new.is_empty() {
+            r.enabled = false;
+        }
+        self.save(&m.id, &r)?;
+        self.rescan();
+        let f = self.get(&m.id).ok_or_else(|| anyhow!("installed, but not found again"))?;
+        Ok((self.describe(&f), new))
+    }
+
+    /// Remove a plugin's files and state; its stored values too unless `keep_data`.
+    pub fn remove(&self, id: &str, keep_data: bool) -> Result<bool> {
+        let Some(f) = self.get(id) else { return Ok(false) };
+        if f.dir.starts_with(&self.dir) && f.dir != self.dir {
+            std::fs::remove_dir_all(&f.dir)?;
+        }
+        let c = self.conn.lock();
+        c.execute("DELETE FROM plugins WHERE id = ?1", [id])?;
+        if !keep_data {
+            c.execute("DELETE FROM plugin_storage WHERE plugin = ?1", [id])?;
+        }
+        drop(c);
+        self.rescan();
+        Ok(true)
+    }
+
+    /// A file of a plugin that is switched on, from its `web/` folder.
+    pub fn file(&self, id: &str, rel: &str) -> Option<(PathBuf, &'static str)> {
+        let f = self.get(id)?;
+        Self::usable(&f, &self.row(id))?;
+        if !safe_rel(rel) || !rel.starts_with("web/") {
+            return None;
+        }
+        let web = f.dir.join("web").canonicalize().ok()?;
+        let path = f.dir.join(rel).canonicalize().ok()?;
+        if !path.starts_with(&web) || !path.is_file() {
+            return None;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ct = match ext.as_str() {
+            "js" | "mjs" => "text/javascript; charset=utf-8",
+            "css" => "text/css; charset=utf-8",
+            "json" => "application/json",
+            "html" => "text/html; charset=utf-8",
+            "txt" | "md" | "milk" => "text/plain; charset=utf-8",
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "woff2" => "font/woff2",
+            "woff" => "font/woff",
+            "wasm" => "application/wasm",
+            _ => "application/octet-stream",
+        };
+        Some((path, ct))
+    }
+
+    /// Whether `id` is on and may keep data.
+    fn storage_allowed(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|f| Self::usable(&f, &self.row(id)).is_some_and(|m| m.permissions.iter().any(|p| p == "storage")))
+    }
+
+    pub fn storage_get(&self, id: &str, scope: &str, key: &str) -> Result<Option<Value>> {
+        let c = self.conn.lock();
+        let v: Option<String> = c.query_row("SELECT value FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key], |r| r.get(0)).optional()?;
+        Ok(v.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub fn storage_keys(&self, id: &str, scope: &str) -> Result<Vec<String>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT key FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 ORDER BY key")?;
+        let keys = st.query_map(params![id, scope], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(keys)
+    }
+
+    pub fn storage_set(&self, id: &str, scope: &str, key: &str, value: Option<&Value>) -> Result<(), (StatusCode, String)> {
+        let c = self.conn.lock();
+        let ise = |e: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        match value {
+            None => {
+                c.execute("DELETE FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key]).map_err(ise)?;
+            }
+            Some(v) => {
+                let text = v.to_string();
+                if text.len() > VALUE_MAX {
+                    return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("a value may be at most {} KB", VALUE_MAX >> 10)));
+                }
+                let exists: bool = c.query_row("SELECT 1 FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key], |_| Ok(true)).optional().map_err(ise)?.unwrap_or(false);
+                if !exists {
+                    let n: i64 = c.query_row("SELECT COUNT(*) FROM plugin_storage WHERE plugin = ?1 AND scope = ?2", params![id, scope], |r| r.get(0)).map_err(ise)?;
+                    if n >= KEYS_MAX {
+                        return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("at most {KEYS_MAX} values")));
+                    }
+                }
+                c.execute(
+                    "INSERT INTO plugin_storage(plugin, scope, key, value) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(plugin, scope, key) DO UPDATE SET value = excluded.value",
+                    params![id, scope, key, text],
+                )
+                .map_err(ise)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `who` may use a plugin (its pages and storage): admins always, users and listeners
+/// as chosen (guests count as listeners, devices as users).
+fn may_use(who: &Who, r: &Row) -> bool {
+    match who {
+        Who::Open | Who::Key => true,
+        Who::Nobody => false,
+        Who::User { user, .. } => match user.role {
+            Role::Admin => true,
+            Role::User => r.users,
+            _ => r.listeners,
+        },
+        Who::Guest => r.listeners,
+        Who::Device { .. } => r.users,
+    }
+}
+
+// ---------- HTTP ----------
+
+fn plugins(s: &AppState) -> Result<&Arc<Plugins>, ApiError> {
+    s.plugins.as_ref().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "plugins are off".into()))
+}
+fn admin(who: &Who) -> Result<(), ApiError> {
+    if who.is_admin() {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::FORBIDDEN, "only admins manage plugins".into()))
+    }
+}
+fn err((code, msg): (StatusCode, String)) -> ApiError {
+    ApiError(code, msg)
+}
+fn changed(s: &AppState) {
+    let _ = s.events.send(Event::PluginsChanged);
+}
+
+pub fn routes(r: Router<AppState>) -> Router<AppState> {
+    r.route("/api/plugins", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::max(ZIP_MAX + (1 << 20))))
+        .route("/api/plugins/active", get(active))
+        .route("/api/plugins/{id}", axum::routing::put(update).delete(remove))
+        .route("/api/plugins/{id}/storage/{scope}", get(storage_keys))
+        .route("/api/plugins/{id}/storage/{scope}/{key}", get(storage_get).put(storage_put).delete(storage_delete))
+        .route("/plugins/{id}/{*path}", get(file))
+}
+
+async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
+    admin(&who)?;
+    let p = plugins(&s)?;
+    p.rescan();
+    Ok(Json(json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list() })))
+}
+
+async fn active(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
+    let list = s.plugins.as_ref().map(|p| p.active(&who)).unwrap_or_default();
+    Ok(Json(json!({ "api": API_VERSION, "plugins": list })))
+}
+
+async fn upload(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, body: axum::body::Bytes) -> ApiResult<Value> {
+    admin(&who)?;
+    let p = plugins(&s)?.clone();
+    let (plugin, new) = tokio::task::spawn_blocking(move || p.install(&body)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    changed(&s);
+    Ok(Json(json!({ "plugin": plugin, "new_permissions": new })))
+}
+
+async fn update(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> ApiResult<Value> {
+    admin(&who)?;
+    let p = plugins(&s)?;
+    let v = p.update(&id, &body).map_err(err)?;
+    changed(&s);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct RemoveQuery {
+    #[serde(default)]
+    keep_data: bool,
+}
+
+async fn remove(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath(id): UrlPath<String>, Query(q): Query<RemoveQuery>) -> ApiResult<Value> {
+    admin(&who)?;
+    let p = plugins(&s)?;
+    if !p.remove(&id, q.keep_data).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))? {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such plugin".into()));
+    }
+    changed(&s);
+    Ok(Json(json!({ "removed": id, "kept_data": q.keep_data })))
+}
+
+/// The storage scope for `who`: "shared", or "u:<id>" for "user". Writing shared values needs
+/// a user or admin (not listeners, guests or devices).
+fn scope(p: &Plugins, id: &str, who: &Who, scope: &str, write: bool) -> Result<String, ApiError> {
+    if !p.storage_allowed(id) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "this plugin isn't on or may not keep data".into()));
+    }
+    let r = p.row(id);
+    if !may_use(who, &r) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "your role may not use this plugin".into()));
+    }
+    match scope {
+        "shared" => {
+            let may_write = match who {
+                Who::Open | Who::Key => true,
+                Who::User { user, .. } => matches!(user.role, Role::Admin | Role::User),
+                _ => false,
+            };
+            if write && !may_write {
+                return Err(ApiError(StatusCode::FORBIDDEN, "your role may not change shared values".into()));
+            }
+            Ok("shared".into())
+        }
+        "user" => match who {
+            Who::Open | Who::Key => Ok("u:0".into()),
+            Who::User { user, .. } => Ok(format!("u:{}", user.id)),
+            _ => Err(ApiError(StatusCode::FORBIDDEN, "only people who are logged in keep their own values".into())),
+        },
+        _ => Err(ApiError(StatusCode::NOT_FOUND, "scope: user or shared".into())),
+    }
+}
+fn valid_key(k: &str) -> Result<(), ApiError> {
+    if !k.is_empty() && k.len() <= 100 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::BAD_REQUEST, "key: letters, digits, . - _ (at most 100)".into()))
+    }
+}
+fn ise(e: anyhow::Error) -> ApiError {
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+async fn storage_keys(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, sc)): UrlPath<(String, String)>) -> ApiResult<Value> {
+    let p = plugins(&s)?;
+    let sc = scope(p, &id, &who, &sc, false)?;
+    Ok(Json(json!({ "keys": p.storage_keys(&id, &sc).map_err(ise)? })))
+}
+
+async fn storage_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, sc, key)): UrlPath<(String, String, String)>) -> ApiResult<Value> {
+    let p = plugins(&s)?;
+    valid_key(&key)?;
+    let sc = scope(p, &id, &who, &sc, false)?;
+    Ok(Json(json!({ "value": p.storage_get(&id, &sc, &key).map_err(ise)? })))
+}
+
+async fn storage_put(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, sc, key)): UrlPath<(String, String, String)>, Json(body): Json<Value>) -> ApiResult<Value> {
+    let p = plugins(&s)?;
+    valid_key(&key)?;
+    let sc = scope(p, &id, &who, &sc, true)?;
+    let value = body.get("value").ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "{\"value\": …} needed".into()))?;
+    p.storage_set(&id, &sc, &key, Some(value)).map_err(err)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn storage_delete(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, sc, key)): UrlPath<(String, String, String)>) -> ApiResult<Value> {
+    let p = plugins(&s)?;
+    valid_key(&key)?;
+    let sc = scope(p, &id, &who, &sc, true)?;
+    p.storage_set(&id, &sc, &key, None).map_err(err)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn file(State(s): State<AppState>, UrlPath((id, path)): UrlPath<(String, String)>) -> Response {
+    let Some(p) = s.plugins.as_ref() else { return StatusCode::NOT_FOUND.into_response() };
+    let Some((full, ct)) = p.file(&id, &path) else { return StatusCode::NOT_FOUND.into_response() };
+    match tokio::fs::read(&full).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, ct), (header::CACHE_CONTROL, "no-cache"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff")], bytes).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = r#"
+id = "links"
+name = "Links"
+version = "1.0.0"
+hearth = 1
+permissions = ["storage", "storage"]
+[frontend]
+entry = "web/main.js"
+[settings]
+title = { kind = "text", label = "Title", default = "Links", max = 40 }
+count = { kind = "num", min = 1, max = 9, default = 3 }
+style = { kind = "choice", options = [["list", "List"], ["grid", "Grid"]], default = "grid" }
+show = { kind = "bool", default = true }
+"#;
+
+    #[test]
+    fn manifests() {
+        let m = parse_manifest(MANIFEST, None).unwrap();
+        assert_eq!(m.permissions, vec!["storage"], "duplicates dropped");
+        assert_eq!(m.settings.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), vec!["title", "count", "style", "show"], "in the file's order");
+        assert_eq!(m.settings[2].default, json!("grid"));
+        for (bad, why) in [
+            (MANIFEST.replace("\"links\"", "\"Links\""), "id"),
+            (MANIFEST.replace("\"links\"", "\"core\""), "reserved id"),
+            (MANIFEST.replace("[\"storage\", \"storage\"]", "[\"root\"]"), "permission"),
+            (MANIFEST.replace("web/main.js", "../main.js"), "entry outside"),
+            (MANIFEST.replace("web/main.js", "main.js"), "entry not under web/"),
+            (MANIFEST.replace("default = 3", "default = 30"), "default out of range"),
+            (MANIFEST.replace("default = \"grid\"", "default = \"tiles\""), "choice default"),
+            (MANIFEST.replace("hearth = 1", "hearth = 1\nsurprise = 2"), "unknown key"),
+        ] {
+            assert!(parse_manifest(&bad, None).is_err(), "{why}");
+        }
+        let d = &m.settings[1];
+        assert!(check_value(d, &json!(5)).is_ok() && check_value(d, &json!(10)).is_err() && check_value(d, &json!("5")).is_err());
+        assert!(check_value(&m.settings[0], &json!("a\nb")).is_err(), "one line only");
+    }
+
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        // stored entries, like `zip -0`
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for (name, data) in files {
+            let mut h = flate2::Crc::new();
+            h.update(data);
+            let off = out.len() as u32;
+            out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend_from_slice(&h.sum().to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            central.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            central.extend_from_slice(&h.sum().to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&[0; 12]);
+            central.extend_from_slice(&off.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd = out.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0]);
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        out.extend_from_slice(&cd.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn zips() {
+        let z = zip(&[("links/plugin.toml", MANIFEST.as_bytes()), ("links/web/main.js", b"export function activate() {}")]);
+        let files = unzip(&z).unwrap();
+        assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), vec!["plugin.toml", "web/main.js"], "the top folder unwrapped");
+        assert!(unzip(&zip(&[("plugin.toml", b"x"), ("../evil", b"x")])).is_err());
+        assert!(unzip(&zip(&[("plugin.toml", b"x"), ("/etc/passwd", b"x")])).is_err());
+        assert!(unzip(&zip(&[("readme.txt", b"x")])).is_err(), "no manifest");
+        assert!(unzip(b"PK not really").is_err());
+        let mut broken = zip(&[("plugin.toml", b"hello")]);
+        let i = broken.windows(5).position(|w| w == b"hello").unwrap();
+        broken[i] = b'j';
+        assert!(unzip(&broken).is_err(), "checksum");
+    }
+
+    #[test]
+    fn install_approve_enable_store() {
+        let dir = std::env::temp_dir().join(format!("hearth-plugins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = Plugins::open(Path::new(":memory:"), dir.clone()).unwrap();
+        let (v, new) = p.install(&zip(&[("plugin.toml", MANIFEST.as_bytes()), ("web/main.js", b"export function activate() {}")])).unwrap();
+        assert_eq!(new, vec!["storage"]);
+        assert_eq!(v["enabled"], false);
+        assert!(p.update("links", &json!({ "enabled": true })).is_err(), "permissions first");
+        let v = p.update("links", &json!({ "approve": ["storage"], "enabled": true, "settings": { "count": 5 } })).unwrap();
+        assert_eq!((v["enabled"].clone(), v["settings"]["count"].clone(), v["settings"]["title"].clone()), (json!(true), json!(5.0), json!("Links")));
+        assert!(p.update("links", &json!({ "settings": { "count": 99 } })).is_err());
+        assert!(p.file("links", "web/main.js").is_some() && p.file("links", "plugin.toml").is_none() && p.file("links", "web/../plugin.toml").is_none());
+        let guest = Who::Guest;
+        assert!(p.active(&Who::Open).len() == 1 && p.active(&guest).is_empty(), "listeners only when allowed");
+        p.storage_set("links", "shared", "k", Some(&json!({ "a": 1 }))).unwrap();
+        assert_eq!(p.storage_get("links", "shared", "k").unwrap(), Some(json!({ "a": 1 })));
+        assert!(p.storage_set("links", "shared", "big", Some(&json!("x".repeat(VALUE_MAX + 1)))).is_err());
+        // an update asking for more: off until approved
+        let more = MANIFEST.replace("[\"storage\", \"storage\"]", "[\"storage\", \"notify\"]").replace("1.0.0", "1.1.0");
+        let (v, new) = p.install(&zip(&[("plugin.toml", more.as_bytes()), ("web/main.js", b"export function activate() {}")])).unwrap();
+        assert_eq!((v["enabled"].clone(), new), (json!(false), vec!["notify".to_string()]));
+        assert!(p.file("links", "web/main.js").is_none(), "files only while on");
+        assert!(p.remove("links", false).unwrap() && !dir.join("links").exists());
+        assert_eq!(p.storage_get("links", "shared", "k").unwrap(), None, "data removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

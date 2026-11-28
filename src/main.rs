@@ -199,7 +199,14 @@ async fn main() -> Result<()> {
         }
     });
     let https_port = tls.as_ref().and_then(|t| t.3);
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port };
+    let plugins = match hearth::plugins::Plugins::open(&cfg.database, cfg.plugins_dir.clone()) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            tracing::warn!("plugins unavailable: {e:#}");
+            None
+        }
+    };
+    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port, plugins };
     api::start_scan(&state);
     {
         // the rip runs on its own thread: the scan is started inside the runtime

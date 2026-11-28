@@ -55,6 +55,9 @@ pub enum Event {
     DraftsChanged { count: i64 },
     /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
     RipsChanged,
+    /// A plugin was installed, removed, switched on or off, or its settings changed: web apps
+    /// load `/api/plugins/active` again.
+    PluginsChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

@@ -895,7 +895,8 @@ function permissionsEditor() {
     body.replaceChildren(
       h("table", { class: "pm-table" },
         h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Admins"), h("th", {}, "Users"), h("th", {}, "Listeners"))),
-        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c))))),
+        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c)))),
+          pluginRoleRows()),
       same ? null : h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "reset-permissions", onclick: async () => {
         const nr = await attempt(() => api("/permissions", { method: "PUT", body: r.defaults }), "Back to the defaults");
         if (nr) draw(nr);
@@ -1289,6 +1290,7 @@ function connect() {
     loadServices();
     loadLinked();
     initProfiles();
+    loadPlugins();
     if (KIOSK) kioskCheckUpdate(); // back after a server restart: maybe with a new web app
   };
   ws.onmessage = (ev) => {
@@ -1296,6 +1298,10 @@ function connect() {
     try { m = JSON.parse(ev.data); } catch { return; }
     onEvent(m);
     Plugins.emitEvent(m);
+    if (m.type === "plugins_changed") {
+      loadPlugins();
+      if (route().name === "settings" && route().arg === "plugins") renderSettings();
+    }
   };
   ws.onclose = () => {
     conn.dataset.state = "closed";
@@ -8073,12 +8079,13 @@ function renderSettings() {
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
+  const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -10269,6 +10276,212 @@ function deactivatePlugin(owner) {
   Plugins.removeOwner(owner);
 }
 
+// ---------- plugins: loading them, Settings → Plugins (plugins plan, phase 2) ----------
+
+/** Safe mode (`#/?noplugins`, or `?noplugins`): no plugins in this tab, to switch off one
+ *  that breaks the app. */
+const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), safe: (() => {
+  const asked = /[?&#/]noplugins\b/.test(`${location.search}${location.hash}`);
+  try {
+    if (asked) window.sessionStorage.setItem("hearth.noplugins", "1");
+    return window.sessionStorage.getItem("hearth.noplugins") === "1";
+  } catch { return asked; }
+})() };
+
+/** A plugin's own values (`hearth.storage`): per person and shared, kept on the server. */
+function pluginStorage(id, perms) {
+  if (!perms?.includes("storage")) return null;
+  const url = (sc, k) => `/plugins/${id}/storage/${sc}${k === undefined ? "" : `/${encodeURIComponent(k)}`}`;
+  const scope = (sc) => Object.freeze({
+    get: async (k) => (await api(url(sc, k))).value,
+    set: (k, value) => api(url(sc, k), { method: "PUT", body: { value } }),
+    delete: (k) => api(url(sc, k), { method: "DELETE" }),
+    keys: async () => (await api(url(sc))).keys,
+  });
+  return Object.freeze({ user: scope("user"), shared: scope("shared") });
+}
+
+/** Run the plugins this person may use (and stop those switched off or changed). */
+function loadPlugins() {
+  if (PLUG.safe) return Promise.resolve();
+  PLUG.queue = PLUG.queue.then(loadPluginsNow, loadPluginsNow);
+  return PLUG.queue;
+}
+async function loadPluginsNow() {
+  // not through api(): before logging in this isn't allowed, and that mustn't open the login
+  let list;
+  try {
+    const r = await fetch("/api/plugins/active");
+    if (!r.ok) return;
+    list = (await r.json()).plugins || [];
+  } catch { return; }
+  const want = new Map(list.map((p) => [p.id, p]));
+  const stop = (id) => {
+    try { PLUG.mods.get(id)?.deactivate?.(); } catch (e) { Plugins.reportError(id, e); }
+    deactivatePlugin(id);
+    PLUG.loaded.delete(id);
+    PLUG.mods.delete(id);
+  };
+  for (const id of [...PLUG.loaded.keys()]) if (!want.has(id)) stop(id);
+  for (const p of list) {
+    if (JSON.stringify(PLUG.loaded.get(p.id)) === JSON.stringify(p)) continue;
+    if (PLUG.loaded.has(p.id)) stop(p.id);
+    PLUG.loaded.set(p.id, p);
+    try {
+      const load = window.hearthImport || ((u) => import(u));
+      const mod = await load(`${p.entry}?v=${encodeURIComponent(p.version)}`);
+      if (typeof mod.activate !== "function") throw new Error("its module has no activate(hearth)");
+      PLUG.mods.set(p.id, mod);
+      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions) });
+    } catch (e) {
+      Plugins.reportError(p.id, e);
+      deactivatePlugin(p.id);
+    }
+  }
+}
+
+/** Settings → Plugins: what is installed, switching on (approving what a plugin asks for),
+ *  who may use it, its settings, uploading and removing. */
+function settingsPlugins() {
+  const box = h("div", { class: "settings-group plugins-settings" }, h("div", { class: "muted small" }, "Loading…"));
+  // the page is redrawn often (zones and devices change): draw what was read last at once
+  const paint = (r) => {
+    const file = h("input", { type: "file", accept: ".zip,application/zip", hidden: true, "aria-label": "Plugin .zip file" });
+    file.addEventListener("change", async () => {
+      const f = file.files?.[0];
+      file.value = "";
+      if (f) await uploadPlugin(await f.arrayBuffer(), draw);
+    });
+    box.replaceChildren(
+      h("div", { class: "section-title" }, "Plugins"),
+      h("p", { class: "muted small", style: { maxWidth: "680px", margin: "-6px 0 12px" } },
+        `Plugins add pages, buttons and views to Hearth. Install one by putting its folder into “${r.dir}”, or upload its .zip here. A plugin starts switched off; switching it on approves what it asks for. Plugins run in everyone's browser with the app's rights: install only plugins you trust. If one breaks the app, open Hearth with #/?noplugins to start without plugins.`),
+      h("div", { class: "actions", style: { marginBottom: "12px" } },
+        h("button", { class: "btn small", "data-action": "upload-plugin", onclick: () => file.click() }, icon("plus"), "Upload .zip"), file,
+        PLUG.safe ? h("span", { class: "muted small plugins-safe" }, "Safe mode: plugins are off in this tab.") : null),
+      ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]));
+  };
+  const draw = async () => {
+    try { PLUG.admin = await api("/plugins"); } catch (e) { box.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
+    if (box.isConnected || !box.parentNode) paint(PLUG.admin);
+  };
+  if (PLUG.admin) paint(PLUG.admin);
+  draw();
+  return box;
+}
+
+function pluginRow(p, redraw) {
+  const put = async (body, msg) => { const r = await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body }), msg); if (r) redraw(); return r; };
+  const sw = h("input", { type: "checkbox", checked: !!p.enabled, disabled: !!p.error, "aria-label": `${p.name}: on` });
+  sw.addEventListener("change", () => {
+    if (!sw.checked) return put({ enabled: false }, `${p.name} switched off`);
+    if (p.missing?.length) {
+      sw.checked = false;
+      return approvePlugin(p, p.permissions.filter((x) => p.missing.includes(x.id)), () => put({ approve: p.permissions.map((x) => x.id), enabled: true }, `${p.name} switched on`));
+    }
+    put({ enabled: true }, `${p.name} switched on`);
+  });
+  const err = p.error || (p.enabled ? Plugins.lastError(p.id) : null);
+  const role = (k, label) => {
+    const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "data-role": k, "aria-label": `${p.name}: ${label} may use it` });
+    cb.addEventListener("change", () => put({ roles: { [k]: cb.checked } }, "Saved"));
+    return h("label", { class: "plugin-role" }, cb, ` ${label}`);
+  };
+  return h("div", { class: "device-row plugin-row", "data-plugin": p.id },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, p.name, p.version ? h("span", { class: "muted small" }, ` ${p.version}`) : null),
+      p.description ? h("div", { class: "small muted" }, p.description) : null,
+      p.permissions?.length ? h("div", { class: "small muted plugin-perms" }, `Asks to: ${p.permissions.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join("; ")}.`) : null,
+      p.backend ? h("div", { class: "small muted" }, "Its server part needs a later version of Hearth; its pages work.") : null,
+      err ? h("div", { class: "small zp-warn plugin-error" }, err) : null,
+      p.error ? null : h("div", { class: "small plugin-roles" }, "Who may use it: admins,", role("user", "users"), role("listener", "listeners")),
+      !p.error && p.settings_schema?.length ? pluginSettingsForm(p, put) : null),
+    h("label", { class: "switch", title: p.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })),
+    h("button", { class: "icon-btn sm", title: `Remove ${p.name}`, "aria-label": `Remove ${p.name}`, "data-action": "remove-plugin", onclick: () => removePlugin(p, redraw) }, icon("x")));
+}
+
+/** A plugin's settings form, built from its typed settings. */
+function pluginSettingsForm(p, put) {
+  const fields = p.settings_schema.map((d) => {
+    const v = p.settings[d.key];
+    let input;
+    if (d.kind === "bool") input = h("input", { type: "checkbox", checked: !!v });
+    else if (d.kind === "num") input = h("input", { type: "number", class: "rename-input", value: v, min: d.min ?? "", max: d.max ?? "", step: "any" });
+    else if (d.kind === "choice") input = h("select", {}, d.options.map(([val, label]) => h("option", { value: val, selected: val === v }, label)));
+    else if ((d.lines || 1) > 1) input = h("textarea", { class: "rename-input", rows: d.lines, maxlength: d.max_len }, v);
+    else input = h("input", { class: "rename-input", value: v, maxlength: d.max_len });
+    input.dataset.setting = d.key;
+    input.setAttribute("aria-label", d.label);
+    const read = () => (d.kind === "bool" ? input.checked : d.kind === "num" ? Number(input.value) : input.value);
+    return { d, input, read, row: h("label", { class: "plugin-setting" }, h("span", { class: "small" }, d.label), input) };
+  });
+  const save = () => put({ settings: Object.fromEntries(fields.map((f) => [f.d.key, f.read()])) }, "Settings saved");
+  return h("details", { class: "plugin-settings" }, h("summary", { class: "small" }, "Settings"),
+    h("div", { class: "plugin-setting-list" }, fields.map((f) => f.row)),
+    h("button", { class: "btn small primary", "data-action": "save-plugin-settings", onclick: save }, "Save"));
+}
+
+/** Ask an admin to approve what a plugin asks for. */
+function approvePlugin(p, perms, onAllow) {
+  modal((panel) => {
+    panel.classList.add("plugin-approve");
+    panel.append(h("h2", {}, `Switch on ${p.name}?`),
+      h("p", { class: "muted" }, "It asks to:"),
+      h("ul", {}, perms.map((x) => h("li", { "data-perm": x.id }, x.text))),
+      h("p", { class: "muted small" }, "Its pages run in everyone's browser with the app's rights."),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn primary", "data-action": "approve-plugin", onclick: () => { closeModal(); onAllow(); } }, "Allow and switch on")));
+  });
+}
+
+async function uploadPlugin(bytes, redraw) {
+  try {
+    const res = await fetch("/api/plugins", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || `${res.status} ${res.statusText}`);
+    const p = r.plugin;
+    toast(`${p.name} ${p.version} installed`);
+    await redraw();
+    if (r.new_permissions?.length && p.compatible) {
+      approvePlugin(p, p.permissions.filter((x) => r.new_permissions.includes(x.id)), async () => {
+        if (await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { approve: p.permissions.map((x) => x.id), enabled: true } }), `${p.name} switched on`)) redraw();
+      });
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+function removePlugin(p, redraw) {
+  modal((panel) => {
+    const keep = h("input", { type: "checkbox", checked: true, "aria-label": "Keep its data" });
+    panel.append(h("h2", {}, `Remove ${p.name}?`),
+      h("p", { class: "muted" }, "Its files are deleted from the plugins folder."),
+      h("label", { class: "small" }, keep, " Keep what it stored (for installing it again)"),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn danger", "data-action": "confirm-remove-plugin", onclick: async () => {
+          closeModal();
+          if (await attempt(() => api(`/plugins/${p.id}?keep_data=${keep.checked}`, { method: "DELETE" }), `${p.name} removed`)) redraw();
+        } }, "Remove")));
+  });
+}
+
+/** Users → Permissions: one row per plugin, who may use it (admins always). */
+function pluginRoleRows() {
+  const rows = h("tbody", { class: "pm-plugins" });
+  api("/plugins").then((r) => {
+    rows.replaceChildren(...r.plugins.filter((p) => !p.error).map((p) => {
+      const cell = (k, label) => {
+        const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "aria-label": `${label}: plugin ${p.name}`, "data-plugin-role": k });
+        cb.addEventListener("change", () => attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { roles: { [k]: cb.checked } } }), "Permissions saved"));
+        return h("td", { class: "pm-cell" }, cb);
+      };
+      return h("tr", { "data-plugin": p.id }, h("td", {}, `Plugin: ${p.name}`), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: plugin ${p.name}` })), cell("user", "Users"), cell("listener", "Listeners"));
+    }));
+  }).catch(() => {});
+  return rows;
+}
+
 /** Something was registered or removed: the nav, the player bar and pages that show plugin
  *  content follow. */
 function pluginsChanged() {
@@ -10283,6 +10496,7 @@ buildPlayer();
 wire();
 renderPlayer();
 setTimeout(() => Plugins.onChange(pluginsChanged), 0); // registrations before start need no redraw
+if (PLUG.safe) setTimeout(() => toast("Safe mode: plugins are off in this tab"), 800);
 applyGridSize();
 applyLayout();
 if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", `#/${startPage()}`);

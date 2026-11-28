@@ -40,6 +40,7 @@ pub mod mpd;
 pub mod output;
 pub mod party;
 pub mod permissions;
+pub mod plugins;
 pub mod plays;
 pub mod replaygain;
 pub mod services;

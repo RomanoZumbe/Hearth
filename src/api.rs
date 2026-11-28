@@ -37,6 +37,8 @@ pub struct AppState {
     pub server_name: String,
     /// Port of the HTTPS listener, when it runs (the web app offers a link to it).
     pub https_port: Option<u16>,
+    /// Plugins (`plugins_dir`); None when they couldn't be opened.
+    pub plugins: Option<Arc<crate::plugins::Plugins>>,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -275,6 +277,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users/{id}/avatar", get(crate::auth::avatar_get).put(crate::auth::avatar_put).delete(crate::auth::avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/api/me/avatar", axum::routing::put(crate::auth::my_avatar_put).delete(crate::auth::my_avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/stream/{file}", get(stream));
+    let r = crate::plugins::routes(r);
     let r = crate::draftsapi::routes(r)
         // the change log sees who asks: inside the guard
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))
