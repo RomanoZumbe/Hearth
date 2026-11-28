@@ -629,6 +629,14 @@ impl ZoneManager {
         let output = self.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
         let cfg = match cfg {
             Some(mut c) => {
+                // the page sends the filter's name, not its samples: keep the stored ones
+                if let Some(f) = c.fir.as_mut().filter(|f| f.data.is_none()) {
+                    let old = output.correction().and_then(|o| o.fir.clone()).filter(|o| o.name == f.name && o.taps == f.taps && o.rate == f.rate);
+                    match old {
+                        Some(o) => f.data = o.data,
+                        None => anyhow::bail!("that filter isn't stored for this speaker: upload it"),
+                    }
+                }
                 c.validate()?;
                 Some(c)
             }

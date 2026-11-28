@@ -45,6 +45,10 @@ impl Settings {
                  id   TEXT PRIMARY KEY,
                  data TEXT NOT NULL      -- JSON correction::Correction (room correction, speaker setup)
              );
+             CREATE TABLE IF NOT EXISTS output_fir (
+                 id      TEXT PRIMARY KEY,
+                 samples BLOB NOT NULL   -- the convolution filter: f32 LE, channel after channel
+             );
              CREATE TABLE IF NOT EXISTS kv (
                  key   TEXT PRIMARY KEY,
                  value TEXT NOT NULL
@@ -261,17 +265,44 @@ impl Settings {
     pub fn output_correction(&self, id: &str) -> Option<crate::correction::Correction> {
         let c = self.conn.lock();
         let data: String = c.query_row("SELECT data FROM output_correction WHERE id = ?1", [id], |r| r.get(0)).ok()?;
-        serde_json::from_str(&data).ok()
+        let mut cfg: crate::correction::Correction = serde_json::from_str(&data).ok()?;
+        // the convolution filter's samples
+        if let Some(f) = cfg.fir.as_mut() {
+            let blob: Option<Vec<u8>> = c.query_row("SELECT samples FROM output_fir WHERE id = ?1", [id], |r| r.get(0)).ok();
+            match blob {
+                Some(b) if b.len() == f.taps * f.channels as usize * 4 => {
+                    let all: Vec<f64> = b.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]]) as f64).collect();
+                    let channels = all.chunks(f.taps).map(|c| c.to_vec()).collect();
+                    f.data = Some(std::sync::Arc::new(crate::correction::fir::FirData { channels }));
+                }
+                _ => cfg.fir = None,
+            }
+        }
+        Some(cfg)
     }
 
     pub fn set_output_correction(&self, id: &str, cfg: Option<&crate::correction::Correction>) -> Result<()> {
         let c = self.conn.lock();
         match cfg {
-            Some(e) => c.execute(
-                "INSERT INTO output_correction(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-                params![id, serde_json::to_string(e)?],
-            )?,
-            None => c.execute("DELETE FROM output_correction WHERE id = ?1", [id])?,
+            Some(e) => {
+                c.execute(
+                    "INSERT INTO output_correction(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+                    params![id, serde_json::to_string(e)?],
+                )?;
+                match e.fir.as_ref().and_then(|f| f.data.as_ref()) {
+                    Some(d) => {
+                        let blob: Vec<u8> = d.channels.iter().flatten().flat_map(|x| (*x as f32).to_le_bytes()).collect();
+                        c.execute("INSERT INTO output_fir(id, samples) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET samples = excluded.samples", params![id, blob])?;
+                    }
+                    None => {
+                        c.execute("DELETE FROM output_fir WHERE id = ?1", [id])?;
+                    }
+                }
+            }
+            None => {
+                c.execute("DELETE FROM output_correction WHERE id = ?1", [id])?;
+                c.execute("DELETE FROM output_fir WHERE id = ?1", [id])?;
+            }
         };
         Ok(())
     }
@@ -476,6 +507,25 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correction_and_its_filter_samples_persist() {
+        let s = Settings::in_memory();
+        let fir = crate::correction::fir::FirConfig::from_samples("room.wav", 48_000, 2, &[0.5, 0.25, -0.125, 0.0, 0.0, 0.0625]).unwrap();
+        let cfg = crate::correction::Correction { fir: Some(fir), ..Default::default() };
+        s.set_output_correction("out", Some(&cfg)).unwrap();
+        let back = s.output_correction("out").unwrap();
+        let data = back.fir.as_ref().and_then(|f| f.data.clone()).expect("samples loaded");
+        assert_eq!(data.channels, vec![vec![0.5, -0.125, 0.0], vec![0.25, 0.0, 0.0625]]);
+        assert_eq!(back, cfg);
+        // without the filter: its samples go too
+        s.set_output_correction("out", Some(&crate::correction::Correction::default())).unwrap();
+        assert!(s.output_correction("out").unwrap().fir.is_none());
+        let rows: i64 = s.conn.lock().query_row("SELECT COUNT(*) FROM output_fir", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
+        s.set_output_correction("out", None).unwrap();
+        assert!(s.output_correction("out").is_none());
+    }
 
     #[test]
     fn persists_enabled_flag() {

@@ -1866,3 +1866,4 @@ html.np-expanded .np-viz { padding: 0; }
 .corr-chan { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0; }
 .corr-chan b { min-width: 3.5em; }
 .corr-tone { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.corr-fir-info b { font-weight: 600; }

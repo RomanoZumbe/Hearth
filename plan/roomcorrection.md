@@ -1,6 +1,6 @@
 # Plan: room correction and speaker setup
 
-Status: **part A in progress**: phases 1–2 done (2026-11-28); phase 3 next. Part B (the plugin) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
+Status: **part A done** (2026-11-28): phases 1–3 built (the correction chain, speaker setup, convolution). Part B (the built-in plugin: measuring, targets, importers) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
 
 ## Goal
 - **Measure** a speaker in its room and **correct** it towards a target curve.
@@ -275,6 +275,30 @@ processing stages and importers").
    - Latency reported to group sync. A CPU budget check per output, with a warning.
    - **Tests:** matches direct convolution within 1e-9; latency correct; a long filter on
      several outputs within the budget.
+
+   **Done, as built (2026-11-28):**
+   - `src/correction/fir.rs`: uniform partitioned overlap-save in f64. The partition is 256
+     frames at 48 kHz, scaled with the rate, so the latency is ~5.3 ms at every rate. Only bins
+     0..=P are multiplied, because the signal is real.
+   - Filters up to 262,144 taps, mono (every channel) or stereo (L/R). They are converted to
+     the stream's rate by band-limited windowed-sinc resampling with the gain kept.
+   - The samples are kept as f32 in their own table (`output_fir`); the JSON config only names
+     the filter. A config sent from the page re-uses the stored samples, and refuses a filter
+     that isn't stored.
+   - **Upload:** `PUT /api/outputs/{id}/correction/fir` (WAV/FLAC body, name in
+     `x-filename`, up to 16 MB). The filter's peak gain is measured for automatic headroom.
+   - **The budget is timed, not estimated.** At upload the filter runs on a quarter second of
+     stereo noise at 96 kHz. It is refused when it would take more than 25 % of a core on
+     this machine, so the limit fits a Pi as well as a PC.
+   - The page: a *Convolution* section (upload or replace, on/off, remove). The signal path
+     says "Room correction · convolution".
+   - **Tests:**
+     - unit tests: matches direct convolution within 1e-9 in uneven chunks, stereo/mono
+       mapping, resampling keeps the gain, a 64k-tap stereo filter on four outputs well within
+       real time, latency, samples persist;
+     - suite `fir` (levels at the fake MPD speaker: a half-gain tap is −6 dB, a 96 kHz filter
+       too; off, the page's config, bad and too-long files, removal);
+     - `correctiongui` extended.
 
 ### Part B: the "Room correction" built-in plugin (after plugins phases 1–2 and 6)
 

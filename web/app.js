@@ -10333,6 +10333,7 @@ async function fillCorrection(body, id) {
       h("div", { class: "section-title" }, "Parametric EQ"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, `Up to ${info.max_bands_per_channel} bands per channel, each on both channels or one.`),
       curveBox, table),
+    corrFirSection(c, info, id, () => changed(), () => fillCorrection(body, id)),
     corrSpeakersSection(c, info, id, () => changed()));
 }
 
@@ -10395,6 +10396,42 @@ function corrTestTone(s, info, id, names) {
   const stop = h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/outputs/${encodeURIComponent(id)}/test-tone`, { method: "DELETE" })) }, "Stop");
   return h("div", { class: "corr-row corr-tone" }, chan, h("label", {}, level, " dBFS"), start, stop,
     h("span", { class: "small muted" }, `at most ${t.max_level_db} dBFS and ${t.max_seconds} s; the speaker must be alone and not playing`));
+}
+
+/// Settings → Correction, convolution: upload an impulse response (WAV/FLAC), see it, switch it
+/// off, remove it.
+function corrFirSection(c, info, id, changed, reload) {
+  const box = h("div", { class: "settings-group corr-fir" });
+  const file = h("input", { type: "file", accept: ".wav,.flac,audio/wav,audio/flac", class: "corr-fir-file", "aria-label": "Impulse response file" });
+  file.addEventListener("change", async () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    try {
+      const res = await fetch(`/api/outputs/${encodeURIComponent(id)}/correction/fir`, { method: "PUT", headers: { "x-filename": f.name }, body: f });
+      if (!res.ok) { let msg = `${res.status}`; try { msg = (await res.json()).error || msg; } catch { /* not JSON */ } throw new Error(msg); }
+      toast(`Filter ${f.name} applied`);
+      loadOutputs();
+      reload();
+    } catch (e) { toast(e.message, true); }
+  });
+  const f = c.fir;
+  const rows = [h("div", { class: "section-title" }, "Convolution"),
+    h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+      `An impulse response from a room correction tool, as a WAV or FLAC file: mono applies to both speakers, stereo to left and right. Up to ${Math.round((info.fir_max_taps || 262144) / 48000 * 10) / 10} s at 48 kHz; other rates are converted. It adds about 5 ms, which group sync counts.`)];
+  if (f) {
+    const on = h("input", { type: "checkbox", checked: f.enabled !== false, "aria-label": "Convolution on" });
+    on.addEventListener("change", () => { f.enabled = on.checked; changed(); });
+    const del = h("button", { class: "btn ghost small", onclick: async () => {
+      try { await api(`/outputs/${encodeURIComponent(id)}/correction/fir`, { method: "DELETE" }); toast("Filter removed"); loadOutputs(); reload(); } catch (e) { toast(e.message, true); }
+    } }, "Remove filter");
+    rows.push(h("div", { class: "corr-row corr-fir-info" },
+      h("label", { class: "corr-on" }, h("span", { class: "switch" }, on, h("span", { class: "track" })), h("b", {}, f.name)),
+      h("span", { class: "small muted" }, `${f.channels === 1 ? "mono" : "stereo"} · ${f.taps} taps at ${f.rate / 1000} kHz (${(f.taps / f.rate * 1000).toFixed(0)} ms) · peak ${f.peak_db >= 0 ? "+" : ""}${f.peak_db.toFixed(1)} dB`),
+      del));
+  }
+  rows.push(h("div", { class: "corr-row" }, h("label", {}, f ? "Replace with " : "Upload ", file)));
+  box.append(...rows);
+  return box;
 }
 
 /// Device volume range: the 0–100 slider everywhere else is mapped onto [min, max].

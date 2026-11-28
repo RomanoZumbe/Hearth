@@ -72,7 +72,31 @@ check("the test signal asks first (level, turn the amplifier down) and plays not
 check("…the level can't be set above −20 dBFS", $('input[aria-label="Test signal level"]').max === "-20");
 w.confirm = () => true;
 
+// convolution (phase 3): a filter uploaded through the API shows on the page
+const wav = (() => {
+  const frames = 512, data = frames * 4, b = new DataView(new ArrayBuffer(44 + data));
+  const str = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); b.setUint32(4, 36 + data, true); str(8, "WAVEfmt "); b.setUint32(16, 16, true);
+  b.setUint16(20, 3, true); b.setUint16(22, 1, true); b.setUint32(24, 48000, true); b.setUint32(28, 192000, true);
+  b.setUint16(32, 4, true); b.setUint16(34, 32, true); str(36, "data"); b.setUint32(40, data, true);
+  b.setFloat32(44, 0.5, true);
+  return new Uint8Array(b.buffer);
+})();
+const openFor = async () => { await go("#/settings/devices"); await sleep(300); [...$$(".device-row")].find((r) => r.dataset.output === second.id).querySelector(".corr-btn").click(); await sleep(700); };
+await openFor();
+check("convolution: nothing uploaded yet, an upload field", /Upload/.test(text($(".corr-fir"))) && !!$(".corr-fir-file"), text($(".corr-fir")));
+const up = await nativeFetch(`${BASE}/api/outputs/${encodeURIComponent(second.id)}/correction/fir`, { method: "PUT", headers: { "x-filename": "room.wav" }, body: wav });
+check("…a filter uploaded", up.status === 200, up.status);
+await openFor();
+check("…the page shows it: name, mono, taps, rate, peak; Replace", /room\.wav/.test(text($(".corr-fir-info"))) && /mono · 512 taps at 48 kHz/.test(text($(".corr-fir-info"))) && /peak -6\.0 dB/.test(text($(".corr-fir-info"))) && /Replace with/.test(text($(".corr-fir"))), text($(".corr-fir")));
+const firSw = $('input[aria-label="Convolution on"]');
+firSw.checked = false; firSw.dispatchEvent(new w.Event("change", { bubbles: true }));
+check("…switched off from the page: kept", await until(async () => { const c = await corr(second.id); return c.correction?.fir?.enabled === false && c.correction.fir.name === "room.wav"; }));
+[...$$(".corr-fir button")].find((b) => /Remove filter/.test(text(b))).click();
+check("…Remove filter: gone, the upload field back", await until(async () => !(await corr(second.id)).correction?.fir) && await until(() => /Upload/.test(text($(".corr-fir")))));
+
 // remove all
+await openFor();
 [...$$(".corr-head button")].find((b) => /Remove all/.test(text(b))).click();
 check("Remove all: nothing left", await until(async () => (await corr(second.id)).correction === null) && await until(() => /No bands yet/.test(text($(".corr-bands")))));
 

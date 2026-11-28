@@ -168,6 +168,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
         .route("/api/outputs/{id}/correction", get(output_correction_get).put(output_correction_put).delete(output_correction_delete))
         .route("/api/outputs/{id}/test-tone", post(output_test_tone).delete(output_test_tone_stop))
+        .route("/api/outputs/{id}/correction/fir", axum::routing::put(output_fir_put).delete(output_fir_delete).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
         .route("/api/eq/presets", get(eq_presets).post(eq_preset_create))
         .route("/api/eq/assignments", get(eq_assignments).put(eq_assignment_set).delete(eq_assignment_delete))
         .route("/api/eq/assignments/track/{id}", get(eq_for_track))
@@ -2076,6 +2077,7 @@ async fn output_correction_get(State(s): State<AppState>, Path(id): Path<String>
         "clips": out.clips(),
         "stages": stages,
         "max_bands_per_channel": crate::correction::MAX_PEQ_PER_CHANNEL,
+        "fir_max_taps": crate::correction::fir::MAX_TAPS,
         "test_tone": { "max_level_db": crate::correction::testtone::MAX_LEVEL_DB, "default_level_db": crate::correction::testtone::DEFAULT_LEVEL_DB, "max_seconds": crate::correction::testtone::MAX_SECONDS },
         "channels": 2,
     })))
@@ -2100,6 +2102,47 @@ async fn output_test_tone_stop(State(s): State<AppState>, Path(id): Path<String>
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(json!({ "stopped": stopped })))
+}
+
+/// Upload an impulse response (WAV/FLAC; the file name in `x-filename`) as the speaker's
+/// convolution filter. Refused when it would take more than a quarter of a CPU core here.
+async fn output_fir_put(State(s): State<AppState>, Path(id): Path<String>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> ApiResult<Value> {
+    let name = headers.get("x-filename").and_then(|v| v.to_str().ok()).unwrap_or("filter.wav").to_string();
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let fir = crate::correction::fir::decode_upload(&name, &body)?;
+        // timed on this machine at the highest common rate the speaker may play
+        let load = crate::correction::fir::load_on_this_machine(&fir, 96_000);
+        if load > crate::correction::fir::MAX_LOAD {
+            anyhow::bail!("this filter is too long for this machine ({} taps would take {:.0} % of a CPU core); shorten it", fir.taps, load * 100.0);
+        }
+        let out = zones.output(&id2).ok_or_else(|| anyhow::anyhow!("no such output: {id2}"))?;
+        let mut c = out.correction().map(|c| (*c).clone()).unwrap_or_default();
+        c.fir = Some(fir);
+        c.source = crate::correction::Source::Imported;
+        zones.set_correction(&id2, Some(c))
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_correction_get(State(s), Path(id)).await
+}
+
+async fn output_fir_delete(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let zones = s.zones.clone();
+    let id2 = id.clone();
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let out = zones.output(&id2).ok_or_else(|| anyhow::anyhow!("no such output: {id2}"))?;
+        let Some(c) = out.correction() else { return Ok(()) };
+        let mut c = (*c).clone();
+        c.fir = None;
+        zones.set_correction(&id2, Some(c))
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    output_correction_get(State(s), Path(id)).await
 }
 
 async fn output_correction_put(State(s): State<AppState>, Path(id): Path<String>, Json(c): Json<crate::correction::Correction>) -> ApiResult<Value> {
