@@ -2,11 +2,15 @@
 //!
 //! - [`account`]: your Spotify developer app's client ID and the account login (PKCE), with
 //!   the tokens.
-//! - [`web`]: the HTTP routes for Settings → Streaming → Spotify and the login.
+//! - [`devices`]: one Spotify Connect device per chosen speaker, each a hidden browser running
+//!   Spotify's Web Playback SDK, its sound captured into a protected live input.
+//! - [`web`]: the HTTP routes for Settings → Streaming → Spotify, the login and the player
+//!   pages' WebSocket.
 //!
 //! Catalog search and browsing (`crate::services::spotify`) read with this account's token.
 
 pub mod account;
+pub mod devices;
 pub mod web;
 
 use std::sync::Arc;
@@ -16,10 +20,18 @@ use crate::settings::Settings;
 /// Everything Spotify, shared by the routes.
 pub struct Spotify {
     pub account: Arc<account::Account>,
+    pub devices: Arc<devices::Devices>,
 }
 
 impl Spotify {
-    pub fn new(settings: Arc<Settings>) -> Arc<Self> {
-        Arc::new(Self { account: account::Account::new(settings) })
+    pub fn new(settings: Arc<Settings>, launch: devices::Launch) -> Arc<Self> {
+        let account = account::Account::new(settings.clone());
+        let devices = devices::Devices::new(settings, account.clone(), launch);
+        Arc::new(Self { account, devices })
+    }
+
+    /// Start the chosen devices (when the account is connected). Needs the tokio runtime.
+    pub fn start(&self) {
+        self.devices.reconcile();
     }
 }

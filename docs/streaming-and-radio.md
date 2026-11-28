@@ -29,8 +29,9 @@ Hearth can browse the TIDAL and Spotify catalogues next to your own library:
 - **Spotify plays through Hearth.** Hearth is becoming a Spotify Connect speaker: your zones
   appear as devices ("Hearth – Kitchen") in the Spotify app and play on every kind of speaker,
   Sonos included, in sync. This is being built
-  ([plan](../plan/spotify-connect.md)): the account login exists; the devices, what they
-  play, their controls and starting Spotify from Hearth's own pages follow. Spotify no
+  ([plan](../plan/spotify-connect.md)): the account login and the devices exist, but they
+  haven't been tried with a real Spotify account yet. Showing what they play in Now Playing,
+  their controls, and starting Spotify from Hearth's own pages follow. Spotify no
   longer plays through the Sonos app's account.
 
 ### Setting up
@@ -53,6 +54,21 @@ Settings → Streaming. Each service needs an app of your own in its developer d
      your password; it keeps a login token in its database, never in `hearth.toml` or logs.
 
   The catalogue region is your account's own. **Disconnect** logs Hearth out of Spotify.
+
+### Speakers in the Spotify app
+
+Under **Speakers in the Spotify app** (Settings → Streaming → Spotify), switch on the zones
+that should appear in the Spotify app and give each a name. Each one runs Spotify's own player
+in a hidden browser on the server (150–250 MB of memory each; on a Raspberry Pi 3, pick one).
+
+- The server needs **Chromium** (with Widevine, which Spotify's player needs) and
+  **PipeWire or PulseAudio**. Without them, see `spotify_browser` and `spotify_audio` in the
+  [configuration](configuration.md#spotify-devices).
+- What a device plays arrives as a live input, "Spotify (name)", that any zone can play.
+  Until a later update switches the zone by itself, pick that input on the zone.
+- Spotify's terms allow listening only, so this input can't be recorded.
+- The card shows each device's state: starting, in the Spotify app, or what went wrong (for
+  example "Premium is needed"). A browser that stops is started again.
 
 ## Other keys in Settings → Streaming
 

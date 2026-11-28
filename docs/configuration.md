@@ -78,6 +78,19 @@ want.
 | `snapcast_port` | `1704` | Port for Snapcast clients. |
 | `snapcast_announce` | `true` | Announce the Snapcast server over mDNS (`_snapcast._tcp`), so clients find it without an address. |
 
+## Spotify devices
+
+Speakers picked in Settings → Streaming → Spotify appear in the Spotify app
+([streaming](streaming-and-radio.md#tidal-and-spotify)). Each runs Spotify's player in a hidden
+browser whose sound Hearth captures.
+
+| Option | Default | What it does |
+|---|---|---|
+| `spotify_browser` | Chromium headless | How a device's browser starts (run with `sh -c`). `{url}`, `{profile}`, `{sink}` and `{alsa}` are filled in. For a virtual display: `xvfb-run -a chromium … {url}`. |
+| `spotify_audio` | `"pulse"` | `"pulse"`: a PipeWire/PulseAudio null sink per device, captured from its monitor. `"alsa-loopback"`: the `snd-aloop` kernel module (device N plays to `hw:Loopback,0,N`), for systems without PipeWire or PulseAudio. |
+| `spotify_capture` | `parec` / `arecord` | The command that captures a device's sound (raw 16-bit stereo 48 kHz on stdout); `{sink}` and `{alsa}` are filled in. |
+| `spotify_pactl` | `"pactl"` | The `pactl` that makes and removes the null sinks. |
+
 ## Bridges, phones and browsers
 
 | Option | Default | What it does |

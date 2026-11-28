@@ -176,6 +176,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/spotify/login", get(crate::spotify::web::login))
         .route("/api/spotify/callback", get(crate::spotify::web::callback))
         .route("/api/spotify/account", axum::routing::delete(crate::spotify::web::disconnect))
+        .route("/api/spotify/devices", axum::routing::put(crate::spotify::web::set_devices))
+        .route("/api/spotify/devices/{id}/socket", get(crate::spotify::web::socket))
         .route("/api/services", get(services_status))
         .route("/api/services/{svc}", post(service_configure).delete(service_remove))
         .route("/api/services/{svc}/search", get(service_search))
@@ -2510,7 +2512,7 @@ async fn inputs(State(s): State<AppState>, Query(q): Query<InputsQuery>) -> ApiR
             json!({
                 "id": i.id, "name": i.name, "device": i.device, "kind": i.kind,
                 "rate": i.rate, "channels": i.channels, "bits": i.bits,
-                "active": i.active, "listeners": i.listeners, "blocked_zones": blocked,
+                "active": i.active, "listeners": i.listeners, "blocked_zones": blocked, "protected": i.protected,
                 "enabled": true, "own": crate::inputs::is_ours(&i.id), "device_name": device_name,
                 "recognized": crate::recognize::get(&i.id),
                 "recording": crate::recorder::status(&i.id),

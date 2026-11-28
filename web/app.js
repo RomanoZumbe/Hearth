@@ -1152,6 +1152,12 @@ function onEvent(m) {
       clearTimeout(onEvent.ripTimer);
       onEvent.ripTimer = setTimeout(loadRips, 100);
       break;
+    case "spotify_changed": {
+      // the Spotify card's device states, while it is open
+      const card = document.getElementById("spotify-settings");
+      if (card) { clearTimeout(onEvent.spTimer); onEvent.spTimer = setTimeout(() => paintSpotifyDevices(card), 150); }
+      break;
+    }
     case "drafts_changed":
       setDraftBadge(m.count);
       if (RECS.size) loadRecordings();
@@ -1406,7 +1412,10 @@ function recSlot(inputId, cls = "") {
 function paintRecSlots() { for (const el of document.querySelectorAll(".rec-slot")) paintRecSlot(el); tickRecs(); }
 function paintRecSlot(el) {
   const id = el.dataset.recInput, r = RECS.get(id);
-  const name = liveInputs.find((i) => i.id === id)?.name || "this input";
+  const input = liveInputs.find((i) => i.id === id);
+  const name = input?.name || "this input";
+  // protected inputs (Spotify) are only listened to, never recorded
+  if (input?.protected && !r) { el.replaceChildren(); return; }
   if (r) {
     const stop = async (e) => {
       e.stopPropagation();
@@ -8344,7 +8353,55 @@ async function renderSpotifySettings(card) {
       h("li", {}, "Copy the app's Client ID here (no secret is needed)."),
       h("li", {}, "Connect your account: you log in on Spotify's own page.")),
     h("label", {}, "Client ID", id),
-    h("div", { class: "actions" }, save, connect, disconnect));
+    h("div", { class: "actions" }, save, connect, disconnect),
+    spotifyDevicesBox(info));
+}
+
+const SP_STATE = { waiting: "Waits for the Spotify login", starting: "Starting…", running: "Starting Spotify…", ready: "In the Spotify app", restarting: "Restarting", error: "Not working" };
+
+/// Which speakers appear in the Spotify app (one hidden browser each), with their names.
+function spotifyDevicesBox(info) {
+  const zones = [...S.zones.values()].filter((z) => z.outputs.length).sort((a, b) => a.name.localeCompare(b.name));
+  const byOutput = new Map(info.devices.map((d) => [d.output, d]));
+  const rows = zones.map((z) => ({ output: z.outputs[0].id, label: z.name, sub: z.outputs.length > 1 ? `plays on ${z.outputs[0].name}` : "" }));
+  for (const d of info.devices) if (!rows.some((r) => r.output === d.output)) rows.push({ output: d.output, label: d.output, sub: "speaker not connected" });
+  const lines = rows.map((r) => {
+    const d = byOutput.get(r.output);
+    const on = h("input", { type: "checkbox", checked: !!d, "aria-label": `${r.label} in Spotify` });
+    const name = h("input", { value: d?.name || `Hearth – ${r.label}`, maxlength: 60, "aria-label": `Spotify name for ${r.label}` });
+    return { r, on, name, el: h("div", { class: "device-row sp-dev", "data-output": r.output },
+      h("label", { class: "switch" }, on, h("span", { class: "track" })),
+      h("div", { class: "grow", style: { minWidth: 0 } },
+        h("div", { class: "ellipsis", style: { fontWeight: 600 } }, r.label, r.sub ? h("span", { class: "small muted" }, ` · ${r.sub}`) : null),
+        name),
+      h("div", { class: "small sp-dev-state", "data-output": r.output }, spotifyStateText(d))) };
+  });
+  const save = h("button", { class: "btn small primary" }, "Save devices");
+  save.addEventListener("click", async () => {
+    const list = lines.filter((l) => l.on.checked).map((l) => ({ output: l.r.output, name: l.name.value }));
+    await attempt(() => api("/spotify/devices", { method: "PUT", body: list }), list.length ? "Spotify devices saved" : "Spotify devices removed");
+  });
+  return h("div", { class: "sp-devices" },
+    h("div", { class: "section-title" }, "Speakers in the Spotify app"),
+    h("p", { class: "small muted" },
+      "Each speaker you pick appears in the Spotify app under its name and plays what you start there. Each one runs a hidden browser with Spotify's own player (150–250 MB of memory): on a Raspberry Pi 3, pick one. The sound is only listened to, never recorded."),
+    info.account.connected ? null : h("p", { class: "small muted" }, "They start once your Spotify account is connected."),
+    rows.length ? h("div", { class: "device-list" }, lines.map((l) => l.el)) : h("div", { class: "empty" }, "No speakers yet."),
+    h("div", { class: "actions" }, save));
+}
+
+function spotifyStateText(d) {
+  if (!d) return "";
+  const s = SP_STATE[d.state] || d.state;
+  return d.error && d.state !== "ready" ? `${s}: ${d.error}` : s;
+}
+
+/// Refresh the devices' states on the Spotify card (keeps what is being typed).
+async function paintSpotifyDevices(card) {
+  let info;
+  try { info = await api("/spotify"); } catch { return; }
+  const byOutput = new Map(info.devices.map((d) => [d.output, d]));
+  for (const el of card.querySelectorAll(".sp-dev-state")) el.textContent = spotifyStateText(byOutput.get(el.dataset.output));
 }
 
 // ---------- themes ----------

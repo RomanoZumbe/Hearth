@@ -182,7 +182,8 @@ async fn main() -> Result<()> {
     if cfg.capture {
         hearth::capture::register_local(&cfg.name);
     }
-    let spotify = hearth::spotify::Spotify::new(settings.clone());
+    let spotify = hearth::spotify::Spotify::new(settings.clone(), hearth::spotify::devices::Launch::from_config(&cfg));
+    spotify.start();
     let services = hearth::services::Services::new(settings.clone(), spotify.account.clone());
     // HTTPS next to HTTP; a bad certificate only disables HTTPS.
     let tls = cfg.https_listen.as_ref().and_then(|listen| {

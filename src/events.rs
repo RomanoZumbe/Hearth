@@ -51,6 +51,9 @@ pub enum Event {
     DraftsChanged { count: i64 },
     /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
     RipsChanged,
+    /// The Spotify account or a Spotify device changed (started, ready, stopped, failed):
+    /// clients read `/api/spotify`.
+    SpotifyChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

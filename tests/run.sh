@@ -140,6 +140,22 @@ suite_spotify() {
         server basic "null_outputs = 1"
     run python3 tests/api/spotify.py "$WORK/services-fake.json"
 }
+# Spotify Connect plan, phase 3: devices. A fake browser (instead of Chromium with the SDK) on
+# the player page's socket, fake pactl and capture: sinks are files, nothing reaches the
+# desktop's sound system; zones play on virtual outputs only.
+spotify_server() {
+    SINKS="$WORK/sinks-$$-$SUITE"; mkdir -p "$SINKS"
+    BLOG="$WORK/fake-browser-$$-$SUITE.log"; PLOG="$WORK/pactl-$$-$SUITE.log"
+    fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
+    HEARTH_FAKE_SINKS="$SINKS" HEARTH_FAKE_BROWSER_LOG="$BLOG" \
+    HEARTH_SPOTIFY_ACCOUNTS=http://127.0.0.1:18600/spotify/accounts HEARTH_SPOTIFY_API=http://127.0.0.1:18600/spotify/v1 \
+        server basic "null_outputs = 2" \
+        "spotify_browser = \"node $ROOT/tests/fakes/fake_browser.mjs {url}\"" \
+        "spotify_capture = \"python3 $ROOT/tests/fakes/fake_parec.py $SINKS/{sink}\"" \
+        "spotify_pactl = \"python3 $ROOT/tests/fakes/fake_pactl.py $PLOG\""
+}
+suite_spotifydevices() { spotify_server; run python3 tests/api/spotifydevices.py "$SINKS" "$BLOG" "$PLOG"; }
+suite_spotifygui() { spotify_server; SINKS="$SINKS" BLOG="$BLOG" run node tests/ui/spotify.mjs web; }
 suite_pair()     {
     fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
     server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES"
@@ -593,7 +609,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify pair"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"

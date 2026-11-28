@@ -30,6 +30,8 @@ version 0 and may change.
 | GET / PUT | `/api/spotify` | the Spotify account (no tokens) and its devices; PUT `{client_id}` |
 | GET | `/api/spotify/login?origin=` | starts the account login (PKCE): redirects to Spotify; `/api/spotify/callback` finishes it |
 | DELETE | `/api/spotify/account` | log out of Spotify |
+| PUT | `/api/spotify/devices` | `[{output, name}]`: which speakers appear in the Spotify app (at most 8) |
+| GET (WebSocket) | `/api/spotify/devices/{id}/socket?key=` | a device's player page (its secret key only) |
 | GET | `/api/services/{svc}/search?q=`, `/albums/{id}`, `/artists/{id}` | catalog |
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
 | POST | `/api/zones/{id}/play_service` | `{service, kind: album\|track, id, start}`: TIDAL on Sonos zones only |
