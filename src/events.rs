@@ -75,6 +75,10 @@ pub enum Event {
     /// A plugin backend's notification: shown as a toast to `user` (a user id), or to everyone
     /// when None.
     PluginNotice { plugin: String, title: String, body: String, user: Option<i64> },
+    /// A plugin backend's message to its own web part (`hearth.messages.on` in the browsers that
+    /// run the plugin): free JSON from `hearth_message`, at most 16 KB. Every client gets it;
+    /// the web app hands it only to that plugin.
+    PluginMessage { plugin: String, data: serde_json::Value },
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

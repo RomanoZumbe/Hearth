@@ -9,6 +9,9 @@ state of its bridge's zone; playing an album sends the title and a cover (or "no
 a turn changes the zone's volume (on the bridge's silent fake device) and is acknowledged with
 its seq, within 0–100; a press pauses; the menu (long press) opens, a favourite album chosen
 there plays on the zone; levels come while it plays; keep-alive pings keep the knob awake;
+kiosk mode (phase 5; the bridge has a screen): the menu offers "Drive the screen", the knob
+gets its kiosk face, turns, presses and long presses become messages to that screen's web part
+(plugin_message on /api/ws) instead of volume and playback, a double press ends it;
 switching the plugin off closes the port. Never touches a real serial device or speaker.
 argv: work dir."""
 import json, os, select, subprocess, sys, time, urllib.error, urllib.request
@@ -111,11 +114,72 @@ class Knob:
 knob = Knob(m)
 
 
+class Events:
+    """The server's event stream (/api/ws), read in the background: just enough WebSocket
+    (the server's frames are unmasked) to see the plugin's messages to its web part."""
+
+    def __init__(self):
+        import socket, threading
+        host, p = B.split("//")[1].split(":")
+        self.s = socket.create_connection((host, int(p)), timeout=10)
+        self.s.sendall(("GET /api/ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += self.s.recv(1)
+        self.got, self.buf = [], b""
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def take(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise EOFError
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def run(self):
+        self.s.settimeout(None)
+        try:
+            while True:
+                b0, b1 = self.take(2)
+                n = b1 & 0x7F
+                if n == 126:
+                    n = int.from_bytes(self.take(2), "big")
+                elif n == 127:
+                    n = int.from_bytes(self.take(8), "big")
+                payload = self.take(n)
+                if b0 & 0x0F == 1:
+                    try:
+                        self.got.append(json.loads(payload))
+                    except ValueError:
+                        pass
+        except (EOFError, OSError):
+            pass
+
+    def wait_for(self, pred, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            for e in list(self.got):
+                if pred(e):
+                    self.got.remove(e)
+                    return e
+            time.sleep(0.05)
+        return None
+
+
+def kiosk_msg(op):
+    return lambda e: e.get("type") == "plugin_message" and e.get("plugin") == "knob" and e["data"].get("kind") == "kiosk" and e["data"].get("op") == op and e["data"].get("bridge") == "pi"
+
+
 def zone_of(output):
     return next((z for z in get("/api/zones") if any(o["id"] == output for o in z["outputs"])), None)
 
 
-br = subprocess.Popen([BIN, "--server", f"127.0.0.1:{EP_PORT}", "--name", "Pi", "--id", "pi", "--state", os.path.join(TMP, "state.json"), "--no-system-sound", "--no-inputs"],
+br = subprocess.Popen([BIN, "--server", f"127.0.0.1:{EP_PORT}", "--name", "Pi", "--id", "pi", "--state", os.path.join(TMP, "state.json"), "--no-system-sound", "--no-inputs",
+                       # a screen shows Hearth here (the Pi's kiosk): the knob can drive it
+                       "--display-file", os.path.join(TMP, "screen.json")],
                       env=env, stdout=open(LOG, "a"), stderr=subprocess.STDOUT)
 try:
     b = wait(lambda: next((x for x in get("/api/bridges") if x["id"] == "pi" and x.get("online")), None), 20)
@@ -211,6 +275,35 @@ try:
     knob.send({"t": "menu_back"})
     check("menu back closes the main menu", knob.wait_for(lambda x: x.get("t") == "menu" and x.get("close")) is not None)
     call("POST", f"/api/zones/{zone_of(OUT)['id']}/control", {"action": "stop"})
+
+    # ---- kiosk mode (knob plan, phase 5): the knob drives its bridge's screen
+    ev = Events()
+    knob.mark()
+    knob.send({"t": "long_press"})
+    menu = knob.wait_for(lambda x: x.get("t") == "menu" and x.get("items"))
+    ids = [i["id"] for i in menu["items"]] if menu else []
+    check("kiosk: the menu offers driving the screen (its bridge has one)", "kiosk" in ids, ids)
+    knob.send({"t": "menu_select", "id": "kiosk", "index": ids.index("kiosk") if "kiosk" in ids else 0})
+    st = knob.wait_for(lambda x: x.get("t") == "state" and x.get("mode") == "kiosk")
+    check("…the knob switches to its kiosk face", st is not None, knob.got[-4:])
+    check("…and the screen of its bridge is told to start", ev.wait_for(kiosk_msg("start")) is not None, ev.got[-3:])
+    v0 = zone_of(OUT)["outputs"][0]["volume"]
+    knob.send({"t": "turn", "steps": 2, "speed": 1, "seq": 9})
+    mv = ev.wait_for(kiosk_msg("move"))
+    check("kiosk: a turn moves the focus (2 items) instead of the volume", mv and mv["data"]["steps"] == 2 and zone_of(OUT)["outputs"][0]["volume"] == v0, (mv, v0, zone_of(OUT)["outputs"][0]["volume"]))
+    state0 = zone_of(OUT)["state"]
+    knob.send({"t": "press"})
+    check("kiosk: a press opens what has the focus (playback untouched)", ev.wait_for(kiosk_msg("activate")) is not None and zone_of(OUT)["state"] == state0)
+    knob.mark()
+    knob.send({"t": "long_press"})
+    check("kiosk: a long press goes back (no menu on the knob)", ev.wait_for(kiosk_msg("back")) is not None and knob.wait_for(lambda x: x.get("t") == "menu" and x.get("items"), 1) is None)
+    knob.mark()
+    knob.send({"t": "double_press"})
+    check("kiosk: a double press leaves: the screen is told to stop", ev.wait_for(kiosk_msg("stop")) is not None)
+    check("…and the knob shows its normal faces again", knob.wait_for(lambda x: x.get("t") == "state" and x.get("mode") == "normal") is not None)
+    knob.send({"t": "turn", "steps": 1, "speed": 1, "seq": 10})
+    st = knob.wait_for(lambda x: x.get("t") == "state" and x.get("ack") == 10)
+    check("…turns change the volume again", st and st["volume"] == min(100, v0 + 2), (st, v0))
 
     # ---- off
     call("PUT", "/api/plugins/knob", {"enabled": False})

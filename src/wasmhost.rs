@@ -480,6 +480,7 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_kv_set", 3, &data, hearth_kv_set),
         func("hearth_schedule", 2, &data, hearth_schedule),
         func("hearth_notify", 1, &data, hearth_notify),
+        func("hearth_message", 1, &data, hearth_message),
         func("hearth_http", 1, &data, hearth_http),
         func("hearth_get", 1, &data, hearth_get),
         func("hearth_zone", 3, &data, hearth_zone),
@@ -611,6 +612,24 @@ host_fn!(hearth_notify(data: Ctx; body: String) -> String {
         }
         let _ = c.events.send(Event::PluginNotice { plugin: c.id.clone(), title, body: text, user: v["user"].as_i64() });
         String::new()
+    })
+});
+
+// A message from the backend to the plugin's own web part (`hearth.messages.on` in the
+// browsers running it), e.g. the knob driving a kiosk screen. No permission: it only reaches
+// the plugin's own code. JSON, at most 16 KB.
+host_fn!(hearth_message(data: Ctx; body: String) -> String {
+    with_ctx(&data, |c| {
+        if body.len() > 16 * 1024 {
+            return "error: a message is at most 16 KB".into();
+        }
+        match serde_json::from_str::<Value>(&body) {
+            Ok(v) => {
+                let _ = c.events.send(Event::PluginMessage { plugin: c.id.clone(), data: v });
+                String::new()
+            }
+            Err(e) => format!("error: not JSON: {e}"),
+        }
     })
 });
 

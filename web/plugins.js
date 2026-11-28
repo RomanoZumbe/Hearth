@@ -22,6 +22,7 @@ const reg = {
   menu: new Map(), // key → { owner, label, icon, run, when }
 };
 const events = new Map(); // key → { owner, type, fn }
+const messages = new Map(); // key → { owner, fn }: the plugin backend's messages to its web part
 const zoneFns = new Map(); // key → { owner, fn }
 const errors = new Map(); // owner → last error message
 const changeFns = new Set();
@@ -93,9 +94,16 @@ export const settingsTabs = () => [...reg.tabs.entries()].map(([key, t]) => ({ k
 export const trackMenu = () => [...reg.menu.values()];
 export function runMenu(item, track) { guard(item.owner, item.run, track); }
 
-/** Server events, after the app has handled them. */
+/** Server events, after the app has handled them. A plugin's messages from its backend
+ *  (`plugin_message`) go only to that plugin: to its `messages.on` handlers (with the data),
+ *  and to its own `events.on` handlers. */
 export function emitEvent(m) {
-  for (const e of events.values()) if (e.type === "*" || e.type === m?.type) guard(e.owner, e.fn, m);
+  const own = m?.type === "plugin_message" ? m.plugin : null;
+  for (const e of events.values()) {
+    if (own != null && e.owner !== own) continue;
+    if (e.type === "*" || e.type === m?.type) guard(e.owner, e.fn, m);
+  }
+  if (own != null) for (const e of messages.values()) if (e.owner === own) guard(e.owner, e.fn, m.data);
 }
 /** The selected zone (or its state) changed. */
 let lastZoneKey = "";
@@ -108,18 +116,71 @@ export function emitZone(z) {
 
 /** Remove everything an owner registered (a plugin switched off). */
 export function removeOwner(owner) {
-  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, zoneFns]) {
+  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, messages, zoneFns]) {
     for (const [k, v] of map) if (v.owner === owner) map.delete(k);
   }
   for (const items of reg.slots.values()) for (const [k, v] of items) if (v.owner === owner) items.delete(k);
+  if (focusState?.owner === owner) focusStop();
   changed();
 }
 /** Owners with anything registered (for tests and Settings). */
 export function owners() {
   const s = new Set();
-  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, zoneFns]) for (const v of map.values()) s.add(v.owner);
+  for (const map of [reg.routes, reg.visualizers, reg.tabs, reg.menu, events, messages, zoneFns]) for (const v of map.values()) s.add(v.owner);
   for (const items of reg.slots.values()) for (const v of items.values()) s.add(v.owner);
   return s;
+}
+
+// ---------- focus navigation (hearth.ui.focus) ----------
+//
+// Moving a visible focus ring through what can be clicked on the page with a few inputs only
+// (a knob: turn, press, long press; a remote's arrows): for screens without a pointer, such as
+// a bridge's kiosk. Generic: it knows nothing about the device driving it. One at a time.
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+export const FOCUS_CLASS = "hearth-focus";
+let focusState = null; // { owner, root, el }
+
+function shownEl(el) {
+  if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const cs = n.ownerDocument.defaultView.getComputedStyle(n);
+    if (cs.display === "none" || cs.visibility === "hidden") return false;
+  }
+  return true;
+}
+function focusRoot() {
+  const r = focusState?.root;
+  const el = typeof r === "function" ? r() : r;
+  // an open dialog (modal, popover) takes the focus first
+  return document.querySelector(".modal-back .modal, .popover") || el || document.querySelector("#view") || document.body;
+}
+/** What the focus can land on now, in page order. */
+export function focusables() {
+  return [...focusRoot().querySelectorAll(FOCUSABLE)].filter(shownEl);
+}
+function focusSet(el) {
+  // counts as using the screen (a kiosk stays on the page instead of going back after idle)
+  try { window.dispatchEvent(new Event("hearth:input")); } catch { /* no window */ }
+  focusState.el?.classList.remove(FOCUS_CLASS);
+  focusState.el = el || null;
+  if (!el) return;
+  el.classList.add(FOCUS_CLASS);
+  try { el.focus({ preventScroll: true }); } catch { /* not focusable */ }
+  el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+function focusStop() {
+  focusState?.el?.classList.remove(FOCUS_CLASS);
+  focusState = null;
+}
+function focusMove(n) {
+  const list = focusables();
+  if (!list.length) return focusSet(null);
+  let i = list.indexOf(focusState.el);
+  // the page changed under it (a new view): start at the first item again
+  i = i < 0 ? (n > 0 ? -1 : 0) : i;
+  const next = Math.max(0, Math.min(list.length - 1, i + n));
+  focusSet(list[next]);
 }
 
 // ---------- registering (also used by the app for its built-in parts) ----------
@@ -137,7 +198,8 @@ export function addVisualizer(owner, v) {
 /**
  * The API for one owner (a plugin id). Version 1:
  * routes.add, slots.add, visualizers.add, menus.track, settings.tab, events.on, zone, onZone,
- * api, backend, ui { h, icon, toast, modal, menu }, plus (phase 2) storage and settings values.
+ * api, backend, ui { h, icon, toast, modal, menu, focus }, messages.on (the backend's messages),
+ * kiosk (on a bridge's screen), plus (phase 2) storage and settings values.
  */
 export function makeApi(owner, extra = {}) {
   if (!host) throw new Error("plugins: the app hasn't started");
@@ -183,6 +245,11 @@ export function makeApi(owner, extra = {}) {
     menus: Object.freeze(menus),
     settings: Object.freeze(settings),
     events: Object.freeze({ on: (type, fn) => on(events, { owner, type: String(type || "*"), fn }) }),
+    /** fn(data) for each message the plugin's backend sends with `hearth_message` (the SDK's
+     *  `message`). Every browser running the plugin gets every message. */
+    messages: Object.freeze({ on: (fn) => on(messages, { owner, fn }) }),
+    /** On a bridge's screen (the Pi kiosk): { output, bridge } of that screen; else null. */
+    kiosk: extra.kiosk ? Object.freeze({ ...extra.kiosk }) : null,
     zone: () => host.zone(),
     /** fn(zone) now and whenever the selected zone (or its state) changes. */
     onZone: (fn) => {
@@ -196,6 +263,30 @@ export function makeApi(owner, extra = {}) {
     api: (path, opts) => host.api(path, opts),
     backend: (path = "", opts) => host.api(`/plugins/${owner}/${String(path).replace(/^\//, "")}`, opts),
     storage: extra.storage || null,
-    ui: Object.freeze({ h: host.h, icon: host.icon, toast: host.toast, modal: host.modal, menu: host.menu, render: host.render }),
+    ui: Object.freeze({
+      h: host.h, icon: host.icon, toast: host.toast, modal: host.modal, menu: host.menu, render: host.render,
+      /** A visible focus ring moved through what can be clicked on the page (screens without a
+       *  pointer): start({ root? }), move(n) (±items), activate() (a click), back() (the
+       *  previous page), stop(), active(), current(). One at a time; starting takes it over. */
+      focus: Object.freeze({
+        start(opts = {}) {
+          focusStop();
+          focusState = { owner, root: opts.root || null, el: null };
+          focusMove(0);
+          return focusState.el;
+        },
+        move(n = 1) { if (focusState) focusMove(Math.trunc(Number(n)) || 0); return focusState?.el || null; },
+        activate() {
+          const el = focusState?.el;
+          if (!el || !el.isConnected) return false;
+          el.click();
+          return true;
+        },
+        back() { if (focusState) { focusSet(null); history.back(); } },
+        stop() { if (focusState?.owner === owner) focusStop(); },
+        active: () => focusState?.owner === owner,
+        current: () => (focusState?.owner === owner ? focusState.el : null),
+      }),
+    }),
   });
 }
