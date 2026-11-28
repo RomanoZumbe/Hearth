@@ -122,6 +122,8 @@ async fn main() -> Result<()> {
     if cfg.mpd || !cfg.mpd_hosts.is_empty() {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
     }
+    // Home Assistant's media players as outputs (idle until set up in Settings)
+    hearth::homeassistant::start(zones.settings().clone(), zones.clone(), hub.clone(), events.clone(), http_port);
     hearth::metadata::set_contact(cfg.metadata_contact.clone());
     hearth::eqassign::init(zones.settings().clone(), lib.clone());
     {

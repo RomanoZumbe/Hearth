@@ -1543,9 +1543,11 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "tungstenite",
  "ureq",
  "walkdir",
  "wasmtime",
+ "webpki-roots",
 ]
 
 [[package]]

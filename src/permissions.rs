@@ -229,6 +229,8 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path.starts_with("/api/serial")
         || path.starts_with("/api/links")
         || path.starts_with("/api/linked")
+        // Home Assistant's address and token: reading them too needs the Settings ability
+        || path.starts_with("/api/homeassistant")
     {
         return Dynamic;
     }

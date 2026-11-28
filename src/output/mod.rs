@@ -1,6 +1,7 @@
 //! Audio outputs ("devices"). An output is something a zone can play to; a sink is an open
 //! stream to it that the zone's player writes PCM into.
 
+pub mod ha;
 pub mod local;
 pub mod mpd;
 pub mod net;
@@ -28,6 +29,8 @@ pub enum OutputKind {
     Cast,
     /// A Snapcast client (`snapclient`), following Hearth's clock.
     Snapcast,
+    /// A Home Assistant media player (`crate::homeassistant`).
+    Ha,
     Null,
 }
 
@@ -276,7 +279,7 @@ impl Output {
             correction_latency_ms: self.correction_latency_ns() as f64 / 1e6,
             latency_ms: self.latency_ms(),
             latency_basis: (self.latency_ms() != 0).then(|| if self.latency_after_position() { "position" } else { "stream" }),
-            recalibrate: !self.synced && matches!(self.kind, OutputKind::Mpd | OutputKind::Upnp) && self.latency_ms() != 0 && !self.latency_after_position(),
+            recalibrate: !self.synced && matches!(self.kind, OutputKind::Mpd | OutputKind::Upnp | OutputKind::Ha) && self.latency_ms() != 0 && !self.latency_after_position(),
             sync_offset_ms: self.sync_offset_ms(),
             bridge: crate::bridge::of_output(&self.id).map(str::to_string),
             volume_control: self.volume_control(),
