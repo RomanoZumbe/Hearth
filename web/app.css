@@ -818,6 +818,9 @@ html.np-expanded .np-title { font-size: clamp(32px, 5.5vw, 76px); }
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: calc(10px * var(--space)); }
 .pl-card { display: flex; align-items: center; gap: calc(12px * var(--space)); padding: calc(12px * var(--space)); border-radius: var(--radius); background: var(--bg-raised); border: 1px solid var(--line); color: inherit; text-decoration: none; }
 .pl-card:hover { border-color: var(--accent); }
+/* Spotify Connect: the pill in the player bar, playlist covers in "Your Spotify" */
+.live-pill.sp-pill { background: #1db954; color: #04130a; }
+.sp-pl img.pl-icon { width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-sm); }
 .pl-icon { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); }
 .pl-icon svg { width: 22px; height: 22px; }
 .pl-name { font-weight: 600; }

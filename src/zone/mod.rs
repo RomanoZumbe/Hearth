@@ -335,6 +335,10 @@ pub struct ZoneSnapshot {
     /// The live input this zone plays, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
+    /// What Spotify plays when that input is one of Hearth's Spotify devices: the upcoming
+    /// tracks, shuffle and repeat (see `crate::spotify::playback`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spotify: Option<crate::spotify::playback::Info>,
     /// Party mode: its settings and requests (see `crate::party`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub party: Option<crate::party::Info>,
@@ -399,6 +403,7 @@ impl ZoneState {
             party: crate::party::info(id),
             session: crate::sessions::info(id),
             input: self.input_id().map(str::to_string),
+            spotify: self.input_id().and_then(crate::spotify::playback::info),
             streaming: crate::output::upnp::sonos_group(&self.outputs).is_some(),
             custom_name: self.names.name(&self.outputs) != self.names.default_name(&self.outputs),
             sleep: self.sleep,

@@ -1,7 +1,7 @@
 # Plan: Spotify Connect plugin
 
-Status: phases 2–3 done (2026-11-28, built and tested against fakes); phase 1 (the real check
-with your Spotify app and account) and phases 4–7 planned.
+Status: phases 2–5 done (2026-11-28, built and tested against fakes); phase 1 (the real check
+with your Spotify app and account) still to do; phases 6–7 planned.
 
 ## Context
 You want Hearth to be a **player target in the Spotify app**: pick "Hearth – Living Room" in
@@ -257,11 +257,55 @@ even when the server is small. It is the last phase, optional.
    - **Tests:** API and UI suites with the fake page (state shown, controls round-trip, the
      switch-over, volume mirrored on fake devices only, never real speakers).
 
+   **Done, as built (2026-11-28), against fakes (phases 4 and 5 share one commit):**
+   - **Which zone (decided here):** the zone that holds the device's speaker right now, so it
+     follows grouping (`src/spotify/playback.rs`).
+   - **State:** the page forwards the SDK's `player_state_changed` made small
+     (`compact()` in `web/spotify/player.js`: paused, position, shuffle, repeat, track, next
+     tracks). Hearth passes the track to `crate::recognize` for the device's input (Now
+     Playing, player bar, the plays history), and keeps the upcoming tracks, shuffle and
+     repeat for the zone snapshot (`spotify`).
+   - **Switch-over:** Spotify starts → that zone switches to the input; paused in the app →
+     the zone pauses; the zone plays something else, or is paused or stopped by anyone →
+     Spotify is paused. Guards of 4 s after either side changed the state keep them from
+     fighting while a command is on its way.
+   - **Controls:** play/pause, next, previous and seek on such a zone go to the page
+     (`{type:"cmd"}`); shuffle and repeat through the Web API (`src/spotify/webapi.rs`).
+   - **Volume:** the page polls the SDK's volume (what the app's slider set, 2×/s). The capture
+     multiplies by 1/volume, so the music reaches Hearth at full level. With "Spotify controls
+     the zone volume" (kv `spotify_options`, on by default) the zone's outputs follow the
+     slider and Hearth's changes go back to it (`setVolume`); off, the slider changes nothing.
+     **Decided here:** when Spotify takes over a zone, the zone's volume wins (it is sent to the
+     slider), so nothing starts loud.
+   - **Web app:** a green "Spotify" pill instead of LIVE, shuffle/repeat/seek usable, the queue
+     page shows Spotify's upcoming tracks read-only.
+   - **Tests:** `spotifyplay` (API) and `spotifyplaygui` (UI). The fake browser now plays like
+     the SDK (three tracks, commands applied, the tone scaled by the volume and silent while
+     paused) and reads "the Spotify app" from a control file.
+   - **For phase 1 to verify:** that `player_state_changed` arrives in a headless browser; the
+     SDK's `getVolume` really follows the app's slider; the delay between Spotify's pause and
+     silence at the speakers (the guards assume < 4 s).
+
 5. **Play from Hearth.**
    - "Play on <zone>" and "Move here" through the Web API.
    - Spotify playlists and the user's library in Hearth.
    - Links play through devices.
    - **Tests:** fake Web API asserts the device id and URIs; UI buttons.
+
+   **Done, as built (2026-11-28), against fakes:**
+   - **Routes:** `POST /api/zones/{id}/spotify/play` (`{kind: album|playlist|artist|track, id,
+     start}` → `PUT /me/player/play?device_id=…` with a context and offset, or the track's
+     URI), `POST /api/zones/{id}/spotify/transfer` (Move here: `PUT /me/player`), `GET
+     /api/spotify/library` (playlists and saved albums, up to 200 each), `GET
+     /api/spotify/playlists/{id}` (up to 300 tracks). The zone's device must be ready; a zone
+     without one gets a 409 saying how to add one. The zone switches to the input at once.
+   - **Web app:** Play on Spotify albums, tracks and links starts them on the current zone's
+     device; "Your Spotify" (`#/spotify`, linked from Playlists) with the playlists, saved
+     albums and Move here; a playlist page with Play and "play from here".
+   - **Tests:** in `spotifyplay` and `spotifyplaygui`; the fake Web API logs PUTs with their
+     bodies and has playlists and saved albums.
+   - **For phase 1 to verify:** that development-mode apps may still call `/me/player/*`,
+     `/me/playlists`, `/playlists/{id}/tracks` and `/me/albums` (the February 2026 changes).
 
 6. **As a built-in plugin.**
    - When the plugin system (plugins plan, phases 1–2) exists: register the Spotify pages,

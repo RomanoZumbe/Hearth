@@ -155,6 +155,9 @@ struct SinkCapture {
     cmd: String,
     child: Mutex<Option<Child>>,
     generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Gain (f32 bits) that undoes the SDK's volume, so the music arrives at full level
+    /// ([`crate::spotify::playback`]).
+    gain: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Backend for SinkCapture {
@@ -170,10 +173,19 @@ impl Backend for SinkCapture {
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("capture has no stdout"))?;
         let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let generation = self.generation.clone();
+        let gain = self.gain.clone();
         *self.child.lock() = Some(child);
         std::thread::Builder::new().name("capture-spotify".into()).spawn(move || {
+            let mut scaled: Vec<f32> = Vec::new();
             capture::read_chunks(stdout, |chunk| {
-                src.publish(chunk);
+                let g = f32::from_bits(gain.load(Ordering::Relaxed));
+                if (g - 1.0).abs() < 1e-4 {
+                    src.publish(chunk);
+                } else {
+                    scaled.clear();
+                    scaled.extend(chunk.iter().map(|x| (x * g).clamp(-1.0, 1.0)));
+                    src.publish(&scaled);
+                }
                 generation.load(Ordering::SeqCst) == my_gen
             });
             if generation.load(Ordering::SeqCst) == my_gen {
@@ -270,10 +282,19 @@ pub struct Device {
     /// again under the same id (renamed) waits for it.
     finished: watch::Sender<bool>,
     /// Messages to the player page, while it is connected.
-    page: Mutex<Option<(u64, mpsc::UnboundedSender<String>)>>,
+    pub(crate) page: Mutex<Option<(u64, mpsc::UnboundedSender<String>)>>,
+    /// What Spotify plays here, and the guards of the zone switch-over.
+    pub(crate) local: Mutex<crate::spotify::playback::Local>,
+    /// Gain undoing the SDK's volume in the capture (f32 bits).
+    pub(crate) gain: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Device {
+    /// Its live input.
+    pub fn input(&self) -> String {
+        format!("spotify:{}", self.id)
+    }
+
     pub fn status(&self) -> DeviceStatus {
         self.status.lock().clone()
     }
@@ -335,7 +356,9 @@ impl Device {
 
 /// All devices.
 pub struct Devices {
-    settings: Arc<Settings>,
+    pub(crate) settings: Arc<Settings>,
+    /// Hearth's zones, once attached ([`Devices::attach`]).
+    pub(crate) zones: std::sync::OnceLock<Arc<crate::zone::ZoneManager>>,
     account: Arc<Account>,
     launch: Launch,
     running: Mutex<HashMap<String, Arc<Device>>>,
@@ -352,7 +375,7 @@ fn random_key() -> String {
 
 impl Devices {
     pub fn new(settings: Arc<Settings>, account: Arc<Account>, launch: Launch) -> Arc<Self> {
-        Arc::new(Self { settings, account, launch, running: Mutex::new(HashMap::new()), cleaned: tokio::sync::OnceCell::new() })
+        Arc::new(Self { settings, zones: std::sync::OnceLock::new(), account, launch, running: Mutex::new(HashMap::new()), cleaned: tokio::sync::OnceCell::new() })
     }
 
     pub fn confs(&self) -> Vec<DeviceConf> {
@@ -387,6 +410,11 @@ impl Devices {
 
     pub fn get(&self, id: &str) -> Option<Arc<Device>> {
         self.running.lock().get(id).cloned()
+    }
+
+    /// Every running device.
+    pub fn running_devices(&self) -> Vec<Arc<Device>> {
+        self.running.lock().values().cloned().collect()
     }
 
     /// Every chosen device with its state (devices waiting for the login included).
@@ -447,6 +475,8 @@ impl Devices {
                 stop,
                 finished: watch::channel(false).0,
                 page: Mutex::new(None),
+                local: Mutex::new(Default::default()),
+                gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             });
             let before = stopping.remove(&id);
             running.insert(id, dev.clone());
@@ -507,7 +537,7 @@ impl Devices {
             format!("Spotify ({})", dev.conf.name),
             "Spotify".into(),
             LoopRule::None,
-            Box::new(SinkCapture { cmd: capture_cmd, child: Mutex::new(None), generation: Arc::new(std::sync::atomic::AtomicU64::new(0)) }),
+            Box::new(SinkCapture { cmd: capture_cmd, child: Mutex::new(None), generation: Arc::new(std::sync::atomic::AtomicU64::new(0)), gain: dev.gain.clone() }),
         ));
         let profile = launch.profiles.join(&dev.id);
         let _ = std::fs::create_dir_all(&profile);
@@ -581,6 +611,7 @@ impl Devices {
             }
         }
         capture::unregister(&input);
+        crate::spotify::playback::forget(&input);
         remove_audio(launch, &audio).await;
         tracing::info!("Spotify device {}: stopped", dev.conf.name);
         if let Some(tx) = capture::events_tx() {

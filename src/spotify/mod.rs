@@ -4,6 +4,9 @@
 //!   the tokens.
 //! - [`devices`]: one Spotify Connect device per chosen speaker, each a hidden browser running
 //!   Spotify's Web Playback SDK, its sound captured into a protected live input.
+//! - [`playback`]: what a device plays, its zone following it, controls and volume.
+//! - [`webapi`]: Spotify's Web API for starting playback from Hearth, the library, shuffle
+//!   and repeat.
 //! - [`web`]: the HTTP routes for Settings → Streaming → Spotify, the login and the player
 //!   pages' WebSocket.
 //!
@@ -11,7 +14,9 @@
 
 pub mod account;
 pub mod devices;
+pub mod playback;
 pub mod web;
+pub mod webapi;
 
 use std::sync::Arc;
 
