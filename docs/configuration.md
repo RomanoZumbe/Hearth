@@ -53,6 +53,20 @@ want.
 | `online_genres` | `true` | Genres for albums whose files have none, from MusicBrainz (about one request per second in the background). They become tags in the Genre category. |
 | `metadata_contact` | – | A contact address sent to MusicBrainz in the User-Agent, as MusicBrainz recommends. Optional. |
 
+## Announcements
+
+Home Assistant's TTS and "announce" (and `POST /api/zones/{id}/announce`) play a message on a
+zone: the music ducks (−20 dB by default) or pauses, the announcement plays, the music comes
+back. A zone that plays nothing plays it alone. Speakers whose volume Hearth sets in software
+play it at the announcement volume; speakers with their own volume (Sonos, MPD, Cast, a
+bridge's hardware volume) can only play it quieter than they're set: Hearth never turns a
+device up for an announcement. Announcements are never recorded and never count as plays.
+
+| Option | Default | What it does |
+|---|---|---|
+| `announce_max_volume` | `60` | The loudest an announcement may play (0–100, the volume slider's scale). |
+| `announce_allow_public` | `false` | Allow announcements from addresses outside this machine and the local network. |
+
 ## Devices on this machine
 
 | Option | Default | What it does |

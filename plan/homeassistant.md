@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **phases 1–3 done** (2026-11-28); phases 4–6 planned
+Status: **phases 1–4 done** (2026-11-28); phases 5–6 planned
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -281,6 +281,45 @@ picking it up now.
      - **API suite:** announce while playing, idle and grouped; limits; refused URLs.
      - **HA suite:** `tts`-style `play_media` with `announce`.
      - Silent fake devices only.
+
+   **Done, as built (2026-11-28):**
+   - **`src/announcements.rs`** (`src/announce.rs` was already the mDNS announcement): the
+     clip (mono, 48 kHz), fetching (http/https, ≤ 10 MB, ≤ 5 min, local addresses only unless
+     `announce_allow_public`), decoding (`Decoder::open_bytes`), the chime, ducking and mixing,
+     the per-output gain, shared start times, per-zone settings (`announce_zones` in the
+     settings database, by the zone's home speaker).
+   - **The player:** `Cmd::Announce`. While playing in duck mode, each output mixes the clip
+     in after the content EQ and before the room correction chain (`write_to`), at its play
+     time; an output that buffers far ahead (Sonos, MPD) starts it at its first chunk written
+     after the request. A zone that plays nothing, or pause mode, plays it alone (silence with
+     the clip, the zone stays stopped/paused and its queue untouched), then the music goes on.
+     Several requests queue up; anything that changes playback ends an announcement played
+     alone. The zone shows `announcing` (mode, end, pending) meanwhile.
+   - **API:** `POST /api/zones/{id}/announce`, `GET/PUT /api/zones/{id}/announce/settings`;
+     the announce route needs the Control ability, honours view-only zones and quiet hours,
+     and its volume never exceeds the person's zone limit. Config: `announce_max_volume`
+     (60), `announce_allow_public` (false).
+   - **Integration:** `MEDIA_ANNOUNCE` advertised; `play_media` with `announce: true`
+     resolves media sources (TTS) and calls the announce route; an optional
+     `extra.volume` (0–1 or 0–100).
+   - **Tests:** `announcements::tests` (ducking levels and ramps, mixing, later starts,
+     local addresses, WAV decoding, chime, shared starts); suite `announce` (levels read
+     from the virtual outputs through a test-only `GET /api/test/levels/{output}` with
+     `HEARTH_TEST_LEVELS=1`: duck depth, the cap at 60, pause and resume, an idle zone,
+     two in a row, grouped speakers together, two zones sharing a start, refusals,
+     settings and the chime); HA `test_announce.py`.
+   - **Decisions (conservative):**
+     - Speakers with their own volume (Sonos, MPD, Cast, hardware volume) play an
+       announcement at most as loud as they're set: Hearth never turns a device up.
+     - A muted speaker stays silent for announcements.
+     - Only addresses on this machine and the LAN by default (HA serves TTS there).
+     - "Relative" volume means the speaker's current volume (capped); there is no
+       separate relative-dB setting.
+     - A zone playing a speaker's own service (TIDAL on Sonos) skips announcements:
+       Hearth isn't in that audio path.
+     - Idle zones in several rooms start as soon as each can (Hearth's own outputs in
+       one zone are sample-aligned; across idle zones they share the start time asked).
+     - The per-zone settings have an API but no page yet; the web UI comes with phase 6.
 
 5. **HA players as outputs.**
    - Settings → Home Assistant (address, token, test, entity picker).

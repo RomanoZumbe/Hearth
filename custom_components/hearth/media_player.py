@@ -13,7 +13,9 @@ from typing import Any
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    ATTR_MEDIA_ANNOUNCE,
     ATTR_MEDIA_ENQUEUE,
+    ATTR_MEDIA_EXTRA,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
@@ -56,6 +58,7 @@ FEATURES = (
     | MediaPlayerEntityFeature.PLAY_MEDIA
     | MediaPlayerEntityFeature.MEDIA_ENQUEUE
     | MediaPlayerEntityFeature.GROUPING
+    | MediaPlayerEntityFeature.MEDIA_ANNOUNCE
 )
 
 REPEAT_TO_HA = {"off": RepeatMode.OFF, "all": RepeatMode.ALL, "one": RepeatMode.ONE}
@@ -381,6 +384,22 @@ class HearthSpeaker(CoordinatorEntity[HearthCoordinator], MediaPlayerEntity):
         mode = ENQUEUE.get(kwargs.get(ATTR_MEDIA_ENQUEUE) or MediaPlayerEnqueue.REPLACE, "replace")
         zone = self._zone_id()
         client = self.coordinator.client
+        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
+            # TTS and "announce": the music ducks (or pauses, as set in Hearth) and continues
+            if media_source.is_media_source_id(media_id):
+                item = await media_source.async_resolve_media(self.hass, media_id, self.entity_id)
+                media_id = item.url
+            media_id = async_process_play_media_url(self.hass, media_id)
+            if not media_id.startswith(("http://", "https://")):
+                raise ServiceValidationError("Hearth can only announce audio at an http(s) address")
+            extra = kwargs.get(ATTR_MEDIA_EXTRA) or {}
+            volume = extra.get("volume")
+            if isinstance(volume, (int, float)):
+                # 0–1 like media_player volumes, or 0–100 like Hearth's slider
+                volume = round(volume * 100) if volume <= 1 else round(volume)
+            else:
+                volume = None
+            return await self._call(client.announce(zone, media_id, volume))
         if media_source.is_media_source_id(media_id):
             item = await media_source.async_resolve_media(self.hass, media_id, self.entity_id)
             media_id = async_process_play_media_url(self.hass, item.url)

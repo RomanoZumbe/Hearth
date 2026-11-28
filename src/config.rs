@@ -100,6 +100,13 @@ pub struct Config {
     /// Assistant's integration find it.
     #[serde(default = "default_true")]
     pub mdns_announce: bool,
+    /// The loudest an announcement may play (0–100, the volume slider's scale).
+    #[serde(default = "default_announce_max_volume")]
+    pub announce_max_volume: u32,
+    /// Allow announcements from addresses outside the local network (off: only addresses on
+    /// this machine or the LAN, such as Home Assistant's TTS).
+    #[serde(default)]
+    pub announce_allow_public: bool,
     /// Fetch missing album covers and artist pictures online (MusicBrainz, Cover Art Archive,
     /// Wikidata/Wikimedia Commons). Sends album and artist names to those services.
     #[serde(default = "default_true")]
@@ -223,6 +230,10 @@ fn default_network_buffer() -> u64 {
 
 fn default_browser_buffer() -> u64 {
     3000
+}
+
+fn default_announce_max_volume() -> u32 {
+    60
 }
 
 fn default_true() -> bool {

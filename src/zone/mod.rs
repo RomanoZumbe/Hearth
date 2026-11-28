@@ -157,6 +157,8 @@ pub enum Cmd {
     Fade { out: bool, ms: u64 },
     /// Hand playback to the speakers' own music-service integration (see `play_streaming`).
     PlayExternal { label: String, items: Vec<QueueItem>, start: usize, coordinator: Arc<crate::upnp::Controller>, ctl: crate::upnp::Ctl },
+    /// Play an announcement on top of the music or instead of it (see `crate::announce`).
+    Announce(Arc<crate::announcements::Clip>),
     Shutdown,
 }
 
@@ -281,6 +283,8 @@ pub struct ZoneState {
     pub stream: Option<StreamInfo>,
     /// A group with self-buffering devices started together from measurements.
     pub measured_sync: Option<MeasuredSync>,
+    /// An announcement is playing (see `crate::announce`).
+    pub announcing: Option<crate::announcements::Info>,
 }
 
 /// How a group with self-buffering devices (MPD, Sonos) is kept together.
@@ -362,6 +366,9 @@ pub struct ZoneSnapshot {
     /// was lined up from measurements.
     pub in_sync: bool,
     pub measured_sync: Option<MeasuredSync>,
+    /// An announcement is playing (see `crate::announce`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announcing: Option<crate::announcements::Info>,
 }
 
 impl ZoneState {
@@ -382,6 +389,7 @@ impl ZoneState {
             shuffle: false,
             stream: None,
             measured_sync: None,
+            announcing: None,
         }
     }
 
@@ -421,6 +429,7 @@ impl ZoneState {
             signal_path: self.signal_path.clone(),
             in_sync: crate::output::in_sync(&self.outputs) || self.measured_sync.as_ref().is_some_and(|m| !m.starting),
             measured_sync: self.measured_sync.clone(),
+            announcing: self.announcing.clone(),
         }
     }
 }
