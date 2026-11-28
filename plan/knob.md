@@ -60,10 +60,9 @@ All of this is to be implemented as a **plugin**.
 - **Backup:** the full 16 MB image is at `hardware/knob/factory-flash-16MB.bin` (gitignored),
   SHA-256 `8be671e99a0756dc9f91c09883f6df289c3104c941c5997f2f32650abb6318c2`. To restore:
   `esptool.py --port /dev/ttyACM0 write_flash 0 factory-flash-16MB.bin`.
-- **Elecrow's example repository has no licence**, so none of its code is copied. The display
-  init (JD9855) and drivers are written from the controller's datasheet and the published pin
-  table, or taken from permissively licensed drivers (Espressif's `esp_lcd` components, LVGL
-  MIT).
+- **Elecrow's example repository** has no licence file. You said on 2026-11-28 that the
+  example code is free for everybody to use, so we take what is useful (display init, pin
+  setup), with a note of where it came from in the source.
 
 ## Design
 
@@ -80,8 +79,7 @@ knob (ESP32-S3, our firmware) ──USB serial──> Pi: hearth-bridge ──HE
 ### Firmware (shipped inside the plugin)
 - **Toolchain:** ESP-IDF with LVGL, built in Docker (`espressif/idf` at a pinned version).
   Nothing is installed on the host. The JD9855 init sequence and the pin set come from
-  Elecrow's examples; their licence gets checked in phase 1, and if it's unclear we write the
-  init ourselves from the datasheet.
+  Elecrow's examples (free to use, per you), credited in the source.
 - **Screens** (360×360 round):
   - **Volume:** a ring that fills with the volume, the number large in the middle, and the
     zone name below. Mute shows the ring dimmed.
