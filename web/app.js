@@ -3456,7 +3456,8 @@ function renderPlayer() {
   }
   P.vol.disabled = !z;
   // shared listening: who is here, join / leave
-  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode]);
+  // (whether it plays too: the button only shows where something plays)
+  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode, z?.state === "playing" || (z?.state === "paused" && (z?.queue || []).length > 0)]);
   if (P.session.dataset.sig !== sig) { P.session.dataset.sig = sig; P.session.replaceChildren(...[sessionStrip(z, "in-bar")].filter(Boolean)); }
   // zone limits: view only, quiet hours (pausing still works), the highest volume
   const L = zoneLimits(z);
@@ -3598,11 +3599,14 @@ function sessionStrip(z, cls = "") {
   const members = z.session?.members || [];
   const me = meUser();
   if (!members.length && (!me || cls === "in-zp")) return null;
+  // the button only where there's something to listen to: playing, or paused with a queue
+  const active = z.state === "playing" || (z.state === "paused" && (z.queue || []).length > 0);
+  if (!members.length && !active) return null;
   const on = listeningHere(z);
   return h("div", { class: `session-strip ${cls}`, "data-zone": z.id },
     members.length ? h("span", { class: "session-people", title: `Listening here: ${members.map((m) => `${m.name}${m.host ? " (host: their EQ applies)" : ""}`).join(", ")}` },
       members.slice(0, 6).map((m) => avatar(PEOPLE.byId.get(m.id) || { id: m.id, name: m.name }, "sm")), members.length > 6 ? h("span", { class: "small muted" }, `+${members.length - 6}`) : null) : null,
-    me ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
+    me && (active || on) ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
       onclick: (e) => { e.stopPropagation(); toggleListening(z); } }, icon("users"), on ? "Listening" : "I'm listening") : null);
 }
 // still here: the server drops people who don't say so for hours

@@ -184,9 +184,13 @@ see the household's EQ and your own, never other people's. See also [EQ](eq.md).
 
 ## Shared listening
 
-Press **I'm listening** in the player bar, Now Playing or the zone panel to say you're listening
-in that zone. On a kiosk, switch in with your PIN first.
+Starting playback in a zone or adding songs to its queue makes you a listener there by itself;
+the button then shows **Listening**. Anyone else presses **I'm listening** in the player bar, Now
+Playing or the zone panel to say they're listening too (on a kiosk, switch in with your PIN
+first). The button only appears in zones that are playing, or paused with something queued.
+Press it again to leave.
 
+- Party requests, API tokens and linked apps (Home Assistant) don't make anyone a listener.
 - The people listening show as pictures, the **host** (the first to join) first.
 - Joining another zone leaves the first one.
 - **A play counts for everyone there:** for whoever started it, and as "listened along" for the

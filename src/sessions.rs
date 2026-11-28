@@ -2,8 +2,11 @@
 //! zone.
 //!
 //! - **Joining:** from the player bar, the zone panel or Now Playing (on a kiosk after switching
-//!   in with a PIN). Joining one zone leaves any other. The first to join is the **host** (whose
-//!   album/track EQ applies, see `crate::eqassign`); when the host leaves, the next one is.
+//!   in with a PIN), and by itself when a person starts playback in a zone or adds to its queue
+//!   ([`auto_join`]; not for API tokens and linked apps, which are scripts, not presence, nor
+//!   for party requests, which may come from anywhere).
+//!   Joining one zone leaves any other. The first to join is the **host** (whose album/track EQ
+//!   applies, see `crate::eqassign`); when the host leaves, the next one is.
 //! - **Ending:** a session ends when its zone has been stopped for a while (10 minutes); people
 //!   drop out after being idle (3 hours without the web app saying they're still there) or when
 //!   they leave.
@@ -97,40 +100,62 @@ fn changed(zones: &ZoneManager, which: &[String]) {
     }
 }
 
+/// Put a person into a zone's session (or note they're still there), leaving any other one.
+/// Whether something changed: they joined now, or left another zone.
+fn enter(zones: &ZoneManager, zone: &str, id: i64, name: &str) -> bool {
+    let mut touched = vec![zone.to_string()];
+    let joined_now;
+    {
+        let mut g = sessions().lock();
+        for (z, sess) in g.iter_mut() {
+            if z != zone && sess.members.iter().any(|m| m.id == id) {
+                sess.members.retain(|m| m.id != id);
+                touched.push(z.clone());
+            }
+        }
+        g.retain(|_, sess| !sess.members.is_empty());
+        let sess = g.entry(zone.to_string()).or_default();
+        // just started playing here: the zone isn't "stopped for a while" any more
+        sess.stopped_since = None;
+        match sess.members.iter_mut().find(|m| m.id == id) {
+            Some(m) => {
+                m.seen = Instant::now();
+                joined_now = false;
+            }
+            None => {
+                sess.members.push(Member { id, name: name.to_string(), joined: chrono::Utc::now().timestamp_millis(), seen: Instant::now() });
+                joined_now = true;
+            }
+        }
+    }
+    let any = joined_now || touched.len() > 1;
+    if any {
+        changed(zones, &touched);
+    }
+    any
+}
+
 /// Join (or say you're still there): `POST /api/zones/{id}/listen`. Leaves any other session.
 pub async fn join(State(s): State<AppState>, Extension(who): Extension<Who>, Path(zone): Path<String>) -> ApiResult<Value> {
     let u = who.user().ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "log in to join the listening here".into()))?.clone();
     if s.zones.snapshot(&zone).is_none() {
         return Err(crate::api::not_found("zone"));
     }
-    let mut touched = vec![zone.clone()];
-    let joined_now;
-    {
-        let mut g = sessions().lock();
-        for (z, sess) in g.iter_mut() {
-            if *z != zone && sess.members.iter().any(|m| m.id == u.id) {
-                sess.members.retain(|m| m.id != u.id);
-                touched.push(z.clone());
-            }
-        }
-        g.retain(|_, sess| !sess.members.is_empty());
-        let sess = g.entry(zone.clone()).or_default();
-        match sess.members.iter_mut().find(|m| m.id == u.id) {
-            Some(m) => {
-                m.seen = Instant::now();
-                joined_now = false;
-            }
-            None => {
-                sess.members.push(Member { id: u.id, name: u.name.clone(), joined: chrono::Utc::now().timestamp_millis(), seen: Instant::now() });
-                joined_now = true;
-            }
-        }
-    }
-    if joined_now || touched.len() > 1 {
-        changed(&s.zones, &touched);
+    if enter(&s.zones, &zone, u.id, &u.name) {
         crate::activity::log(&s, &who, "join", Some(&zone), None, "is listening");
     }
     Ok(Json(json!(info(&zone))))
+}
+
+/// Someone started playback in a zone or added to its queue: they're listening there. Only
+/// people logged in to the web app or a kiosk (not guests, devices, API tokens or linked apps).
+pub fn auto_join(s: &AppState, who: &Who, zone: &str) {
+    let Who::User { user, session } = who else { return };
+    if session == "api" || s.zones.snapshot(zone).is_none() {
+        return;
+    }
+    // not in the activity feed: "played …" / "added …" already says it
+    enter(&s.zones, zone, user.id, &user.name);
 }
 
 /// Leave: `DELETE /api/zones/{id}/listen`.

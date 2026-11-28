@@ -2462,6 +2462,7 @@ async fn zone_radio(
     may_play(&s, &who, &zone, true)?;
     let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
+    crate::sessions::auto_join(&s, &who, &zone);
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -2805,6 +2806,7 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, axum::E
     crate::media::set_current(&src.id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let item = input_item(&src);
     s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
+    crate::sessions::auto_join(&s, &who, &zone);
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -2996,6 +2998,7 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     };
     s.zones.send(&id, cmd)?;
     crate::activity::log(&s, &who, kind, Some(&id), None, text);
+    crate::sessions::auto_join(&s, &who, &id);
     Ok(Json(json!({ "queued": n })))
 }
 
@@ -3066,6 +3069,7 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         Control::PlayPause if !playing => crate::zonelimits::require_play(&s, &who, &id)?,
         _ => {}
     }
+    let starts = matches!(c, Control::Play | Control::Jump { .. }) || (matches!(c, Control::PlayPause) && !playing);
     let snap = s.zones.snapshot(&id);
     let current = snap.as_ref().and_then(|z| z.now_playing.clone()).map(|q| crate::activity::what(&[q]));
     let logged = match &c {
@@ -3099,6 +3103,9 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
     s.zones.send(&id, cmd)?;
     if let Some((kind, text)) = logged {
         crate::activity::log(&s, &who, kind, Some(&id), None, text);
+    }
+    if starts {
+        crate::sessions::auto_join(&s, &who, &id);
     }
     Ok(StatusCode::NO_CONTENT)
 }
