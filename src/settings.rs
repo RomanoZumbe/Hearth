@@ -70,6 +70,18 @@ impl Settings {
                  updated_at INTEGER NOT NULL,
                  PRIMARY KEY (kind, key, output_id)
              );
+             CREATE TABLE IF NOT EXISTS eq_assignments_own (  -- a person's own (multi-user phase 9)
+                 owner      INTEGER NOT NULL,   -- user id
+                 kind       TEXT NOT NULL,
+                 key        TEXT NOT NULL,
+                 output_id  TEXT NOT NULL,
+                 preset_id  INTEGER,
+                 label      TEXT NOT NULL,
+                 data       TEXT NOT NULL,
+                 mode       TEXT NOT NULL,
+                 updated_at INTEGER NOT NULL,
+                 PRIMARY KEY (owner, kind, key, output_id)
+             );
              CREATE TABLE IF NOT EXISTS eq_presets (
                  id         INTEGER PRIMARY KEY,
                  name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -82,6 +94,8 @@ impl Settings {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         crate::users::create_tables(&conn)?;
+        crate::activity::create_table(&conn)?;
+        crate::changelog::create_table(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -305,16 +319,22 @@ impl Settings {
         Ok(self.eq_preset(id))
     }
 
+    /// The household's assignments and everyone's own (multi-user phase 9).
     pub fn eq_assignments(&self) -> Vec<crate::eqassign::Assignment> {
         let c = self.conn.lock();
-        let Ok(mut st) = c.prepare("SELECT kind, key, output_id, preset_id, label, data, mode, updated_at FROM eq_assignments") else { return Vec::new() };
+        let Ok(mut st) = c.prepare(
+            "SELECT kind, key, output_id, preset_id, label, data, mode, updated_at, NULL FROM eq_assignments
+             UNION ALL SELECT kind, key, output_id, preset_id, label, data, mode, updated_at, owner FROM eq_assignments_own",
+        ) else {
+            return Vec::new();
+        };
         st.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, i64>(7)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, i64>(7)?, r.get::<_, Option<i64>>(8)?))
         })
         .map(|rows| {
             rows.filter_map(|r| r.ok())
-                .filter_map(|(kind, key, output_id, preset_id, label, data, mode, updated_at)| {
-                    serde_json::from_str(&data).ok().map(|eq| crate::eqassign::Assignment { kind, key, output_id, preset_id, label, eq, mode, updated_at })
+                .filter_map(|(kind, key, output_id, preset_id, label, data, mode, updated_at, owner)| {
+                    serde_json::from_str(&data).ok().map(|eq| crate::eqassign::Assignment { kind, key, output_id, preset_id, label, eq, mode, updated_at, owner })
                 })
                 .collect()
         })
@@ -322,22 +342,37 @@ impl Settings {
     }
 
     pub fn set_eq_assignment(&self, a: &crate::eqassign::Assignment) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT OR REPLACE INTO eq_assignments(kind, key, output_id, preset_id, label, data, mode, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![a.kind, a.key, a.output_id, a.preset_id, a.label, serde_json::to_string(&a.eq)?, a.mode, a.updated_at],
-        )?;
+        let data = serde_json::to_string(&a.eq)?;
+        match a.owner {
+            None => self.conn.lock().execute(
+                "INSERT OR REPLACE INTO eq_assignments(kind, key, output_id, preset_id, label, data, mode, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![a.kind, a.key, a.output_id, a.preset_id, a.label, data, a.mode, a.updated_at],
+            )?,
+            Some(o) => self.conn.lock().execute(
+                "INSERT OR REPLACE INTO eq_assignments_own(owner, kind, key, output_id, preset_id, label, data, mode, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![o, a.kind, a.key, a.output_id, a.preset_id, a.label, data, a.mode, a.updated_at],
+            )?,
+        };
         Ok(())
     }
 
-    pub fn delete_eq_assignment(&self, kind: &str, key: &str, output_id: &str) -> Result<bool> {
-        Ok(self.conn.lock().execute("DELETE FROM eq_assignments WHERE kind = ?1 AND key = ?2 AND output_id = ?3", params![kind, key, output_id])? > 0)
+    pub fn delete_eq_assignment(&self, kind: &str, key: &str, output_id: &str, owner: Option<i64>) -> Result<bool> {
+        let c = self.conn.lock();
+        let n = match owner {
+            None => c.execute("DELETE FROM eq_assignments WHERE kind = ?1 AND key = ?2 AND output_id = ?3", params![kind, key, output_id])?,
+            Some(o) => c.execute("DELETE FROM eq_assignments_own WHERE owner = ?4 AND kind = ?1 AND key = ?2 AND output_id = ?3", params![kind, key, output_id, o])?,
+        };
+        Ok(n > 0)
     }
 
     /// An album was renamed: its assignments follow (where the new key has none for that speaker).
     pub fn rekey_eq_assignments(&self, kind: &str, old: &str, new: &str) -> Result<usize> {
         let c = self.conn.lock();
-        let n = c.execute("UPDATE OR IGNORE eq_assignments SET key = ?3 WHERE kind = ?1 AND key = ?2", params![kind, old, new])?;
-        c.execute("DELETE FROM eq_assignments WHERE kind = ?1 AND key = ?2", params![kind, old])?;
+        let mut n = 0;
+        for t in ["eq_assignments", "eq_assignments_own"] {
+            n += c.execute(&format!("UPDATE OR IGNORE {t} SET key = ?3 WHERE kind = ?1 AND key = ?2"), params![kind, old, new])?;
+            c.execute(&format!("DELETE FROM {t} WHERE kind = ?1 AND key = ?2"), params![kind, old])?;
+        }
         Ok(n)
     }
 

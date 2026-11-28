@@ -4,6 +4,12 @@
 //! album's. Keys are the album key (album artist + title) and the track's file path, so they
 //! survive rescans; renamed albums take theirs along. The player asks [`resolve`] whenever a
 //! track starts (and again when assignments change).
+//!
+//! **Per person** (multi-user plan, phase 9): people set their own EQ for an album or track on a
+//! speaker ("for me"); admins' "for everyone" ones are the household's. What applies to an item
+//! is, in order: its owner's own track EQ, their own album EQ, the household's track EQ, the
+//! household's album EQ (then the speaker's own EQ, added to or replaced). The owner is whoever
+//! queued or started the item (the host of a shared listening session, phase 10).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -34,6 +40,9 @@ pub struct Assignment {
     /// "add" (after the speaker's own EQ) or "replace".
     pub mode: String,
     pub updated_at: i64,
+    /// Whose it is (a user id); `None`: the household's (set "for everyone").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<i64>,
 }
 
 /// What applies to one track on one speaker.
@@ -46,6 +55,11 @@ pub struct ItemEq {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset_id: Option<i64>,
+    /// A person's own EQ: who, and their name (for "EQ · album · Anna's Warm").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     /// Changes whenever what applies changes (for the player's filters).
     #[serde(skip)]
     pub version: u64,
@@ -96,6 +110,7 @@ fn version_of(a: &Assignment, eq: &EqSettings) -> u64 {
     a.kind.hash(&mut h);
     a.key.hash(&mut h);
     a.mode.hash(&mut h);
+    a.owner.hash(&mut h);
     serde_json::to_string(eq).unwrap_or_default().hash(&mut h);
     h.finish() | 1
 }
@@ -113,21 +128,36 @@ fn item_eq(s: &Store, a: &Assignment) -> ItemEq {
         scope: if a.kind == "track" { "track" } else { "album" },
         label,
         preset_id: preset.map(|p| p.id),
+        owner: a.owner,
+        owner_name: a.owner.and_then(|u| crate::users::get(&s.settings, u).ok().flatten()).map(|u| u.name),
     }
 }
 
-/// The album/track EQ for a file on a speaker, if any (the track's wins).
-pub fn resolve(path: &str, album_id: i64, output_id: &str) -> Option<Arc<ItemEq>> {
+/// The album/track EQ for a file on a speaker, if any, for the item of `user` (their own track
+/// EQ, their own album EQ, the household's track EQ, the household's album EQ).
+pub fn resolve(path: &str, album_id: i64, output_id: &str, user: Option<i64>) -> Option<Arc<ItemEq>> {
     let s = STORE.get()?;
     let rows = s.rows.read();
     if rows.is_empty() {
         return None;
     }
-    if let Some(a) = rows.iter().find(|a| a.kind == "track" && a.key == path && a.output_id == output_id) {
-        return Some(Arc::new(item_eq(s, a)));
+    let mut album_key: Option<Option<String>> = None;
+    let owners: Vec<Option<i64>> = match user {
+        Some(u) => vec![Some(u), None],
+        None => vec![None],
+    };
+    for owner in owners {
+        if let Some(a) = rows.iter().find(|a| a.owner == owner && a.kind == "track" && a.key == path && a.output_id == output_id) {
+            return Some(Arc::new(item_eq(s, a)));
+        }
+        let key = album_key.get_or_insert_with(|| s.lib.album_key(album_id).ok().flatten());
+        if let Some(key) = key.as_deref() {
+            if let Some(a) = rows.iter().find(|a| a.owner == owner && a.kind == "album" && a.key == key && a.output_id == output_id) {
+                return Some(Arc::new(item_eq(s, a)));
+            }
+        }
     }
-    let key = s.lib.album_key(album_id).ok().flatten()?;
-    rows.iter().find(|a| a.kind == "album" && a.key == key && a.output_id == output_id).map(|a| Arc::new(item_eq(s, a)))
+    None
 }
 
 /// A preset changed: the copies kept in its assignments follow (they're used if it's deleted).
@@ -145,8 +175,8 @@ pub fn sync_preset(id: i64, eq: &EqSettings, name: &str) {
     reload();
 }
 
-/// Everything that applies to a track, per speaker (`output id → what`).
-pub fn for_track(track_id: i64) -> Result<Vec<(String, ItemEq)>> {
+/// Everything that applies to a track queued by `user`, per speaker (`output id → what`).
+pub fn for_track(track_id: i64, user: Option<i64>) -> Result<Vec<(String, ItemEq)>> {
     let s = STORE.get().ok_or_else(|| anyhow!("not ready"))?;
     let t = s.lib.track(track_id)?.ok_or_else(|| anyhow!("no such track"))?;
     let path = t.path.to_string_lossy().into_owned();
@@ -156,7 +186,7 @@ pub fn for_track(track_id: i64) -> Result<Vec<(String, ItemEq)>> {
         o.dedup();
         o
     };
-    Ok(outputs.into_iter().filter_map(|o| resolve(&path, t.album_id, &o).map(|e| (o, (*e).clone()))).collect())
+    Ok(outputs.into_iter().filter_map(|o| resolve(&path, t.album_id, &o, user).map(|e| (o, (*e).clone()))).collect())
 }
 
 fn key_for(s: &Store, kind: &str, id: i64) -> Result<String> {
@@ -167,14 +197,14 @@ fn key_for(s: &Store, kind: &str, id: i64) -> Result<String> {
     }
 }
 
-/// The assignments of one album or track (all speakers).
-pub fn list(kind: &str, id: i64) -> Result<Vec<Assignment>> {
+/// The assignments of one album or track (all speakers): the household's and `viewer`'s own.
+pub fn list(kind: &str, id: i64, viewer: Option<i64>) -> Result<Vec<Assignment>> {
     let s = STORE.get().ok_or_else(|| anyhow!("not ready"))?;
     let key = key_for(s, kind, id)?;
     let rows = s.rows.read();
     Ok(rows
         .iter()
-        .filter(|a| a.kind == kind && a.key == key)
+        .filter(|a| a.kind == kind && a.key == key && (a.owner.is_none() || a.owner == viewer))
         .map(|a| {
             let mut a = a.clone();
             if let Some(p) = a.preset_id.and_then(|pid| s.settings.eq_preset(pid)) {
@@ -186,11 +216,11 @@ pub fn list(kind: &str, id: i64) -> Result<Vec<Assignment>> {
         .collect())
 }
 
-/// Which tracks of these have their own EQ (any speaker).
-pub fn tracks_with_eq(track_paths: &[(i64, String)]) -> Vec<i64> {
+/// Which tracks of these have their own EQ (any speaker; the household's or `viewer`'s).
+pub fn tracks_with_eq(track_paths: &[(i64, String)], viewer: Option<i64>) -> Vec<i64> {
     let Some(s) = STORE.get() else { return Vec::new() };
     let rows = s.rows.read();
-    track_paths.iter().filter(|(_, p)| rows.iter().any(|a| a.kind == "track" && &a.key == p)).map(|(id, _)| *id).collect()
+    track_paths.iter().filter(|(_, p)| rows.iter().any(|a| a.kind == "track" && &a.key == p && (a.owner.is_none() || a.owner == viewer))).map(|(id, _)| *id).collect()
 }
 
 /// What a client sends to set an assignment.
@@ -215,7 +245,8 @@ fn target(b_album: Option<i64>, b_track: Option<i64>) -> Result<(&'static str, i
     }
 }
 
-pub fn set(b: SetBody) -> Result<Assignment> {
+/// Sets an assignment: the household's (`owner` None) or a person's own.
+pub fn set(b: SetBody, owner: Option<i64>) -> Result<Assignment> {
     let s = STORE.get().ok_or_else(|| anyhow!("not ready"))?;
     let (kind, id) = target(b.album_id, b.track_id)?;
     let key = key_for(s, kind, id)?;
@@ -239,17 +270,17 @@ pub fn set(b: SetBody) -> Result<Assignment> {
     };
     eq.validate()?;
     eq.enabled = true;
-    let a = Assignment { kind: kind.into(), key, output_id: b.output_id, preset_id, label, eq, mode, updated_at: chrono::Utc::now().timestamp_millis() };
+    let a = Assignment { kind: kind.into(), key, output_id: b.output_id, preset_id, label, eq, mode, updated_at: chrono::Utc::now().timestamp_millis(), owner };
     s.settings.set_eq_assignment(&a)?;
     reload();
     Ok(a)
 }
 
-pub fn remove(album_id: Option<i64>, track_id: Option<i64>, output_id: &str) -> Result<bool> {
+pub fn remove(album_id: Option<i64>, track_id: Option<i64>, output_id: &str, owner: Option<i64>) -> Result<bool> {
     let s = STORE.get().ok_or_else(|| anyhow!("not ready"))?;
     let (kind, id) = target(album_id, track_id)?;
     let key = key_for(s, kind, id)?;
-    let n = s.settings.delete_eq_assignment(kind, &key, output_id)?;
+    let n = s.settings.delete_eq_assignment(kind, &key, output_id, owner)?;
     reload();
     Ok(n)
 }

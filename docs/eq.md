@@ -52,3 +52,10 @@ set an EQ for chosen speakers:
 Tracks with their own EQ get a small EQ mark. Now Playing and the player bar show an EQ chip
 when one applies; the signal path says which ("EQ · album · Warm · added to the speaker's
 EQ"). The switch happens exactly at the track boundary, without clicks.
+
+
+## Your own EQ (accounts)
+
+With accounts, people can have their own album and track EQ. Whose item is playing decides which
+EQ applies, and in a shared listening session the host's does. See
+[Users → Your own EQ](users.md#your-own-eq).

@@ -22,8 +22,10 @@ pub struct Scope {
     /// 'library', 'radio', 'input', 'stream'.
     pub kind: Option<String>,
     pub medium: Option<String>,
-    /// One person's plays (multi-user).
+    /// One person's plays (multi-user): those they started and those they listened along to.
     pub user: Option<i64>,
+    /// With `user`: only "started" or only "along" (listened along in a shared session).
+    pub how: Option<String>,
 }
 
 impl Scope {
@@ -48,8 +50,22 @@ impl Scope {
             a.push(Sql::Text(m.clone()));
         }
         if let Some(u) = self.user {
-            w.push("p.user_id = ?".into());
-            a.push(Sql::Integer(u));
+            let along = format!("%,{u},%");
+            match self.how.as_deref() {
+                Some("started") => {
+                    w.push("p.user_id = ?".into());
+                    a.push(Sql::Integer(u));
+                }
+                Some("along") => {
+                    w.push("p.along LIKE ?".into());
+                    a.push(Sql::Text(along));
+                }
+                _ => {
+                    w.push("(p.user_id = ? OR p.along LIKE ?)".into());
+                    a.push(Sql::Integer(u));
+                    a.push(Sql::Text(along));
+                }
+            }
         }
         (w.join(" AND "), a)
     }
@@ -336,8 +352,17 @@ impl Library {
                 Ok(json!({ "user_id": r.get::<_, Option<i64>>(0)?, "name": r.get::<_, Option<String>>(1)?, "plays": r.get::<_, i64>(2)?, "time_ms": r.get::<_, i64>(3)?,
                            "artists": r.get::<_, i64>(4)?, "days": r.get::<_, i64>(5)? }))
             })?;
-            r.collect::<rusqlite::Result<_>>()?
+            r.collect::<rusqlite::Result<Vec<Value>>>()?
         };
+        // multi-user phase 10: plays each person listened along to (in someone's shared session)
+        let mut people = people;
+        for p in people.iter_mut() {
+            let Some(uid) = p["user_id"].as_i64() else { continue };
+            let mut a2 = args.clone();
+            a2.push(Sql::Text(format!("%,{uid},%")));
+            let n: i64 = c.query_row(&format!("SELECT COALESCE(SUM(p.counted), 0) FROM plays p WHERE {w} AND p.along LIKE ?"), rusqlite::params_from_iter(a2.iter()), |r| r.get(0))?;
+            p["along"] = json!(n);
+        }
         // each person's artists with counted plays
         let artist_counts = |uid: Option<i64>| -> Result<Vec<(String, String, i64)>> {
             let mut a2 = args.clone();

@@ -54,8 +54,6 @@
 
 - **Room correction** (measuring rooms, target curves, convolution): planned in
   [`plan/roomcorrection.md`](../plan/roomcorrection.md).
-- **Per-person limits, activity, per-person EQ, shared sessions, change log:** the remaining
-  phases of [`plan/multiuser.md`](../plan/multiuser.md).
 - **AirPlay** and **Squeezebox** speakers.
 
 ## About the screenshots

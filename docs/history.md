@@ -57,3 +57,12 @@ history and reports. Admins can pick anyone (or everyone) in the person filter, 
 - who starts what, where.
 
 Guests and devices count for the household.
+
+
+## Listening together
+
+Plays from a [shared listening session](users.md#shared-listening) count for everyone who was
+there. They count for whoever started the play, and as "listened along" for the others. Your
+history marks those plays. Reports include both kinds; `how=started` or `how=along` in
+`/api/reports/*` limits them to one. The People report shows how many plays each person
+listened along to.

@@ -89,7 +89,7 @@ impl Library {
     }
 
     /// An album's own cover, when it has one.
-    pub(super) fn custom_cover(&self, album_id: i64) -> Result<Option<(Vec<u8>, String)>> {
+    pub(crate) fn custom_cover(&self, album_id: i64) -> Result<Option<(Vec<u8>, String)>> {
         let c = self.conn.lock();
         let Some(key) = Self::album_key_of(&c, album_id)? else { return Ok(None) };
         Ok(c.query_row("SELECT data, mime FROM album_covers WHERE key = ?1 AND data IS NOT NULL", [key], |r| Ok((r.get(0)?, r.get(1)?)))

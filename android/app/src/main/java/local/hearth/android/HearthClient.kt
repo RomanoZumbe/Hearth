@@ -44,6 +44,9 @@ data class QueueEntry(
     val durationMs: Long,
     val artUrl: String?,
     val source: String?,
+    /** The item's id in its queue, and who queued it (a user id; 0: nobody known). */
+    val uid: Long = 0,
+    val addedBy: Long = 0,
 ) {
     val live get() = source == "radio" || source == "capture" || durationMs <= 0
 }
@@ -153,6 +156,8 @@ class HearthClient(val baseUrl: String, private val key: String? = null) {
                 durationMs = e.optLong("duration_ms"),
                 artUrl = e.optString("art_url").takeIf { it.isNotEmpty() },
                 source = e.optString("source").takeIf { it.isNotEmpty() },
+                uid = e.optLong("uid"),
+                addedBy = if (e.isNull("added_by")) 0 else e.optLong("added_by"),
             )
         }
         return ZoneState(

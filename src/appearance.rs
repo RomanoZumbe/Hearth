@@ -255,9 +255,9 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("np_colors", Value::String(s)) if ["cover", "theme"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("np_colors", Value::Null) => Some(None),
             ("np_colors", _) => return bad("np_colors: cover or theme"),
-            ("np_display", Value::String(s)) if ["cover", "vu"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_display", Value::String(s)) if ["cover", "vu"].contains(&s.as_str()) || plugin_view(s) => Some(Some(v.clone())),
             ("np_display", Value::Null) => Some(None),
-            ("np_display", _) => return bad("np_display: cover (the usual view) or vu (only the VU meter)"),
+            ("np_display", _) => return bad("np_display: cover (the usual view), vu (only the VU meter) or a plugin's view (\"plugin:view\")"),
             ("np_side", Value::String(s)) if ["none", "next", "album", "clock", "vu"].contains(&s.as_str()) => Some(Some(v.clone())),
             ("np_side", Value::Null) => Some(None),
             ("np_side", _) => return bad("np_side: none, next, album, clock or vu"),
@@ -285,6 +285,12 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
         }
     }
     Ok(out)
+}
+
+/// A plugin's Now Playing view: "<plugin id>:<view id>", both `[a-z0-9-]`.
+fn plugin_view(s: &str) -> bool {
+    let ok = |p: &str| !p.is_empty() && p.len() <= 41 && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !p.starts_with('-');
+    matches!(s.split_once(':'), Some((a, b)) if ok(a) && ok(b))
 }
 
 /// The VU meter's look: `{"style": "vintage", "channels": "stereo", "ref_db": -18, "peak_hold": true, "light": "warm"}`
@@ -493,6 +499,7 @@ mod tests {
         // the VU meter
         let p = update(&s, "default", None, Some(&obj(json!({ "np_display": "vu", "vu": { "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim", "x": 1 } })))).unwrap();
         assert_eq!(p.data["np_display"], "vu");
+        assert!(plugin_view("milkdrop:main") && !plugin_view("milkdrop") && !plugin_view("Bad:x") && !plugin_view("a:") && !plugin_view("-a:b"));
         assert_eq!(p.data["vu"], json!({ "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim" }));
         for bad_vu in [json!({ "style": "plasma" }), json!({ "light": "disco" }), json!({ "ref_db": -40 }), json!({ "channels": 2 }), json!("vintage")] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "vu": bad_vu.clone() })))).is_err(), "{bad_vu}");

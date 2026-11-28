@@ -7,6 +7,10 @@ use crate::zone::ZoneSnapshot;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     ZoneChanged { zone: ZoneSnapshot },
+    /// The activity feed has a new entry (clients ask for what they may see).
+    ActivityChanged,
+    /// Someone's name, colour or picture changed (avatars reload).
+    PeopleChanged,
     ZoneRemoved { zone_id: String },
     Position { zone_id: String, position_ms: u64 },
     OutputsChanged,
@@ -54,6 +58,9 @@ pub enum Event {
     /// The Spotify account or a Spotify device changed (started, ready, stopped, failed):
     /// clients read `/api/spotify`.
     SpotifyChanged,
+    /// A plugin was installed, removed, switched on or off, or its settings changed: web apps
+    /// load `/api/plugins/active` again.
+    PluginsChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

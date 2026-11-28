@@ -39,6 +39,8 @@ pub struct AppState {
     pub server_name: String,
     /// Port of the HTTPS listener, when it runs (the web app offers a link to it).
     pub https_port: Option<u16>,
+    /// Plugins (`plugins_dir`); None when they couldn't be opened.
+    pub plugins: Option<Arc<crate::plugins::Plugins>>,
 }
 
 /// Start a background library scan. Returns false if one is already running.
@@ -223,6 +225,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/transfer", post(zone_transfer))
         .route("/api/zones/{id}/name", post(zone_rename))
         .route("/api/zones/{id}/icon", post(zone_icon))
+        .route("/api/zones/{id}/listen", post(crate::sessions::join).delete(crate::sessions::leave))
         .route("/api/ws", get(ws))
         .route("/api/endpoint", get(browser_endpoint))
         .route("/api/settings/playback", get(playback_get).put(playback_put))
@@ -273,10 +276,23 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices/{id}", axum::routing::delete(crate::auth::device_delete))
         .route("/api/settings/access", get(crate::auth::access_get).put(crate::auth::access_put))
         .route("/api/permissions", get(permissions_get).put(permissions_put))
+        .route("/api/zone-limits", get(zone_limits_get).put(zone_limits_put))
+        .route("/api/activity", get(crate::activity::list))
+        .route("/api/changelog", get(crate::changelog::list))
+        .route("/api/changelog/settings", axum::routing::put(crate::changelog::set_days))
+        .route("/api/changelog/{id}/undo", post(crate::changelog::undo))
+        .route("/api/people", get(crate::auth::people))
+        .route("/api/users/{id}/avatar", get(crate::auth::avatar_get).put(crate::auth::avatar_put).delete(crate::auth::avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
+        .route("/api/me/avatar", axum::routing::put(crate::auth::my_avatar_put).delete(crate::auth::my_avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/stream/{file}", get(stream));
-    crate::draftsapi::routes(r)
+    let r = crate::plugins::routes(r);
+    let r = crate::draftsapi::routes(r)
+        // the change log sees who asks: inside the guard
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
-        .with_state(state)
+        .with_state(state);
+    crate::changelog::set_router(r.clone());
+    r
 }
 
 async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
@@ -325,14 +341,15 @@ async fn albums(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     Ok(Json(json!(s.lib.albums(q.artist_id, q.q.as_deref())?)))
 }
 
-async fn album(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+async fn album(State(s): State<AppState>, Path(id): Path<i64>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
     let album = s.lib.album(id)?.ok_or_else(|| not_found("album"))?;
     let tracks = s.lib.album_tracks(id)?;
     let online_art = s.lib.album_art_is_remote(id)?;
     let cover = s.lib.cover_info(id)?;
     let edits = s.lib.album_edits(id)?;
-    let eq = crate::eqassign::list("album", id).unwrap_or_default();
-    let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>());
+    let me = who.user().map(|u| u.id);
+    let eq = crate::eqassign::list("album", id, me).unwrap_or_default();
+    let track_eq = crate::eqassign::tracks_with_eq(&tracks.iter().map(|t| (t.id, t.path.to_string_lossy().into_owned())).collect::<Vec<_>>(), me);
     let origin = s.lib.album_origin(id)?;
     Ok(Json(json!({ "album": album, "tracks": tracks, "online_art": online_art && !cover.custom, "cover": cover, "edits": edits, "eq": eq, "track_eq": track_eq, "origin": origin })))
 }
@@ -552,6 +569,8 @@ struct ReportQuery {
     year: Option<i32>,
     /// Whose listening (multi-user): "me" (default), "all" or a user id; see `whose`.
     user: Option<String>,
+    /// With a person: "started" or "along" (listened along in a shared session); both by default.
+    how: Option<String>,
     /// people: the two people whose taste to compare.
     a: Option<i64>,
     b: Option<i64>,
@@ -596,7 +615,10 @@ async fn report(State(s): State<AppState>, Path(kind): Path<String>, axum::Exten
         (from, to) = (q.from, q.to);
     }
     let outputs = q.output.clone().map(|o| vec![o]).or_else(|| q.zone.as_deref().and_then(|z| s.zones.snapshot(z)).map(|z| z.outputs.iter().map(|o| o.id.clone()).collect()));
-    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium, user };
+    if q.how.as_deref().is_some_and(|h| h != "started" && h != "along") {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "how: started or along".into()));
+    }
+    let scope = crate::library::reports::Scope { from, to, zone: q.zone, outputs, kind: q.kind, medium: q.medium, user, how: q.how };
     let (a, b) = (q.a, q.b);
     let measure = q.measure.unwrap_or_else(|| "plays".into());
     if measure != "plays" && measure != "time" {
@@ -1314,14 +1336,14 @@ async fn alarm_test(State(s): State<AppState>, Path(id): Path<String>) -> Result
 /// anyone let in may add to, and those who may make playlists may reorder. Owners and admins
 /// edit (rename, delete, visibility, reorder anything).
 #[derive(Debug, Clone, Copy, serde::Serialize)]
-struct PlRights {
-    see: bool,
+pub(crate) struct PlRights {
+    pub(crate) see: bool,
     edit: bool,
     add: bool,
     reorder: bool,
 }
 
-fn pl_rights(s: &AppState, who: &crate::auth::Who, p: &crate::library::collections::Playlist) -> PlRights {
+pub(crate) fn pl_rights(s: &AppState, who: &crate::auth::Who, p: &crate::library::collections::Playlist) -> PlRights {
     use crate::auth::Who;
     if matches!(who, Who::Open | Who::Key) {
         return PlRights { see: true, edit: true, add: true, reorder: true };
@@ -1421,6 +1443,7 @@ async fn playlist_create(State(s): State<AppState>, axum::Extension(who): axum::
     let owner = who.user().map(|u| u.id);
     let id = s.lib.create_playlist_by(&b.name, &ids, owner, b.visibility.as_deref().unwrap_or("shared")).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     pl_changed(&s, id);
+    crate::activity::log(&s, &who, "playlist_create", None, Some(id), format!("made the playlist \"{}\"", b.name.trim()));
     Ok(Json(json!({ "id": id, "added": ids.len(), "left_out": left_out })))
 }
 
@@ -1447,27 +1470,30 @@ struct PlaylistPatch {
 }
 
 async fn playlist_rename(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<PlaylistPatch>) -> Result<StatusCode, ApiError> {
-    let (_, r) = visible_playlist(&s, &who, id)?;
+    let (p, r) = visible_playlist(&s, &who, id)?;
     if !r.edit {
         return Err(pl_refuse("change"));
     }
     if let Some(n) = &b.name {
         s.lib.rename_playlist(id, n).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        crate::activity::log(&s, &who, "playlist_rename", None, Some(id), format!("renamed the playlist \"{}\" to \"{}\"", p.name, n.trim()));
     }
     if let Some(v) = &b.visibility {
         s.lib.set_playlist_visibility(id, v).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        crate::activity::log(&s, &who, "playlist_visibility", None, Some(id), format!("made the playlist \"{}\" {v}", b.name.as_deref().unwrap_or(&p.name).trim()));
     }
     pl_changed(&s, id);
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn playlist_delete(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
-    let (_, r) = visible_playlist(&s, &who, id)?;
+    let (p, r) = visible_playlist(&s, &who, id)?;
     if !r.edit {
         return Err(pl_refuse("delete"));
     }
     s.lib.delete_playlist(id)?;
     pl_changed(&s, id);
+    crate::activity::log(&s, &who, "playlist_delete", None, None, format!("deleted the playlist \"{}\"", p.name));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1482,7 +1508,7 @@ struct PlaylistAdd {
 }
 
 async fn playlist_add(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>, Json(b): Json<PlaylistAdd>) -> ApiResult<Value> {
-    let (_, r) = visible_playlist(&s, &who, id)?;
+    let (p, r) = visible_playlist(&s, &who, id)?;
     if !r.add {
         return Err(pl_refuse("add to"));
     }
@@ -1501,6 +1527,8 @@ async fn playlist_add(State(s): State<AppState>, axum::Extension(who): axum::Ext
     }
     s.lib.add_to_playlist_by(id, &ids, b.position, who.user().map(|u| u.id)).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     pl_changed(&s, id);
+    let items: Vec<QueueItem> = s.lib.tracks_by_ids(&ids).unwrap_or_default().into_iter().map(Into::into).collect();
+    crate::activity::log(&s, &who, "playlist_add", None, Some(id), format!("added {} to the playlist \"{}\"", crate::activity::what(&items), p.name));
     Ok(Json(json!({ "added": ids.len(), "left_out": left_out })))
 }
 
@@ -1542,8 +1570,10 @@ fn entry_rights(s: &AppState, who: &crate::auth::Who, id: i64, uid: i64) -> Resu
 
 async fn playlist_entry_remove(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path((id, uid)): Path<(i64, i64)>) -> Result<StatusCode, ApiError> {
     entry_rights(&s, &who, id, uid)?;
+    let title = playlist_entry_title(&s, id, uid);
     s.lib.remove_entry(id, uid).map_err(pl_gone)?;
     pl_changed(&s, id);
+    crate::activity::log(&s, &who, "playlist_remove", None, Some(id), format!("removed {title} from the playlist \"{}\"", playlist_name(&s, id)));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1557,7 +1587,18 @@ async fn playlist_entry_move(State(s): State<AppState>, axum::Extension(who): ax
     entry_rights(&s, &who, id, b.uid)?;
     s.lib.move_entry(id, b.uid, b.after).map_err(pl_gone)?;
     pl_changed(&s, id);
+    let title = playlist_entry_title(&s, id, b.uid);
+    crate::activity::log(&s, &who, "playlist_move", None, Some(id), format!("moved {title} in the playlist \"{}\"", playlist_name(&s, id)));
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// For the activity feed: an entry's track ("\"Sunrise\" by Test Band"), a playlist's name.
+fn playlist_entry_title(s: &AppState, id: i64, uid: i64) -> String {
+    s.lib.playlist_entries(id).ok().flatten().and_then(|(_, es)| es.into_iter().find(|e| e.entry == uid)).map(|e| format!("\"{}\" by {}", e.track.title, e.track.artist)).unwrap_or_else(|| "a track".into())
+}
+
+fn playlist_name(s: &AppState, id: i64) -> String {
+    s.lib.playlists().ok().and_then(|ps| ps.into_iter().find(|p| p.id == id)).map(|p| p.name).unwrap_or_default()
 }
 
 /// Whose favourites: a person's own; guests, devices and servers without accounts share the
@@ -1884,6 +1925,33 @@ struct AssignQuery {
     album_id: Option<i64>,
     track_id: Option<i64>,
     output_id: Option<String>,
+    /// "me" (your own) or "everyone" (the household's; admins).
+    #[serde(rename = "for")]
+    for_whom: Option<String>,
+    /// Whose item (for what applies to a track): a user id.
+    user: Option<i64>,
+}
+
+/// Whose assignment a change is about (multi-user phase 9): "everyone" (the household's, for
+/// those who may change settings) or "me" (your own; for people who may set their own EQ).
+/// Without a choice: the household's for those who may change settings, else your own.
+fn eq_owner(s: &AppState, who: &crate::auth::Who, choice: Option<&str>) -> Result<Option<i64>, ApiError> {
+    use crate::permissions::{allowed, require, Cap};
+    let settings = s.zones.settings();
+    let me = who.user().map(|u| u.id);
+    let everyone = match choice {
+        Some("everyone") => true,
+        Some("me") => false,
+        None => allowed(settings, who, Cap::Settings) || me.is_none(),
+        Some(_) => return Err(ApiError(StatusCode::BAD_REQUEST, "for: me or everyone".into())),
+    };
+    if everyone {
+        require(settings, who, Cap::Settings)?;
+        return Ok(None);
+    }
+    let me = me.ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "log in to set your own EQ".into()))?;
+    require(settings, who, Cap::OwnEq)?;
+    Ok(Some(me))
 }
 
 fn assign_err(e: anyhow::Error) -> ApiError {
@@ -1891,19 +1959,30 @@ fn assign_err(e: anyhow::Error) -> ApiError {
     if m.starts_with("no such") { ApiError(StatusCode::NOT_FOUND, m) } else { ApiError(StatusCode::BAD_REQUEST, m) }
 }
 
-/// An album's or track's EQ on every speaker that has one.
-async fn eq_assignments(Query(q): Query<AssignQuery>) -> ApiResult<Value> {
+/// An album's or track's EQ on every speaker that has one: the household's and your own.
+async fn eq_assignments(Query(q): Query<AssignQuery>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
     let (kind, id) = match (q.album_id, q.track_id) {
         (Some(a), None) => ("album", a),
         (None, Some(t)) => ("track", t),
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "name either an album or a track".into())),
     };
-    let list = blocking(move || crate::eqassign::list(kind, id)).await.map_err(|e| ApiError(e.0, e.1))?;
+    let me = who.user().map(|u| u.id);
+    let list = blocking(move || crate::eqassign::list(kind, id, me)).await.map_err(|e| ApiError(e.0, e.1))?;
     Ok(Json(json!(list)))
 }
 
-async fn eq_assignment_set(State(s): State<AppState>, Json(b): Json<crate::eqassign::SetBody>) -> ApiResult<Value> {
-    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b))
+#[derive(Deserialize)]
+struct SetAssign {
+    #[serde(flatten)]
+    body: crate::eqassign::SetBody,
+    #[serde(rename = "for")]
+    for_whom: Option<String>,
+}
+
+async fn eq_assignment_set(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<SetAssign>) -> ApiResult<Value> {
+    let owner = eq_owner(&s, &who, b.for_whom.as_deref())?;
+    let b = b.body;
+    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b, owner))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;
@@ -1911,9 +1990,10 @@ async fn eq_assignment_set(State(s): State<AppState>, Json(b): Json<crate::eqass
     Ok(Json(json!(a)))
 }
 
-async fn eq_assignment_delete(State(s): State<AppState>, Query(q): Query<AssignQuery>) -> Result<StatusCode, ApiError> {
+async fn eq_assignment_delete(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<AssignQuery>) -> Result<StatusCode, ApiError> {
+    let owner = eq_owner(&s, &who, q.for_whom.as_deref())?;
     let out = q.output_id.clone().unwrap_or_default();
-    let removed = tokio::task::spawn_blocking(move || crate::eqassign::remove(q.album_id, q.track_id, &out))
+    let removed = tokio::task::spawn_blocking(move || crate::eqassign::remove(q.album_id, q.track_id, &out, owner))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;
@@ -1924,9 +2004,11 @@ async fn eq_assignment_delete(State(s): State<AppState>, Query(q): Query<AssignQ
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// What applies to a track on each speaker (the track's own EQ, else its album's).
-async fn eq_for_track(Path(id): Path<i64>) -> ApiResult<Value> {
-    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id))
+/// What applies to a track on each speaker, when `user` queued it (theirs first, then the
+/// household's; the track's own EQ, else its album's).
+async fn eq_for_track(Path(id): Path<i64>, Query(q): Query<AssignQuery>) -> ApiResult<Value> {
+    let user = q.user;
+    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id, user))
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(assign_err)?;
@@ -2117,9 +2199,15 @@ struct VolumeBody {
 async fn output_volume(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(b): Json<VolumeBody>,
 ) -> ApiResult<Value> {
     let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
+    // zone limits (multi-user phase 7): the highest volume this person may set here
+    let target = b.volume.or_else(|| b.delta.map(|d| (out.volume() as i32 + d).clamp(0, 100) as u32));
+    if let Some(v) = target.filter(|v| *v > out.volume()) {
+        crate::zonelimits::require_output(&s, &who, &id, Some(v))?;
+    }
     if let Some(v) = b.volume {
         out.set_volume(v);
     }
@@ -2621,6 +2709,24 @@ async fn permissions_put(State(s): State<AppState>, axum::Extension(who): axum::
     permissions_get(State(s), axum::Extension(who)).await
 }
 
+/// Zone permissions and limits (multi-user phase 7): the rules, for admins.
+async fn zone_limits_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    Ok(Json(json!({ "rules": crate::zonelimits::rules(s.zones.settings()) })))
+}
+
+async fn zone_limits_put(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<Value>) -> ApiResult<Value> {
+    crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Users)?;
+    let rules: Vec<crate::zonelimits::Rule> = serde_json::from_value(b.get("rules").cloned().unwrap_or(json!([]))).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    crate::zonelimits::validate(&rules).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    crate::zonelimits::set_rules(s.zones.settings(), rules)?;
+    // everyone's web app shows the new limits
+    for z in s.zones.snapshots() {
+        let _ = s.zones.send(&z.id, Cmd::Refresh);
+    }
+    zone_limits_get(State(s), axum::Extension(who)).await
+}
+
 /// Who queued these items, and when (multi-user: shown in the queue; a listener may reorder or
 /// remove what they queued themselves).
 pub(crate) fn added_by(items: &mut [QueueItem], who: &crate::auth::Who) {
@@ -2648,7 +2754,9 @@ fn own_or_reorder(s: &AppState, who: &crate::auth::Who, zone: &str, uid: u64) ->
 
 async fn zone_remove_item(State(s): State<AppState>, Path((id, uid)): Path<(String, u64)>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> Result<StatusCode, ApiError> {
     own_or_reorder(&s, &who, &id, uid)?;
+    let title = queue_item_title(&s, &id, uid);
     s.zones.send(&id, Cmd::RemoveItem(uid))?;
+    crate::activity::log(&s, &who, "remove", Some(&id), None, format!("removed {title}"));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2668,7 +2776,13 @@ async fn zone_move_item(State(s): State<AppState>, Path(id): Path<String>, axum:
         }
     }
     s.zones.send(&id, Cmd::MoveItem { uid: b.uid, after: b.after })?;
+    crate::activity::log(&s, &who, "move", Some(&id), None, format!("moved {}", queue_item_title(&s, &id, b.uid)));
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// For the activity feed: a queue item ("\"Sunrise\" by Test Band").
+fn queue_item_title(s: &AppState, zone: &str, uid: u64) -> String {
+    s.zones.snapshot(zone).and_then(|z| z.queue.into_iter().find(|q| q.uid == uid)).map(|q| crate::activity::what(&[q])).unwrap_or_else(|| "a track".into())
 }
 
 /// Playing something in a zone: in an idle zone that's playing, in a busy one replacing; adding
@@ -2677,7 +2791,9 @@ pub(crate) fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace
     use crate::permissions::Cap;
     let idle = s.zones.snapshot(zone).map(|z| z.state == crate::zone::PlayState::Stopped || z.queue.is_empty()).unwrap_or(true);
     let cap = if !replace { Cap::Add } else if idle { Cap::Play } else { Cap::Replace };
-    crate::permissions::require(s.zones.settings(), who, cap)
+    crate::permissions::require(s.zones.settings(), who, cap)?;
+    // zone limits: quiet hours without playing (multi-user phase 7)
+    crate::zonelimits::require_play(s, who, zone)
 }
 
 async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, crate::auth::ConnectInfoOpt(peer): crate::auth::ConnectInfoOpt, Json(b): Json<QueueBody>) -> ApiResult<Value> {
@@ -2685,6 +2801,7 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     let party = crate::party::requests_from(&id, &who);
     if party {
         crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Add)?;
+        crate::zonelimits::require_play(&s, &who, &id)?;
     } else {
         may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
     }
@@ -2711,16 +2828,25 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     let n = items.len();
     if party {
         let items = if matches!(b.mode, QueueMode::Replace) { items.split_off(b.start.min(n.saturating_sub(1))) } else { items };
+        let desc = crate::activity::what(&items);
         let (rid, waiting) = crate::party::request(&id, &who, crate::auth::voter_key(&who, peer), items).ok_or_else(|| not_found("party"))?;
         let _ = s.zones.send(&id, Cmd::Refresh);
+        crate::activity::log(&s, &who, "request", Some(&id), None, format!("asked for {desc}"));
         return Ok(Json(json!({ "requested": rid, "waiting": waiting, "queued": 0 })));
     }
+    let desc = crate::activity::what(&items);
+    let (kind, text) = match b.mode {
+        QueueMode::Replace => ("play", format!("played {desc}")),
+        QueueMode::Next => ("add", format!("added {desc} to play next")),
+        QueueMode::Append => ("add", format!("added {desc}")),
+    };
     let cmd = match b.mode {
         QueueMode::Replace => Cmd::SetQueue { items, start: b.start, position_ms: 0, play: true },
         QueueMode::Next => Cmd::InsertNext(items),
         QueueMode::Append => Cmd::Append(items),
     };
     s.zones.send(&id, cmd)?;
+    crate::activity::log(&s, &who, kind, Some(&id), None, text);
     Ok(Json(json!({ "queued": n })))
 }
 
@@ -2729,6 +2855,7 @@ async fn zone_clear(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     let idle = s.zones.snapshot(&id).map(|z| z.state == crate::zone::PlayState::Stopped).unwrap_or(true);
     crate::permissions::require(s.zones.settings(), &who, if idle { crate::permissions::Cap::Reorder } else { crate::permissions::Cap::Replace })?;
     s.zones.send(&id, Cmd::Clear)?;
+    crate::activity::log(&s, &who, "clear", Some(&id), None, "cleared the queue");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2782,6 +2909,23 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         _ => crate::permissions::Cap::Control,
     };
     crate::permissions::require(s.zones.settings(), &who, cap)?;
+    // zone limits (multi-user phase 7): quiet hours allow pausing, stopping and a lower volume
+    let playing = s.zones.snapshot(&id).is_some_and(|z| z.state == crate::zone::PlayState::Playing);
+    match &c {
+        Control::Volume { volume } => crate::zonelimits::require_volume(&s, &who, &id, *volume)?,
+        Control::Play | Control::Next | Control::Previous | Control::Jump { .. } | Control::Seek { .. } => crate::zonelimits::require_play(&s, &who, &id)?,
+        Control::PlayPause if !playing => crate::zonelimits::require_play(&s, &who, &id)?,
+        _ => {}
+    }
+    let snap = s.zones.snapshot(&id);
+    let current = snap.as_ref().and_then(|z| z.now_playing.clone()).map(|q| crate::activity::what(&[q]));
+    let logged = match &c {
+        Control::Next => Some(("skip", format!("skipped {}", current.clone().unwrap_or_else(|| "a track".into())))),
+        Control::Previous => Some(("skip", "went back a track".to_string())),
+        Control::Jump { index } => Some(("skip", format!("jumped to {}", snap.as_ref().and_then(|z| z.queue.get(*index).cloned()).map(|q| crate::activity::what(&[q])).unwrap_or_else(|| "a track".into())))),
+        Control::Stop => Some(("stop", "stopped playing".to_string())),
+        _ => None,
+    };
     let cmd = match c {
         Control::Play => Cmd::Play,
         Control::Pause => Cmd::Pause,
@@ -2804,6 +2948,9 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
         }
     };
     s.zones.send(&id, cmd)?;
+    if let Some((kind, text)) = logged {
+        crate::activity::log(&s, &who, kind, Some(&id), None, text);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2817,13 +2964,16 @@ struct GroupBody {
     outputs: Vec<String>,
 }
 
-async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<GroupBody>) -> ApiResult<Value> {
+async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<GroupBody>) -> ApiResult<Value> {
     let mut others = b.zones;
     for o in &b.outputs {
         let z = s.zones.zone_of_output(o).ok_or_else(|| not_found("output"))?;
         if z != id && !others.contains(&z) {
             others.push(z);
         }
+    }
+    for z in &others {
+        crate::zonelimits::require_control(&s, &who, z)?;
     }
     let zones = s.zones.clone();
     let snap = tokio::task::spawn_blocking(move || zones.group(&id, &others))
@@ -2884,8 +3034,11 @@ struct TransferBody {
 async fn zone_transfer(
     State(s): State<AppState>,
     Path(id): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
     Json(b): Json<TransferBody>,
 ) -> Result<StatusCode, ApiError> {
+    // playing on in the other zone: that zone's limits too
+    crate::zonelimits::require_play(&s, &who, &b.to)?;
     s.zones.transfer(&id, &b.to)?;
     Ok(StatusCode::NO_CONTENT)
 }

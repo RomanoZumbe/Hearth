@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **planned** (2026-11-28)
+Status: **phases 1–2 done** (2026-11-28); phases 3–8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -98,6 +98,8 @@ host functions, so a WASM plugin can't reach anything else.
 | `hooks` | synchronous hooks that may change or veto actions |
 | `http` | outbound HTTP to the hosts in `[backend] hosts` |
 | `notify` | toasts and notifications to users |
+| `audio.capture` | recording from an input (e.g. a measurement mic on a bridge), only while the plugin's own wizard runs |
+| `outputs.test_signal` | playing test signals (sweeps, pink noise) on an output, always under Hearth's hard volume cap, which is enforced in the core |
 
 Users, sessions, passwords, credentials and settings are never readable by plugins.
 
@@ -203,6 +205,19 @@ A plugin's `web/main.js` exports `activate(hearth)`.
   need no WASM.
 - **Uninstalling** asks whether to keep the plugin's data. Disabling always keeps it.
 
+### Audio processing stages and importers (added 2026-11-28)
+- **The per-output DSP chain** (room correction plan, phases 1–2) has **stage slots**:
+  - content EQ → headroom → *correction stages* → *speaker setup* → clip detection;
+  - built-in stages are Rust and register in a stage registry: parametric EQ, FIR, crossover,
+    level, delay, polarity;
+  - each stage reports its latency, so group sync counts it.
+- **WASM stages are not in this plan.** If wanted later, they'd get an `audio.process`
+  permission with a per-block time budget. A stage that misses its budget would be bypassed,
+  never allowed to stall the audio.
+- **Importers:** a small registry of file importers (filters, impulse responses). The room
+  correction plugin registers REW, Equalizer APO, AutoEQ and FIR `.cfg`. Other plugins can add
+  formats.
+
 ### Settings → Plugins (admins)
 - **The list:** installed plugins, built-in ones included, each with its version, an on/off
   switch, its permissions and the last error.
@@ -256,7 +271,7 @@ settings and stops its background work. Its data stays.
 | Streaming services: TIDAL, Spotify, radio (`services/`) | **yes**, providers | already behind the `Provider` trait, one plugin each |
 | Outputs: Cast, Sonos/UPnP, MPD, Snapcast (`cast.rs`, `upnp.rs`, `mpd.rs`, `snapcast.rs`) | **yes**, output types | switching off discovery of kinds you don't own saves work and noise |
 | Recording, CD ripping, Review (`recorder.rs`, `ripper.rs`, `drafts.rs`) | **yes**, one plugin | a separate workflow; Review stays as the shared inbox |
-| Room correction / calibration (`calibrate.rs`, `eq*.rs`) | **yes** | an optional tool; zones keep applying saved EQ |
+| Room correction: measuring, targets, importing (see `plan/roomcorrection.md`) | **yes** | an optional tool you use now and then; the DSP chain it configures stays core |
 | Kiosk mode | no | part of the web app and the Pi image |
 | Library, search, zones, queue, playback, bridges, users, themes, settings | **no, core** | everything else builds on them |
 
@@ -278,6 +293,31 @@ settings and stops its background work. Its data stays.
    - **Tests:** all existing UI suites unchanged and passing; a new jsdom suite registers a
      test route, slot content and a visualizer, and removes them.
 
+   **Done, as built:**
+   - **Registries** in `web/plugins.js`: routes, slots, visualizers, settings tabs, track menu
+     items, event and zone listeners, all tagged with their owner. `removeOwner` takes
+     everything of a plugin away at once. Errors are kept per owner and never break a page.
+   - **The `hearth` object v1:** `routes.add`, `slots.add`, `visualizers.add`,
+     `menus.track({ label, icon, run })`, `settings.tab({ title, render })`, `events.on`,
+     `zone`/`onZone`, `api`, `backend`, `ui`, plus `settings.values()` and `storage` from
+     phase 2. Track menu items and Settings tabs have their own calls instead of the
+     `track.menu` and `settings.tab` slots, because they need a label or title.
+   - **In the app:**
+     - plugin pages live at `#/p/<plugin>/<name>/<rest>`;
+     - their nav links come after the app's own (under More on phones);
+     - slots sit in the player bar, Now Playing (actions, panel, overlay), the album and artist
+       actions, the queue head and the zone panel (the selected zone);
+     - track rows get plugin actions, which read the track id from the row when clicked.
+   - **Visualizers:** Now Playing's views come from the registry. "Now Playing" and the VU
+     meter are the built-in entries. A plugin's view gets a canvas filling the view and a
+     feed (spectrum, levels, live wave, zone, item); its instance survives track changes.
+     Appearance profiles accept `plugin:view` ids.
+   - **Decision:** the wave displays stay wave themes. They are seek-bar looks, not Now
+     Playing views, so they didn't move into the visualizer registry.
+   - **Tests:** `pluginpointsgui` (jsdom) registers a page, slots, a menu item, a tab, a
+     visualizer and an event handler, then removes them; a plugin that throws, and a throwing
+     slot. The existing UI suites run unchanged.
+
 2. **Plugin packages and Settings → Plugins (frontend plugins).**
    - `plugin.toml` parsing and checks, `plugins_dir`, the `plugins` table, enable/disable.
    - Zip upload with permission approval; plugin files served at `/plugins/<id>/`.
@@ -287,6 +327,43 @@ settings and stops its background work. Its data stays.
    - Example: `examples/plugins/links` (a page of links and a player bar button).
    - **Tests:** API suite (install, bad zips, permissions, storage, roles) and UI suite
      (the example plugin appears, is disabled, safe mode).
+
+   **Done, as built:**
+   - **Server** (`src/plugins.rs`):
+     - manifests are checked: id, version, API version, known permissions, a frontend entry
+       under `web/`, backend fields, typed settings `text`/`num`/`bool`/`choice` in file order;
+     - `plugins_dir` (default `plugins/`) holds one folder per plugin, named by its id;
+     - the `plugins` and `plugin_storage` tables;
+     - `/api/plugins` (admins: list, upload, change, remove) and `/api/plugins/active` (what
+       the viewer runs);
+     - files are served from `web/` at `/plugins/<id>/…`, only while the plugin is on;
+     - the `plugins_changed` event.
+   - **Zips:** read by a small reader (stored and deflated entries, using `flate2`, which was
+     already a dependency of dependencies). No zip64, no encryption, no links, no paths
+     outside the plugin, at most 30 MB zipped and 60 MB unpacked. A zipped folder is
+     unwrapped. An update that asks for more permissions is switched off until they are
+     approved.
+   - **Web app:**
+     - the loader imports each active plugin's entry (with `?v=<version>`) and reloads on
+       `plugins_changed`;
+     - safe mode with `#/?noplugins` or `?noplugins`, kept for the browser tab;
+     - Settings → Plugins (admins): switch on with an approval dialog, who may use it, the
+       generated settings form, upload, remove (keeping or deleting its data);
+     - Users → Permissions shows a row per plugin.
+   - **Storage:** JSON values of up to 64 KB, 500 keys per scope.
+     - **Your own values:** people who are logged in (and everyone before there are users);
+       guests and devices have none.
+     - **Shared values:** everyone allowed to use the plugin can read them; only users and
+       admins can change them.
+   - **Decision:** who may use a plugin is kept per plugin. Users are allowed by default,
+     listeners and guests not; admins always are. This is kept in the `plugins` table rather
+     than as new abilities in the permission matrix, so the matrix's stored format didn't
+     change.
+   - **Example:** `examples/plugins/links`: a page of links from its settings with a nav
+     link, a player bar button, a track action, and per-person storage.
+   - **Tests:** unit tests (manifests, zips, install/approve/store); `plugins` (API: install,
+     bad zips, approval, files, storage, roles, removal); `pluginsgui` and `pluginsafegui`
+     (UI). `docs/plugins.md` is a first guide.
 
 3. **Waveform feed and the Milkdrop plugin.**
    - The analyzer sends a downsampled waveform (e.g. 576 samples per channel, as Winamp did)

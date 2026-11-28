@@ -65,9 +65,11 @@ queue instead. Everyone may pause.
   | Record live inputs | ✓ | |
   | Review and import recordings and rips | | |
   | Settings, EQ, speakers, devices, rescans | | |
+  | Own EQ for albums and tracks | ✓ | |
 
   (These are the defaults; admins can change every box. People, device tokens and access stay
   with admins.)
+- **Zone limits:** what people may do with a speaker ([below](#zone-limits)).
 - **Device tokens** for bridges, kiosks and other devices that can't log in.
 
 The web app hides what a role can't do and says why ("only admins can change covers"). The
@@ -75,8 +77,9 @@ server checks every request itself, so nothing depends on hidden buttons.
 
 ### Settings → Account (everyone)
 
-Your colour, your password, your PIN, **where you're logged in** (with *Log out* per device),
-and **API tokens** for scripts (e.g. Home Assistant).
+Your picture (or initials on your colour), your colour, your password, your PIN, **where
+you're logged in** (with *Log out* per device), **API tokens** for scripts (e.g. Home
+Assistant), and whether Hearth tells you **when your song is up next**.
 
 ## Devices
 
@@ -93,7 +96,8 @@ and **API tokens** for scripts (e.g. Home Assistant).
 - **Appearance profile and zone:** a device follows whoever is logged in (except kiosk
   screens).
 - **For you** on the start page ([library](library.md#for-you)).
-- **Queue items and playlist entries** show who added them.
+- **Queue items and playlist entries** show who added them, with their picture.
+- **Album and track EQ:** your own, applied to what you play ([below](#your-own-eq)).
 - **Playlists** have an owner and are private, shared or collaborative
   ([playlists](library.md#playlists)).
 
@@ -116,8 +120,106 @@ alone.
 With auto-approve on, every request goes straight in until it's switched off (switching it on
 lets in what was waiting). Party mode lives in memory: a restart ends it.
 
-## Not built yet
+When people are [listening together](#shared-listening) in the zone, the requests of the people
+who are there come first and take turns among themselves; the others' follow.
 
-Planned for later: zone permissions and limits per person (which zones they may control, a
-maximum volume, quiet hours), activity and avatars, EQ per person, shared listening sessions,
-and an admin change log with undo.
+## Zone limits
+
+In **Settings → Users → Zone limits**, admins set rules per speaker, for *listeners and
+guests*, *users and devices*, or one person:
+
+| Setting | Effect |
+|---|---|
+| **May control** | Off: the zone is view-only for them. They can't play, pause, add, change the volume or group it. |
+| **Highest volume** | They can't turn the speaker up past this. Turning down is always fine. |
+| **Quiet hours** (e.g. 20:00–07:00) | A lower highest volume, and optionally **no playing**. Pausing, stopping, turning down and tidying the queue still work. |
+
+- A person's own rule for a speaker wins over their role's.
+- A zone of several speakers follows the strictest one.
+- Admins are never limited.
+- Quiet hours use the server's local time. They run past midnight when the end comes first.
+
+The player bar shows "View only" or "Quiet hours until 07:00 · volume up to 20". The volume
+sliders stop at the limit. The server refuses anything else, with a message that says why.
+The buttons and knob on a bridge aren't limited.
+
+## Activity
+
+The **Activity** page (in the sidebar when there are accounts) shows who did what:
+
+- playing, adding, removing, moving and clearing in the queues;
+- skipping and stopping;
+- party requests, approvals and skips;
+- changes to playlists.
+
+It updates live. Admins see everything and can filter by person. Others see what happens in
+the zones, what they did themselves, and changes to playlists they can see. Pausing, seeking
+and volume aren't listed. Entries are kept for 90 days.
+
+**Pictures:** add one in Settings → Account (it's made small before it's uploaded). Admins can
+set anyone's. Without a picture you get your initials on your colour.
+
+**Your song is up next:** when something you queued is next in any zone, Hearth says so. In the
+browser you get a notification while Hearth isn't in front (if you allow notifications), or a
+message otherwise. In the Android app you get a phone notification, also while the app is in
+the background. Switch it off in Settings → Account.
+
+## Your own EQ
+
+People with the ability (users, by default) set **their own EQ for an album or a track on a
+speaker**. Use the EQ window: choose *For: me*. Admins choose *for me* or *for everyone* (the
+household's); the Equalizer page offers the same choice.
+
+What applies to something playing depends on whose it is (who queued or started it):
+
+1. their own track EQ;
+2. their own album EQ;
+3. the household's track EQ;
+4. the household's album EQ;
+5. then the speaker's own EQ, added to or replaced as set.
+
+In a [shared listening session](#shared-listening), the host's EQ applies to everything played
+in the zone. The chips and the signal path say whose EQ it is ("EQ · album · Uma's Warm"). You
+see the household's EQ and your own, never other people's. See also [EQ](eq.md).
+
+## Shared listening
+
+Press **I'm listening** in the player bar, Now Playing or the zone panel to say you're listening
+in that zone. On a kiosk, switch in with your PIN first.
+
+- The people listening show as pictures, the **host** (the first to join) first.
+- Joining another zone leaves the first one.
+- **A play counts for everyone there:** for whoever started it, and as "listened along" for the
+  others. History marks those plays, and reports can show either kind ([history](history.md)).
+- A session ends when its zone has been stopped for 10 minutes. People drop out after 3 hours
+  without the web app saying they're still there; an open page says so every 10 minutes.
+- Guests can't join, because sessions are for people with accounts.
+
+## Change log
+
+**Settings → Change log** (admins) lists every change made by an admin, or by someone with the
+right, to:
+
+- metadata, covers and tags;
+- EQ, settings and permissions (including zone limits);
+- people and devices;
+- the history and playlists.
+
+Each entry says who, when and what, with the values before and after, and links to where the
+change was made. Secrets such as passwords and keys are hidden. You can filter by person, kind
+and time.
+
+**Undo** works for:
+
+- metadata and album edits (an edit of several tracks at once undoes as one step);
+- covers (the previous picture is kept);
+- tags on items, tag edits and new tags;
+- EQ presets, the household's album and track EQ, and a speaker's EQ;
+- settings, permissions and zone limits;
+- deleted playlists, for 30 days.
+
+If something changed again since, undo refuses until you undo the later change first.
+Undoing is logged too.
+
+People, devices, deleting or merging tags, and history deletions are logged but can't be undone.
+Entries are kept for a year by default; the length is set at the bottom of the page.

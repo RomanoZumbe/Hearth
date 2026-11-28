@@ -1,6 +1,7 @@
 // Hearth web client. No build step: plain ES module, talks to /api and /api/ws.
 import * as Wave from "./wave.js";
 import * as Vu from "./vu.js";
+import * as Plugins from "./plugins.js";
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -246,14 +247,19 @@ function npColorsControl() {
 // Now Playing has two views: the usual one (cover, track, controls) and one with only the VU
 // meter, filling it. And how the meter looks (web/vu.js). Per browser, kept in the appearance
 // profile.
-const NP_DISPLAYS = [["cover", "Now Playing"], ["vu", "VU meter"]];
+// The views come from the visualizer registry (web/plugins.js): the two built-in ones first,
+// then those plugins add ("<plugin>:<id>").
+Plugins.addVisualizer("core", { id: "cover", name: "Now Playing", builtin: true });
+Plugins.addVisualizer("core", { id: "vu", name: "VU meter", builtin: true });
+const npDisplays = () => Plugins.visualizers().map((v) => [v.id, v.name]);
 function npDisplay() {
   if (KIOSK?.view) return KIOSK.view; // a screen with its own view
   const v = store.get("hearth.npDisplay", "cover");
-  return NP_DISPLAYS.some(([k]) => k === v) ? v : "cover";
+  // a plugin's view that isn't loaded (yet): the usual view meanwhile, the choice is kept
+  return npDisplays().some(([k]) => k === v) ? v : "cover";
 }
 function setNpDisplay(v, fromProfile = false) {
-  if (!NP_DISPLAYS.some(([k]) => k === v)) return;
+  if (!npDisplays().some(([k]) => k === v)) return;
   if (KIOSK?.view) {
     // this screen keeps its own view: the profile doesn't change it, and switching here
     // (V) stays on this screen
@@ -324,7 +330,7 @@ function vuSection() {
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "The usual Now Playing view, or one that shows only a VU meter. V switches between them in Now Playing. The meter follows what the zone plays, left and right or combined. The reference sets where 0 VU sits: -18 dBFS is the broadcast standard; loud modern recordings read better at -12 or -9. The needle meter's peak lamp lights when the level goes past +3 VU."),
     h("div", { class: "vu-settings" },
-      seg("np-display", "Now Playing shows", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+      seg("np-display", "Now Playing shows", npDisplays(), npDisplay(), (k) => setNpDisplay(k)),
       seg("vu-style", "VU meter style", Vu.STYLES, v.style, (k) => setVuSettings({ style: k })),
       seg("vu-channels", "VU meter channels", [["stereo", "Left and right"], ["combined", "Combined"]], v.channels, (k) => setVuSettings({ channels: k })),
       seg("vu-light", "VU meter lighting", Vu.LIGHTS, v.light, (k) => setVuSettings({ light: k })),
@@ -497,7 +503,10 @@ const meUser = () => (ME.who?.kind === "user" ? ME.who.user : null);
 /// everything). Elements marked `data-need="<ability>"` are hidden without it, those marked
 /// `data-need-off` are shown dimmed and can't be used.
 const can = (cap) => !Array.isArray(ME.can) || ME.can.includes(cap);
-const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "record", "import", "settings", "users"];
+const CAP_NAMES = ["play", "replace", "add", "reorder", "pause", "control", "zones", "playlists", "favorites", "library", "alarms", "appearance", "metadata", "history", "record", "import", "settings", "own_eq", "users"];
+/// Album/track EQ (multi-user phase 9): the household's ("for everyone", admins) or your own.
+const mayEqItems = () => can("settings") || (!!meUser() && can("own_eq"));
+const eqWhose = (e) => (e.owner_name ? `${e.owner_name}'s ${e.label}` : e.label);
 function applyCaps() {
   let st = document.getElementById("caps-style");
   if (!st) { st = document.createElement("style"); st.id = "caps-style"; document.head.append(st); }
@@ -505,10 +514,68 @@ function applyCaps() {
   st.textContent = missing.map((c) => `[data-need~="${c}"] { display: none !important; } [data-need-off~="${c}"] { opacity: .35 !important; pointer-events: none !important; }`).join("\n");
   document.documentElement.classList.toggle("limited", missing.length > 0);
 }
+// ---------- zone limits (multi-user phase 7): per speaker, from /api/me ----------
+const qMinutes = (s) => { const [a, b] = String(s || "").split(":").map(Number); return a * 60 + b; };
+/// Whether quiet hours ("20:00"–"07:00", over midnight when `to` comes first) are on now.
+function quietNow(q, d = new Date()) {
+  const t = d.getHours() * 60 + d.getMinutes(), f = qMinutes(q.from), to = qMinutes(q.to);
+  if (Number.isNaN(f) || Number.isNaN(to)) return false;
+  return f === to ? true : f < to ? f <= t && t < to : t >= f || t < to;
+}
+/// What this person may do with these speakers: only look, the highest volume, quiet hours now.
+/// A zone of several speakers takes the strictest (as the server does).
+function speakerLimits(outputs) {
+  const L = { viewOnly: false, maxVolume: null, quietUntil: null, noPlay: false };
+  const rules = ME.limits || {};
+  const lower = (v) => { if (v != null) L.maxVolume = L.maxVolume == null ? v : Math.min(L.maxVolume, v); };
+  for (const o of outputs || []) {
+    const r = rules[o.id];
+    if (!r) continue;
+    if (r.control === false) L.viewOnly = true;
+    lower(r.max_volume);
+    if (r.quiet && quietNow(r.quiet)) { lower(r.quiet.max_volume); if (r.quiet.no_play) L.noPlay = true; L.quietUntil = r.quiet.to; }
+  }
+  return L;
+}
+const zoneLimits = (z) => speakerLimits(z?.outputs);
+/// A volume this person may set (turning down is always fine).
+function capVolume(outputs, v) {
+  const L = speakerLimits(outputs);
+  if (L.maxVolume == null || v <= L.maxVolume) return v;
+  const loudest = Math.max(0, ...(outputs || []).map((o) => o.volume));
+  return Math.min(v, Math.max(L.maxVolume, loudest));
+}
+/// The words for a zone's limits ("View only", "Quiet hours until 07:00 · volume up to 20").
+function limitText(L) {
+  if (L.viewOnly) return "View only";
+  const parts = [];
+  if (L.quietUntil) parts.push(`Quiet hours until ${L.quietUntil}${L.noPlay ? ": no playing" : ""}`);
+  if (L.maxVolume != null) parts.push(`volume up to ${L.maxVolume}`);
+  const t = parts.join(" · ");
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
 const initialsOf = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 function avatar(u, cls = "") {
   if (!u) return h("span", { class: `avatar guest ${cls}`, "aria-hidden": "true" }, icon("artist"));
-  return h("span", { class: `avatar ${cls}`, style: { background: u.color }, "aria-hidden": "true" }, initialsOf(u.name));
+  // multi-user phase 8: an uploaded picture, else initials on the colour
+  const p = PEOPLE.byId.get(u.id) || u;
+  if (p.avatar) return h("span", { class: `avatar pic ${cls}`, style: { background: p.color || u.color }, "aria-hidden": "true" }, h("img", { src: `/api/users/${u.id}/avatar?v=${p.avatar}`, alt: "", loading: "lazy" }));
+  return h("span", { class: `avatar ${cls}`, style: { background: p.color || u.color }, "aria-hidden": "true" }, initialsOf(p.name || u.name));
+}
+/// Everyone's name, colour and picture (`/api/people`), for "added by" and the activity feed.
+const PEOPLE = { byId: new Map(), v: 0 };
+async function loadPeople() {
+  if (ME.mode !== "users" || !ME.who) return;
+  try {
+    const list = await api("/people");
+    PEOPLE.byId = new Map(list.map((p) => [p.id, p]));
+    PEOPLE.v++;
+  } catch { /* not allowed yet */ }
+}
+/// "added by" with the person's avatar (queue items, playlist entries).
+function addedBy(id, name, at) {
+  const p = PEOPLE.byId.get(id) || (id ? { id, name } : null);
+  return h("span", { class: "q-by", title: at ? `Added by ${name} ${new Date(at).toLocaleString()}` : `Added by ${name}` }, " · ", p ? avatar(p, "xs") : null, ` added by ${name}`);
 }
 async function refreshMe() {
   try {
@@ -527,6 +594,11 @@ async function loadMe() {
     if (ME.prefs.profile && ME.prefs.profile !== profileId()) { store.set(PROFILE_KEY, ME.prefs.profile); if (AP.ready) followProfile(); }
   }
   applyCaps();
+  await loadPeople();
+  try { window.HearthApp?.setUser?.(meUser()?.id || 0); } catch { /* an old app */ }
+  const act = document.querySelector('#nav a[data-route="activity"]');
+  if (act) act.hidden = ME.mode !== "users" || !ME.who;
+  if (P.limit) renderPlayer(); // zone limits
   renderUserMenu();
   refreshDraftBadge();
   loadRecordings();
@@ -534,6 +606,8 @@ async function loadMe() {
   render();
 }
 window.hearthMe = loadMe; // tests: what a reload would show
+// zone limits change with the clock (quiet hours) and when an admin changes them
+setInterval(async () => { if (ME.mode === "users" && (await refreshMe()) && P.limit) renderPlayer(); }, 60_000);
 /// After logging in: inside the Android app, the app's own services (speaker, media controls)
 /// get a device token of their own, then the page reloads as the new person.
 async function afterLogin() {
@@ -787,6 +861,7 @@ function settingsUsers() {
         field("Name", nName), field("Role", nRole), field("Password (at least 6 characters)", nPw), field("PIN (optional)", nPin),
         h("button", { class: "btn primary", type: "submit" }, "Add"))),
     permissionsEditor(),
+    zoneLimitsEditor(),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Device tokens"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
@@ -820,13 +895,146 @@ function permissionsEditor() {
     body.replaceChildren(
       h("table", { class: "pm-table" },
         h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Admins"), h("th", {}, "Users"), h("th", {}, "Listeners"))),
-        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c))))),
+        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c)))),
+          pluginRoleRows()),
       same ? null : h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "reset-permissions", onclick: async () => {
         const nr = await attempt(() => api("/permissions", { method: "PUT", body: r.defaults }), "Back to the defaults");
         if (nr) draw(nr);
       } }, "Back to the defaults"));
   };
   api("/permissions").then(draw).catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  return box;
+}
+
+/// Settings → Users → Zone limits (multi-user phase 7): per speaker, for a role or a person:
+/// whether they may control it, the highest volume, quiet hours (a lower volume, no playing).
+function zoneLimitsEditor() {
+  const box = h("div", { class: "settings-group zone-limits" }, h("div", { class: "section-title" }, "Zone limits"));
+  const body = h("div", {}, h("div", { class: "muted small" }, "Loading…"));
+  box.append(h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
+    "Limit what people may do with a speaker: only look at it, a highest volume, quiet hours with a lower volume or no playing at all (pausing still works). A person's own rule wins over their role's; admins are never limited. Guests count as listeners, kiosk screens and bridges as users. A zone of several speakers follows the strictest."), body);
+  let rules = [], people = [], outputs = [];
+  const save = async () => {
+    const r = await attempt(() => api("/zone-limits", { method: "PUT", body: { rules } }), "Zone limits saved");
+    if (r) rules = r.rules;
+    else rules = (await api("/zone-limits").catch(() => ({ rules }))).rules;
+    draw();
+  };
+  const num = (v) => (v === "" || v == null ? null : Math.max(0, Math.min(100, Math.round(+v))));
+  const row = (r, i) => {
+    const who = h("select", { class: "select small", "aria-label": "For", "data-field": "who" },
+      h("option", { value: "role:listener", selected: r.who === "role:listener" }, "Listeners and guests"),
+      h("option", { value: "role:user", selected: r.who === "role:user" }, "Users and devices"),
+      people.filter((u) => u.role !== "admin").map((u) => h("option", { value: `user:${u.id}`, selected: r.who === `user:${u.id}` }, u.name)));
+    const out = h("select", { class: "select small", "aria-label": "Speaker", "data-field": "output" },
+      outputs.map((o) => h("option", { value: o.id, selected: r.output === o.id }, o.name)),
+      outputs.some((o) => o.id === r.output) ? null : h("option", { value: r.output, selected: true }, `${r.output} (not here now)`));
+    const control = h("input", { type: "checkbox", checked: r.control !== false, "aria-label": "May control", "data-field": "control" });
+    const max = h("input", { type: "number", min: 0, max: 100, class: "rename-input num", value: r.max_volume ?? "", placeholder: "100", "aria-label": "Highest volume", "data-field": "max_volume" });
+    const q = r.quiet || {};
+    const from = h("input", { type: "time", class: "rename-input", value: q.from || "", "aria-label": "Quiet hours from", "data-field": "from" });
+    const to = h("input", { type: "time", class: "rename-input", value: q.to || "", "aria-label": "Quiet hours until", "data-field": "to" });
+    const qmax = h("input", { type: "number", min: 0, max: 100, class: "rename-input num", value: q.max_volume ?? "", placeholder: "–", "aria-label": "Highest volume in quiet hours", "data-field": "quiet_volume" });
+    const noPlay = h("input", { type: "checkbox", checked: !!q.no_play, "aria-label": "No playing in quiet hours", "data-field": "no_play" });
+    const change = () => {
+      // quiet hours need both times: wait for the other one
+      if (!from.value !== !to.value) return;
+      const quiet = from.value && to.value ? { from: from.value, to: to.value, max_volume: num(qmax.value), no_play: noPlay.checked } : null;
+      rules[i] = { who: who.value, output: out.value, control: control.checked, max_volume: num(max.value), quiet };
+      save();
+    };
+    for (const el of [who, out, control, max, from, to, qmax, noPlay]) el.addEventListener("change", change);
+    return h("tr", { "data-rule": i },
+      h("td", {}, who), h("td", {}, out), h("td", { class: "pm-cell" }, control), h("td", {}, max),
+      h("td", { class: "zl-quiet" }, from, h("span", { class: "muted" }, "–"), to), h("td", {}, qmax), h("td", { class: "pm-cell" }, noPlay),
+      h("td", {}, h("button", { class: "icon-btn sm", title: "Remove this rule", "aria-label": "Remove this rule", "data-action": "remove-rule", onclick: () => { rules.splice(i, 1); save(); } }, icon("x"))));
+  };
+  const draw = () => {
+    const taken = new Set(rules.map((r) => `${r.who}|${r.output}`));
+    const free = ["role:listener", "role:user"].flatMap((w) => outputs.map((o) => [w, o.id])).find(([w, o]) => !taken.has(`${w}|${o}`));
+    body.replaceChildren(
+      rules.length ? h("div", { class: "zl-scroll" }, h("table", { class: "pm-table zl-table" },
+        h("thead", {}, h("tr", {}, ["For", "Speaker", "May control", "Highest volume", "Quiet hours", "Volume then", "No playing", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, rules.map(row)))) : h("div", { class: "muted small zl-none" }, "No limits: everyone may control every speaker their role allows."),
+      outputs.length ? h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "add-rule", disabled: !free, onclick: () => {
+        rules.push({ who: free[0], output: free[1], control: true, max_volume: null, quiet: null });
+        save();
+      } }, "Add a limit") : null);
+  };
+  Promise.all([api("/zone-limits"), api("/users"), api("/outputs")]).then(([r, u, o]) => { rules = r.rules; people = u; outputs = o; draw(); })
+    .catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  return box;
+}
+
+/// A picture made at most 256 px (JPEG) for an avatar; the file itself where that can't be done.
+async function smallPicture(f) {
+  if (typeof createImageBitmap !== "function") return f;
+  const bmp = await createImageBitmap(f);
+  const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error("no picture"))), "image/jpeg", 0.88));
+}
+
+/// Settings → Change log (multi-user phase 11): every change admins (and people with the
+/// rights) made, with before and after; undo where it can be undone.
+const CL_AREAS = [["", "Everything"], ["metadata", "Metadata"], ["covers", "Covers"], ["tags", "Tags"], ["eq", "EQ"], ["settings", "Settings"], ["permissions", "Permissions"], ["people", "People"], ["devices", "Devices"], ["history", "History"], ["playlists", "Playlists"]];
+function settingsChangelog() {
+  const box = h("div", { class: "changelog" });
+  const person = h("select", { class: "select", "aria-label": "Person" }, h("option", { value: "" }, "Everyone"));
+  const area = h("select", { class: "select", "aria-label": "Kind" }, CL_AREAS.map(([v, l]) => h("option", { value: v }, l)));
+  const period = h("select", { class: "select", "aria-label": "Since" }, [["", "Any time"], ["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]].map(([v, l]) => h("option", { value: v }, l)));
+  const list = h("div", { class: "cl-list" }, h("div", { class: "muted small" }, "Loading…"));
+  const more = h("button", { class: "btn ghost small", hidden: true }, "Older");
+  const days = h("input", { type: "number", min: 30, max: 3650, class: "rename-input num", "aria-label": "Days to keep" });
+  let entries = [];
+  const qs = (extra = {}) => {
+    const q = new URLSearchParams({ limit: 100, ...extra });
+    if (person.value) q.set("user", person.value);
+    if (area.value) q.set("area", area.value);
+    if (period.value) q.set("from", String(Date.now() - +period.value * 86400e3));
+    return q.toString();
+  };
+  const pretty = (v) => (v == null ? "—" : JSON.stringify(v, null, 1).replace(/\n\s*/g, " "));
+  const row = (e) => {
+    const details = h("div", { class: "cl-details small", hidden: true },
+      e.before != null || e.after != null ? [h("div", {}, h("span", { class: "muted" }, "Before: "), h("code", {}, pretty(e.before))), h("div", {}, h("span", { class: "muted" }, "After: "), h("code", {}, pretty(e.after)))] : null,
+      e.sent ? h("div", {}, h("span", { class: "muted" }, "Sent: "), h("code", {}, pretty(e.sent))) : null,
+      h("div", { class: "muted" }, `${e.method} ${e.path}`));
+    return h("div", { class: `cl-row${e.undone_at ? " undone" : ""}`, "data-entry": e.id, "data-area": e.area },
+      avatar(e.user_id ? PEOPLE.byId.get(e.user_id) || { id: e.user_id, name: e.who } : null, "sm"),
+      h("div", { class: "grow cl-text" },
+        h("div", {}, h("span", { class: "act-who" }, e.who), " ", e.link ? h("a", { href: e.link }, e.summary) : e.summary, " ", h("span", { class: "badge" }, CL_AREAS.find(([v]) => v === e.area)?.[1] || e.area)),
+        h("div", { class: "small muted" }, new Date(e.at).toLocaleString(), e.undone_at ? ` · undone by ${e.undone_by} ${ago(e.undone_at)}` : "",
+          " · ", h("a", { href: "#", class: "cl-more", onclick: (ev) => { ev.preventDefault(); details.hidden = !details.hidden; } }, "details")),
+        details),
+      e.undoable && !e.undone_at ? h("button", { class: "btn ghost small", "data-action": "undo", onclick: async () => {
+        if (await attempt(() => post(`/changelog/${e.id}/undo`), "Undone")) load();
+      } }, icon("undo"), "Undo") : null);
+  };
+  const draw = () => list.replaceChildren(...(entries.length ? entries.map(row) : [h("div", { class: "muted cl-none" }, "No changes yet.")]));
+  const load = async () => {
+    const r = await api(`/changelog?${qs()}`);
+    entries = r.entries; days.value = r.days;
+    more.hidden = entries.length < 100;
+    draw();
+  };
+  more.addEventListener("click", async () => {
+    const r = await api(`/changelog?${qs({ before: entries[entries.length - 1].id })}`);
+    entries = entries.concat(r.entries); more.hidden = r.entries.length < 100; draw();
+  });
+  for (const el of [person, area, period]) el.addEventListener("change", load);
+  api("/users").then((us) => person.append(...us.map((u) => h("option", { value: u.id }, u.name)))).catch(() => {});
+  box.append(
+    h("p", { class: "muted small", style: { margin: "0 0 10px", maxWidth: "680px" } },
+      "Every change to metadata, covers, tags, EQ, settings, devices, people, permissions and the history, with the values before and after. Metadata, covers, tags, EQ, settings, permissions and deleted playlists (for 30 days) can be undone; a change that something later changed again can't be until that is undone first."),
+    h("div", { class: "act-filters" }, person, area, period),
+    list, more,
+    h("div", { class: "settings-group" }, h("div", { class: "sub-title" }, "Keep entries for"),
+      h("div", { class: "rename-row", style: { maxWidth: "320px" } }, days, h("span", { class: "muted small" }, "days"),
+        h("button", { class: "btn primary small", "data-action": "save-days", onclick: () => attempt(() => api("/changelog/settings", { method: "PUT", body: { days: +days.value } }), "Saved") }, "Save"))));
+  load().catch((e) => list.replaceChildren(h("div", { class: "muted small" }, e.message)));
   return box;
 }
 
@@ -877,11 +1085,45 @@ function settingsAccount() {
     tokenOut.replaceChildren(tokenBox(r.token, "Shown only now. Scripts send it as “Authorization: Bearer …”; they act as you."));
     loadSessions();
   };
+  // your picture (multi-user phase 8): made small here before it goes up
+  const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true, "aria-label": "Choose a picture" });
+  file.addEventListener("change", async () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    const blob = await smallPicture(f).catch(() => f);
+    const r = await attempt(() => fetch("/api/me/avatar", { method: "PUT", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob }).then(async (res) => {
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `${res.status}`);
+      return res.json();
+    }), "Picture set");
+    if (r) { ME.who.user = { ...u, avatar: r.avatar }; await loadPeople(); renderUserMenu(); renderSettings(); }
+  });
+  const pic = PEOPLE.byId.get(u.id)?.avatar || u.avatar;
+  const app = window.HearthApp;
+  const upnext = h("input", { type: "checkbox", checked: app?.upNextEnabled ? !!app.upNextEnabled() : upNextOn(), "aria-label": "Tell me when my song is up next" });
+  upnext.addEventListener("change", async () => {
+    store.set("hearth.upnext", upnext.checked ? "on" : "off");
+    try { app?.setUpNext?.(upnext.checked); } catch { /* an old app */ }
+    if (upnext.checked && typeof Notification !== "undefined" && Notification.permission === "default" && !window.HearthApp) {
+      try { await Notification.requestPermission(); } catch { /* not offered */ }
+    }
+  });
   box.append(
     h("div", { class: "settings-group" },
       h("div", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, avatar(u, "lg"), h("div", { class: "grow" },
-        h("div", { style: { fontWeight: 600 } }, u.name), h("div", { class: "small muted um-role" }, u.role))),
+        h("div", { style: { fontWeight: 600 } }, u.name), h("div", { class: "small muted um-role" }, u.role)),
+        h("div", { class: "pic-actions" }, file,
+          h("button", { class: "btn ghost small", "data-action": "pick-avatar", onclick: () => file.click() }, pic ? "Change picture" : "Add a picture"),
+          pic ? h("button", { class: "btn ghost small", "data-action": "remove-avatar", onclick: async () => {
+            try { await api("/me/avatar", { method: "DELETE" }); } catch (e) { return toast(e.message, true); }
+            toast("Picture removed");
+            ME.who.user = { ...u, avatar: null }; await loadPeople(); renderUserMenu(); renderSettings();
+          } }, "Remove picture") : null)),
       h("div", { class: "sub-title" }, "Colour"), chips),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Notifications"),
+      h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, upnext, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Tell me when my song is up next"),
+        h("div", { class: "small muted" }, "When something you queued plays next in any zone. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Password"),
       h("form", { class: "people-form change-password", onsubmit: changePw },
@@ -1048,12 +1290,18 @@ function connect() {
     loadServices();
     loadLinked();
     initProfiles();
+    loadPlugins();
     if (KIOSK) kioskCheckUpdate(); // back after a server restart: maybe with a new web app
   };
   ws.onmessage = (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch { return; }
     onEvent(m);
+    Plugins.emitEvent(m);
+    if (m.type === "plugins_changed") {
+      loadPlugins();
+      if (route().name === "settings" && route().arg === "plugins") renderSettings();
+    }
   };
   ws.onclose = () => {
     conn.dataset.state = "closed";
@@ -1077,6 +1325,7 @@ function onEvent(m) {
     case "zone_changed":
       if (m.zone.recognized) m.zone.recognized._at = performance.now();
       S.zones.set(m.zone.id, m.zone);
+      checkUpNext(m.zone);
       if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
       S.pos.set(m.zone.id, { ms: m.zone.position_ms, at: performance.now() });
       scheduleZoneRender();
@@ -1163,6 +1412,12 @@ function onEvent(m) {
       if (RECS.size) loadRecordings();
       if (route().name === "review" && !route().arg) render();
       else if (route().name === "review") REVIEW.changed?.();
+      break;
+    case "activity_changed":
+      if (route().name === "activity") { clearTimeout(onEvent.actTimer); onEvent.actTimer = setTimeout(() => ACT.reload?.(), 250); }
+      break;
+    case "people_changed":
+      loadPeople().then(() => { renderUserMenu(); if (["queue", "playlist", "activity"].includes(route().name)) render(); });
       break;
     case "playlist_changed": {
       // someone (here or elsewhere) changed a playlist: the page showing it follows
@@ -1516,7 +1771,9 @@ function playRow(p) {
   cover,
   h("span", { class: "play-text" },
     h("span", { class: "ellipsis play-title" }, p.title, p.skipped ? h("span", { class: "play-tag" }, "skipped") : null,
-      p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null),
+      p.medium && p.title !== mediumById(p.medium)?.name ? h("span", { class: "play-tag play-medium" }, mediumById(p.medium)?.name || p.medium) : null,
+      // multi-user phase 10: in someone else's shared session
+      meUser() && p.along?.includes(meUser().id) && p.user_id !== meUser().id ? h("span", { class: "play-tag play-along", title: `${p.user_name || "Someone"} started it; you listened along` }, "listened along") : null),
     h("span", { class: "ellipsis small muted" }, [p.artist, p.album].filter(Boolean).join(" · "),
       ME.mode === "users" && whoseParam() !== "me" ? h("span", { class: "play-who" }, ` · ${p.user_name || "a guest"}`) : null)),
   h("span", { class: "play-when small muted" },
@@ -2247,7 +2504,13 @@ function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 /// A track row's actions. Phones show only the favourite and a ⋯ button, which lists the
 /// others with their names (app.css); larger screens show them all on hover as before.
 function rowActions(...items) {
-  const btns = items.flat().filter(Boolean);
+  // plugins' items (menus.track): which track is read from the row when clicked
+  const plug = Plugins.trackMenu().map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
+    e.stopPropagation();
+    const id = +e.currentTarget.closest("[data-track]")?.dataset.track;
+    if (id) Plugins.runMenu(it, { id });
+  } }, icon(it.icon)));
+  const btns = [...items.flat().filter(Boolean), ...plug];
   const more = h("button", { class: "icon-btn sm row-more", type: "button", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => {
     e.stopPropagation();
     const a = e.currentTarget;
@@ -2489,6 +2752,8 @@ function zpList() {
           acts.has("sleep") ? h("button", { class: `btn ghost small${z.sleep ? " on" : ""}`, "data-need": "control", "data-action": "sleep", onclick: () => zpMode("sleep", z.id), title: sleepLabel(z) || "Sleep timer" }, icon("moon"), z.sleep ? sleepLabel(z).replace("Sleep ", "") : "Sleep") : null,
           acts.has("edit") ? h("button", { class: "btn ghost small", "data-need": "settings", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
           acts.has("eq") ? h("a", { class: "btn ghost small", "data-need": "settings", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
+        sessionStrip(z, sel ? "in-zp sel" : "in-zp"),
+        sel && Plugins.hasSlot("zone.panel") ? h("div", { class: "zp-plugins" }, Plugins.slot("zone.panel", { zone: z })) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
   });
   return [
@@ -2619,7 +2884,12 @@ function kindLabel(o) {
 function outputRow(o, zone) {
   const slider = h("input", { type: "range", min: 0, max: 100, value: o.volume, "aria-label": `${o.name} volume` });
   setRangeFill(slider);
-  slider.addEventListener("input", () => { setRangeFill(slider); setOutputVolume(o.id, +slider.value); });
+  slider.addEventListener("input", () => {
+    const v = capVolume([o], +slider.value);
+    if (v !== +slider.value) slider.value = v;
+    setRangeFill(slider); setOutputVolume(o.id, +slider.value);
+  });
+  if (speakerLimits([o]).viewOnly) slider.disabled = true;
   const itemEq = zone ? zoneItemEq(zone).find((e) => e.output_id === o.id) : null;
   return h("div", { class: "out-row" },
     h("div", { class: "ellipsis" }, h("div", { class: "ellipsis" }, o.name,
@@ -2976,17 +3246,20 @@ function buildPlayer() {
   P.volIcon.addEventListener("click", (e) => { const z = currentZone(); if (z) volumePopover(e.currentTarget, z); });
   P.vol = h("input", { "data-need-off": "control", type: "range", min: 0, max: 100, value: 0, "aria-label": "Zone volume" });
   P.vol.addEventListener("input", () => {
-    setRangeFill(P.vol);
     const z = currentZone();
+    if (z) { const v = capVolume(z.outputs, +P.vol.value); if (v !== +P.vol.value) P.vol.value = v; }
+    setRangeFill(P.vol);
     if (z) { P.volDragging = Date.now(); setZoneVolume(z.id, +P.vol.value); }
   });
+  P.limit = h("span", { class: "zone-limit small", hidden: true });
+  P.session = h("span", { class: "p-session" });
 
   root.append(
     h("div", { class: "np" }, P.art, h("div", { style: { minWidth: 0 } }, P.title, P.sub)),
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
       h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
-    h("div", { class: "right" }, P.fmt, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
+    h("div", { class: "right" }, P.plug = h("div", { class: "p-plugins" }), P.fmt, P.limit, P.session, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
 }
 
@@ -3066,6 +3339,8 @@ function renderPlayer() {
   if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = shownItem(z);
   renderZoneCtl();
+  P.plug?.replaceChildren(...Plugins.slot("player.buttons", { zone: z, item: np }));
+  Plugins.emitZone(z);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   markPlayingCards(np && !np.art_url ? np.album_id || null : null);
   updateBackdrop();
@@ -3117,6 +3392,20 @@ function renderPlayer() {
     setRangeFill(P.vol);
   }
   P.vol.disabled = !z;
+  // shared listening: who is here, join / leave
+  const sig = JSON.stringify([z?.id, z?.session, meUser()?.id, PEOPLE.v, ME.mode]);
+  if (P.session.dataset.sig !== sig) { P.session.dataset.sig = sig; P.session.replaceChildren(...[sessionStrip(z, "in-bar")].filter(Boolean)); }
+  // zone limits: view only, quiet hours (pausing still works), the highest volume
+  const L = zoneLimits(z);
+  $("#player").classList.toggle("zone-view-only", L.viewOnly);
+  P.limit.textContent = limitText(L);
+  P.limit.hidden = !P.limit.textContent;
+  P.limit.title = L.viewOnly ? "You may look at this zone but not control it" : P.limit.textContent;
+  if (L.viewOnly) P.play.disabled = P.prev.disabled = P.next.disabled = P.seek.disabled = P.shuffle.disabled = P.repeat.disabled = P.vol.disabled = true;
+  else if (L.noPlay) {
+    if (!playing) P.play.disabled = true;
+    P.prev.disabled = P.next.disabled = P.seek.disabled = true;
+  }
   P.volIcon.replaceChildren(icon(zoneVolume(z) === 0 ? "mute" : "volume"));
   document.title = np && playing ? `${np.title} · ${np.artist}` : "Hearth";
   updateMediaSession(z);
@@ -3169,6 +3458,112 @@ function drawPlayerWaveform(z = currentZone()) {
 setInterval(tick, 250);
 
 // ---------- routing ----------
+// ---------- activity (multi-user phase 8): who added, skipped, approved or changed what ----------
+const ACT = { reload: null };
+const ACT_ICON = { play: "play", add: "plus", request: "next-up", approve: "check", request_skip: "x", request_back: "undo", remove: "x", move: "move", clear: "x", skip: "next", stop: "stop",
+  playlist_create: "list", playlist_add: "plus", playlist_remove: "x", playlist_move: "move", playlist_rename: "pencil", playlist_visibility: "users", playlist_delete: "x" };
+async function renderActivity(_arg, token) {
+  if (ME.mode !== "users") return show(h("div", { class: "empty" }, h("h2", {}, "Activity"), "The activity feed needs accounts: create an admin under Settings → Users."));
+  const zoneSel = h("select", { class: "select", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
+    [...S.zones.values()].sort((a, b) => zoneLabel(a).localeCompare(zoneLabel(b))).map((z) => h("option", { value: z.id }, zoneLabel(z))));
+  const userSel = ME.admin ? h("select", { class: "select", "aria-label": "Person" }, h("option", { value: "" }, "Everyone"),
+    [...PEOPLE.byId.values()].map((p) => h("option", { value: p.id }, p.name))) : null;
+  const list = h("div", { class: "act-list" });
+  const more = h("button", { class: "btn ghost small act-more", hidden: true }, "Older");
+  let entries = [];
+  const day = (ms) => new Date(ms).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const draw = () => {
+    if (!entries.length) return list.replaceChildren(h("div", { class: "muted act-none" }, "Nothing yet. What people play, add, skip and approve shows up here."));
+    const out = [];
+    let last = "";
+    for (const e of entries) {
+      const d = day(e.at);
+      if (d !== last) { out.push(h("div", { class: "sub-title act-day" }, d)); last = d; }
+      const person = e.user_id ? PEOPLE.byId.get(e.user_id) || { id: e.user_id, name: e.who } : null;
+      out.push(h("div", { class: "act-row", "data-kind": e.kind, "data-id": e.id },
+        avatar(person, "sm"),
+        h("div", { class: "grow act-text" },
+          h("span", { class: "act-who" }, e.who), " ", e.text,
+          e.zone ? h("span", { class: "muted" }, " in ", h("a", { href: "#/queue", onclick: () => selectZone(e.zone_id) }, e.zone)) : null,
+          e.playlist_id && !/deleted/.test(e.kind) ? h("a", { class: "act-link small", href: `#/playlist/${e.playlist_id}` }, " open") : null),
+        h("span", { class: "act-kind", title: e.kind }, icon(ACT_ICON[e.kind] || "info")),
+        h("span", { class: "small muted act-at", title: new Date(e.at).toLocaleString() }, new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))));
+    }
+    list.replaceChildren(...out);
+  };
+  const qs = (extra = {}) => {
+    const p = new URLSearchParams();
+    if (zoneSel.value) p.set("zone", zoneSel.value);
+    if (userSel?.value) p.set("user", userSel.value);
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    return p.toString();
+  };
+  const load = async () => {
+    const r = await api(`/activity?${qs({ limit: 100 })}`);
+    if (stale(token) && !list.isConnected) return;
+    entries = r.entries;
+    more.hidden = entries.length < 100;
+    draw();
+  };
+  more.addEventListener("click", async () => {
+    const r = await api(`/activity?${qs({ limit: 100, before: entries[entries.length - 1].id })}`);
+    entries = entries.concat(r.entries);
+    more.hidden = r.entries.length < 100;
+    draw();
+  });
+  zoneSel.addEventListener("change", load);
+  userSel?.addEventListener("change", load);
+  ACT.reload = () => { if (list.isConnected) load(); };
+  await load();
+  if (stale(token)) return;
+  show(pageHead(h("h1", {}, "Activity")),
+    h("p", { class: "muted small", style: { margin: "-8px 0 12px", maxWidth: "640px" } },
+      ME.admin ? "Everything people do with the queues and playlists." : "What happens in the zones, your own changes, and changes to playlists you can see."),
+    h("div", { class: "act-filters" }, zoneSel, userSel),
+    list, more);
+}
+
+// ---------- shared listening (multi-user phase 10): "I'm listening here" ----------
+const listeningHere = (z) => !!meUser() && !!z?.session?.members.some((m) => m.id === meUser().id);
+async function toggleListening(z) {
+  const on = listeningHere(z);
+  await attempt(() => api(`/zones/${encodeURIComponent(z.id)}/listen`, { method: on ? "DELETE" : "POST" }), on ? `You left the listening in ${zoneLabel(z)}` : `You're listening in ${zoneLabel(z)}`);
+}
+/// Who is listening in a zone (avatars, the host first) and the join / leave button.
+function sessionStrip(z, cls = "") {
+  if (ME.mode !== "users" || !z) return null;
+  const members = z.session?.members || [];
+  const me = meUser();
+  if (!members.length && (!me || cls === "in-zp")) return null;
+  const on = listeningHere(z);
+  return h("div", { class: `session-strip ${cls}`, "data-zone": z.id },
+    members.length ? h("span", { class: "session-people", title: `Listening here: ${members.map((m) => `${m.name}${m.host ? " (host: their EQ applies)" : ""}`).join(", ")}` },
+      members.slice(0, 6).map((m) => avatar(PEOPLE.byId.get(m.id) || { id: m.id, name: m.name }, "sm")), members.length > 6 ? h("span", { class: "small muted" }, `+${members.length - 6}`) : null) : null,
+    me ? h("button", { class: `btn ghost small session-btn${on ? " on" : ""}`, "data-action": "listen", "aria-pressed": String(on), title: on ? "Stop listening here" : "Say you're listening here: the plays count for you too",
+      onclick: (e) => { e.stopPropagation(); toggleListening(z); } }, icon("users"), on ? "Listening" : "I'm listening") : null);
+}
+// still here: the server drops people who don't say so for hours
+setInterval(() => { for (const z of S.zones.values()) if (listeningHere(z)) api(`/zones/${encodeURIComponent(z.id)}/listen`, { method: "POST" }).catch(() => {}); }, 10 * 60_000);
+
+// ---------- your song is up next (multi-user phase 8) ----------
+const UPNEXT = { told: new Set() };
+const upNextOn = () => store.get("hearth.upnext", "on") === "on";
+/// When the item after the one playing in a zone is one you queued: say so (a notification when
+/// the page isn't in front and you allowed them; the Android app posts its own).
+function checkUpNext(z) {
+  const me = meUser();
+  if (!me || !upNextOn() || z.state !== "playing" || z.index == null) return;
+  const next = z.queue[z.index + 1];
+  if (!next || next.added_by !== me.id || !next.uid || UPNEXT.told.has(next.uid)) return;
+  UPNEXT.told.add(next.uid);
+  if (window.HearthApp?.setUser) return; // the app's notification
+  const title = "Your song is up next", body = `${next.title}${next.artist ? ` · ${next.artist}` : ""} in ${zoneLabel(z)}`;
+  if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    try { new Notification(title, { body, tag: `upnext-${next.uid}` }); return; } catch { /* fall back to a toast */ }
+  }
+  toast(`${title}: ${body}`);
+}
+
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const name = parts[0] || "albums";
@@ -3182,10 +3577,10 @@ async function render() {
   const r = route();
   const token = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) {
-    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
+    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags") || (r.name === "p" && a.dataset.route === `p/${r.arg.split("/").slice(0, 2).join("/")}`);
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -3438,7 +3833,7 @@ async function renderAlbum(id, token) {
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       editInfoButton(t),
-      eqTrackButton(t),
+      mayEqItems() ? eqTrackButton(t) : null,
       selectButton(t),
       h("button", { class: "icon-btn sm", title: "Play next", onclick: (e) => { e.stopPropagation(); playNext({ track_ids: [t.id] }); } }, icon("next-up")),
       h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
@@ -3469,10 +3864,11 @@ async function renderAlbum(id, token) {
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
-          h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ")),
+          mayEqItems() ? h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ") : null,
+          Plugins.slot("album.actions", { album, tracks })),
         albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
           title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
-          icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.label}`))) : null,
+          icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.owner ? `your ${a.label}` : a.label}`))) : null,
         Object.keys(edits).length ? h("div", { class: "small muted edits-note", style: { marginTop: "10px" } },
           `${plural(Object.keys(edits).length, "track")} edited in Hearth (your files are unchanged). `,
           h("a", { href: "#", "data-need": "metadata", style: { color: "var(--accent)" }, onclick: (e) => { e.preventDefault(); writeFilesModal(tracks.map((t) => t.id), album.id); } }, "Write to files…")) : null,
@@ -3590,6 +3986,7 @@ async function renderArtist(id, token) {
             queue({ album_id: latest.id, mode: "replace" });
           } }, icon("play"), "Play latest album"),
           h("button", { class: "btn ghost", onclick: () => openArtistDetail(albums[0].artist_id, name) }, icon("info"), "About & news"),
+          Plugins.slot("artist.actions", { artist: { id: albums[0].artist_id, name }, albums }),
           favButton("artist", albums[0].artist_id, true),
         ))),
     h("div", { class: "section-title" }, "Albums"),
@@ -4070,12 +4467,13 @@ async function savePresetFromEq(eq, suggested = "") {
 // ---------- EQ for an album or a track on one speaker ----------
 /// What applies to a track per speaker (track id → [{output_id, scope, label, replace, …}]).
 const EQFOR = new Map();
-function eqForTrack(trackId, then) {
+function eqForTrack(trackId, then, user) {
   if (!trackId) return [];
-  const c = EQFOR.get(trackId);
+  const key = user ? `${trackId}:${user}` : trackId;
+  const c = EQFOR.get(key);
   if (Array.isArray(c)) return c;
   if (!c) {
-    EQFOR.set(trackId, api(`/eq/assignments/track/${trackId}`).then((list) => { EQFOR.set(trackId, list || []); then?.(); }, () => EQFOR.set(trackId, [])));
+    EQFOR.set(key, api(`/eq/assignments/track/${trackId}${user ? `?user=${user}` : ""}`).then((list) => { EQFOR.set(key, list || []); then?.(); }, () => EQFOR.set(key, [])));
   }
   return [];
 }
@@ -4084,16 +4482,17 @@ function zoneItemEq(z) {
   const np = z?.now_playing;
   if (!np?.track_id || np.art_url) return [];
   const ids = new Set(z.outputs.map((o) => o.id));
-  return eqForTrack(np.track_id, () => { renderPlayer(); if (route().name === "now") npRefreshEq(); renderZonePanel(); if (route().name === "zones") renderZones(); }).filter((e) => ids.has(e.output_id));
+  // whose item it is decides whose EQ applies (multi-user phase 9)
+  return eqForTrack(np.track_id, () => { renderPlayer(); if (route().name === "now") npRefreshEq(); renderZonePanel(); if (route().name === "zones") renderZones(); }, np.added_by).filter((e) => ids.has(e.output_id));
 }
 /// A chip: "EQ: Warm" (one curve), "EQ: 2 speakers" (several); opens the EQ window.
 function itemEqChip(z, cls = "") {
   const list = zoneItemEq(z);
   if (!list.length) return null;
-  const labels = [...new Set(list.map((e) => e.label))];
+  const labels = [...new Set(list.map(eqWhose))];
   const np = z.now_playing;
   const scope = list.some((e) => e.scope === "track") ? "track" : "album";
-  return h("button", { class: `eq-item-chip ${cls}`, title: list.map((e) => `${outputName(e.output_id)}: ${e.label} (this ${e.scope}, ${e.replace ? "instead of" : "added to"} the speaker's EQ)`).join("\n"),
+  return h("button", { class: `eq-item-chip ${cls}`, title: list.map((e) => `${outputName(e.output_id)}: ${eqWhose(e)} (this ${e.scope}, ${e.replace ? "instead of" : "added to"} the speaker's EQ)`).join("\n"),
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); eqAssignModal(scope === "track" ? { kind: "track", id: np.track_id, title: np.title } : { kind: "album", id: np.album_id, title: np.album }); } },
   icon("eq"), labels.length === 1 ? labels[0] : `${list.length} speakers`);
 }
@@ -4105,14 +4504,23 @@ function eqAssignModal(item) {
     const q = item.kind === "album" ? `album_id=${item.id}` : `track_id=${item.id}`;
     const [list, presets] = await Promise.all([api(`/eq/assignments?${q}`).catch(() => []), getEqPresets(true)]);
     const outs = S.outputs.filter((o) => o.enabled !== false);
-    const existing = h("div", { class: "ea-list" }, list.length ? list.map((a) => h("div", { class: "ea-row", "data-output": a.output_id },
+    // multi-user phase 9: your own EQ ("for me") or the household's ("for everyone", admins)
+    const people = ME.mode === "users" && !!meUser();
+    const forWhom = people ? h("select", { class: "select", "aria-label": "For whom", "data-field": "for" },
+      can("own_eq") ? h("option", { value: "me" }, "For me (when I play it)") : null,
+      can("settings") ? h("option", { value: "everyone" }, "For everyone") : null) : null;
+    if (forWhom) forWhom.value = can("settings") ? "everyone" : "me";
+    const mayChange = (a) => (a.owner ? true : can("settings"));
+    const existing = h("div", { class: "ea-list" }, list.length ? list.map((a) => h("div", { class: "ea-row", "data-output": a.output_id, "data-owner": a.owner ? "me" : "everyone" },
       eqMiniCurve(a.eq, 60, 22),
-      h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, outputName(a.output_id)),
+      h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, outputName(a.output_id),
+        people ? h("span", { class: "badge ea-whose" }, a.owner ? "yours" : "everyone's") : null),
         h("div", { class: "small muted ellipsis" }, `${a.label} · ${a.mode === "replace" ? "instead of the speaker's EQ" : "added to the speaker's EQ"}`)),
-      h("button", { class: "btn ghost small", onclick: () => { spk.value = a.output_id; pick.value = a.preset_id ? `p:${a.preset_id}` : (EQ_PRESETS.some(([n]) => n === a.label) ? `b:${a.label}` : "keep"); keepEq = a.eq; keepLabel = a.label; modeOf(a.mode); preview(); } }, "Change"),
-      h("button", { class: "btn ghost small danger", title: `Remove the EQ on ${outputName(a.output_id)}`, onclick: async () => {
-        if (await attempt(() => api(`/eq/assignments?${q}&output_id=${encodeURIComponent(a.output_id)}`, { method: "DELETE" }).then(() => true), "EQ removed")) { EQFOR.clear(); closeModal(); eqAssignModal(item); }
-      } }, icon("x"), "Remove"))) : h("p", { class: "muted small" }, `No EQ for this ${item.kind} yet.`));
+      mayChange(a) ? h("button", { class: "btn ghost small", onclick: () => { spk.value = a.output_id; if (forWhom) forWhom.value = a.owner ? "me" : "everyone"; pick.value = a.preset_id ? `p:${a.preset_id}` : (EQ_PRESETS.some(([n]) => n === a.label) ? `b:${a.label}` : "keep"); keepEq = a.eq; keepLabel = a.label; modeOf(a.mode); preview(); } }, "Change") : null,
+      mayChange(a) ? h("button", { class: "btn ghost small danger", title: `Remove the EQ on ${outputName(a.output_id)}`, onclick: async () => {
+        const whose = people ? `&for=${a.owner ? "me" : "everyone"}` : "";
+        if (await attempt(() => api(`/eq/assignments?${q}&output_id=${encodeURIComponent(a.output_id)}${whose}`, { method: "DELETE" }).then(() => true), "EQ removed")) { EQFOR.clear(); closeModal(); eqAssignModal(item); }
+      } }, icon("x"), "Remove") : null)) : h("p", { class: "muted small" }, `No EQ for this ${item.kind} yet.`));
     // the form
     const spk = h("select", { class: "select", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id }, o.name)));
     const zoneOut = currentZone()?.outputs?.[0]?.id;
@@ -4138,14 +4546,15 @@ function eqAssignModal(item) {
     const save = async () => {
       const c = await curveFor();
       if (!c) return toast("That speaker has no EQ of its own to copy", true);
-      const body = { [item.kind === "album" ? "album_id" : "track_id"]: item.id, output_id: spk.value, mode: modeRep.checked ? "replace" : "add", ...(c.preset_id ? { preset_id: c.preset_id } : { eq: c.eq, label: c.label }) };
+      const body = { [item.kind === "album" ? "album_id" : "track_id"]: item.id, output_id: spk.value, mode: modeRep.checked ? "replace" : "add", ...(c.preset_id ? { preset_id: c.preset_id } : { eq: c.eq, label: c.label }), ...(forWhom ? { for: forWhom.value } : {}) };
       if (await attempt(() => api("/eq/assignments", { method: "PUT", body }), `EQ set for ${outputName(spk.value)}`)) { EQFOR.clear(); closeModal(); }
     };
     panel.append(h("h2", {}, item.kind === "album" ? "EQ for this album" : "EQ for this track"),
       h("p", { class: "small muted", style: { marginTop: 0 } }, `${item.title} — on the speakers you choose. A track's own EQ wins over its album's.`),
       existing,
       h("div", { class: "ph" }, "Set an EQ"),
-      h("div", { class: "ea-form" }, h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Speaker"), spk), h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Curve"), pick)),
+      h("div", { class: "ea-form" }, h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Speaker"), spk), h("label", { class: "me-field" }, h("span", { class: "me-label" }, "Curve"), pick),
+        forWhom ? h("label", { class: "me-field" }, h("span", { class: "me-label" }, "For"), forWhom) : null),
       pv,
       h("div", { class: "ea-modes" }, h("label", { class: "wf-opt" }, modeAdd, h("span", {}, "Add to the speaker's own EQ", h("span", { class: "small muted" }, " (e.g. on top of room correction)"))),
         h("label", { class: "wf-opt" }, modeRep, h("span", {}, "Instead of the speaker's own EQ"))),
@@ -4175,10 +4584,12 @@ async function renderEq(arg, token) {
     ? (EQ.target === "album" ? { kind: "album", id: npItem.album_id, title: npItem.album } : { kind: "track", id: npItem.track_id, title: npItem.title })
     : null;
   EQ.assign = null;
+  // multi-user phase 9: the household's album/track EQ, or the admin's own
+  EQ.forWhom = ME.mode === "users" && meUser() ? (EQ.forWhom || "everyone") : null;
   if (EQ.item) {
     const list = await api(`/eq/assignments?${EQ.item.kind}_id=${EQ.item.id}`).catch(() => []);
     if (stale(token)) return;
-    EQ.assign = list.find((a) => a.output_id === output.id) || null;
+    EQ.assign = list.find((a) => a.output_id === output.id && !!a.owner === (EQ.forWhom === "me")) || null;
     EQ.mode = EQ.assign?.mode || "add";
     // a new album/track curve starts flat (added to the speaker's own, it changes nothing yet)
     EQ.eq = EQ.assign ? { ...eqClone(EQ.assign.eq), enabled: true } : { ...eqDefault(), enabled: true };
@@ -4295,7 +4706,7 @@ const eqSave = throttle(async () => {
     if (EQ.item) {
       // straight into the album's / track's EQ on this speaker (no preset needed)
       const item = EQ.item;
-      const r = await api("/eq/assignments", { method: "PUT", body: { [`${item.kind}_id`]: item.id, output_id: id, eq: { ...body, enabled: true }, label: "Own curve", mode: EQ.mode || "add" } });
+      const r = await api("/eq/assignments", { method: "PUT", body: { [`${item.kind}_id`]: item.id, output_id: id, eq: { ...body, enabled: true }, label: "Own curve", mode: EQ.mode || "add", ...(EQ.forWhom ? { for: EQ.forWhom } : {}) } });
       if (id === EQ.outputId && item === EQ.item && r) { EQ.saved = true; EQ.assign = r; EQFOR.clear(); eqRefreshTarget(); }
     } else {
       const r = await api(`/outputs/${encodeURIComponent(id)}/eq`, { method: "PUT", body });
@@ -4333,9 +4744,12 @@ function eqRefreshTarget() {
   box.replaceChildren(...[
     h("span", { class: "eq-target-what" }, EQ.assign ? `This ${EQ.item.kind}'s EQ on ${name} — changes are saved for it as you go.` : `No EQ for this ${EQ.item.kind} on ${name} yet — change the curve and it's saved for it.`),
     mode("add", "Added to the speaker's own EQ"), mode("replace", "Instead of the speaker's own EQ"),
+    EQ.forWhom ? h("label", { class: "eq-whose" }, h("span", { class: "small muted" }, "For "), h("select", { class: "select small", "aria-label": "For whom", "data-field": "for",
+      onchange: (e) => { EQ.forWhom = e.target.value; render(); } },
+      h("option", { value: "everyone", selected: EQ.forWhom === "everyone" }, "everyone"), h("option", { value: "me", selected: EQ.forWhom === "me" }, "me (when I play it)"))) : null,
     EQ.assign ? h("button", { class: "btn ghost small danger", onclick: async () => {
       const it = EQ.item;
-      if (await attempt(() => api(`/eq/assignments?${it.kind}_id=${it.id}&output_id=${encodeURIComponent(EQ.outputId)}`, { method: "DELETE" }).then(() => true), `EQ removed from this ${it.kind}`)) { EQFOR.clear(); render(); }
+      if (await attempt(() => api(`/eq/assignments?${it.kind}_id=${it.id}&output_id=${encodeURIComponent(EQ.outputId)}${EQ.forWhom ? `&for=${EQ.forWhom}` : ""}`, { method: "DELETE" }).then(() => true), `EQ removed from this ${it.kind}`)) { EQFOR.clear(); render(); }
     } }, icon("x"), `Remove this ${EQ.item.kind}'s EQ`) : null].filter(Boolean));
 }
 
@@ -5003,6 +5417,9 @@ function renderNow() {
   root.dataset.spectrum = npSpectrum();
   if (!NP.vu) NP.vu = Vu.meter(vuSettings());
   NP.vu.opts = vuSettings();
+  const viz = Plugins.visualizer(display);
+  if (viz && !viz.builtin) return npPluginView(root, viz, z, np);
+  npDropViz();
   if (display === "vu") {
     // the cover's colour for the meter's accents, read from the picture without showing it
     if (coverUrl && npColors() === "cover") {
@@ -5029,15 +5446,18 @@ function renderNow() {
       np.album_id ? h("a", { class: "np-album", href: `#/album/${np.album_id}` }, np.album) : h("div", { class: "np-album" }, np.album),
       h("div", { class: "np-quality" }, quality),
       h("div", { class: "np-eq" }, itemEqChip(z)),
+      h("div", { class: "np-session" }, sessionStrip(z, "in-np")),
       progress,
       h("div", { class: "np-times" }, NP.ui.pos, NP.ui.dur),
       h("div", { class: "np-controls" },
         h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev")),
         h("button", { class: "play big", title: "Play/Pause", onclick: () => control("play_pause") }, icon(playing ? "pause" : "play")),
         h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next")),
-        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null)),
+        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null,
+        Plugins.slot("now.actions", { zone: z, item: np })),
+      npPluginPanel(z, np)),
     npSidePanel(z, np)),
-  NP.ui.canvas);
+  NP.ui.canvas, npPluginOverlay(z, np));
   show(root);
   npConnect(z.id);
   npLoadEq(z);
@@ -5058,7 +5478,7 @@ function openDisplayPanel(anchor) {
       const v = vuSettings();
       const here = [
         h("div", { class: "ph" }, KIOSK ? "This screen" : "This device"),
-        seg("View", "dp-view", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+        seg("View", "dp-view", npDisplays(), npDisplay(), (k) => setNpDisplay(k)),
         seg("Colours", "dp-colors", [["cover", "From the cover"], ["theme", "From the theme"]], npColors(), (k) => setNpColors(k)),
         npDisplay() === "cover" ? [
           seg("Right side", "dp-side", NP_SIDES, npSide(), (k) => setNpSide(k)),
@@ -5142,7 +5562,7 @@ function cycleWaveSource(place) {
 document.addEventListener("keydown", (e) => {
   if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleWaveSource(route().name === "now" ? "now" : "bar");
   if ((e.key === "v" || e.key === "V") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    setNpDisplay(NP_DISPLAYS[(NP_DISPLAYS.findIndex(([k]) => k === npDisplay()) + 1) % NP_DISPLAYS.length][0]);
+    { const ds = npDisplays(); setNpDisplay(ds[(ds.findIndex(([k]) => k === npDisplay()) + 1) % ds.length][0]); }
   }
   if ((e.key === "c" || e.key === "C") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) setNpColors(npColors() === "cover" ? "theme" : "cover");
 });
@@ -5205,13 +5625,14 @@ function npDisconnect() { const ws = NP.ws; NP.ws = null; if (ws) try { ws.close
 
 let npLast = 0;
 function npFrame(t) {
-  if (route().name !== "now" || !NP.ui?.root.isConnected) { npDisconnect(); NP.ui = null; return; }
+  if (route().name !== "now" || !NP.ui?.root.isConnected) { npDisconnect(); npDropViz(); NP.ui = null; return; }
   NP.raf = requestAnimationFrame(npFrame);
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
   const z = currentZone(), np = shownItem(z);
   const posOf = () => (np?.recognized ? recPosition(z) : livePosition(z));
   const hasBar = np && np.duration_ms && (!isLive(np) || np.recognized);
+  if (NP.ui.viz) { npSpectrumStep(dt); npVizFrame(dt, t); return; }
   if (NP.ui.vu) { npSpectrumStep(dt); npVu(performance.now() - (NP.spec?.last || 0) < 1200 ? NP.levels : null, dt, t); return; }
   const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
@@ -5525,7 +5946,7 @@ function trackRow(t, i, onPlay, opts = {}) {
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
       h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
       t.album_id ? editInfoButton(t) : null,
-      t.album_id ? eqTrackButton(t) : null,
+      t.album_id && mayEqItems() ? eqTrackButton(t) : null,
       t.album_id ? selectButton(t) : null,
       ...(opts.extra ? opts.extra(t, i) : [])),
     h("td", { class: "dur" }, fmtTime(t.duration_ms)));
@@ -5552,7 +5973,7 @@ async function renderPlaylist(id, token) {
     ],
   }));
   if (ME.mode === "users") tracks.forEach((t, i) => {
-    if (t.added_by_name && body[i]) body[i].querySelector(".sub")?.append(h("span", { class: "q-by" }, ` · added by ${t.added_by_name}`));
+    if (t.added_by_name && body[i]) body[i].querySelector(".sub")?.append(addedBy(t.added_by, t.added_by_name, t.added_at));
   });
   show(
     pageHead(h("div", { class: "album-head" },
@@ -7409,6 +7830,7 @@ function renderQueue(fromEvent = false) {
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
     !z.external && !z.party && can("replace") ? h("button", { class: "btn ghost small", "data-action": "party-on", title: "What listeners add becomes a request; requests take turns", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true } }), "Party mode on") }, icon("users"), "Party mode") : null,
+    Plugins.slot("queue.actions", { zone: z }),
     z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   const party = z.party ? partyPanel(z) : null;
   if (!z.queue.length) return show(head, party, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), z.party ? "Add something: in party mode it's a request, and requests take turns." : "Pick an album to start playing."));
@@ -7431,7 +7853,7 @@ function renderQueue(fromEvent = false) {
     rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "),
-        ME.mode === "users" && q.added_by_name ? h("span", { class: "q-by", title: q.added_at ? `Added ${new Date(q.added_at).toLocaleString()}` : "" }, ` · added by ${q.added_by_name}`) : null)),
+        ME.mode === "users" && q.added_by_name ? addedBy(q.added_by, q.added_by_name, q.added_at) : null)),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
     z.external || !mayEditItem(q) ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(q.uid ? `/zones/${z.id}/queue/item/${q.uid}` : `/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
@@ -7451,7 +7873,7 @@ function renderQueue(fromEvent = false) {
 }
 function queueSig(z) {
   if (!z) return "";
-  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, PEOPLE.v, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
 }
 /// May this person reorder or remove this queue item? (everything with "reorder"; else what
 /// they queued themselves)
@@ -7669,13 +8091,16 @@ function renderSettings() {
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"]] : [])];
+  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
+  const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
+  const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const plugTab = plugTabs.find((t) => t.key === tab);
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -8967,9 +9392,14 @@ function applyLayout(rerender = false) {
     const links = new Map([...nav.querySelectorAll("a[data-route]")].map((a) => [a.dataset.route, a]));
     for (const id of navOrder()) { const a = links.get(id); if (a) { nav.append(a); a.hidden = hidden.has(id); } }
     const inBar = phoneBar();
-    for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id));
+    // (Activity, shown only with accounts, isn't part of the layout: on phones it's under More)
+    for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id) && !(id === "activity" && a.hidden));
+    // plugin pages' links come after the app's own (on phones: under More)
+    syncPluginNav();
+    const plugLinks = [...nav.querySelectorAll("a.nav-plugin")];
+    for (const a of plugLinks) { nav.append(a); a.classList.toggle("nav-extra", !!inBar); }
     let more = $("#nav-more");
-    const extras = inBar ? navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)) : [];
+    const extras = inBar ? [...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)), ...plugLinks] : [];
     if (extras.length && !more) {
       more = h("a", { id: "nav-more", href: "#", class: "nav-more", title: "More", onclick: (e) => { e.preventDefault(); openNavMore(e.currentTarget); } }, icon("list"), h("span", {}, "More"));
     }
@@ -9001,7 +9431,9 @@ function openNavMore(anchor) {
   popover(anchor, (pop) => {
     pop.append(h("div", { class: "ph" }, "More"),
       ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id) && navAllowed(id)).map((id) =>
-        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))));
+        h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))),
+      ME.mode === "users" && ME.who ? h("a", { class: "pi", href: "#/activity", onclick: () => closePopover() }, icon("users"), h("span", { class: "grow" }, "Activity")) : null,
+      Plugins.navRoutes().map((r) => h("a", { class: "pi", href: r.href, onclick: () => closePopover() }, icon(r.icon), h("span", { class: "grow" }, r.title))));
   });
 }
 
@@ -9844,9 +10276,338 @@ function wire() {
   }
 }
 
+// ---------- plugins (web/plugins.js holds the registries) ----------
+
+/** A plugin's page: #/p/<plugin>/<name>/<rest>. */
+async function renderPluginPage(arg) {
+  const [owner = "", name = "", ...rest] = String(arg || "").split("/");
+  if (!Plugins.routeFor(owner, name)) {
+    return show(h("div", { class: "empty" }, h("h2", {}, "Page not available"), "It belongs to a plugin that isn't loaded or is switched off."));
+  }
+  const box = h("div", { class: "plugin-page", "data-plugin": owner });
+  show(box);
+  await Plugins.renderRoute(owner, name, rest.join("/"), box);
+}
+
+/** The nav links of plugin pages (registered with nav: true), kept in step with the registry. */
+function syncPluginNav() {
+  const nav = $("#nav");
+  if (!nav) return;
+  const want = new Map(Plugins.navRoutes().map((r) => [`p/${r.owner}/${r.name}`, r]));
+  const have = [...nav.querySelectorAll("a.nav-plugin")];
+  for (const a of have) if (!want.has(a.dataset.route)) a.remove();
+  for (const [route, r] of want) {
+    if (have.some((a) => a.dataset.route === route && a.isConnected)) continue;
+    nav.append(h("a", { href: r.href, "data-route": route, class: "nav-plugin", title: r.title }, icon(r.icon), h("span", {}, r.title)));
+  }
+}
+
+/** A Settings tab a plugin added. */
+function pluginTabBody(t) {
+  const box = h("div", { class: "plugin-tab", "data-plugin": t.owner });
+  const fail = (e) => { Plugins.reportError(t.owner, e); box.append(h("p", { class: "muted" }, `This plugin's page failed: ${e?.message || e}`)); };
+  try { Promise.resolve(t.render(box)).catch(fail); } catch (e) { fail(e); }
+  return box;
+}
+
+/** Now Playing's panel and overlay slots (nothing when no plugin fills them). */
+function npPluginPanel(z, np) {
+  return Plugins.hasSlot("now.panel") ? h("div", { class: "np-plugin-panel" }, Plugins.slot("now.panel", { zone: z, item: np })) : null;
+}
+function npPluginOverlay(z, np) {
+  return Plugins.hasSlot("now.overlay") ? h("div", { class: "np-plugin-overlay" }, Plugins.slot("now.overlay", { zone: z, item: np })) : null;
+}
+
+/** What a visualizer reads each frame: the live analysis of the zone, timed to what is heard. */
+function npFeed() {
+  return Object.freeze({
+    spectrum: () => (NP.spec ? { centers: NP.spec.centers, bands: NP.spec.shown, live: performance.now() - NP.spec.last < 1200 } : null),
+    levels: () => (NP.spec && performance.now() - NP.spec.last < 1200 ? NP.levels || null : null),
+    wave: () => SCOPE.shown || null,
+    zone: () => currentZone(),
+    item: () => shownItem(currentZone()),
+  });
+}
+
+/** A plugin's visualizer as the Now Playing view. Its canvas (and state) survive redraws of the
+ *  view, e.g. on a new track; it's dropped when another view is picked or the page is left. */
+function npPluginView(root, viz, z, np) {
+  root.dataset.display = "plugin";
+  root.append(npViewButtons());
+  let canvas = NP.viz?.id === viz.id ? NP.viz.canvas : null;
+  if (!canvas) {
+    npDropViz();
+    canvas = h("canvas", { class: "np-viz-canvas", role: "img", "aria-label": `${viz.name}: ${np.title} · ${np.artist}` });
+  }
+  root.append(h("div", { class: "np-viz", "data-viz": viz.id }, canvas), npPluginOverlay(z, np));
+  NP.ui = { root, viz: true, canvas };
+  show(root);
+  npConnect(z.id);
+  if (!NP.viz) {
+    let inst = null;
+    try { inst = viz.create(canvas, npFeed()) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
+    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0 };
+  }
+  cancelAnimationFrame(NP.raf);
+  NP.raf = requestAnimationFrame(npFrame);
+}
+function npVizFrame(dt, t) {
+  const v = NP.viz;
+  if (!v || v.inst.failed) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.round((v.canvas.clientWidth || 0) * dpr), hgt = Math.round((v.canvas.clientHeight || 0) * dpr);
+  try {
+    if (w && hgt && (w !== v.w || hgt !== v.h)) { v.w = v.canvas.width = w; v.h = v.canvas.height = hgt; v.inst.resize?.(w, hgt); }
+    v.inst.frame?.(dt, t);
+  } catch (e) { v.inst.failed = true; Plugins.reportError(v.owner, e); }
+}
+function npDropViz() {
+  const v = NP.viz;
+  NP.viz = null;
+  if (v) try { v.inst.destroy?.(); } catch (e) { Plugins.reportError(v.owner, e); }
+}
+
+/** Start a plugin's frontend: its activate(hearth) gets the API for its id. A plugin that throws
+ *  is left out (and its error shown in Settings → Plugins). */
+async function activatePlugin(owner, activate, extra = {}) {
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(owner) || owner === "core") throw new Error(`bad plugin id: ${owner}`);
+  deactivatePlugin(owner);
+  Plugins.clearError(owner);
+  try {
+    await activate(Plugins.makeApi(owner, extra));
+    return true;
+  } catch (e) {
+    Plugins.reportError(owner, e);
+    Plugins.removeOwner(owner);
+    return false;
+  }
+}
+function deactivatePlugin(owner) {
+  if (NP.viz?.owner === owner) npDropViz();
+  Plugins.removeOwner(owner);
+}
+
+// ---------- plugins: loading them, Settings → Plugins (plugins plan, phase 2) ----------
+
+/** Safe mode (`#/?noplugins`, or `?noplugins`): no plugins in this tab, to switch off one
+ *  that breaks the app. */
+const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), safe: (() => {
+  const asked = /[?&#/]noplugins\b/.test(`${location.search}${location.hash}`);
+  try {
+    if (asked) window.sessionStorage.setItem("hearth.noplugins", "1");
+    return window.sessionStorage.getItem("hearth.noplugins") === "1";
+  } catch { return asked; }
+})() };
+
+/** A plugin's own values (`hearth.storage`): per person and shared, kept on the server. */
+function pluginStorage(id, perms) {
+  if (!perms?.includes("storage")) return null;
+  const url = (sc, k) => `/plugins/${id}/storage/${sc}${k === undefined ? "" : `/${encodeURIComponent(k)}`}`;
+  const scope = (sc) => Object.freeze({
+    get: async (k) => (await api(url(sc, k))).value,
+    set: (k, value) => api(url(sc, k), { method: "PUT", body: { value } }),
+    delete: (k) => api(url(sc, k), { method: "DELETE" }),
+    keys: async () => (await api(url(sc))).keys,
+  });
+  return Object.freeze({ user: scope("user"), shared: scope("shared") });
+}
+
+/** Run the plugins this person may use (and stop those switched off or changed). */
+function loadPlugins() {
+  if (PLUG.safe) return Promise.resolve();
+  PLUG.queue = PLUG.queue.then(loadPluginsNow, loadPluginsNow);
+  return PLUG.queue;
+}
+async function loadPluginsNow() {
+  // not through api(): before logging in this isn't allowed, and that mustn't open the login
+  let list;
+  try {
+    const r = await fetch("/api/plugins/active");
+    if (!r.ok) return;
+    list = (await r.json()).plugins || [];
+  } catch { return; }
+  const want = new Map(list.map((p) => [p.id, p]));
+  const stop = (id) => {
+    try { PLUG.mods.get(id)?.deactivate?.(); } catch (e) { Plugins.reportError(id, e); }
+    deactivatePlugin(id);
+    PLUG.loaded.delete(id);
+    PLUG.mods.delete(id);
+  };
+  for (const id of [...PLUG.loaded.keys()]) if (!want.has(id)) stop(id);
+  for (const p of list) {
+    if (JSON.stringify(PLUG.loaded.get(p.id)) === JSON.stringify(p)) continue;
+    if (PLUG.loaded.has(p.id)) stop(p.id);
+    PLUG.loaded.set(p.id, p);
+    try {
+      const load = window.hearthImport || ((u) => import(u));
+      const mod = await load(`${p.entry}?v=${encodeURIComponent(p.version)}`);
+      if (typeof mod.activate !== "function") throw new Error("its module has no activate(hearth)");
+      PLUG.mods.set(p.id, mod);
+      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions) });
+    } catch (e) {
+      Plugins.reportError(p.id, e);
+      deactivatePlugin(p.id);
+    }
+  }
+}
+
+/** Settings → Plugins: what is installed, switching on (approving what a plugin asks for),
+ *  who may use it, its settings, uploading and removing. */
+function settingsPlugins() {
+  const box = h("div", { class: "settings-group plugins-settings" }, h("div", { class: "muted small" }, "Loading…"));
+  // the page is redrawn often (zones and devices change): draw what was read last at once
+  const paint = (r) => {
+    const file = h("input", { type: "file", accept: ".zip,application/zip", hidden: true, "aria-label": "Plugin .zip file" });
+    file.addEventListener("change", async () => {
+      const f = file.files?.[0];
+      file.value = "";
+      if (f) await uploadPlugin(await f.arrayBuffer(), draw);
+    });
+    box.replaceChildren(
+      h("div", { class: "section-title" }, "Plugins"),
+      h("p", { class: "muted small", style: { maxWidth: "680px", margin: "-6px 0 12px" } },
+        `Plugins add pages, buttons and views to Hearth. Install one by putting its folder into “${r.dir}”, or upload its .zip here. A plugin starts switched off; switching it on approves what it asks for. Plugins run in everyone's browser with the app's rights: install only plugins you trust. If one breaks the app, open Hearth with #/?noplugins to start without plugins.`),
+      h("div", { class: "actions", style: { marginBottom: "12px" } },
+        h("button", { class: "btn small", "data-action": "upload-plugin", onclick: () => file.click() }, icon("plus"), "Upload .zip"), file,
+        PLUG.safe ? h("span", { class: "muted small plugins-safe" }, "Safe mode: plugins are off in this tab.") : null),
+      ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]));
+  };
+  const draw = async () => {
+    try { PLUG.admin = await api("/plugins"); } catch (e) { box.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
+    if (box.isConnected || !box.parentNode) paint(PLUG.admin);
+  };
+  if (PLUG.admin) paint(PLUG.admin);
+  draw();
+  return box;
+}
+
+function pluginRow(p, redraw) {
+  const put = async (body, msg) => { const r = await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body }), msg); if (r) redraw(); return r; };
+  const sw = h("input", { type: "checkbox", checked: !!p.enabled, disabled: !!p.error, "aria-label": `${p.name}: on` });
+  sw.addEventListener("change", () => {
+    if (!sw.checked) return put({ enabled: false }, `${p.name} switched off`);
+    if (p.missing?.length) {
+      sw.checked = false;
+      return approvePlugin(p, p.permissions.filter((x) => p.missing.includes(x.id)), () => put({ approve: p.permissions.map((x) => x.id), enabled: true }, `${p.name} switched on`));
+    }
+    put({ enabled: true }, `${p.name} switched on`);
+  });
+  const err = p.error || (p.enabled ? Plugins.lastError(p.id) : null);
+  const role = (k, label) => {
+    const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "data-role": k, "aria-label": `${p.name}: ${label} may use it` });
+    cb.addEventListener("change", () => put({ roles: { [k]: cb.checked } }, "Saved"));
+    return h("label", { class: "plugin-role" }, cb, ` ${label}`);
+  };
+  return h("div", { class: "device-row plugin-row", "data-plugin": p.id },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, p.name, p.version ? h("span", { class: "muted small" }, ` ${p.version}`) : null),
+      p.description ? h("div", { class: "small muted" }, p.description) : null,
+      p.permissions?.length ? h("div", { class: "small muted plugin-perms" }, `Asks to: ${p.permissions.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join("; ")}.`) : null,
+      p.backend ? h("div", { class: "small muted" }, "Its server part needs a later version of Hearth; its pages work.") : null,
+      err ? h("div", { class: "small zp-warn plugin-error" }, err) : null,
+      p.error ? null : h("div", { class: "small plugin-roles" }, "Who may use it: admins,", role("user", "users"), role("listener", "listeners")),
+      !p.error && p.settings_schema?.length ? pluginSettingsForm(p, put) : null),
+    h("label", { class: "switch", title: p.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })),
+    h("button", { class: "icon-btn sm", title: `Remove ${p.name}`, "aria-label": `Remove ${p.name}`, "data-action": "remove-plugin", onclick: () => removePlugin(p, redraw) }, icon("x")));
+}
+
+/** A plugin's settings form, built from its typed settings. */
+function pluginSettingsForm(p, put) {
+  const fields = p.settings_schema.map((d) => {
+    const v = p.settings[d.key];
+    let input;
+    if (d.kind === "bool") input = h("input", { type: "checkbox", checked: !!v });
+    else if (d.kind === "num") input = h("input", { type: "number", class: "rename-input", value: v, min: d.min ?? "", max: d.max ?? "", step: "any" });
+    else if (d.kind === "choice") input = h("select", {}, d.options.map(([val, label]) => h("option", { value: val, selected: val === v }, label)));
+    else if ((d.lines || 1) > 1) input = h("textarea", { class: "rename-input", rows: d.lines, maxlength: d.max_len }, v);
+    else input = h("input", { class: "rename-input", value: v, maxlength: d.max_len });
+    input.dataset.setting = d.key;
+    input.setAttribute("aria-label", d.label);
+    const read = () => (d.kind === "bool" ? input.checked : d.kind === "num" ? Number(input.value) : input.value);
+    return { d, input, read, row: h("label", { class: "plugin-setting" }, h("span", { class: "small" }, d.label), input) };
+  });
+  const save = () => put({ settings: Object.fromEntries(fields.map((f) => [f.d.key, f.read()])) }, "Settings saved");
+  return h("details", { class: "plugin-settings" }, h("summary", { class: "small" }, "Settings"),
+    h("div", { class: "plugin-setting-list" }, fields.map((f) => f.row)),
+    h("button", { class: "btn small primary", "data-action": "save-plugin-settings", onclick: save }, "Save"));
+}
+
+/** Ask an admin to approve what a plugin asks for. */
+function approvePlugin(p, perms, onAllow) {
+  modal((panel) => {
+    panel.classList.add("plugin-approve");
+    panel.append(h("h2", {}, `Switch on ${p.name}?`),
+      h("p", { class: "muted" }, "It asks to:"),
+      h("ul", {}, perms.map((x) => h("li", { "data-perm": x.id }, x.text))),
+      h("p", { class: "muted small" }, "Its pages run in everyone's browser with the app's rights."),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn primary", "data-action": "approve-plugin", onclick: () => { closeModal(); onAllow(); } }, "Allow and switch on")));
+  });
+}
+
+async function uploadPlugin(bytes, redraw) {
+  try {
+    const res = await fetch("/api/plugins", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || `${res.status} ${res.statusText}`);
+    const p = r.plugin;
+    toast(`${p.name} ${p.version} installed`);
+    await redraw();
+    if (r.new_permissions?.length && p.compatible) {
+      approvePlugin(p, p.permissions.filter((x) => r.new_permissions.includes(x.id)), async () => {
+        if (await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { approve: p.permissions.map((x) => x.id), enabled: true } }), `${p.name} switched on`)) redraw();
+      });
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+function removePlugin(p, redraw) {
+  modal((panel) => {
+    const keep = h("input", { type: "checkbox", checked: true, "aria-label": "Keep its data" });
+    panel.append(h("h2", {}, `Remove ${p.name}?`),
+      h("p", { class: "muted" }, "Its files are deleted from the plugins folder."),
+      h("label", { class: "small" }, keep, " Keep what it stored (for installing it again)"),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn danger", "data-action": "confirm-remove-plugin", onclick: async () => {
+          closeModal();
+          if (await attempt(() => api(`/plugins/${p.id}?keep_data=${keep.checked}`, { method: "DELETE" }), `${p.name} removed`)) redraw();
+        } }, "Remove")));
+  });
+}
+
+/** Users → Permissions: one row per plugin, who may use it (admins always). */
+function pluginRoleRows() {
+  const rows = h("tbody", { class: "pm-plugins" });
+  api("/plugins").then((r) => {
+    rows.replaceChildren(...r.plugins.filter((p) => !p.error).map((p) => {
+      const cell = (k, label) => {
+        const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "aria-label": `${label}: plugin ${p.name}`, "data-plugin-role": k });
+        cb.addEventListener("change", () => attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { roles: { [k]: cb.checked } } }), "Permissions saved"));
+        return h("td", { class: "pm-cell" }, cb);
+      };
+      return h("tr", { "data-plugin": p.id }, h("td", {}, `Plugin: ${p.name}`), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: plugin ${p.name}` })), cell("user", "Users"), cell("listener", "Listeners"));
+    }));
+  }).catch(() => {});
+  return rows;
+}
+
+/** Something was registered or removed: the nav, the player bar and pages that show plugin
+ *  content follow. */
+function pluginsChanged() {
+  applyLayout(false);
+  renderPlayer();
+  if (["p", "settings", "now", "album", "artist", "queue"].includes(route().name)) { NP.key = null; render(); }
+}
+
+Plugins.setHost({ h, icon, toast, modal, menu: popover, render: () => { NP.key = null; render(); }, api, zone: () => currentZone() });
+window.hearthPlugins = { activate: activatePlugin, deactivate: deactivatePlugin, owners: () => [...Plugins.owners()], error: Plugins.lastError };
 buildPlayer();
 wire();
 renderPlayer();
+setTimeout(() => Plugins.onChange(pluginsChanged), 0); // registrations before start need no redraw
+if (PLUG.safe) setTimeout(() => toast("Safe mode: plugins are off in this tab"), 800);
 applyGridSize();
 applyLayout();
 if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", `#/${startPage()}`);
@@ -9870,7 +10631,7 @@ function kioskFollow() {
 }
 
 /// The web app's files as they are now (their ETags): when they change, a kiosk reloads itself.
-const KIOSK_FILES = ["/", "/app.js", "/vu.js", "/wave.js", "/app.css", "/look.css"];
+const KIOSK_FILES = ["/", "/app.js", "/plugins.js", "/vu.js", "/wave.js", "/app.css", "/look.css"];
 async function kioskStamp() {
   try {
     const r = await Promise.all(KIOSK_FILES.map((f) => fetch(f, { method: "HEAD", cache: "no-store" })));
