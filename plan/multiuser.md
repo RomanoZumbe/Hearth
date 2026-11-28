@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26), phases 7–10 done (2026-11-28); phase 11 planned.
+Status: all phases done (0–6 on 2026-11-26, 7–11 on 2026-11-28).
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -400,6 +400,28 @@ users together. Separately, the current queue can be saved as a playlist.
       refuses with a clear message when something changed since.
     - **Tests:** each kind logged with before and after values; undo for each undoable
       kind; bulk undo; a refused undo after a later change.
+
+    **Done (2026-11-28), as built:**
+    - `src/changelog.rs`: a middleware inside the access guard. For the write routes it knows,
+      it reads the state before, lets the change happen, reads it after and writes an entry
+      (who, when, area, a sentence, a link into the web app, what was sent with secrets hidden,
+      before, after). It covers metadata (one track, the multi-edit window, album edits),
+      covers (the previous picture is kept with the entry), tags (made, on items, renamed;
+      deleting and merging are logged only), EQ (presets, the household's assignments, a
+      speaker's EQ; people's own EQ isn't logged), settings (playback, history, import,
+      recording, ripping), permissions and zone limits, and playlist deletions. Other admin
+      writes (people, devices, bridges, services, access, history deletions, Write to files,
+      rescans) are logged with what was sent.
+    - **Undo** (`POST /api/changelog/{id}/undo`, admins) goes through the same routes as the
+      admin asking (so the usual checks and live updates apply), and refuses when the thing
+      isn't as the change left it ("it changed since; undo the later change first"). A bulk
+      edit is one entry and one undo. Deleted playlists come back with their name, owner,
+      privacy and tracks for 30 days (who added each track isn't kept). The undo itself is
+      logged and the entry marked "undone by …".
+    - Settings → Change log (admins): filters by person, kind and time, details with before and
+      after, Undo, how long entries are kept (`PUT /api/changelog/settings`, default 365 days).
+    - **Decided for you:** deleting or merging tags, people, devices and history deletions
+      aren't undoable (logged only); the change log is for admins only.
 
 ## Further ideas (not planned)
 - **Continue here:** on the device or zone you're at, one tap picks up your own last queue

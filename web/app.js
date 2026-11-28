@@ -970,6 +970,67 @@ async function smallPicture(f) {
   return await new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error("no picture"))), "image/jpeg", 0.88));
 }
 
+/// Settings → Change log (multi-user phase 11): every change admins (and people with the
+/// rights) made, with before and after; undo where it can be undone.
+const CL_AREAS = [["", "Everything"], ["metadata", "Metadata"], ["covers", "Covers"], ["tags", "Tags"], ["eq", "EQ"], ["settings", "Settings"], ["permissions", "Permissions"], ["people", "People"], ["devices", "Devices"], ["history", "History"], ["playlists", "Playlists"]];
+function settingsChangelog() {
+  const box = h("div", { class: "changelog" });
+  const person = h("select", { class: "select", "aria-label": "Person" }, h("option", { value: "" }, "Everyone"));
+  const area = h("select", { class: "select", "aria-label": "Kind" }, CL_AREAS.map(([v, l]) => h("option", { value: v }, l)));
+  const period = h("select", { class: "select", "aria-label": "Since" }, [["", "Any time"], ["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"]].map(([v, l]) => h("option", { value: v }, l)));
+  const list = h("div", { class: "cl-list" }, h("div", { class: "muted small" }, "Loading…"));
+  const more = h("button", { class: "btn ghost small", hidden: true }, "Older");
+  const days = h("input", { type: "number", min: 30, max: 3650, class: "rename-input num", "aria-label": "Days to keep" });
+  let entries = [];
+  const qs = (extra = {}) => {
+    const q = new URLSearchParams({ limit: 100, ...extra });
+    if (person.value) q.set("user", person.value);
+    if (area.value) q.set("area", area.value);
+    if (period.value) q.set("from", String(Date.now() - +period.value * 86400e3));
+    return q.toString();
+  };
+  const pretty = (v) => (v == null ? "—" : JSON.stringify(v, null, 1).replace(/\n\s*/g, " "));
+  const row = (e) => {
+    const details = h("div", { class: "cl-details small", hidden: true },
+      e.before != null || e.after != null ? [h("div", {}, h("span", { class: "muted" }, "Before: "), h("code", {}, pretty(e.before))), h("div", {}, h("span", { class: "muted" }, "After: "), h("code", {}, pretty(e.after)))] : null,
+      e.sent ? h("div", {}, h("span", { class: "muted" }, "Sent: "), h("code", {}, pretty(e.sent))) : null,
+      h("div", { class: "muted" }, `${e.method} ${e.path}`));
+    return h("div", { class: `cl-row${e.undone_at ? " undone" : ""}`, "data-entry": e.id, "data-area": e.area },
+      avatar(e.user_id ? PEOPLE.byId.get(e.user_id) || { id: e.user_id, name: e.who } : null, "sm"),
+      h("div", { class: "grow cl-text" },
+        h("div", {}, h("span", { class: "act-who" }, e.who), " ", e.link ? h("a", { href: e.link }, e.summary) : e.summary, " ", h("span", { class: "badge" }, CL_AREAS.find(([v]) => v === e.area)?.[1] || e.area)),
+        h("div", { class: "small muted" }, new Date(e.at).toLocaleString(), e.undone_at ? ` · undone by ${e.undone_by} ${ago(e.undone_at)}` : "",
+          " · ", h("a", { href: "#", class: "cl-more", onclick: (ev) => { ev.preventDefault(); details.hidden = !details.hidden; } }, "details")),
+        details),
+      e.undoable && !e.undone_at ? h("button", { class: "btn ghost small", "data-action": "undo", onclick: async () => {
+        if (await attempt(() => post(`/changelog/${e.id}/undo`), "Undone")) load();
+      } }, icon("undo"), "Undo") : null);
+  };
+  const draw = () => list.replaceChildren(...(entries.length ? entries.map(row) : [h("div", { class: "muted cl-none" }, "No changes yet.")]));
+  const load = async () => {
+    const r = await api(`/changelog?${qs()}`);
+    entries = r.entries; days.value = r.days;
+    more.hidden = entries.length < 100;
+    draw();
+  };
+  more.addEventListener("click", async () => {
+    const r = await api(`/changelog?${qs({ before: entries[entries.length - 1].id })}`);
+    entries = entries.concat(r.entries); more.hidden = r.entries.length < 100; draw();
+  });
+  for (const el of [person, area, period]) el.addEventListener("change", load);
+  api("/users").then((us) => person.append(...us.map((u) => h("option", { value: u.id }, u.name)))).catch(() => {});
+  box.append(
+    h("p", { class: "muted small", style: { margin: "0 0 10px", maxWidth: "680px" } },
+      "Every change to metadata, covers, tags, EQ, settings, devices, people, permissions and the history, with the values before and after. Metadata, covers, tags, EQ, settings, permissions and deleted playlists (for 30 days) can be undone; a change that something later changed again can't be until that is undone first."),
+    h("div", { class: "act-filters" }, person, area, period),
+    list, more,
+    h("div", { class: "settings-group" }, h("div", { class: "sub-title" }, "Keep entries for"),
+      h("div", { class: "rename-row", style: { maxWidth: "320px" } }, days, h("span", { class: "muted small" }, "days"),
+        h("button", { class: "btn primary small", "data-action": "save-days", onclick: () => attempt(() => api("/changelog/settings", { method: "PUT", body: { days: +days.value } }), "Saved") }, "Save"))));
+  load().catch((e) => list.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  return box;
+}
+
 /// Settings → Account: your colour, password, PIN, where you're logged in, API tokens.
 function settingsAccount() {
   const u = meUser();
@@ -7984,13 +8045,13 @@ function renderSettings() {
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"]] : [])];
+  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
   const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount }[tab]();
+  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");

@@ -268,13 +268,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/permissions", get(permissions_get).put(permissions_put))
         .route("/api/zone-limits", get(zone_limits_get).put(zone_limits_put))
         .route("/api/activity", get(crate::activity::list))
+        .route("/api/changelog", get(crate::changelog::list))
+        .route("/api/changelog/settings", axum::routing::put(crate::changelog::set_days))
+        .route("/api/changelog/{id}/undo", post(crate::changelog::undo))
         .route("/api/people", get(crate::auth::people))
         .route("/api/users/{id}/avatar", get(crate::auth::avatar_get).put(crate::auth::avatar_put).delete(crate::auth::avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/api/me/avatar", axum::routing::put(crate::auth::my_avatar_put).delete(crate::auth::my_avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/stream/{file}", get(stream));
-    crate::draftsapi::routes(r)
+    let r = crate::draftsapi::routes(r)
+        // the change log sees who asks: inside the guard
+        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth::guard))
-        .with_state(state)
+        .with_state(state);
+    crate::changelog::set_router(r.clone());
+    r
 }
 
 async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>) -> ApiResult<Value> {

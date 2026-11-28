@@ -273,7 +273,11 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         return next.run(req).await;
     }
     let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup");
-    let who = resolve(s.zones.settings(), req.headers(), req.uri().query(), peer_of(&req));
+    // made by the server on someone's behalf (undo in the change log)
+    let who = match req.extensions().get::<crate::changelog::Internal>() {
+        Some(i) => i.0.clone(),
+        None => resolve(s.zones.settings(), req.headers(), req.uri().query(), peer_of(&req)),
+    };
     if matches!(who, Who::Nobody) && !open {
         let users = users::any(s.zones.settings());
         let msg = if users { "please log in" } else { "access key required" };

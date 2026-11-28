@@ -17,6 +17,7 @@ pub mod cast;
 pub mod audio;
 pub mod config;
 pub mod cdtoc;
+pub mod changelog;
 pub mod covers;
 pub mod drafts;
 pub mod draftsapi;

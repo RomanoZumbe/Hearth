@@ -95,6 +95,7 @@ impl Settings {
         }
         crate::users::create_tables(&conn)?;
         crate::activity::create_table(&conn)?;
+        crate::changelog::create_table(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

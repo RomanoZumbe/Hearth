@@ -224,6 +224,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/people"
         || path == "/api/activity"
         || path == "/api/eq/assignments"
+        || path.starts_with("/api/changelog")
     {
         return Dynamic;
     }
