@@ -158,17 +158,16 @@ check("without WebGL 2: no butterchurn, the view says why", BC.created === c2 &&
 webgl = true;
 
 // ---- behind the usual Now Playing (background mode)
-await go("#/albums"); await sleep(300);
-w.localStorage.setItem("hearth.npDisplay", "cover");
 await go("#/now"); await sleep(600);
 $(".np-view-btns .np-display-btn").click(); await sleep(300);
+$('.popover.display-panel .seg.dp-view [data-value="cover"]').click(); await sleep(400);
 const bgOpt = $('.popover.display-panel .seg.dp-background [data-value="milkdrop:milkdrop"]');
 check("Milkdrop is offered as the Now Playing background", !!bgOpt && text(bgOpt) === "Milkdrop");
 const c3 = BC.created;
 bgOpt.click(); await sleep(300);
 check("…the spectrum choice goes away while a visualizer is the background", !$(".popover.display-panel .seg.dp-spectrum"));
 $(".backdrop")?.click(); await sleep(100);
-check("…the usual view stays, with Milkdrop's canvas behind it", await until(() => $(".np-view")?.dataset.display === "cover" && $(".np-view")?.dataset.background === "viz" && !!$('.np-viz-bg[data-viz="milkdrop:milkdrop"] canvas') && !!$(".np-title")));
+check("…the usual view stays, with Milkdrop's canvas behind it", await until(() => $(".np-view")?.dataset.display === "cover" && $(".np-view")?.dataset.background === "viz" && !!$('.np-viz-bg[data-viz="milkdrop:milkdrop"] canvas') && !!$(".np-title")), JSON.stringify({ display: $(".np-view")?.dataset.display, bg: $(".np-view")?.dataset.background, viz: !!$(".np-viz-bg"), title: !!$(".np-title"), empty: !!$(".np-empty"), stored: w.localStorage.getItem("hearth.npBackground") }));
 check("…butterchurn runs there, fed with the waveform", await until(() => BC.created > c3 && sockets.at(-1) && /pcm=1/.test(sockets.at(-1))), sockets.at(-1));
 check("…its own control bar stays hidden", !ctl() || ctl().hidden);
 const bgN = BC.loaded.length;
