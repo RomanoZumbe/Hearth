@@ -1,0 +1,377 @@
+# Plan: Plugins
+
+Status: **planned** (2026-11-28)
+
+## Context
+You want to add functionality to Hearth as plugins:
+
+- **Frontend:** new pages with nav links, buttons in the player bar, things in Now Playing and
+  elsewhere. One plugin you want is a player for **old Winamp visualizations** (Milkdrop
+  presets).
+- **Backend:** event hooks, new features, scheduled jobs, new API routes.
+- **Database:** plugins store their own data and read Hearth's existing data.
+
+We also check which existing features would make sense as plugins.
+
+**Your decisions (2026-11-28):**
+- **Backend plugins run as WebAssembly** inside the server, in a sandbox. They get only the
+  permissions they declare and an admin approved.
+- **Installing:** admins only, by putting a plugin into the plugins folder or uploading a
+  `.zip` in Settings → Plugins. No online catalogue for now.
+- **Existing features** become **built-in plugins**: they stay compiled into Hearth but
+  register through the same extension points, so they can be switched off. They are not
+  rewritten as WASM or JS packages.
+
+**Already in place:**
+- **Web app:** one module (`web/app.js`, ~10k lines). Its views are a fixed map in
+  `render()`, the nav is fixed in `index.html`, and Now Playing and the player bar are built
+  by `renderNow` and `renderPlayer`. Small helpers are `h()`, `icon()`, `api()`, toasts and
+  modals. There are no extension points yet: phase 1 adds them.
+- **Visualizations:**
+  - the VU meter (`web/vu.js`) and the wave displays (`web/wave.js`) are drawn on a canvas;
+  - the server's live analysis (`src/analyzer.rs`, WS `/api/zones/{id}/spectrum`) sends
+    spectrum bands and levels about 30 times a second, timed to when the audio is heard;
+  - there is no waveform (PCM) feed yet, and Milkdrop needs one.
+- **Events:** `src/events.rs` has a typed `Event` enum on a tokio broadcast channel, pushed to
+  browsers over `/api/ws`. Plugins can subscribe to it the same way.
+- **Database:** SQLite (rusqlite) with schema upgrades in `src/library/mod.rs`, and a
+  settings/kv store (`src/settings.rs`).
+- **Extensible already:** UI and wave themes are *data-only* TOML files checked against a
+  schema (`src/themefile.rs`). Streaming services sit behind a `Provider` trait
+  (`src/services/mod.rs`).
+- **Users and permissions** (`src/users.rs`, `src/permissions.rs`): roles and a permission
+  matrix. Plugin pages and routes plug into it.
+
+## Design
+
+### A plugin package
+A folder or `.zip` with a manifest. Everything except the manifest is optional:
+
+```
+milkdrop/
+  plugin.toml          # manifest
+  web/main.js          # frontend entry (ES module), plus its assets
+  plugin.wasm          # backend
+  migrations/001.sql   # its own database tables
+```
+
+```toml
+id = "milkdrop"                 # [a-z0-9-], unique
+name = "Milkdrop visualizations"
+version = "1.0.0"
+hearth = 1                      # plugin API version it was written for
+description = "Plays Winamp Milkdrop presets in Now Playing"
+permissions = ["audio.waveform", "storage"]
+[frontend]
+entry = "web/main.js"
+[backend]
+wasm = "plugin.wasm"
+hosts = ["api.listenbrainz.org"]          # outbound HTTP allowed only here
+[settings]                                # typed like theme files: an admin form is built from it
+preset_seconds = { kind = "num", min = 5, max = 300, default = 30, label = "Seconds per preset" }
+```
+
+- **Where plugins live:**
+  - `plugins_dir` in `hearth.toml`, default `plugins/`;
+  - uploads are unpacked there;
+  - built-in plugins have no folder.
+- **State:** what is installed, enabled, which permissions were approved, and settings values
+  are kept in the database (`plugins` table).
+- **Updates:** a new version that asks for more permissions stays disabled until an admin
+  approves them.
+- **Compatibility:** `hearth = N` must be an API version the server supports. Otherwise the
+  plugin is shown as incompatible and not loaded.
+
+### Permissions
+Declared in the manifest and approved by an admin on install. Hearth enforces them in the
+host functions, so a WASM plugin can't reach anything else.
+
+| Permission | Allows |
+|---|---|
+| `storage` | its own database and key–value store |
+| `library.read` | reading artists, albums, tracks, tags, playlists, favourites (API and read-only SQL) |
+| `history.read` | reading the listening history (`plays`) |
+| `library.write` | editing metadata, tags, playlists through Hearth's normal functions |
+| `zones.read` / `zones.control` | seeing zones / play, pause, skip, queue, volume |
+| `audio.spectrum` / `audio.waveform` | the live analysis feeds of a zone |
+| `events` | receiving server events |
+| `hooks` | synchronous hooks that may change or veto actions |
+| `http` | outbound HTTP to the hosts in `[backend] hosts` |
+| `notify` | toasts and notifications to users |
+
+Users, sessions, passwords, credentials and settings are never readable by plugins.
+
+### Frontend API
+A plugin's `web/main.js` exports `activate(hearth)`.
+- **Loading:** after login, the web app loads the entries of the enabled plugins with
+  `import()` from `/plugins/<id>/web/...`.
+- **The `hearth` object is the stable, versioned API.** Plugins must not reach into app.js
+  internals or depend on its DOM structure.
+
+| API | What it does |
+|---|---|
+| `hearth.routes.add(name, { title, icon, nav, render(view, arg) })` | a new page at `#/p/<id>/<name>`, optionally with a nav link |
+| `hearth.slots.add(slot, render)` | content in a fixed place (see slots below) |
+| `hearth.visualizers.add({ id, name, create(canvas, feed) })` | a visualization choosable in Now Playing, next to the VU meter and waves |
+| `hearth.audio.spectrum(zone)` / `.waveform(zone)` | live feeds (async iterators), timed to what is heard |
+| `hearth.events.on(type, fn)` | server events (the same ones `/api/ws` carries) |
+| `hearth.api(path, opts)` | Hearth's API with the viewer's own rights |
+| `hearth.backend(path, opts)` | the plugin's own backend routes |
+| `hearth.zone()` / `hearth.onZone(fn)` | the selected zone |
+| `hearth.settings()` | the plugin's settings (read) |
+| `hearth.storage.user` / `.shared` | small JSON values per user / shared (works without a backend) |
+| `hearth.ui.{h, icon, toast, modal, menu}` | the app's own helpers, so plugins look native |
+
+- **Slots, a fixed list:**
+  - `player.buttons`: the bottom bar;
+  - `now.actions`, `now.panel` and `now.overlay`: Now Playing;
+  - `album.actions` and `artist.actions`;
+  - `track.menu`: the track context menu;
+  - `queue.actions`;
+  - `zone.panel`;
+  - `settings.tab`: the plugin's own settings page, besides the generated form;
+  - `nav`.
+- **Trust:** frontend plugin code runs with the page's rights, the same as Hearth's own code,
+  because a browser can't sandbox a module inside the page. That is why only admins install
+  plugins and approve them.
+  - A plugin page can choose to run in a sandboxed `<iframe>`, talking to the `hearth` object
+    by `postMessage`. This is meant for untrusted or heavy pages.
+- **Safe mode:** `#/?noplugins` loads the app without plugins, so a broken plugin can always be
+  switched off. A plugin that throws in `activate` is skipped, and Settings → Plugins shows
+  the error.
+- **Removal:** what a plugin added (routes, slot content, visualizers, event handlers) is
+  removed when it is disabled. No reload is needed.
+
+### Backend (WebAssembly)
+- **Runtime: Extism** (BSD-3) on wasmtime.
+  - Plugins can be written in Rust, Go, AssemblyScript, Zig, C#, JS or Python (Extism PDKs).
+  - Extism has host functions, memory limits, timeouts and allowed HTTP hosts built in, and it
+    runs on arm64 (the Pi).
+  - It is behind a `plugins` Cargo feature, on by default. Compiled modules are cached on disk,
+    so starting a Pi stays quick.
+- **What a plugin exports (all optional):**
+  - `init`;
+  - `on_event(json)`: asynchronous; delivered in order per plugin, through a bounded queue
+    that drops and counts events on lag;
+  - `hook_<name>(json) -> json`;
+  - `http(request) -> response`;
+  - `tick(name)`: for schedules declared at init.
+- **Host functions** (each checked against the approved permissions):
+  - `log`;
+  - `settings_get`;
+  - `kv_get` / `kv_set`;
+  - `db_exec` / `db_query`;
+  - `library_query`: search syntax as in the app → JSON;
+  - `library_get`;
+  - `zones_list` / `zone_command`;
+  - `notify`;
+  - `schedule(every | cron)`;
+  - `http_request`: Extism's allowed hosts.
+- **Hooks:** synchronous, with a time limit (default 200 ms) and a fuel limit. A hook that
+  fails or runs out of time is skipped, so the action goes ahead as if the plugin weren't
+  there, and the failure is logged. The first set:
+  - `queue_add`: change or veto items before they are queued;
+  - `track_start` / `track_end`: can't veto;
+  - `import`: change a draft's metadata before it is filed;
+  - `scan_track`: add tags after a file is read;
+  - `search`: add results from the plugin's own sources.
+- **Routes:**
+  - `/api/plugins/<id>/...` goes to the plugin's `http` export.
+  - The core checks the login first. The manifest says which role a route needs (default:
+    any logged-in user). The plugin is told the user's id and role.
+- **Faults:** a plugin that crashes (traps) three times within ten minutes is disabled, with
+  its last error shown in Settings → Plugins. Memory per plugin is capped (default 64 MB).
+
+### Database
+- **Its own database:** every plugin with `storage` gets its own SQLite file
+  (`<data>/plugins/<id>.db`).
+  - Hearth runs the plugin's `migrations/NNN.sql` in order and records how far it got.
+  - The plugin uses this file through `db_exec`/`db_query`.
+  - A separate file keeps plugins from touching Hearth's tables and makes uninstalling clean.
+- **Hearth's data:**
+  - With `library.read` / `history.read`, Hearth's database is attached **read-only**
+    (`mode=ro`) to the plugin's connection as schema `hearth`.
+  - A SQLite **authorizer** (rusqlite `hooks` feature) allows only `SELECT` on a whitelist of
+    tables and columns: artists, albums, tracks, track_artists, tags, playlists,
+    playlist_tracks, favorites, plays, origins.
+  - Users, sessions, settings, kv and credentials are refused.
+  - So a plugin can join its own tables with Hearth's, e.g. its own ratings with tracks.
+- **Writing Hearth's data** goes only through host functions (`library.write`), so metadata
+  write-back, events and permissions stay correct.
+- **Frontend-only plugins:** they store small JSON values through
+  `/api/plugins/<id>/storage/{user|shared}/<key>`, which is kept in Hearth's database. They
+  need no WASM.
+- **Uninstalling** asks whether to keep the plugin's data. Disabling always keeps it.
+
+### Settings → Plugins (admins)
+- **The list:** installed plugins, built-in ones included, each with its version, an on/off
+  switch, its permissions and the last error.
+- **Install and update:**
+  - **Upload `.zip`** shows the manifest and asks to approve the permissions.
+  - The zip is checked: size limit, no paths outside its folder, the manifest is valid.
+- **Per plugin:**
+  - a generated settings form (typed like theme files), plus the plugin's own `settings.tab`
+    if it has one;
+  - its log (the last lines from `log`);
+  - Remove.
+- **Roles:**
+  - Each plugin page or route can be allowed per role in Users → Permissions. The matrix gets a
+    `plugin:<id>` row.
+  - Listeners see plugin pages only when allowed.
+
+### The Milkdrop plugin (Winamp visualizations)
+- **Renderer:** butterchurn (MIT), a WebGL implementation of Milkdrop 2, running in a
+  Now Playing visualizer. Full window with `F`, and it works in the Pi kiosk where WebGL is
+  available.
+- **Audio:** butterchurn normally reads a Web Audio analyser. Hearth's browser usually doesn't
+  play the audio itself, so the plugin feeds butterchurn's `audioLevels` from the new server
+  waveform feed. The feed is timed to when the audio is heard, so the visuals follow the
+  speakers.
+- **Presets:**
+  - It ships butterchurn's converted preset pack.
+  - Admins upload `.milk` files or packs on its settings page, saved in the plugin's storage.
+    They are converted to butterchurn's format in the browser (milkdrop-preset-converter,
+    MIT). The licence and how well it works get checked in that phase; presets that fail are
+    listed, not fatal.
+- **Viewer controls:** next/previous/random preset, auto-change every N seconds (with a blend),
+  favourites per user, and a preset per zone.
+- **Light mode:** Pi 3 / `deviceMemory ≤ 1` gets a lower resolution and frame rate.
+- **Later, not in this plan:** classic Winamp AVS presets via webvs (MIT), which supports only
+  part of AVS. That can be a second plugin.
+
+### Existing features as built-in plugins
+Built-in plugins register through the same frontend registries and backend extension points,
+and can be switched off in Settings → Plugins. Switching one off hides its pages, buttons and
+settings and stops its background work. Its data stays.
+
+| Feature | Built-in plugin? | Why |
+|---|---|---|
+| VU meter (`vu.js`), wave displays (`wave.js`) | **yes**, visualizers | they fit the visualizer registry exactly, and they test it with Milkdrop |
+| Party mode (`party.rs`) | **yes** | optional zone behaviour, hooks into queue_add |
+| Alarms (`alarms.rs`) | **yes** | a self-contained page and scheduler |
+| Listening reports / stats (`library/reports.rs`) | **yes** | a page over history, nothing depends on it |
+| For You (`library/foryou.rs`) | **yes** | a page plus suggestions |
+| Recognition: AcoustID, now-playing of inputs (`acoustid.rs`, `recognize.rs`) | **yes** | optional online service with its own key |
+| MusicBrainz fill, genre lookup, artist info (`mbfill.rs`, `genres.rs`, `info.rs`) | **yes**, metadata sources | online lookups; some users want none |
+| Streaming services: TIDAL, Spotify, radio (`services/`) | **yes**, providers | already behind the `Provider` trait, one plugin each |
+| Outputs: Cast, Sonos/UPnP, MPD, Snapcast (`cast.rs`, `upnp.rs`, `mpd.rs`, `snapcast.rs`) | **yes**, output types | switching off discovery of kinds you don't own saves work and noise |
+| Recording, CD ripping, Review (`recorder.rs`, `ripper.rs`, `drafts.rs`) | **yes**, one plugin | a separate workflow; Review stays as the shared inbox |
+| Room correction / calibration (`calibrate.rs`, `eq*.rs`) | **yes** | an optional tool; zones keep applying saved EQ |
+| Kiosk mode | no | part of the web app and the Pi image |
+| Library, search, zones, queue, playback, bridges, users, themes, settings | **no, core** | everything else builds on them |
+
+- **Themes stay data-only files**, which is safer than code.
+- **Theme packs:** a plugin may contain `themes/` and `waves/` folders, which are installed
+  like uploaded theme files.
+
+## Phases (each committed when you say so)
+
+0. **Housekeeping.** Save this plan as `plan/plugins.md`.
+
+1. **Frontend extension points (no plugins yet).**
+   - Registries in the web app: routes and the nav built from them, slots, visualizers,
+     settings tabs, track menu items.
+   - `render()`, the nav, `renderPlayer`, `renderNow`, album/artist pages and the track menu
+     use the registries.
+   - The VU meter and the waves move into the visualizer registry, as the first built-ins.
+   - The `hearth` API object is defined (version 1) and documented in code.
+   - **Tests:** all existing UI suites unchanged and passing; a new jsdom suite registers a
+     test route, slot content and a visualizer, and removes them.
+
+2. **Plugin packages and Settings → Plugins (frontend plugins).**
+   - `plugin.toml` parsing and checks, `plugins_dir`, the `plugins` table, enable/disable.
+   - Zip upload with permission approval; plugin files served at `/plugins/<id>/`.
+   - The loader in the web app, safe mode, errors shown.
+   - Per-user and shared storage for frontend-only plugins, and the generated settings form.
+   - Plugin pages in the permission matrix.
+   - Example: `examples/plugins/links` (a page of links and a player bar button).
+   - **Tests:** API suite (install, bad zips, permissions, storage, roles) and UI suite
+     (the example plugin appears, is disabled, safe mode).
+
+3. **Waveform feed and the Milkdrop plugin.**
+   - The analyzer sends a downsampled waveform (e.g. 576 samples per channel, as Winamp did)
+     alongside the spectrum, only while someone watches, timed to when it is heard.
+   - `hearth.audio.waveform`.
+   - `plugins/milkdrop` (shipped with Hearth, off by default): butterchurn, preset packs,
+     `.milk` upload and conversion, controls, favourites, kiosk/full-window, light mode.
+   - **Tests:** a unit test of the feed's framing; a UI test with jsdom that stubs WebGL
+     (the plugin loads, gets frames, changes presets). Rendering itself is checked by
+     screenshot in a real headless browser where available.
+
+4. **WASM runtime.**
+   - Extism in the server (`plugins` feature): loading, the module cache, memory and time
+     limits, the fault counter, `init`, `on_event`.
+   - Host functions `log`, `settings_get`, `kv_*`, `schedule`, `http_request` (allowed
+     hosts), `notify`.
+   - A crate `crates/hearth-plugin` (Rust PDK: types for events, requests and host calls).
+   - Example: `examples/plugins/listenbrainz`, which submits plays to ListenBrainz from
+     `track_end` events with a per-user token setting.
+   - **Tests:** test plugins built to `wasm32-unknown-unknown` in the test container:
+     events arrive, limits trip, a crashing plugin is disabled, outbound HTTP to a host not
+     listed is refused (against a local fake server).
+
+5. **Hooks, routes and control.**
+   - The hooks `queue_add`, `track_start`/`track_end`, `import`, `scan_track` and `search`,
+     with time limits and fail-open.
+   - Plugin routes `/api/plugins/<id>/…` with role checks.
+   - Host functions `library_query`, `library_get`, `zones_list`, `zone_command`
+     (`zones.control`; never volume changes from tests).
+   - **Tests:**
+     - a hook vetoes and changes queue items;
+     - a slow hook is skipped;
+     - routes respect roles;
+     - zone commands only on the fake devices.
+
+6. **Plugin databases.**
+   - A database file per plugin, with migrations.
+   - `db_exec`/`db_query`.
+   - Hearth's database attached read-only, with the authorizer whitelist.
+   - Uninstall keeps or removes the data.
+   - Example: `examples/plugins/ratings`, its own star ratings joined with tracks, a column
+     on album pages via a slot.
+   - **Tests:**
+     - reading tracks works;
+     - reading users, settings or kv is refused;
+     - writing to `hearth.*` is refused;
+     - migrations run once and in order.
+
+7. **Built-in plugins.**
+   - The features in the table register through the extension points and get their entry in
+     Settings → Plugins.
+   - Switching one off hides its UI and stops its tasks; switching it back on restores it.
+   - Defaults stay as today: everything on.
+   - **Tests:** each built-in switched off and on in the API and UI suites, then the full
+     `tests/run.sh`.
+
+8. **Documentation.**
+   - `docs/plugins/`: a guide for plugin authors, the manifest, permissions, the frontend
+     API, hooks and host functions, the database, building a Rust plugin, and the examples.
+   - Settings → Plugins links to it.
+
+## Critical files
+- **New:**
+  - `src/plugins/` (manifest, manager, wasm runtime, host functions, db, routes);
+  - `crates/hearth-plugin/`;
+  - `web/plugins.js` (registries, loader, the `hearth` object);
+  - `plugins/milkdrop/`;
+  - `examples/plugins/*`;
+  - `tests/api/plugins.py`, `tests/ui/plugins.mjs`, `tests/ui/milkdrop.mjs`.
+- **Changed:**
+  - `web/app.js` (registries in render, nav, player, Now Playing, menus; VU and waves as
+    visualizers);
+  - `src/analyzer.rs` (waveform);
+  - `src/api.rs` (plugin routes, files, storage);
+  - `src/events.rs` (fan-out to plugins);
+  - `src/zone/*` and `src/drafts.rs` (hook call sites);
+  - `src/permissions.rs` (plugin rows);
+  - `src/config.rs` (`plugins_dir`);
+  - `Cargo.toml` (extism, rusqlite `hooks`).
+
+## Verification
+- **Tests:** unit and suite tests per phase, as listed. The full `tests/run.sh` after each
+  phase, and the server restarted after builds.
+- **Silent only:** WASM test plugins only drive the fake devices. No real speakers, and no
+  volume changes.
+- **Pi:** the arm64 build is checked to still build and run with the `plugins` feature (qemu,
+  `bridgearm64`-style).
+- **Milkdrop:** checked by you on a real screen. I check it with headless screenshots.
