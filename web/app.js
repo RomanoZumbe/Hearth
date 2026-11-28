@@ -296,6 +296,20 @@ function setNpSide(v, fromProfile = false) {
   if (route().name === "now") { NP.key = null; render(); }
   if (!fromProfile) savePref({ np_side: v });
 }
+/// What fills the usual Now Playing view's background: the blurred cover (or artist picture), or
+/// a visualizer that can run behind it (`background: true`, e.g. Milkdrop). A plugin's background
+/// that isn't loaded (yet) falls back to the cover; the choice is kept.
+const npBackgrounds = () => [["cover", "Cover"], ...Plugins.visualizers().filter((v) => v.background).map((v) => [v.id, v.name])];
+function npBackground() {
+  const v = store.get("hearth.npBackground", "cover");
+  return npBackgrounds().some(([k]) => k === v) ? v : "cover";
+}
+function setNpBackground(v, fromProfile = false) {
+  if (v !== "cover" && !/^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$/.test(v)) return;
+  store.set("hearth.npBackground", v);
+  if (route().name === "now") { NP.key = null; render(); }
+  if (!fromProfile) savePref({ np_background: v });
+}
 function setNpSpectrum(v, fromProfile = false) {
   if (!NP_SPECTRA.some(([k]) => k === v)) return;
   store.set("hearth.npSpectrum", v);
@@ -5468,7 +5482,8 @@ function renderNow() {
   NP.vu.opts = vuSettings();
   const viz = Plugins.visualizer(display);
   if (viz && !viz.builtin) return npPluginView(root, viz, z, np);
-  npDropViz();
+  // a background visualizer keeps running across redraws of the usual view (a new track)
+  if (!(NP.viz?.mode === "background" && display === "cover" && NP.viz.id === npBackground())) npDropViz();
   if (display === "vu") {
     // the cover's colour for the meter's accents, read from the picture without showing it
     if (coverUrl && npColors() === "cover") {
@@ -5486,6 +5501,19 @@ function renderNow() {
     return;
   }
   NP.ui.vu = null;
+  // a visualizer behind the usual view (instead of the blurred cover and the spectrum strip)
+  const bgViz = npBackground() !== "cover" ? Plugins.visualizer(npBackground()) : null;
+  if (bgViz && !bgViz.builtin) {
+    root.dataset.background = "viz";
+    let canvas = NP.viz?.id === bgViz.id && NP.viz.mode === "background" ? NP.viz.canvas : null;
+    if (!canvas) {
+      npDropViz();
+      canvas = h("canvas", { class: "np-viz-canvas", "aria-hidden": "true" });
+    }
+    root.prepend(h("div", { class: "np-viz-bg", "data-viz": bgViz.id }, canvas));
+    NP.ui.bgCanvas = canvas;
+    NP.ui.bgViz = bgViz;
+  } else if (NP.viz) npDropViz();
   root.append(h("div", { class: "np-main" },
     h("div", { class: "np-cover-wrap" }, h("div", { class: "np-glow" }), cover),
     h("div", { class: "np-info" },
@@ -5508,7 +5536,13 @@ function renderNow() {
     npSidePanel(z, np)),
   NP.ui.canvas, npPluginOverlay(z, np));
   show(root);
-  npConnect(z.id);
+  const bgv = NP.ui.bgViz;
+  npConnect(z.id, !!bgv && !!bgv.waveform && pluginMay(bgv.owner, "audio.waveform"));
+  if (bgv && !NP.viz) {
+    let inst = null;
+    try { inst = bgv.create(NP.ui.bgCanvas, npFeed(bgv.owner), { mode: "background" }) || {}; } catch (e) { Plugins.reportError(bgv.owner, e); inst = { failed: true }; }
+    NP.viz = { id: bgv.id, owner: bgv.owner, canvas: NP.ui.bgCanvas, inst, w: 0, h: 0, mode: "background" };
+  }
   npLoadEq(z);
   cancelAnimationFrame(NP.raf);
   NP.raf = requestAnimationFrame(npFrame);
@@ -5532,7 +5566,8 @@ function openDisplayPanel(anchor) {
         npDisplay() === "cover" ? [
           seg("Right side", "dp-side", NP_SIDES, npSide(), (k) => setNpSide(k)),
           npSide() === "next" ? seg("How many", "dp-next", [1, 2, 3, 4, 5, 6].map((n) => [String(n), String(n)]), String(npNextCount()), (k) => setNpNext(k)) : null,
-          seg("Spectrum", "dp-spectrum", NP_SPECTRA, npSpectrum(), (k) => setNpSpectrum(k)),
+          npBackgrounds().length > 1 ? seg("Background", "dp-background", npBackgrounds(), npBackground(), (k) => setNpBackground(k)) : null,
+          npBackground() === "cover" ? seg("Spectrum", "dp-spectrum", NP_SPECTRA, npSpectrum(), (k) => setNpSpectrum(k)) : null,
           h("p", { class: "dp-note" }, "The right side shows on wide, short screens (like a Pi's bar display), in the expanded view."),
         ] : null,
         npDisplay() === "vu" || npSide() === "vu" ? [
@@ -5729,9 +5764,10 @@ function npFrame(t) {
     bass = n ? bass / n : 0;
   }
   NP.ui.root.style.setProperty("--np-beat", bass.toFixed(3));
+  if (NP.ui.bgViz) npVizFrame(dt, t);
   if (NP.ui.vu) npVu(live ? NP.levels : null, dt, t);
   else {
-    npDraw(live);
+    if (!NP.ui.bgViz) npDraw(live);
     if (NP.ui.sideVu) npVu(live ? NP.levels : null, dt, t, NP.ui.sideVu, NP.vuSide);
     npClock();
   }
@@ -10016,6 +10052,7 @@ async function applyProfileData(data = {}) {
   if (typeof data.np_display === "string" && data.np_display !== npDisplay()) { setNpDisplay(data.np_display, true); changed = true; }
   if (typeof data.np_side === "string" && data.np_side !== npSide()) { setNpSide(data.np_side, true); changed = true; }
   if (typeof data.np_spectrum === "string" && data.np_spectrum !== npSpectrum()) { setNpSpectrum(data.np_spectrum, true); changed = true; }
+  if (typeof data.np_background === "string" && data.np_background !== store.get("hearth.npBackground", "cover")) { setNpBackground(data.np_background, true); changed = true; }
   if (typeof data.np_next === "number" && data.np_next !== npNextCount()) { setNpNext(data.np_next, true); changed = true; }
   if (data.vu && typeof data.vu === "object" && JSON.stringify(Vu.settings(data.vu)) !== JSON.stringify(vuSettings())) { setVuSettings(data.vu, true); changed = true; }
   if (typeof data.grid_size === "string" && data.grid_size !== gridSize()) {
@@ -10038,6 +10075,7 @@ function localPrefs() {
     if (localStorage.getItem("hearth.npDisplay") !== null) out.np_display = npDisplay();
     if (localStorage.getItem("hearth.npSide") !== null) out.np_side = npSide();
     if (localStorage.getItem("hearth.npSpectrum") !== null) out.np_spectrum = npSpectrum();
+    if (localStorage.getItem("hearth.npBackground") !== null) out.np_background = store.get("hearth.npBackground", "cover");
     if (localStorage.getItem("hearth.npNext") !== null) out.np_next = npNextCount();
     if (localStorage.getItem("hearth.vu") !== null) out.vu = vuSettings();
     if (localStorage.getItem(ICON_KEY) !== null) out.icon_set = iconChoice();
@@ -10408,7 +10446,7 @@ function npFeed(owner) {
 function npPluginView(root, viz, z, np) {
   root.dataset.display = "plugin";
   root.append(npViewButtons());
-  let canvas = NP.viz?.id === viz.id ? NP.viz.canvas : null;
+  let canvas = NP.viz?.id === viz.id && NP.viz.mode === "view" ? NP.viz.canvas : null;
   if (!canvas) {
     npDropViz();
     canvas = h("canvas", { class: "np-viz-canvas", role: "img", "aria-label": `${viz.name}: ${np.title} · ${np.artist}` });
@@ -10419,8 +10457,8 @@ function npPluginView(root, viz, z, np) {
   npConnect(z.id, !!viz.waveform && pluginMay(viz.owner, "audio.waveform"));
   if (!NP.viz) {
     let inst = null;
-    try { inst = viz.create(canvas, npFeed(viz.owner)) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
-    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0 };
+    try { inst = viz.create(canvas, npFeed(viz.owner), { mode: "view" }) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
+    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0, mode: "view" };
   }
   cancelAnimationFrame(NP.raf);
   NP.raf = requestAnimationFrame(npFrame);

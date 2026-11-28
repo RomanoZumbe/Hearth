@@ -262,6 +262,9 @@ fn check_patch(patch: &Map<String, Value>) -> Result<Vec<(String, Option<Value>)
             ("np_side", Value::Null) => Some(None),
             ("np_side", _) => return bad("np_side: none, next, album, clock or vu"),
             ("np_spectrum", Value::String(s)) if ["bottom", "behind"].contains(&s.as_str()) => Some(Some(v.clone())),
+            ("np_background", Value::String(s)) if s == "cover" || plugin_view(s) => Some(Some(v.clone())),
+            ("np_background", Value::Null) => Some(None),
+            ("np_background", _) => return bad("np_background: cover (the blurred cover) or a plugin's visualizer that can run behind (\"plugin:view\")"),
             ("np_spectrum", Value::Null) => Some(None),
             ("np_spectrum", _) => return bad("np_spectrum: bottom or behind"),
             ("np_next", Value::Number(n)) if n.as_u64().is_some_and(|n| (1..=6).contains(&n)) => Some(Some(v.clone())),
@@ -510,6 +513,9 @@ mod tests {
         assert_eq!((p.data["np_side"].clone(), p.data["np_spectrum"].clone()), (json!("clock"), json!("behind")));
         assert!(update(&s, "default", None, Some(&obj(json!({ "np_side": "lyrics" })))).is_err());
         assert!(update(&s, "default", None, Some(&obj(json!({ "np_spectrum": "top" })))).is_err());
+        let p = update(&s, "default", None, Some(&obj(json!({ "np_background": "milkdrop:milkdrop" })))).unwrap();
+        assert_eq!(p.data["np_background"], "milkdrop:milkdrop");
+        assert!(update(&s, "default", None, Some(&obj(json!({ "np_background": "<script>" })))).is_err());
         assert_eq!(update(&s, "default", None, Some(&obj(json!({ "np_next": 2 })))).unwrap().data["np_next"], 2);
         for n in [json!(0), json!(7), json!("3")] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "np_next": n.clone() })))).is_err(), "{n}");

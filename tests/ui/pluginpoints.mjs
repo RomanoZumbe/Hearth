@@ -15,7 +15,7 @@ const until = async (cond, ms = 4000) => { for (let t = 0; t < ms && !cond(); t 
 const P = w.hearthPlugins;
 check("the plugin entry exists", typeof P?.activate === "function" && typeof P.deactivate === "function");
 
-const seen = { events: 0, frames: 0, created: 0, destroyed: 0, ran: null, zone: null, feed: null };
+const seen = { events: 0, frames: 0, created: 0, destroyed: 0, ran: null, zone: null, feed: null, bg: { created: 0, frames: 0, destroyed: 0, mode: null } };
 const ok = await P.activate("test", (hearth) => {
   const { h } = hearth.ui;
   hearth.routes.add("hello", { title: "Hello", icon: "tag", nav: true, render: (view, arg) => view.append(h("h1", { class: "hello" }, `Hello plugin${arg ? " " + arg : ""}`)) });
@@ -30,6 +30,11 @@ const ok = await P.activate("test", (hearth) => {
   hearth.visualizers.add({ id: "bars", name: "Test bars", create: (canvas, feed) => {
     seen.created++; seen.feed = feed;
     return { frame: () => { seen.frames++; }, destroy: () => { seen.destroyed++; } };
+  } });
+  // one that can also run behind the usual Now Playing view
+  hearth.visualizers.add({ id: "glow", name: "Test glow", background: true, create: (canvas, feed, opts) => {
+    seen.bg.created++; seen.bg.mode = opts?.mode || null;
+    return { frame: () => { seen.bg.frames++; }, destroy: () => { seen.bg.destroyed++; } };
   } });
   hearth.events.on("zone_changed", () => { seen.events++; });
   hearth.onZone((z) => { seen.zone = z?.id || null; });
@@ -85,6 +90,20 @@ check("…with the feed (zone, item, spectrum)", seen.feed?.zone()?.id === nullZ
 w.document.querySelector(".backdrop")?.click(); await sleep(100);
 check("…kept as this device's choice", w.localStorage.getItem("hearth.npDisplay") === "test:bars");
 
+// ---- a visualizer behind the usual view (background: true)
+$(".np-view-btns .np-display-btn").click(); await sleep(300);
+$('.popover.display-panel .seg.dp-view [data-value="cover"]').click(); await sleep(300);
+const bgSeg = () => [...$$(".popover.display-panel .seg.dp-background button")].map((b) => b.dataset.value);
+check("only visualizers that can run behind are offered as the background", bgSeg().join() === "cover,test:glow", bgSeg().join());
+$('.popover.display-panel .seg.dp-background [data-value="test:glow"]').click(); await sleep(300);
+w.document.querySelector(".backdrop")?.click(); await sleep(100);
+check("…it runs behind the usual view, told it's the background", await until(() => seen.bg.frames > 3) && seen.bg.created === 1 && seen.bg.mode === "background" && !!$(".np-viz-bg .np-viz-canvas") && !!$(".np-cover") && $(".np-view")?.dataset.background === "viz", JSON.stringify(seen.bg));
+check("…the spectrum strip is hidden meanwhile", w.getComputedStyle?.($(".np-spectrum")).display === "none" || $(".np-view")?.dataset.background === "viz");
+$(".np-view-btns .np-display-btn").click(); await sleep(300);
+$('.popover.display-panel .seg.dp-view [data-value="test:bars"]').click(); await sleep(300);
+w.document.querySelector(".backdrop")?.click(); await sleep(100);
+check("…picking a visualizer as the view ends the background one", await until(() => seen.bg.destroyed === 1 && $(".np-view")?.dataset.display === "plugin"), JSON.stringify(seen.bg));
+
 // ---- a broken plugin
 const bad = await P.activate("broken", (hearth) => { hearth.routes.add("x", { nav: true, render() {} }); throw new Error("nope"); });
 check("a plugin that throws is left out", bad === false && !P.owners().includes("broken") && !$('#nav a[data-route="p/broken/x"]') && P.error("broken") === "nope");
@@ -92,7 +111,7 @@ check("a plugin that throws is left out", bad === false && !P.owners().includes(
 // ---- switched off
 P.deactivate("test");
 check("switched off: its nav link, bar button and visualizer are gone", await until(() => !link() && !$("#player .test-bar-btn") && $(".np-view")?.dataset.display === "cover"));
-check("…its visualizer was destroyed", seen.destroyed === 1);
+check("…its visualizer was destroyed", seen.destroyed === 2, String(seen.destroyed));
 check("…Now Playing falls back, the choice kept for when it returns", !!$(".np-cover") && w.localStorage.getItem("hearth.npDisplay") === "test:bars");
 check("…nothing of it is registered", !P.owners().includes("test"));
 await go("#/settings"); await sleep(300);

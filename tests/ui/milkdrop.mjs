@@ -157,6 +157,32 @@ await go("#/now"); await sleep(600);
 check("without WebGL 2: no butterchurn, the view says why", BC.created === c2 && $(".np-view")?.dataset.display === "plugin" && $(".md-controls").hidden && /needs WebGL 2/.test(text($(".np-viz .md-nogl"))), text($(".md-nogl")));
 webgl = true;
 
+// ---- behind the usual Now Playing (background mode)
+await go("#/albums"); await sleep(300);
+w.localStorage.setItem("hearth.npDisplay", "cover");
+await go("#/now"); await sleep(600);
+$(".np-view-btns .np-display-btn").click(); await sleep(300);
+const bgOpt = $('.popover.display-panel .seg.dp-background [data-value="milkdrop:milkdrop"]');
+check("Milkdrop is offered as the Now Playing background", !!bgOpt && text(bgOpt) === "Milkdrop");
+const c3 = BC.created;
+bgOpt.click(); await sleep(300);
+check("…the spectrum choice goes away while a visualizer is the background", !$(".popover.display-panel .seg.dp-spectrum"));
+$(".backdrop")?.click(); await sleep(100);
+check("…the usual view stays, with Milkdrop's canvas behind it", await until(() => $(".np-view")?.dataset.display === "cover" && $(".np-view")?.dataset.background === "viz" && !!$('.np-viz-bg[data-viz="milkdrop:milkdrop"] canvas') && !!$(".np-title")));
+check("…butterchurn runs there, fed with the waveform", await until(() => BC.created > c3 && sockets.at(-1) && /pcm=1/.test(sockets.at(-1))), sockets.at(-1));
+check("…its own control bar stays hidden", !ctl() || ctl().hidden);
+const bgN = BC.loaded.length;
+w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "]", bubbles: true }));
+check("…the keys still change the preset", await until(() => BC.loaded.length > bgN));
+check("…kept in the appearance profile", w.localStorage.getItem("hearth.npBackground") === "milkdrop:milkdrop");
+const c4 = BC.created;
+await control2("next"); await sleep(800);
+check("…a new track keeps the same visualizer running (no restart)", BC.created === c4 && !!$(".np-viz-bg canvas"), String(BC.created - c4));
+$(".np-view-btns .np-display-btn").click(); await sleep(300);
+$('.popover.display-panel .seg.dp-background [data-value="cover"]').click(); await sleep(300);
+$(".backdrop")?.click(); await sleep(100);
+check("…back to the cover: no visualizer behind, the spectrum again", await until(() => !$(".np-viz-bg") && $(".np-view")?.dataset.background !== "viz" && !!$(".np-spectrum")));
+
 // ---- off
 check("switching the plugin off", (await call("/plugins/milkdrop", "PUT", { enabled: false })).status === 200);
 check("…removes the view (the usual one meanwhile)", await until(() => !w.hearthPlugins.owners().includes("milkdrop") && $(".np-view")?.dataset.display !== "plugin"), $(".np-view")?.dataset.display);

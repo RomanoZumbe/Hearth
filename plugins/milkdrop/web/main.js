@@ -172,7 +172,8 @@ export function activate(hearth) {
 
   const paintControls = () => {
     if (!controls.el) return;
-    const on = !!active && !active.failed && active.canvas.isConnected;
+    // behind the usual Now Playing (background mode) the bar stays hidden; the keys still work
+    const on = !!active && !active.failed && !active.background && active.canvas.isConnected;
     controls.el.hidden = !on;
     if (!on) return;
     controls.label.textContent = active.current || (active.error ? active.error : "Loading…");
@@ -230,15 +231,19 @@ export function activate(hearth) {
     id: "milkdrop",
     name: "Milkdrop",
     waveform: true,
-    create(canvas, feed) {
+    // can also run behind the usual Now Playing view (its own controls hidden there)
+    background: true,
+    create(canvas, feed, opts = {}) {
       const light = lightMode(settings().light);
-      const inst = { canvas, feed, viz: null, failed: false, current: null, since: 0, auto: settings().auto !== false, favOnly: false, pinned: null, light, skip: false, w: 0, h: 0, pending: null, error: null };
+      const background = opts?.mode === "background";
+      const inst = { canvas, feed, viz: null, failed: false, current: null, since: 0, auto: settings().auto !== false, favOnly: false, pinned: null, light, skip: false, w: 0, h: 0, pending: null, error: null, background };
       active = inst;
       // WebGL 2 is required (butterchurn); without it, say so on the canvas instead
       const gl = canvas.getContext?.("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
       if (!gl) {
         inst.error = "Milkdrop needs WebGL 2, which this browser or device doesn't offer.";
         inst.failed = true; // no controls: nothing to control
+        if (background) { paintControls(); return { frame() {}, destroy() { if (active === inst) active = null; } }; }
         const note = h("p", { class: "md-nogl", style: { position: "absolute", inset: "auto 0 45% 0", textAlign: "center", color: "#bbb", margin: 0, padding: "0 16px" } }, inst.error);
         canvas.parentNode?.append(note);
         paintControls();

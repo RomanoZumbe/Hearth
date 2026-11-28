@@ -39,6 +39,10 @@ The bar at the bottom controls the selected zone:
 - The live spectrum with the zone's EQ curve, the waveform, the quality chips and the zone.
 - **Side panel** (wide screens): up next, the album's tracks, a clock or VU meters.
 - **Buttons at the top right:** VU meters, wave source, expand, browser full screen.
+- **Background** (the Display button): the blurred cover, or a visualizer from a plugin that
+  can run behind the view, such as [Milkdrop](plugins.md#milkdrop). The visualizer fills the
+  view behind the cover, titles and controls, a little dimmed so the text stays readable, and
+  the spectrum strip is hidden meanwhile. Kept in the appearance profile.
 
 **Expanded** (`F`) covers the whole window: no sidebar, no player bar. It fits very wide,
 short screens too (such as 1920×480 bar displays) and is what a [kiosk screen](pi-image.md#a-screen)
