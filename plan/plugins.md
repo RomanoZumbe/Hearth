@@ -98,6 +98,8 @@ host functions, so a WASM plugin can't reach anything else.
 | `hooks` | synchronous hooks that may change or veto actions |
 | `http` | outbound HTTP to the hosts in `[backend] hosts` |
 | `notify` | toasts and notifications to users |
+| `audio.capture` | recording from an input (e.g. a measurement mic on a bridge), only while the plugin's own wizard runs |
+| `outputs.test_signal` | playing test signals (sweeps, pink noise) on an output, always under Hearth's hard volume cap, which is enforced in the core |
 
 Users, sessions, passwords, credentials and settings are never readable by plugins.
 
@@ -203,6 +205,19 @@ A plugin's `web/main.js` exports `activate(hearth)`.
   need no WASM.
 - **Uninstalling** asks whether to keep the plugin's data. Disabling always keeps it.
 
+### Audio processing stages and importers (added 2026-11-28)
+- **The per-output DSP chain** (room correction plan, phases 1–2) has **stage slots**:
+  - content EQ → headroom → *correction stages* → *speaker setup* → clip detection;
+  - built-in stages are Rust and register in a stage registry: parametric EQ, FIR, crossover,
+    level, delay, polarity;
+  - each stage reports its latency, so group sync counts it.
+- **WASM stages are not in this plan.** If wanted later, they'd get an `audio.process`
+  permission with a per-block time budget. A stage that misses its budget would be bypassed,
+  never allowed to stall the audio.
+- **Importers:** a small registry of file importers (filters, impulse responses). The room
+  correction plugin registers REW, Equalizer APO, AutoEQ and FIR `.cfg`. Other plugins can add
+  formats.
+
 ### Settings → Plugins (admins)
 - **The list:** installed plugins, built-in ones included, each with its version, an on/off
   switch, its permissions and the last error.
@@ -256,7 +271,7 @@ settings and stops its background work. Its data stays.
 | Streaming services: TIDAL, Spotify, radio (`services/`) | **yes**, providers | already behind the `Provider` trait, one plugin each |
 | Outputs: Cast, Sonos/UPnP, MPD, Snapcast (`cast.rs`, `upnp.rs`, `mpd.rs`, `snapcast.rs`) | **yes**, output types | switching off discovery of kinds you don't own saves work and noise |
 | Recording, CD ripping, Review (`recorder.rs`, `ripper.rs`, `drafts.rs`) | **yes**, one plugin | a separate workflow; Review stays as the shared inbox |
-| Room correction / calibration (`calibrate.rs`, `eq*.rs`) | **yes** | an optional tool; zones keep applying saved EQ |
+| Room correction: measuring, targets, importing (see `plan/roomcorrection.md`) | **yes** | an optional tool you use now and then; the DSP chain it configures stays core |
 | Kiosk mode | no | part of the web app and the Pi image |
 | Library, search, zones, queue, playback, bridges, users, themes, settings | **no, core** | everything else builds on them |
 
