@@ -58,6 +58,9 @@ pub enum Event {
     /// The Spotify account or a Spotify device changed (started, ready, stopped, failed):
     /// clients read `/api/spotify`.
     SpotifyChanged,
+    /// A plugin was installed, removed, switched on or off, or its settings changed: web apps
+    /// load `/api/plugins/active` again.
+    PluginsChanged,
 }
 
 pub type EventTx = tokio::sync::broadcast::Sender<Event>;

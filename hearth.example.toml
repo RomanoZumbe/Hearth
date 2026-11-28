@@ -46,6 +46,8 @@ audio_analysis = true
 online_genres = true
 # metadata_contact = "you@example.com"   # optional, recommended by MusicBrainz
 themes_dir = "themes"
+# Plugins: one folder per plugin (or upload a .zip in Settings → Plugins). See docs/plugins.md.
+# plugins_dir = "plugins"
 # The library is watched for changes (inotify); network shares (NFS/SMB) don't report changes,
 # so it is also rescanned every rescan_minutes (0 disables the periodic rescan).
 rescan_minutes = 60

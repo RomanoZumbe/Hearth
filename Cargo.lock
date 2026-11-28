@@ -805,6 +805,7 @@ dependencies = [
  "clap",
  "cpal",
  "crossbeam-channel",
+ "flate2",
  "futures",
  "hearth-core",
  "hyper",

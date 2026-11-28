@@ -1,6 +1,7 @@
 // Hearth web client. No build step: plain ES module, talks to /api and /api/ws.
 import * as Wave from "./wave.js";
 import * as Vu from "./vu.js";
+import * as Plugins from "./plugins.js";
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -246,14 +247,19 @@ function npColorsControl() {
 // Now Playing has two views: the usual one (cover, track, controls) and one with only the VU
 // meter, filling it. And how the meter looks (web/vu.js). Per browser, kept in the appearance
 // profile.
-const NP_DISPLAYS = [["cover", "Now Playing"], ["vu", "VU meter"]];
+// The views come from the visualizer registry (web/plugins.js): the two built-in ones first,
+// then those plugins add ("<plugin>:<id>").
+Plugins.addVisualizer("core", { id: "cover", name: "Now Playing", builtin: true });
+Plugins.addVisualizer("core", { id: "vu", name: "VU meter", builtin: true });
+const npDisplays = () => Plugins.visualizers().map((v) => [v.id, v.name]);
 function npDisplay() {
   if (KIOSK?.view) return KIOSK.view; // a screen with its own view
   const v = store.get("hearth.npDisplay", "cover");
-  return NP_DISPLAYS.some(([k]) => k === v) ? v : "cover";
+  // a plugin's view that isn't loaded (yet): the usual view meanwhile, the choice is kept
+  return npDisplays().some(([k]) => k === v) ? v : "cover";
 }
 function setNpDisplay(v, fromProfile = false) {
-  if (!NP_DISPLAYS.some(([k]) => k === v)) return;
+  if (!npDisplays().some(([k]) => k === v)) return;
   if (KIOSK?.view) {
     // this screen keeps its own view: the profile doesn't change it, and switching here
     // (V) stays on this screen
@@ -324,7 +330,7 @@ function vuSection() {
     h("p", { class: "muted small", style: { margin: "-6px 0 12px" } },
       "The usual Now Playing view, or one that shows only a VU meter. V switches between them in Now Playing. The meter follows what the zone plays, left and right or combined. The reference sets where 0 VU sits: -18 dBFS is the broadcast standard; loud modern recordings read better at -12 or -9. The needle meter's peak lamp lights when the level goes past +3 VU."),
     h("div", { class: "vu-settings" },
-      seg("np-display", "Now Playing shows", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+      seg("np-display", "Now Playing shows", npDisplays(), npDisplay(), (k) => setNpDisplay(k)),
       seg("vu-style", "VU meter style", Vu.STYLES, v.style, (k) => setVuSettings({ style: k })),
       seg("vu-channels", "VU meter channels", [["stereo", "Left and right"], ["combined", "Combined"]], v.channels, (k) => setVuSettings({ channels: k })),
       seg("vu-light", "VU meter lighting", Vu.LIGHTS, v.light, (k) => setVuSettings({ light: k })),
@@ -893,7 +899,8 @@ function permissionsEditor() {
     body.replaceChildren(
       h("table", { class: "pm-table" },
         h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Admins"), h("th", {}, "Users"), h("th", {}, "Listeners"))),
-        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c))))),
+        h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c)))),
+          pluginRoleRows()),
       same ? null : h("button", { class: "btn ghost small", style: { marginTop: "10px" }, "data-action": "reset-permissions", onclick: async () => {
         const nr = await attempt(() => api("/permissions", { method: "PUT", body: r.defaults }), "Back to the defaults");
         if (nr) draw(nr);
@@ -1287,12 +1294,18 @@ function connect() {
     loadServices();
     loadLinked();
     initProfiles();
+    loadPlugins();
     if (KIOSK) kioskCheckUpdate(); // back after a server restart: maybe with a new web app
   };
   ws.onmessage = (ev) => {
     let m;
     try { m = JSON.parse(ev.data); } catch { return; }
     onEvent(m);
+    Plugins.emitEvent(m);
+    if (m.type === "plugins_changed") {
+      loadPlugins();
+      if (route().name === "settings" && route().arg === "plugins") renderSettings();
+    }
   };
   ws.onclose = () => {
     conn.dataset.state = "closed";
@@ -2495,7 +2508,13 @@ function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 /// A track row's actions. Phones show only the favourite and a ⋯ button, which lists the
 /// others with their names (app.css); larger screens show them all on hover as before.
 function rowActions(...items) {
-  const btns = items.flat().filter(Boolean);
+  // plugins' items (menus.track): which track is read from the row when clicked
+  const plug = Plugins.trackMenu().map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
+    e.stopPropagation();
+    const id = +e.currentTarget.closest("[data-track]")?.dataset.track;
+    if (id) Plugins.runMenu(it, { id });
+  } }, icon(it.icon)));
+  const btns = [...items.flat().filter(Boolean), ...plug];
   const more = h("button", { class: "icon-btn sm row-more", type: "button", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => {
     e.stopPropagation();
     const a = e.currentTarget;
@@ -2738,6 +2757,7 @@ function zpList() {
           acts.has("edit") ? h("button", { class: "btn ghost small", "data-need": "settings", "data-action": "edit", onclick: () => zpMode("edit", z.id) }, icon("pencil"), "Edit") : null,
           acts.has("eq") ? h("a", { class: "btn ghost small", "data-need": "settings", "data-action": "eq", href: `#/eq/${encodeURIComponent(z.outputs[0]?.id || "")}`, onclick: closePopover }, icon("eq"), "EQ") : null)) : null,
         sessionStrip(z, sel ? "in-zp sel" : "in-zp"),
+        sel && Plugins.hasSlot("zone.panel") ? h("div", { class: "zp-plugins" }, Plugins.slot("zone.panel", { zone: z })) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
   });
   return [
@@ -3243,7 +3263,7 @@ function buildPlayer() {
     h("div", { class: "transport" },
       h("div", { class: "buttons" }, P.shuffle, P.prev, P.play, P.next, P.repeat, P.repeatOne),
       h("div", { class: "seek" }, P.cur, P.seekWrap = h("div", { class: "seek-wrap" }, P.wf = h("canvas", { class: "seek-wf", "aria-hidden": "true" }), P.seek), P.dur)),
-    h("div", { class: "right" }, P.fmt, P.limit, P.session, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
+    h("div", { class: "right" }, P.plug = h("div", { class: "p-plugins" }), P.fmt, P.limit, P.session, P.zoneCtl, h("div", { class: "vol" }, P.volIcon, P.vol)),
   );
 }
 
@@ -3323,6 +3343,8 @@ function renderPlayer() {
   if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = shownItem(z);
   renderZoneCtl();
+  P.plug?.replaceChildren(...Plugins.slot("player.buttons", { zone: z, item: np }));
+  Plugins.emitZone(z);
   P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
   markPlayingCards(np && !np.art_url ? np.album_id || null : null);
   updateBackdrop();
@@ -3559,10 +3581,10 @@ async function render() {
   const r = route();
   const token = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) {
-    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
+    const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags") || (r.name === "p" && a.dataset.route === `p/${r.arg.split("/").slice(0, 2).join("/")}`);
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -3846,7 +3868,8 @@ async function renderAlbum(id, token) {
           favButton("album", album.id, true),
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
-          mayEqItems() ? h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ") : null),
+          mayEqItems() ? h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ") : null,
+          Plugins.slot("album.actions", { album, tracks })),
         albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
           title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
           icon("eq"), `EQ on ${outputName(a.output_id)}: ${a.owner ? `your ${a.label}` : a.label}`))) : null,
@@ -3967,6 +3990,7 @@ async function renderArtist(id, token) {
             queue({ album_id: latest.id, mode: "replace" });
           } }, icon("play"), "Play latest album"),
           h("button", { class: "btn ghost", onclick: () => openArtistDetail(albums[0].artist_id, name) }, icon("info"), "About & news"),
+          Plugins.slot("artist.actions", { artist: { id: albums[0].artist_id, name }, albums }),
           favButton("artist", albums[0].artist_id, true),
         ))),
     h("div", { class: "section-title" }, "Albums"),
@@ -5397,6 +5421,9 @@ function renderNow() {
   root.dataset.spectrum = npSpectrum();
   if (!NP.vu) NP.vu = Vu.meter(vuSettings());
   NP.vu.opts = vuSettings();
+  const viz = Plugins.visualizer(display);
+  if (viz && !viz.builtin) return npPluginView(root, viz, z, np);
+  npDropViz();
   if (display === "vu") {
     // the cover's colour for the meter's accents, read from the picture without showing it
     if (coverUrl && npColors() === "cover") {
@@ -5430,9 +5457,11 @@ function renderNow() {
         h("button", { class: "icon-btn", title: "Previous", onclick: () => control("previous") }, icon("prev")),
         h("button", { class: "play big", title: "Play/Pause", onclick: () => control("play_pause") }, icon(playing ? "pause" : "play")),
         h("button", { class: "icon-btn", title: "Next", onclick: () => control("next") }, icon("next")),
-        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null)),
+        local ? h("button", { class: "icon-btn", title: "Album details", onclick: () => openAlbumDetail(np.album_id) }, icon("info")) : null,
+        Plugins.slot("now.actions", { zone: z, item: np })),
+      npPluginPanel(z, np)),
     npSidePanel(z, np)),
-  NP.ui.canvas);
+  NP.ui.canvas, npPluginOverlay(z, np));
   show(root);
   npConnect(z.id);
   npLoadEq(z);
@@ -5453,7 +5482,7 @@ function openDisplayPanel(anchor) {
       const v = vuSettings();
       const here = [
         h("div", { class: "ph" }, KIOSK ? "This screen" : "This device"),
-        seg("View", "dp-view", NP_DISPLAYS, npDisplay(), (k) => setNpDisplay(k)),
+        seg("View", "dp-view", npDisplays(), npDisplay(), (k) => setNpDisplay(k)),
         seg("Colours", "dp-colors", [["cover", "From the cover"], ["theme", "From the theme"]], npColors(), (k) => setNpColors(k)),
         npDisplay() === "cover" ? [
           seg("Right side", "dp-side", NP_SIDES, npSide(), (k) => setNpSide(k)),
@@ -5537,7 +5566,7 @@ function cycleWaveSource(place) {
 document.addEventListener("keydown", (e) => {
   if ((e.key === "w" || e.key === "W") && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) cycleWaveSource(route().name === "now" ? "now" : "bar");
   if ((e.key === "v" || e.key === "V") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    setNpDisplay(NP_DISPLAYS[(NP_DISPLAYS.findIndex(([k]) => k === npDisplay()) + 1) % NP_DISPLAYS.length][0]);
+    { const ds = npDisplays(); setNpDisplay(ds[(ds.findIndex(([k]) => k === npDisplay()) + 1) % ds.length][0]); }
   }
   if ((e.key === "c" || e.key === "C") && route().name === "now" && !e.target.closest?.("input, select, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) setNpColors(npColors() === "cover" ? "theme" : "cover");
 });
@@ -5600,13 +5629,14 @@ function npDisconnect() { const ws = NP.ws; NP.ws = null; if (ws) try { ws.close
 
 let npLast = 0;
 function npFrame(t) {
-  if (route().name !== "now" || !NP.ui?.root.isConnected) { npDisconnect(); NP.ui = null; return; }
+  if (route().name !== "now" || !NP.ui?.root.isConnected) { npDisconnect(); npDropViz(); NP.ui = null; return; }
   NP.raf = requestAnimationFrame(npFrame);
   const dt = Math.min(0.1, (t - (npLast || t)) / 1000);
   npLast = t;
   const z = currentZone(), np = shownItem(z);
   const posOf = () => (np?.recognized ? recPosition(z) : livePosition(z));
   const hasBar = np && np.duration_ms && (!isLive(np) || np.recognized);
+  if (NP.ui.viz) { npSpectrumStep(dt); npVizFrame(dt, t); return; }
   if (NP.ui.vu) { npSpectrumStep(dt); npVu(performance.now() - (NP.spec?.last || 0) < 1200 ? NP.levels : null, dt, t); return; }
   const scope = waveSource("now") === "live" && scopeWanted(z);
   const prog = NP.ui.bar.parentNode;
@@ -7804,6 +7834,7 @@ function renderQueue(fromEvent = false) {
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
     !z.external && !z.party && can("replace") ? h("button", { class: "btn ghost small", "data-action": "party-on", title: "What listeners add becomes a request; requests take turns", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true } }), "Party mode on") }, icon("users"), "Party mode") : null,
+    Plugins.slot("queue.actions", { zone: z }),
     z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   const party = z.party ? partyPanel(z) : null;
   if (!z.queue.length) return show(head, party, h("div", { class: "empty queue-page" }, h("h2", {}, "The queue is empty"), z.party ? "Add something: in party mode it's a request, and requests take turns." : "Pick an album to start playing."));
@@ -8066,11 +8097,14 @@ function renderSettings() {
   const inApp = !!window.HearthApp;
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", sonos: "settings", streaming: "settings", import: "settings" };
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
+  const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
+  const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
-  const body = { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog }[tab]();
+  const plugTab = plugTabs.find((t) => t.key === tab);
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -9364,8 +9398,12 @@ function applyLayout(rerender = false) {
     const inBar = phoneBar();
     // (Activity, shown only with accounts, isn't part of the layout: on phones it's under More)
     for (const [id, a] of links) a.classList.toggle("nav-extra", !!inBar && !inBar.has(id) && !(id === "activity" && a.hidden));
+    // plugin pages' links come after the app's own (on phones: under More)
+    syncPluginNav();
+    const plugLinks = [...nav.querySelectorAll("a.nav-plugin")];
+    for (const a of plugLinks) { nav.append(a); a.classList.toggle("nav-extra", !!inBar); }
     let more = $("#nav-more");
-    const extras = inBar ? navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)) : [];
+    const extras = inBar ? [...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id)), ...plugLinks] : [];
     if (extras.length && !more) {
       more = h("a", { id: "nav-more", href: "#", class: "nav-more", title: "More", onclick: (e) => { e.preventDefault(); openNavMore(e.currentTarget); } }, icon("list"), h("span", {}, "More"));
     }
@@ -9398,7 +9436,8 @@ function openNavMore(anchor) {
     pop.append(h("div", { class: "ph" }, "More"),
       ...navOrder().filter((id) => !inBar.has(id) && !hidden.has(id) && navAllowed(id)).map((id) =>
         h("a", { class: "pi", href: `#/${id}`, onclick: () => closePopover() }, icon({ albums: "album", artists: "artist", search: "search", radio: "radio", inputs: "mic", review: "inbox", playlists: "list", tags: "tag", history: "clock", queue: "queue", zones: "speaker", eq: "eq", settings: "gear" }[id]), h("span", { class: "grow" }, NAV_ITEMS.find(([k]) => k === id)[1]))),
-      ME.mode === "users" && ME.who ? h("a", { class: "pi", href: "#/activity", onclick: () => closePopover() }, icon("users"), h("span", { class: "grow" }, "Activity")) : null);
+      ME.mode === "users" && ME.who ? h("a", { class: "pi", href: "#/activity", onclick: () => closePopover() }, icon("users"), h("span", { class: "grow" }, "Activity")) : null,
+      Plugins.navRoutes().map((r) => h("a", { class: "pi", href: r.href, onclick: () => closePopover() }, icon(r.icon), h("span", { class: "grow" }, r.title))));
   });
 }
 
@@ -10241,9 +10280,338 @@ function wire() {
   }
 }
 
+// ---------- plugins (web/plugins.js holds the registries) ----------
+
+/** A plugin's page: #/p/<plugin>/<name>/<rest>. */
+async function renderPluginPage(arg) {
+  const [owner = "", name = "", ...rest] = String(arg || "").split("/");
+  if (!Plugins.routeFor(owner, name)) {
+    return show(h("div", { class: "empty" }, h("h2", {}, "Page not available"), "It belongs to a plugin that isn't loaded or is switched off."));
+  }
+  const box = h("div", { class: "plugin-page", "data-plugin": owner });
+  show(box);
+  await Plugins.renderRoute(owner, name, rest.join("/"), box);
+}
+
+/** The nav links of plugin pages (registered with nav: true), kept in step with the registry. */
+function syncPluginNav() {
+  const nav = $("#nav");
+  if (!nav) return;
+  const want = new Map(Plugins.navRoutes().map((r) => [`p/${r.owner}/${r.name}`, r]));
+  const have = [...nav.querySelectorAll("a.nav-plugin")];
+  for (const a of have) if (!want.has(a.dataset.route)) a.remove();
+  for (const [route, r] of want) {
+    if (have.some((a) => a.dataset.route === route && a.isConnected)) continue;
+    nav.append(h("a", { href: r.href, "data-route": route, class: "nav-plugin", title: r.title }, icon(r.icon), h("span", {}, r.title)));
+  }
+}
+
+/** A Settings tab a plugin added. */
+function pluginTabBody(t) {
+  const box = h("div", { class: "plugin-tab", "data-plugin": t.owner });
+  const fail = (e) => { Plugins.reportError(t.owner, e); box.append(h("p", { class: "muted" }, `This plugin's page failed: ${e?.message || e}`)); };
+  try { Promise.resolve(t.render(box)).catch(fail); } catch (e) { fail(e); }
+  return box;
+}
+
+/** Now Playing's panel and overlay slots (nothing when no plugin fills them). */
+function npPluginPanel(z, np) {
+  return Plugins.hasSlot("now.panel") ? h("div", { class: "np-plugin-panel" }, Plugins.slot("now.panel", { zone: z, item: np })) : null;
+}
+function npPluginOverlay(z, np) {
+  return Plugins.hasSlot("now.overlay") ? h("div", { class: "np-plugin-overlay" }, Plugins.slot("now.overlay", { zone: z, item: np })) : null;
+}
+
+/** What a visualizer reads each frame: the live analysis of the zone, timed to what is heard. */
+function npFeed() {
+  return Object.freeze({
+    spectrum: () => (NP.spec ? { centers: NP.spec.centers, bands: NP.spec.shown, live: performance.now() - NP.spec.last < 1200 } : null),
+    levels: () => (NP.spec && performance.now() - NP.spec.last < 1200 ? NP.levels || null : null),
+    wave: () => SCOPE.shown || null,
+    zone: () => currentZone(),
+    item: () => shownItem(currentZone()),
+  });
+}
+
+/** A plugin's visualizer as the Now Playing view. Its canvas (and state) survive redraws of the
+ *  view, e.g. on a new track; it's dropped when another view is picked or the page is left. */
+function npPluginView(root, viz, z, np) {
+  root.dataset.display = "plugin";
+  root.append(npViewButtons());
+  let canvas = NP.viz?.id === viz.id ? NP.viz.canvas : null;
+  if (!canvas) {
+    npDropViz();
+    canvas = h("canvas", { class: "np-viz-canvas", role: "img", "aria-label": `${viz.name}: ${np.title} · ${np.artist}` });
+  }
+  root.append(h("div", { class: "np-viz", "data-viz": viz.id }, canvas), npPluginOverlay(z, np));
+  NP.ui = { root, viz: true, canvas };
+  show(root);
+  npConnect(z.id);
+  if (!NP.viz) {
+    let inst = null;
+    try { inst = viz.create(canvas, npFeed()) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
+    NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0 };
+  }
+  cancelAnimationFrame(NP.raf);
+  NP.raf = requestAnimationFrame(npFrame);
+}
+function npVizFrame(dt, t) {
+  const v = NP.viz;
+  if (!v || v.inst.failed) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.round((v.canvas.clientWidth || 0) * dpr), hgt = Math.round((v.canvas.clientHeight || 0) * dpr);
+  try {
+    if (w && hgt && (w !== v.w || hgt !== v.h)) { v.w = v.canvas.width = w; v.h = v.canvas.height = hgt; v.inst.resize?.(w, hgt); }
+    v.inst.frame?.(dt, t);
+  } catch (e) { v.inst.failed = true; Plugins.reportError(v.owner, e); }
+}
+function npDropViz() {
+  const v = NP.viz;
+  NP.viz = null;
+  if (v) try { v.inst.destroy?.(); } catch (e) { Plugins.reportError(v.owner, e); }
+}
+
+/** Start a plugin's frontend: its activate(hearth) gets the API for its id. A plugin that throws
+ *  is left out (and its error shown in Settings → Plugins). */
+async function activatePlugin(owner, activate, extra = {}) {
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(owner) || owner === "core") throw new Error(`bad plugin id: ${owner}`);
+  deactivatePlugin(owner);
+  Plugins.clearError(owner);
+  try {
+    await activate(Plugins.makeApi(owner, extra));
+    return true;
+  } catch (e) {
+    Plugins.reportError(owner, e);
+    Plugins.removeOwner(owner);
+    return false;
+  }
+}
+function deactivatePlugin(owner) {
+  if (NP.viz?.owner === owner) npDropViz();
+  Plugins.removeOwner(owner);
+}
+
+// ---------- plugins: loading them, Settings → Plugins (plugins plan, phase 2) ----------
+
+/** Safe mode (`#/?noplugins`, or `?noplugins`): no plugins in this tab, to switch off one
+ *  that breaks the app. */
+const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), safe: (() => {
+  const asked = /[?&#/]noplugins\b/.test(`${location.search}${location.hash}`);
+  try {
+    if (asked) window.sessionStorage.setItem("hearth.noplugins", "1");
+    return window.sessionStorage.getItem("hearth.noplugins") === "1";
+  } catch { return asked; }
+})() };
+
+/** A plugin's own values (`hearth.storage`): per person and shared, kept on the server. */
+function pluginStorage(id, perms) {
+  if (!perms?.includes("storage")) return null;
+  const url = (sc, k) => `/plugins/${id}/storage/${sc}${k === undefined ? "" : `/${encodeURIComponent(k)}`}`;
+  const scope = (sc) => Object.freeze({
+    get: async (k) => (await api(url(sc, k))).value,
+    set: (k, value) => api(url(sc, k), { method: "PUT", body: { value } }),
+    delete: (k) => api(url(sc, k), { method: "DELETE" }),
+    keys: async () => (await api(url(sc))).keys,
+  });
+  return Object.freeze({ user: scope("user"), shared: scope("shared") });
+}
+
+/** Run the plugins this person may use (and stop those switched off or changed). */
+function loadPlugins() {
+  if (PLUG.safe) return Promise.resolve();
+  PLUG.queue = PLUG.queue.then(loadPluginsNow, loadPluginsNow);
+  return PLUG.queue;
+}
+async function loadPluginsNow() {
+  // not through api(): before logging in this isn't allowed, and that mustn't open the login
+  let list;
+  try {
+    const r = await fetch("/api/plugins/active");
+    if (!r.ok) return;
+    list = (await r.json()).plugins || [];
+  } catch { return; }
+  const want = new Map(list.map((p) => [p.id, p]));
+  const stop = (id) => {
+    try { PLUG.mods.get(id)?.deactivate?.(); } catch (e) { Plugins.reportError(id, e); }
+    deactivatePlugin(id);
+    PLUG.loaded.delete(id);
+    PLUG.mods.delete(id);
+  };
+  for (const id of [...PLUG.loaded.keys()]) if (!want.has(id)) stop(id);
+  for (const p of list) {
+    if (JSON.stringify(PLUG.loaded.get(p.id)) === JSON.stringify(p)) continue;
+    if (PLUG.loaded.has(p.id)) stop(p.id);
+    PLUG.loaded.set(p.id, p);
+    try {
+      const load = window.hearthImport || ((u) => import(u));
+      const mod = await load(`${p.entry}?v=${encodeURIComponent(p.version)}`);
+      if (typeof mod.activate !== "function") throw new Error("its module has no activate(hearth)");
+      PLUG.mods.set(p.id, mod);
+      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions) });
+    } catch (e) {
+      Plugins.reportError(p.id, e);
+      deactivatePlugin(p.id);
+    }
+  }
+}
+
+/** Settings → Plugins: what is installed, switching on (approving what a plugin asks for),
+ *  who may use it, its settings, uploading and removing. */
+function settingsPlugins() {
+  const box = h("div", { class: "settings-group plugins-settings" }, h("div", { class: "muted small" }, "Loading…"));
+  // the page is redrawn often (zones and devices change): draw what was read last at once
+  const paint = (r) => {
+    const file = h("input", { type: "file", accept: ".zip,application/zip", hidden: true, "aria-label": "Plugin .zip file" });
+    file.addEventListener("change", async () => {
+      const f = file.files?.[0];
+      file.value = "";
+      if (f) await uploadPlugin(await f.arrayBuffer(), draw);
+    });
+    box.replaceChildren(
+      h("div", { class: "section-title" }, "Plugins"),
+      h("p", { class: "muted small", style: { maxWidth: "680px", margin: "-6px 0 12px" } },
+        `Plugins add pages, buttons and views to Hearth. Install one by putting its folder into “${r.dir}”, or upload its .zip here. A plugin starts switched off; switching it on approves what it asks for. Plugins run in everyone's browser with the app's rights: install only plugins you trust. If one breaks the app, open Hearth with #/?noplugins to start without plugins.`),
+      h("div", { class: "actions", style: { marginBottom: "12px" } },
+        h("button", { class: "btn small", "data-action": "upload-plugin", onclick: () => file.click() }, icon("plus"), "Upload .zip"), file,
+        PLUG.safe ? h("span", { class: "muted small plugins-safe" }, "Safe mode: plugins are off in this tab.") : null),
+      ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]));
+  };
+  const draw = async () => {
+    try { PLUG.admin = await api("/plugins"); } catch (e) { box.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
+    if (box.isConnected || !box.parentNode) paint(PLUG.admin);
+  };
+  if (PLUG.admin) paint(PLUG.admin);
+  draw();
+  return box;
+}
+
+function pluginRow(p, redraw) {
+  const put = async (body, msg) => { const r = await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body }), msg); if (r) redraw(); return r; };
+  const sw = h("input", { type: "checkbox", checked: !!p.enabled, disabled: !!p.error, "aria-label": `${p.name}: on` });
+  sw.addEventListener("change", () => {
+    if (!sw.checked) return put({ enabled: false }, `${p.name} switched off`);
+    if (p.missing?.length) {
+      sw.checked = false;
+      return approvePlugin(p, p.permissions.filter((x) => p.missing.includes(x.id)), () => put({ approve: p.permissions.map((x) => x.id), enabled: true }, `${p.name} switched on`));
+    }
+    put({ enabled: true }, `${p.name} switched on`);
+  });
+  const err = p.error || (p.enabled ? Plugins.lastError(p.id) : null);
+  const role = (k, label) => {
+    const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "data-role": k, "aria-label": `${p.name}: ${label} may use it` });
+    cb.addEventListener("change", () => put({ roles: { [k]: cb.checked } }, "Saved"));
+    return h("label", { class: "plugin-role" }, cb, ` ${label}`);
+  };
+  return h("div", { class: "device-row plugin-row", "data-plugin": p.id },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, p.name, p.version ? h("span", { class: "muted small" }, ` ${p.version}`) : null),
+      p.description ? h("div", { class: "small muted" }, p.description) : null,
+      p.permissions?.length ? h("div", { class: "small muted plugin-perms" }, `Asks to: ${p.permissions.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join("; ")}.`) : null,
+      p.backend ? h("div", { class: "small muted" }, "Its server part needs a later version of Hearth; its pages work.") : null,
+      err ? h("div", { class: "small zp-warn plugin-error" }, err) : null,
+      p.error ? null : h("div", { class: "small plugin-roles" }, "Who may use it: admins,", role("user", "users"), role("listener", "listeners")),
+      !p.error && p.settings_schema?.length ? pluginSettingsForm(p, put) : null),
+    h("label", { class: "switch", title: p.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })),
+    h("button", { class: "icon-btn sm", title: `Remove ${p.name}`, "aria-label": `Remove ${p.name}`, "data-action": "remove-plugin", onclick: () => removePlugin(p, redraw) }, icon("x")));
+}
+
+/** A plugin's settings form, built from its typed settings. */
+function pluginSettingsForm(p, put) {
+  const fields = p.settings_schema.map((d) => {
+    const v = p.settings[d.key];
+    let input;
+    if (d.kind === "bool") input = h("input", { type: "checkbox", checked: !!v });
+    else if (d.kind === "num") input = h("input", { type: "number", class: "rename-input", value: v, min: d.min ?? "", max: d.max ?? "", step: "any" });
+    else if (d.kind === "choice") input = h("select", {}, d.options.map(([val, label]) => h("option", { value: val, selected: val === v }, label)));
+    else if ((d.lines || 1) > 1) input = h("textarea", { class: "rename-input", rows: d.lines, maxlength: d.max_len }, v);
+    else input = h("input", { class: "rename-input", value: v, maxlength: d.max_len });
+    input.dataset.setting = d.key;
+    input.setAttribute("aria-label", d.label);
+    const read = () => (d.kind === "bool" ? input.checked : d.kind === "num" ? Number(input.value) : input.value);
+    return { d, input, read, row: h("label", { class: "plugin-setting" }, h("span", { class: "small" }, d.label), input) };
+  });
+  const save = () => put({ settings: Object.fromEntries(fields.map((f) => [f.d.key, f.read()])) }, "Settings saved");
+  return h("details", { class: "plugin-settings" }, h("summary", { class: "small" }, "Settings"),
+    h("div", { class: "plugin-setting-list" }, fields.map((f) => f.row)),
+    h("button", { class: "btn small primary", "data-action": "save-plugin-settings", onclick: save }, "Save"));
+}
+
+/** Ask an admin to approve what a plugin asks for. */
+function approvePlugin(p, perms, onAllow) {
+  modal((panel) => {
+    panel.classList.add("plugin-approve");
+    panel.append(h("h2", {}, `Switch on ${p.name}?`),
+      h("p", { class: "muted" }, "It asks to:"),
+      h("ul", {}, perms.map((x) => h("li", { "data-perm": x.id }, x.text))),
+      h("p", { class: "muted small" }, "Its pages run in everyone's browser with the app's rights."),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn primary", "data-action": "approve-plugin", onclick: () => { closeModal(); onAllow(); } }, "Allow and switch on")));
+  });
+}
+
+async function uploadPlugin(bytes, redraw) {
+  try {
+    const res = await fetch("/api/plugins", { method: "POST", headers: { "content-type": "application/zip" }, body: bytes });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || `${res.status} ${res.statusText}`);
+    const p = r.plugin;
+    toast(`${p.name} ${p.version} installed`);
+    await redraw();
+    if (r.new_permissions?.length && p.compatible) {
+      approvePlugin(p, p.permissions.filter((x) => r.new_permissions.includes(x.id)), async () => {
+        if (await attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { approve: p.permissions.map((x) => x.id), enabled: true } }), `${p.name} switched on`)) redraw();
+      });
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+function removePlugin(p, redraw) {
+  modal((panel) => {
+    const keep = h("input", { type: "checkbox", checked: true, "aria-label": "Keep its data" });
+    panel.append(h("h2", {}, `Remove ${p.name}?`),
+      h("p", { class: "muted" }, "Its files are deleted from the plugins folder."),
+      h("label", { class: "small" }, keep, " Keep what it stored (for installing it again)"),
+      h("div", { class: "cv-actions" }, h("span", { class: "spacer" }),
+        h("button", { class: "btn ghost", onclick: closeModal }, "Cancel"),
+        h("button", { class: "btn danger", "data-action": "confirm-remove-plugin", onclick: async () => {
+          closeModal();
+          if (await attempt(() => api(`/plugins/${p.id}?keep_data=${keep.checked}`, { method: "DELETE" }), `${p.name} removed`)) redraw();
+        } }, "Remove")));
+  });
+}
+
+/** Users → Permissions: one row per plugin, who may use it (admins always). */
+function pluginRoleRows() {
+  const rows = h("tbody", { class: "pm-plugins" });
+  api("/plugins").then((r) => {
+    rows.replaceChildren(...r.plugins.filter((p) => !p.error).map((p) => {
+      const cell = (k, label) => {
+        const cb = h("input", { type: "checkbox", checked: !!p.roles?.[k], "aria-label": `${label}: plugin ${p.name}`, "data-plugin-role": k });
+        cb.addEventListener("change", () => attempt(() => api(`/plugins/${p.id}`, { method: "PUT", body: { roles: { [k]: cb.checked } } }), "Permissions saved"));
+        return h("td", { class: "pm-cell" }, cb);
+      };
+      return h("tr", { "data-plugin": p.id }, h("td", {}, `Plugin: ${p.name}`), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: plugin ${p.name}` })), cell("user", "Users"), cell("listener", "Listeners"));
+    }));
+  }).catch(() => {});
+  return rows;
+}
+
+/** Something was registered or removed: the nav, the player bar and pages that show plugin
+ *  content follow. */
+function pluginsChanged() {
+  applyLayout(false);
+  renderPlayer();
+  if (["p", "settings", "now", "album", "artist", "queue"].includes(route().name)) { NP.key = null; render(); }
+}
+
+Plugins.setHost({ h, icon, toast, modal, menu: popover, render: () => { NP.key = null; render(); }, api, zone: () => currentZone() });
+window.hearthPlugins = { activate: activatePlugin, deactivate: deactivatePlugin, owners: () => [...Plugins.owners()], error: Plugins.lastError };
 buildPlayer();
 wire();
 renderPlayer();
+setTimeout(() => Plugins.onChange(pluginsChanged), 0); // registrations before start need no redraw
+if (PLUG.safe) setTimeout(() => toast("Safe mode: plugins are off in this tab"), 800);
 applyGridSize();
 applyLayout();
 if (!location.hash || location.hash === "#" || location.hash === "#/") history.replaceState(null, "", `#/${startPage()}`);
@@ -10267,7 +10635,7 @@ function kioskFollow() {
 }
 
 /// The web app's files as they are now (their ETags): when they change, a kiosk reloads itself.
-const KIOSK_FILES = ["/", "/app.js", "/vu.js", "/wave.js", "/app.css", "/look.css"];
+const KIOSK_FILES = ["/", "/app.js", "/plugins.js", "/vu.js", "/wave.js", "/app.css", "/look.css"];
 async function kioskStamp() {
   try {
     const r = await Promise.all(KIOSK_FILES.map((f) => fetch(f, { method: "HEAD", cache: "no-store" })));

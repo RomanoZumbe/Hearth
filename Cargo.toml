@@ -26,6 +26,8 @@ symphonia = { workspace = true }
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = { version = "1.2.1", features = ["preserve_order"] }
+# reading plugin zips (already used by dependencies)
+flate2 = "1.1.11"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs", "cors", "set-header"] }
 tracing = { workspace = true }

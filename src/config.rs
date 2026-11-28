@@ -142,6 +142,9 @@ pub struct Config {
     /// Folder with UI theme files (`*.toml`).
     #[serde(default = "default_themes")]
     pub themes_dir: PathBuf,
+    /// Folder with plugins, one folder per plugin named by its id (see `crate::plugins`).
+    #[serde(default = "default_plugins")]
+    pub plugins_dir: PathBuf,
     /// Number of simulated outputs (real-time paced, discard audio). Useful for testing zones.
     #[serde(default)]
     pub null_outputs: u32,
@@ -185,6 +188,9 @@ fn default_web() -> PathBuf {
 }
 fn default_themes() -> PathBuf {
     "themes".into()
+}
+fn default_plugins() -> PathBuf {
+    "plugins".into()
 }
 fn default_name() -> String {
     "Hearth".into()

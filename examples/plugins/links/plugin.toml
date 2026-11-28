@@ -1,0 +1,17 @@
+# Example plugin: a page of links, with a nav link and a button in the player bar.
+# Install: copy this folder into Hearth's plugins folder (plugins_dir, default "plugins/"), or
+# zip it and upload it in Settings → Plugins; then approve its permission and switch it on.
+id = "links"
+name = "Links"
+version = "1.0.0"
+hearth = 1
+description = "A page of links you choose, with a button in the player bar. Remembers which link each person opened last."
+permissions = ["storage"]
+
+[frontend]
+entry = "web/main.js"
+
+[settings]
+title = { kind = "text", label = "Page title", default = "Links", max = 40 }
+links = { kind = "text", label = "Links, one per line: name | address", default = "Hearth on GitHub | https://github.com/RomanoZumbe/Hearth\nMusicBrainz | https://musicbrainz.org", max = 4000, lines = 8 }
+bar_button = { kind = "bool", label = "Button in the player bar", default = true }
