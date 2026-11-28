@@ -103,6 +103,29 @@ from `hearth.audio.waveform(zoneId)`.
 On the wire this is the spectrum WebSocket `/api/zones/{id}/spectrum?pcm=1`: each frame gets
 `pcm` (base64: the left block, then the right block) and `pcm_samples` (1024).
 
+### USB serial devices on bridges
+
+A plugin can use USB serial devices plugged into a bridge (for example an ESP32-based knob with
+a screen). It names their USB ids in its manifest and asks for the `devices.serial` permission:
+
+```toml
+permissions = ["devices.serial"]
+
+[devices]
+serial = ["303a:1001"]   # vendor:product in hex; "303a:*" for any product of a vendor
+```
+
+**How it works:**
+- **Offering:** once an admin approves the permission and switches the plugin on, every bridge
+  offers the matching devices it has. Settings → Plugins lists them under the plugin, with the
+  bridge and the port.
+- **Using a device:** the plugin opens it, sets the speed and the DTR/RTS lines, and exchanges
+  bytes with it. The bridge passes them through unchanged and doesn't know what the device is.
+- **Firmware:** an ESP32-based device can get new firmware. The bridge flashes it through the
+  chip's boot ROM, and Settings → Plugins shows the progress.
+- **When it's available to plugins:** this needs the plugins' server part (WASM, a later phase).
+  Until then the server's serial interface exists, but only the test suite uses it.
+
 ## Milkdrop
 
 Milkdrop draws Winamp's Milkdrop presets in Now Playing. It comes with Hearth, in

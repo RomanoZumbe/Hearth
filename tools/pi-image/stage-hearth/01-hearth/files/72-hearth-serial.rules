@@ -1,0 +1,5 @@
+# USB serial devices (ttyACM/ttyUSB) for plugins that use them through the bridge, e.g. an
+# ESP32-based knob: the dialout group (the hearth user) may open them, and each gets a stable
+# name by its USB ids and serial number under /dev/hearth-serial/. Generic: nothing here is
+# about a particular device; which ones the bridge passes on is decided by the server's plugins.
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*|ttyUSB[0-9]*", ENV{ID_BUS}=="usb", GROUP="dialout", MODE="0660", SYMLINK+="hearth-serial/$env{ID_VENDOR_ID}-$env{ID_MODEL_ID}-$env{ID_SERIAL_SHORT}"

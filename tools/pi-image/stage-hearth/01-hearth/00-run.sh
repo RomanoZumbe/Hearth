@@ -6,7 +6,7 @@ install -m 755 "$F/bin/hearth" "$F/bin/hearth-bridge" "${ROOTFS_DIR}/opt/hearth/
 install -m 755 "$F/hearth-setup" "$F/hearth-bridge-start" "$F/hearth-kiosk" "$F/hearth-power" "$F/hearth-ir" "$F/hearth-usb" "${ROOTFS_DIR}/opt/hearth/bin/"
 # Hearth may restart or shut down the Pi (only these two commands), and dim the screen
 install -m 440 "$F/hearth-power.sudoers" "${ROOTFS_DIR}/etc/sudoers.d/hearth-power"
-install -m 644 "$F/70-hearth-backlight.rules" "$F/71-hearth-usb.rules" "${ROOTFS_DIR}/etc/udev/rules.d/"
+install -m 644 "$F/70-hearth-backlight.rules" "$F/71-hearth-usb.rules" "$F/72-hearth-serial.rules" "${ROOTFS_DIR}/etc/udev/rules.d/"
 install -m 644 "$F/waiting.html" "${ROOTFS_DIR}/opt/hearth/share/"
 install -m 644 "$F/VERSION" "${ROOTFS_DIR}/opt/hearth/VERSION"
 install -m 644 "$F/hearth-setup.service" "$F/hearth-bridge.service" "$F/hearth-kiosk.service" "$F/hearth-ir.service" "$F/hearth-server.service" "$F/hearth-usb@.service" "${ROOTFS_DIR}/etc/systemd/system/"

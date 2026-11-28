@@ -1,6 +1,6 @@
 # Plan: CrowPanel rotary knob plugin
 
-Status: **phases 1–2 done** (2026-11-28); phases 3–6 planned (phase 4 needs plugin phases 4–5).
+Status: **phases 1–3 done** (2026-11-28); phases 4–6 planned (phase 4 needs plugin phases 4–5).
 
 ## Context
 You bought an **Elecrow CrowPanel 1.46" ESP32 rotary display** (SKU DHR55146D) and want to
@@ -290,6 +290,68 @@ lives in the plugin on the server.
    - No knob code in the bridge.
    - **Tests:** a fake serial device (pty) on a test bridge, bytes round-trip unchanged, ids not
      declared are not offered, flashing against a fake flasher. Never your Pi during tests.
+
+   **Done, as built (2026-11-28):**
+   - **HEP messages 33–38** (`crates/hearth-core/src/proto.rs`):
+     - SerialOffer (srv→br, the declared USB ids);
+     - SerialDevices (br→srv, matching devices plugged in);
+     - SerialCtl (open/close/baud/lines, with a server-chosen handle);
+     - SerialData (`u32 handle | bytes`, both ways);
+     - SerialEvent (opened/closed/error/flash progress);
+     - SerialFlash (image path, size, SHA-256, offset).
+
+     The bridge has a new Hello feature `serial`; the server sends these only to bridges that
+     have it, so older bridges never see them. Id patterns are `vvvv:pppp` or `vvvv:*`.
+   - **Bridge (`crates/hearth-bridge/src/serial.rs`):**
+     - finds `ttyACM*`/`ttyUSB*` through `/sys/class/tty` (USB vendor/product/serial) and
+       reports the offered ones on every change (looked at every 0.7 s);
+     - raw termios ports with read and write threads, DTR/RTS by ioctl;
+     - a device that goes closes its port;
+     - nothing knob-specific.
+   - **Flashing on the bridge:**
+     - espflash 4.7 as a library (`serialport` feature, no CLI, no libudev), which also picks
+       the reset sequence for ESP USB-Serial/JTAG;
+     - the image is downloaded from the server's web port, then size and SHA-256 are checked;
+     - an open port on that device is closed first;
+     - progress is reported every 0.2 s.
+   - **Server (`src/serial.rs`):**
+     - the registry of declared ids (from approved, switched-on plugins), devices per bridge,
+       open handles and flashes;
+     - images are served at `/serial/flash/<token>.bin` only while flashing;
+     - `GET /api/serial` (admins);
+     - event `serial_changed`.
+   - **Manifest (`src/plugins.rs`):**
+     - `[devices] serial = [...]` (at most 16) needs the new `devices.serial` permission;
+     - switching a plugin on or off re-sends the offer to every bridge;
+     - a plugin that loses a device has its port closed.
+   - **Settings → Plugins:** the declared ids, the matching devices plugged in (product, bridge,
+     port, in use), and a firmware update line with progress.
+   - **Pi image:** `72-hearth-serial.rules` (dialout group, `/dev/hearth-serial/<vid>-<pid>-<serial>`),
+     with the `hearth` user in `dialout`; `check.py` checks both.
+   - **Interface for plugins phase 4** (the WASM host functions call these; each call names the
+     plugin and is checked against its approved manifest):
+     - `serial::devices(plugin)`;
+     - `serial::open(plugin, device, baud) → Port`, with `write`, `read(wait) → Data | Closed | Error`,
+       `set_lines(dtr, rts)`, `set_baud`, and close on drop;
+     - `serial::flash(plugin, device, image, offset)`;
+     - `serial::flash_status(device)`.
+
+     Device ids are `<bridge>/<vvvv:pppp:serial>`.
+   - **Tests:**
+     - `serialbridge` (and `serialbridgearm64`): the real bridge with two fake devices on ptys
+       (`HEARTH_SERIAL_DEVICES`) and a test plugin, through the test routes
+       (`HEARTH_TEST_SERIAL=1`, acting as the plugin);
+     - covered: nothing offered while the plugin is off; only the declared device; all 256 byte
+       values both ways; DTR/RTS; speeds; another plugin and undeclared devices refused;
+       unplug/replug; a 1.1 MB fake flash with progress, written exactly; the port closed for
+       it; the plugin switched off and on; the bridge leaving;
+     - unit tests for the protocol, id patterns, base64, image checks and claims.
+   - **Decisions (conservative):**
+     - one plugin opens a device at a time;
+     - devices are offered to every bridge, with no per-bridge choice;
+     - espflash brings in `serialport` (MPL-2.0, a file-level licence, not GPL) as its port
+       library;
+     - flashing from the UI waits for the plugin (phase 4): only plugins start a flash.
 
 4. **The knob plugin (after plugin phases 4–5).**
    - **Backend:** sync, turns to volume, menus.

@@ -62,7 +62,7 @@ for u in ("hearth-setup.service", "hearth-bridge.service", "hearth-kiosk.service
 check("rpi-resize disabled (the space becomes /data)", "rpi-resize" not in wants and "rpi-resize" not in debugfs("ls -l /etc/systemd/system/sysinit.target.wants"))
 passwd, group = cat("/etc/passwd"), cat("/etc/group")
 check("hearth user", any(l.startswith("hearth:") for l in passwd.splitlines()))
-check("…in audio, video, render, input, cdrom", all(any(l.startswith(g + ":") and "hearth" in l.split(":")[-1] for l in group.splitlines()) for g in ("audio", "video", "render", "input", "cdrom")))
+check("…in audio, video, render, input, cdrom, dialout", all(any(l.startswith(g + ":") and "hearth" in l.split(":")[-1] for l in group.splitlines()) for g in ("audio", "video", "render", "input", "cdrom", "dialout")))
 check("cage installed", exists("/usr/bin/cage"))
 check("chromium installed", exists("/usr/bin/chromium") or exists("/usr/local/bin/chromium"))
 check("wlr-randr installed", exists("/usr/bin/wlr-randr"))
@@ -85,6 +85,7 @@ unit = cat("/etc/systemd/system/hearth-bridge.service")
 check("the bridge is always restarted (a failed update goes back after a few starts)", "StartLimitIntervalSec=0" in unit and "Restart=always" in unit, unit)
 check("the start script picks updates from /data", "/data/hearth/update" in cat("/opt/hearth/bin/hearth-bridge-start"))
 check("backlight writable for the screen's brightness", "chgrp video" in cat("/etc/udev/rules.d/70-hearth-backlight.rules"))
+check("USB serial devices: the dialout group, stable names", 'GROUP="dialout"' in cat("/etc/udev/rules.d/72-hearth-serial.rules") and "hearth-serial/" in cat("/etc/udev/rules.d/72-hearth-serial.rules"))
 
 # the boot partition, through mtools in a container
 bootimg = os.path.join(OUT, "boot.vfat")
