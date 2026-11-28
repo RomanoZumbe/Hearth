@@ -1344,6 +1344,8 @@ function connect() {
       loadPlugins();
       if (route().name === "settings" && route().arg === "plugins") renderSettings();
     }
+    // a USB device on a bridge came or went, or a firmware update moved on
+    if (m.type === "serial_changed" && route().name === "settings" && route().arg === "plugins") renderSettings();
   };
   ws.onclose = () => {
     conn.dataset.state = "closed";
@@ -10620,11 +10622,36 @@ function pluginRow(p, redraw) {
       p.description ? h("div", { class: "small muted" }, p.description) : null,
       p.permissions?.length ? h("div", { class: "small muted plugin-perms" }, `Asks to: ${p.permissions.map((x) => x.text.charAt(0).toLowerCase() + x.text.slice(1)).join("; ")}.`) : null,
       p.backend ? h("div", { class: "small muted" }, "Its server part needs a later version of Hearth; its pages work.") : null,
+      p.devices?.serial?.length ? pluginDevices(p) : null,
       err ? h("div", { class: "small zp-warn plugin-error" }, err) : null,
       p.error ? null : h("div", { class: "small plugin-roles" }, "Who may use it: admins,", role("user", "users"), role("listener", "listeners")),
       !p.error && p.settings_schema?.length ? pluginSettingsForm(p, put) : null),
     h("label", { class: "switch", title: p.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })),
     h("button", { class: "icon-btn sm", title: `Remove ${p.name}`, "aria-label": `Remove ${p.name}`, "data-action": "remove-plugin", onclick: () => removePlugin(p, redraw) }, icon("x")));
+}
+
+/** The USB devices a plugin names (on bridges), which are plugged in now, and how a firmware
+ *  update goes. */
+const FLASH_STATES = { requested: "Update requested", downloading: "Sending the firmware", connecting: "Connecting", writing: "Writing the firmware", verifying: "Checking", done: "Firmware updated", failed: "Update failed" };
+function pluginDevices(p) {
+  const s = p.serial || { devices: [], flashes: [] };
+  const flashLine = (f) => {
+    const pct = f.total ? Math.min(100, Math.round((f.done / f.total) * 100)) : 0;
+    const busy = !["done", "failed"].includes(f.state);
+    return h("div", { class: `small plugin-flash${f.state === "failed" ? " zp-warn" : ""}`, "data-device": f.device, "data-state": f.state },
+      `${FLASH_STATES[f.state] || f.state}${busy && f.state === "writing" ? ` · ${pct} %` : ""}${f.message ? ` · ${f.message}` : ""}`,
+      busy ? h("progress", { max: 100, value: pct, "aria-label": "Firmware update" }) : null);
+  };
+  return h("div", { class: "small muted plugin-devices" },
+    `USB devices it uses on bridges: ${p.devices.serial.join(", ")}.`,
+    p.enabled
+      ? (s.devices.length
+        ? s.devices.map((d) => h("div", { class: "plugin-device", "data-device": d.id },
+          `${d.product || d.id} on ${d.bridge_name || d.bridge} (${d.port})${d.open_by ? " · in use" : ""}`,
+          ...s.flashes.filter((f) => f.device === d.id).map(flashLine)))
+        : [h("div", { class: "plugin-device none" }, "None plugged in.")])
+      : null,
+    ...s.flashes.filter((f) => !s.devices.some((d) => d.id === f.device)).map(flashLine));
 }
 
 /** A plugin's settings form, built from its typed settings. */

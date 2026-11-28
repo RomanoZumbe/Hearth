@@ -501,6 +501,17 @@ bridgecd_suite() { # $1: bridge binary, $2: endpoint port
 }
 suite_bridgecd() { bridgecd_suite "$ROOT/target/release/hearth-bridge" 19379; }
 suite_bridgecdarm64() { export HEARTH_SLOW=4; bridgecd_suite "$ARM64/qemu/hearth-bridge" 19380; unset HEARTH_SLOW; }
+# knob plan, phase 3: USB serial passthrough and flashing, fake devices on ptys, a test plugin
+serialbridge_suite() { # $1: bridge binary, $2: endpoint port
+    p="$WORK/serial-plugins-$SUITE-$$"; mkdir -p "$p/sertest"
+    printf '%s\n' 'id = "sertest"' 'name = "Serial test"' 'version = "1.0.0"' 'hearth = 1' 'permissions = ["devices.serial"]' '[devices]' 'serial = ["303a:1001"]' > "$p/sertest/plugin.toml"
+    export HEARTH_TEST_SERIAL=1
+    server basic "null_outputs = 1" "endpoint_port = $2" "plugins_dir = \"$p\""
+    unset HEARTH_TEST_SERIAL
+    HEARTH_EP_PORT=$2 HEARTH_BRIDGE_BIN="$1" run python3 tests/api/serialbridge.py "$WORK"
+}
+suite_serialbridge() { serialbridge_suite "$ROOT/target/release/hearth-bridge" 19387; }
+suite_serialbridgearm64() { export HEARTH_SLOW=4; serialbridge_suite "$ARM64/qemu/hearth-bridge" 19388; unset HEARTH_SLOW; }
 suite_eqpresets() { server basic "null_outputs = 1"; run python3 tests/api/eqpresets.py; }
 suite_eqpresetsgui() { server basic "null_outputs = 1"; run node tests/ui/eqpresets.mjs web; }
 suite_eqassign() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/api/eqassign.mjs "$WORK/mpd-fake.json"; }
@@ -640,10 +651,10 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
-[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"
+[ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 SUITES=${*:-$ALL}
 
 say "unit tests"

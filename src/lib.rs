@@ -45,6 +45,7 @@ pub mod permissions;
 pub mod plugins;
 pub mod plays;
 pub mod replaygain;
+pub mod serial;
 pub mod services;
 pub mod sessions;
 pub mod settings;

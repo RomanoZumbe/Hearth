@@ -54,6 +54,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("notify", "Show notifications"),
     ("audio.capture", "Record from an input while its own tool runs"),
     ("outputs.test_signal", "Play test signals on a speaker (under Hearth's volume cap)"),
+    ("devices.serial", "Use the USB devices it names on bridges (and update their firmware)"),
 ];
 
 /// Limits of an uploaded zip.
@@ -79,8 +80,16 @@ struct RawManifest {
     permissions: Vec<String>,
     frontend: Option<RawFrontend>,
     backend: Option<RawBackend>,
+    devices: Option<RawDevices>,
     #[serde(default)]
     settings: toml::Table,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDevices {
+    /// USB serial devices it uses on bridges, `vvvv:pppp` or `vvvv:*` (needs `devices.serial`).
+    #[serde(default)]
+    serial: Vec<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +138,8 @@ pub struct Manifest {
     pub entry: Option<String>,
     pub wasm: Option<String>,
     pub hosts: Vec<String>,
+    /// USB serial devices (`vvvv:pppp` / `vvvv:*`) it uses on bridges (`[devices] serial`).
+    pub serial: Vec<String>,
     pub settings: Vec<SettingDef>,
 }
 
@@ -263,6 +274,22 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         None => (None, vec![]),
     };
+    let mut serial: Vec<String> = Vec::new();
+    for p in raw.devices.map(|d| d.serial).unwrap_or_default() {
+        let p = p.to_ascii_lowercase();
+        if !crate::proto::valid_usb_pattern(&p) {
+            bail!("devices.serial: \"{p}\" isn't a USB id (like \"303a:1001\" or \"303a:*\")");
+        }
+        if !serial.contains(&p) {
+            serial.push(p);
+        }
+    }
+    if serial.len() > 16 {
+        bail!("devices.serial: at most 16 ids");
+    }
+    if !serial.is_empty() && !perms.iter().any(|p| p == "devices.serial") {
+        bail!("devices.serial: also ask for the \"devices.serial\" permission");
+    }
     let mut settings = Vec::new();
     for (k, v) in &raw.settings {
         if k.is_empty() || k.len() > 40 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
@@ -270,7 +297,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         settings.push(setting(k, v)?);
     }
-    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, settings })
+    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, serial, settings })
 }
 
 /// A settings value checked against its definition.
@@ -532,11 +559,30 @@ impl Plugins {
                     "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
                     "approved": r.approved, "missing": missing,
                     "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
+                    "devices": { "serial": m.serial },
+                    "serial": if m.serial.is_empty() { Value::Null } else { crate::serial::plugin_json(&m.id) },
                     "roles": { "user": r.users, "listener": r.listeners },
                     "settings_schema": m.settings, "settings": Self::values(m, &r),
                 })
             }
         }
+    }
+
+    /// Switched-on plugins allowed to use USB serial devices, and the ids each declares.
+    pub fn serial_claims(&self) -> Vec<(String, Vec<String>)> {
+        let found = self.found.read().clone();
+        found
+            .iter()
+            .filter_map(|f| {
+                let m = Self::usable(f, &self.row(&f.id))?;
+                (m.permissions.iter().any(|p| p == "devices.serial") && !m.serial.is_empty()).then(|| (m.id.clone(), m.serial.clone()))
+            })
+            .collect()
+    }
+
+    /// Tell the serial module (and through it the bridges) which devices plugins may use now.
+    pub fn sync_serial(&self) {
+        crate::serial::set_claims(self.serial_claims());
     }
 
     /// The plugins `who` runs in the web app.
@@ -773,6 +819,9 @@ fn err((code, msg): (StatusCode, String)) -> ApiError {
     ApiError(code, msg)
 }
 fn changed(s: &AppState) {
+    if let Some(p) = &s.plugins {
+        p.sync_serial();
+    }
     let _ = s.events.send(Event::PluginsChanged);
 }
 
@@ -789,6 +838,7 @@ async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<W
     admin(&who)?;
     let p = plugins(&s)?;
     p.rescan();
+    p.sync_serial();
     Ok(Json(json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list() })))
 }
 

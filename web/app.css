@@ -1842,3 +1842,8 @@ html.np-expanded .np-viz { padding: 0; }
 .p-plugins { display: inline-flex; align-items: center; gap: 4px; }
 .p-plugins:empty, .zp-plugins:empty { display: none; }
 .zp-plugins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* knob plan, phase 3: USB devices a plugin uses on bridges, and firmware updates */
+.plugin-devices { margin-top: 4px; }
+.plugin-device { margin-top: 2px; }
+.plugin-flash { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.plugin-flash progress { width: 140px; height: 6px; }

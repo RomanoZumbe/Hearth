@@ -293,6 +293,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me/avatar", axum::routing::put(crate::auth::my_avatar_put).delete(crate::auth::my_avatar_delete).layer(axum::extract::DefaultBodyLimit::max(1 << 20)))
         .route("/stream/{file}", get(stream));
     let r = crate::plugins::routes(r);
+    let r = crate::serial::routes(r);
     let r = crate::draftsapi::routes(r)
         // the change log sees who asks: inside the guard
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))

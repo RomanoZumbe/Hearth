@@ -208,6 +208,11 @@ async fn main() -> Result<()> {
             None
         }
     };
+    // USB serial devices on bridges, for the plugins that declare them
+    hearth::serial::init(events.clone());
+    if let Some(p) = &plugins {
+        p.sync_serial();
+    }
     if cfg.mdns_announce {
         hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
     }

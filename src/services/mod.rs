@@ -161,6 +161,51 @@ pub(crate) fn base64(input: &[u8]) -> String {
     out
 }
 
+/// Standard base64 (padding optional) back to bytes; None when it isn't base64.
+pub(crate) fn unbase64(input: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let s: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let s = s.strip_suffix(b"==").or_else(|| s.strip_suffix(b"=")).unwrap_or(&s);
+    if s.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= val(*c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod base64_tests {
+    #[test]
+    fn round_trip() {
+        for data in [&b""[..], b"a", b"ab", b"abc", b"abcd", &[0, 255, 10, 13, 0, 128]] {
+            assert_eq!(super::unbase64(&super::base64(data)).as_deref(), Some(data));
+        }
+        assert!(super::unbase64("a").is_none() && super::unbase64("ab!c").is_none());
+    }
+}
+
 /// OAuth2 client-credentials token, cached until shortly before it expires.
 pub(crate) struct TokenCache {
     token: parking_lot::Mutex<Option<(String, std::time::Instant)>>,
