@@ -408,10 +408,12 @@ suite_wasmhooks() {
     done
     # its own copy of the library: the test changes a file and imports an album into it
     lib="hooks-$$"; cp -r "$WORK/music/basic" "$WORK/music/$lib"; staging="$WORK/staging-$SUITE-$$"
+    # a database folder of its own: plugin-data/ lands next to the database (fresh every run)
+    data="$WORK/hooks-data-$$"; mkdir -p "$data"
     export HEARTH_TEST_DRAFTS=1 HEARTH_PLAYS_SCALE=10
-    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "plugins_dir = \"$d\"" "staging_dir = \"$staging\""
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "plugins_dir = \"$d\"" "staging_dir = \"$staging\"" "database = \"$data/hearth.db\""
     unset HEARTH_TEST_DRAFTS HEARTH_PLAYS_SCALE
-    run python3 tests/api/wasmhooks.py "$WORK/music/$lib" "$WORK"
+    run python3 tests/api/wasmhooks.py "$WORK/music/$lib" "$data"
 }
 suite_vujs()     { run node tests/ui/vujs.mjs; }
 suite_zonectlgui() { server basic "null_outputs = 3"; run node tests/ui/zonectl.mjs web; }
