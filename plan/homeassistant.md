@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **phases 1–4 done** (2026-11-28); phases 5–6 planned
+Status: **all phases done** (1–6, 2026-11-28); the built-in plugin registration waits for plugins phase 7
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are
@@ -328,11 +328,57 @@ picking it up now.
    - **Tests:** a fake HA WebSocket/REST server (entities, `play_media` calls asserted, state
      changes), the output in a zone, a takeover.
 
+   **Done, as built (2026-11-28):**
+   - **`src/homeassistant.rs`:** HA's address, token and chosen players in the settings
+     database (`kv` key `homeassistant`); the token is never returned by the API or logged.
+     One blocking WebSocket client (tungstenite, TLS through rustls with the webpki roots)
+     per server: `auth`, `config/entity_registry/list` (which integration each player
+     belongs to), `subscribe_entities` (full states, then diffs), `get_config`, a ping every
+     30 s. Reconnects with a growing pause (2 → 60 s); after 30 s without HA its players leave
+     Hearth until it's back.
+   - **Output kind `ha` (`src/output/ha.rs`):** a live 16-bit WAV stream (up to 48 kHz,
+     resampled above), `media_player.play_media` with it (`media_content_type: music`),
+     `media_stop` on stop, `volume_mute` + `volume_set` for the volume. Volume and mute
+     changed in HA are taken over (`note_device_level`). Position reports
+     (`media_position` + `media_position_updated_at`) feed devsync like MPD's; the output
+     can be calibrated like MPD/UPnP.
+   - **Takeovers:** once the player confirmed it plays Hearth's stream, another
+     `media_content_id` or the state `off`/`unavailable` lets it go: the next write fails, so
+     the zone drops the output, and Hearth doesn't send it back.
+   - **The list:** Hearth's own entities (integration `hearth`) are never listed or used;
+     Sonos, Cast, DLNA, MPD and UPnP players are marked as "already available directly"
+     but can still be chosen. None are on by default.
+   - **API:** `GET/PUT /api/homeassistant` (address, token; an empty token disconnects),
+     `POST /api/homeassistant/test`, `PUT /api/homeassistant/outputs`. All, reading
+     included, need the Settings ability (the handler checks; the permission layer marks
+     the prefix dynamic). Event `home_assistant_changed`.
+   - **Web:** Settings → Home Assistant (address, token, Test connection, Save, Remove
+     token, status, the player list with checkboxes); "Home Assistant players" in Settings →
+     Devices; health and the network-speaker note treat `ha` like MPD.
+   - **Tests:** `tests/fakes/fake_ha.py` (REST and WebSocket on one port, three players:
+     one of HA's own, a Sonos, Hearth's own; it fetches the stream it is told to play and
+     counts what arrives; controls for a takeover, a volume change, switching off) and the
+     `haoutputs` suite: setup, a wrong token, the list, the output, play_media with the
+     stream, 16-bit ≤ 48 kHz audio arriving, volume and mute both ways, stop, the takeover,
+     switching off, the token never in the API or the log. `permissions` checks that reading
+     the settings is refused to users; unit tests for addresses, entity diffs and storage.
+   - **Decisions for you:** no MP3/AAC encoder (players that only take those can't play yet;
+     adding one is your call, and no GPL/LGPL encoder without asking); `https://` needs a
+     publicly signed certificate (self-signed ones are refused; use `http://` on the LAN);
+     players Hearth drives natively stay choosable, only marked.
+
 6. **Documentation and plugin registration.**
    - `docs/home-assistant.md`: install via HACS, setup, entities, automations and TTS
      examples, outputs.
    - README feature list.
    - Registered as a built-in plugin if the plugin system is in by then.
+
+   **Done, as built (2026-11-28):** `docs/home-assistant.md` (installing through HACS,
+   linking, entities, media browser, services, events, announcements and TTS with two
+   automation examples, HA's players as Hearth speakers with their limits); linked from the
+   docs index, the README (feature list and docs table) and `docs/speakers.md`. **Deferred:**
+   the built-in plugin registration waits for plugins plan phase 7 (built-in plugins), which
+   isn't built yet.
 
 ## Critical files
 - **New:**

@@ -89,6 +89,13 @@ Raspberry Pi players, phones) then become speakers that play in sync with Hearth
 - **Known issue:** in tests, the real `snapclient` 0.26 disconnects after about two seconds.
   Simulated clients play correctly.
 
+## Home Assistant players
+
+Media players that only Home Assistant reaches can be Hearth speakers too: enter Home
+Assistant's address and an access token in Settings → Home Assistant and tick the players to
+use. Hearth streams 16-bit WAV to them through Home Assistant; they buffer on their own, like
+MPD players. Details in [Home Assistant](home-assistant.md#home-assistants-players-as-hearth-speakers).
+
 ## Browsers
 
 Any browser with Hearth open can be a speaker: **Settings → This Browser → Use this browser as

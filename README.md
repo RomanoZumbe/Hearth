@@ -43,6 +43,9 @@ subscription.
   plays on Sonos; Spotify Connect (your zones as speakers in the Spotify app) is being built.
 - **Raspberry Pi image:** flash a card and a Pi becomes a speaker with a touch screen, buttons,
   a volume knob and an IR remote, or the Hearth server itself.
+- **Home Assistant:** every speaker as a media player, your library in its media browser,
+  announcements and text-to-speech on Hearth speakers, and Home Assistant's own players as
+  Hearth speakers.
 
 | Now Playing | Zones |
 |---|---|
@@ -116,7 +119,7 @@ The full documentation is in [`docs/`](docs/README.md):
 |---|---|
 | **Setting up** | [Getting started](docs/getting-started.md) · [Configuration](docs/configuration.md) · [Settings](docs/settings.md) |
 | **Listening** | [Library](docs/library.md) · [Search](docs/search.md) · [Tags](docs/tags.md) · [Playback](docs/playback.md) · [Zones](docs/zones.md) · [EQ](docs/eq.md) · [History](docs/history.md) · [Streaming and radio](docs/streaming-and-radio.md) |
-| **Devices** | [Speakers](docs/speakers.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) |
+| **Devices** | [Speakers](docs/speakers.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) · [Home Assistant](docs/home-assistant.md) |
 | **Bringing music in** | [Live inputs](docs/inputs.md) · [Recording and ripping](docs/recording-and-ripping.md) · [Covers and metadata](docs/metadata.md) |
 | **Look and people** | [Appearance](docs/appearance.md) · [Users and roles](docs/users.md) |
 | **Under the hood** | [How Hearth works](docs/architecture.md) · [HTTP API](docs/api.md) · [Development](docs/development.md) |
