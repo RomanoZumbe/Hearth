@@ -90,9 +90,9 @@ muse.click(); await sleep(900);
 check("streaming artist page", text($(".artist-hero h1")) === "Muse" && $$(".grid .card").length === 1, w.location.hash);
 // ---- a Spotify album: plays through Hearth's Spotify devices, not Sonos
 await go("#/album/spotify:abc"); await sleep(900);
-check("Spotify album page: the hint names Hearth's Spotify devices", text($(".album-meta")).includes("Hearth's Spotify devices") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
+check("Spotify album page: the hint says it plays on the zone's Spotify device", text($(".album-meta")).includes("current zone's Spotify device") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
 [...$$(".album-meta button")].find((b) => text(b) === "Play").click(); await sleep(300);
-check("…Play says to pick the device in the Spotify app", toastText().includes("Spotify app"), toastText());
+check("…Play on a zone without a Spotify device says how to add one", toastText().includes("no Spotify device") && toastText().includes("Settings → Streaming → Spotify"), toastText());
 // ---- radio
 await control2("stop");
 await pickZone("Virtual Output 1");
