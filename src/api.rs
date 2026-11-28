@@ -58,8 +58,9 @@ pub fn start_scan(s: &AppState) -> bool {
         });
         match result {
             Ok(st) => {
-                tracing::info!("scan finished: {st:?}");
+                tracing::info!("scan finished: added {}, updated {}, removed {}, total {}, unavailable {:?}", st.added, st.updated, st.removed, st.total, st.unavailable);
                 s.lib.note_library_born(); // albums of the first scan aren't "new" (For you)
+                scan_track_hooks(&s, &st.changed);
                 let _ = s.events.send(Event::ScanFinished {
                     added: st.added,
                     updated: st.updated,
@@ -72,6 +73,36 @@ pub fn start_scan(s: &AppState) -> bool {
         s.scanning.store(false, Ordering::SeqCst);
     });
     true
+}
+
+/// Tracks a scan added or changed, at most this many go to the plugins' `scan_track` hook.
+const SCAN_HOOK_MAX: usize = 20_000;
+
+/// Plugins (phase 5) look at each track a scan added or changed and may tag it. Runs after the
+/// scan, outside its transaction; a slow plugin is skipped per track (200 ms each).
+fn scan_track_hooks(s: &AppState, changed: &[i64]) {
+    let plugins = crate::hooks::plugins_with("scan_track");
+    if plugins.is_empty() || changed.is_empty() {
+        return;
+    }
+    let mut tagged = 0usize;
+    for &id in changed.iter().take(SCAN_HOOK_MAX) {
+        let Ok(Some(t)) = s.lib.track(id) else { continue };
+        let input = json!({ "track": t, "path": t.path.to_string_lossy() });
+        for p in &plugins {
+            let Some(answer) = crate::hooks::call(p, "scan_track", &input) else { continue };
+            for name in answer["tags"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).take(20) {
+                let r = crate::library::tags::TagRef { id: None, name: Some(name.chars().take(100).collect()), category_id: None };
+                match s.lib.tag_item("track", id, &r) {
+                    Ok(_) => tagged += 1,
+                    Err(e) => tracing::info!("plugin {p}: tag \"{name}\" for track {id}: {e:#}"),
+                }
+            }
+        }
+    }
+    if tagged > 0 {
+        let _ = s.events.send(Event::TagsChanged);
+    }
 }
 
 pub struct ApiError(pub(crate) StatusCode, pub(crate) String);
@@ -1866,11 +1897,41 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     if text.trim().is_empty() {
         return Ok(Json(json!({ "artists": [], "albums": [], "tracks": [] })));
     }
-    Ok(Json(json!({
+    let mut v = json!({
         "artists": s.lib.artists(Some(&text))?,
         "albums": s.lib.albums(None, Some(&text))?,
         "tracks": s.lib.search_tracks(&text, q.limit.unwrap_or(100))?,
-    })))
+    });
+    // plugins (phase 5) add results of their own
+    if crate::hooks::has("search") {
+        let query = text.clone();
+        let extra = tokio::task::spawn_blocking(move || {
+            crate::hooks::plugins_with("search")
+                .into_iter()
+                .filter_map(|p| {
+                    let answer = crate::hooks::call(&p, "search", &json!({ "query": query }))?;
+                    let results: Vec<Value> = answer["results"]
+                        .as_array()?
+                        .iter()
+                        .take(20)
+                        .map(|r| {
+                            let t = |k: &str| r[k].as_str().unwrap_or("").chars().take(200).collect::<String>();
+                            let url = t("url");
+                            // links only to web pages or inside the app
+                            let url = if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("#/") { url } else { String::new() };
+                            json!({ "title": t("title"), "subtitle": t("subtitle"), "url": url })
+                        })
+                        .filter(|r| !r["title"].as_str().unwrap_or("").is_empty())
+                        .collect();
+                    (!results.is_empty()).then(|| json!({ "plugin": p, "results": results }))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        v["plugins"] = json!(extra);
+    }
+    Ok(Json(v))
 }
 
 /// Advanced search (`library::query`). Plain words keep the simple search's artist/album lists.
@@ -3163,6 +3224,35 @@ async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     }
     let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
     added_by(&mut items, &who);
+    // plugins (phase 5): each may stop this or keep only some items
+    if crate::hooks::has("queue_add") {
+        let mode = match b.mode {
+            QueueMode::Replace => "replace",
+            QueueMode::Next => "next",
+            QueueMode::Append => "append",
+        };
+        let user = who.user().map(|u| json!({ "id": u.id, "name": u.name }));
+        let zone = id.clone();
+        items = tokio::task::spawn_blocking(move || -> Result<Vec<QueueItem>, String> {
+            for p in crate::hooks::plugins_with("queue_add") {
+                let input = json!({ "zone": zone, "mode": mode, "party": party, "user": user, "items": items });
+                let Some(answer) = crate::hooks::call(&p, "queue_add", &input) else { continue };
+                if let Some(why) = crate::hooks::veto(&p, &answer) {
+                    return Err(why);
+                }
+                if let Some(keep) = crate::hooks::kept(&answer, items.len()) {
+                    items = keep.into_iter().map(|i| items[i].clone()).collect();
+                }
+            }
+            Ok(items)
+        })
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|why| ApiError(StatusCode::CONFLICT, why))?;
+        if items.is_empty() {
+            return Err(ApiError(StatusCode::CONFLICT, "a plugin left nothing to queue".into()));
+        }
+    }
     let n = items.len();
     if party {
         let items = if matches!(b.mode, QueueMode::Replace) { items.split_off(b.start.min(n.saturating_sub(1))) } else { items };

@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–4 done, phase 5 partly** (2026-11-28: zone, library, cover, level and serial host functions; hooks and routes deferred); phases 6–8 planned
+Status: **phases 1–6 done** (2026-11-28; phase 5 finished with hooks and routes, phase 6 plugin databases); phases 7–8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -557,12 +557,44 @@ settings and stops its background work. Its data stays.
        a restart, the plugin switched off).
      - **SDK** (`crates/hearth-plugin`): `get`, `zones::{list, post, control}`,
        `cover_rgb565`, `follow_levels`/`levels`, `serial::*`, `b64`.
-     - **Deferred:** the synchronous hooks (`queue_add`, `track_start`/`track_end`,
-       `import`, `scan_track`, `search`) and plugin HTTP routes.
+     - **Deferred then:** the synchronous hooks and plugin HTTP routes (done below).
      - **Tests:** `wasmplugins` checks every new call is refused without its permission (not
        a trap) and that paths outside the allowlist are refused; the knob plugin's suite
        (`knob`) exercises them end to end. Targeted suites only, no full run (the user's
        fast-track rule until the knob plugin works end to end).
+   - **Done, as built (2026-11-28, the rest: hooks and routes):**
+     - **Manifest:** `[backend] hooks = [...]` (needs the `hooks` permission; unknown hooks are
+       refused) and `routes = "any" | "user" | "admin"`. Settings → Plugins lists both.
+     - **Synchronous calls** (`src/wasmhost.rs`): a `Job::Request` in the backend's own queue
+       with a reply channel; `Host::request` waits at most the given time. A busy backend
+       (queue full) or a slower one counts as no answer; the call itself still runs (bounded by
+       the 5 s call limit, which counts as a failure only when it traps). Hooks are exports
+       `hook_<name>`; `src/hooks.rs` is how the rest of Hearth calls them (no-ops without the
+       `plugins` feature).
+     - **Hooks**, each plugin in id order with what the one before left, 200 ms each,
+       fail-open (skipped and noted in the plugin's log):
+       - `queue_add` (`api::zone_queue`, after the items are built, before party requests):
+         `{"veto"}` → 409 with the plugin named; `{"keep": [indices]}` keeps those items.
+       - `track_start` / `track_end` (`plays.rs`, next to the events): only tell, not waited
+         for (dropped when the backend is busy).
+       - `import` (`draftsapi::import`, before filing): a veto, or a draft edit applied with
+         `Library::edit_draft` (track ids checked against the draft there).
+       - `scan_track` (after a scan, outside its transaction; `ScanStats::changed` collects
+         the tracks added or changed): `{"tags": [names]}` → `tag_item("track", …)`, at most
+         20 tags per answer and 20 000 tracks per scan.
+       - `search` (`/api/search`): `{"results": [{title, subtitle, url}]}` → `plugins` in the
+         answer; links only `http(s)://` or `#/`, 20 per plugin. *Not shown in the web app's
+         search page yet* (the API has them).
+     - **Routes:** `/api/plugins/<id>/r/{*rest}` (any method; `/r/` so a plugin's paths can't
+       collide with `storage`). Checked first: plugin on and approved, has routes, the person may
+       use it (`may_use`), the role `routes` asks for. The plugin gets `{method, path, query,
+       content_type, body, user: {id, name} | null, role}` and answers `{status, content_type,
+       body}`; only JSON or plain text go out (anything else is sent as text, `nosniff`), the
+       body at most 1 MB, 6 s. `hearth.backend(path)` in the web part now calls
+       `/api/plugins/<id>/r/<path>`.
+     - **SDK:** `hooks::{pass, veto, keep, tags, results}`, `Request` (`parse`, `user_id`,
+       `json`, `param`), `respond`, `respond_text`.
+     - **Tests:** the `wasmhooks` suite with `tests/plugins/hooktest` (below).
 
 6. **Plugin databases.**
    - A database file per plugin, with migrations.
@@ -576,6 +608,37 @@ settings and stops its background work. Its data stays.
      - reading users, settings or kv is refused;
      - writing to `hearth.*` is refused;
      - migrations run once and in order.
+   - **Done, as built (2026-11-28):**
+     - **Where:** `<data>/plugin-data/<id>.db` next to Hearth's database, not `plugins/`
+       (the default `plugins_dir` is `plugins/` in the same folder, and plugin folders and data
+       files shouldn't mix). Only with `storage`; opened when the backend instance starts, so a
+       failing migration shows as the backend's error.
+     - **Migrations:** `migrations/NNN-name.sql`, each in a transaction, recorded in
+       `_hearth_migrations`; two files with one number, or a name without one, are refused.
+     - **Hearth's database** is attached read-only (`file:…?mode=ro`) as `hearth` with
+       `library.read` or `history.read`, behind a rusqlite authorizer (`hooks` feature):
+       reads in `hearth` only from `artists, albums, tracks, track_artists, tags, tag_links,
+       tag_categories, playlists, playlist_tracks, favorites, origins` (and `plays` with
+       `history.read`); every write, DDL or pragma on `hearth` refused; `ATTACH`/`DETACH`
+       always refused (Hearth's own attach runs with the authorizer lifted for that one
+       statement); pragmas on its own database only `table_info`, `table_xinfo`, `index_list`,
+       `index_info`, `foreign_keys`, `foreign_key_list`, `user_version`; `load_extension`
+       refused. A connection whose authorizer can't be set isn't handed to the plugin.
+     - **Limits:** 2 s per statement (progress handler), 256 MiB per database
+       (`max_page_count`), 10 000 rows per query.
+     - **Host functions:** `hearth_db_exec(sql, params)` (one statement) and
+       `hearth_db_query(sql, params)`; params a JSON array (`{"b64": …}` for blobs). SDK:
+       `db::exec`, `db::query` (`Rows::objects`).
+     - **Uninstall:** without keeping data, the database file (and its `-wal`/`-shm`) goes
+       with the stored values; keeping data leaves both.
+     - **Example `examples/plugins/ratings`:** album ratings per person (its own table, joined
+       with `hearth.albums`/`hearth.tracks`), routes `GET/PUT /album/<id>` and `GET /top` (only
+       people rate), stars on the album page via the `album.actions` slot. Rated per album, not
+       per track (simpler to show on the album page).
+     - **Tests:** suite `wasmhooks` (`tests/api/wasmhooks.py`, `tests/plugins/hooktest`):
+       routes and roles, the database rules above, every hook (veto, keep, slow skipped,
+       track_start/end, import renaming an album, scan_track tagging a changed track, search
+       results), ratings joined and rated by two people, removal keeping or dropping data.
 
 7. **Built-in plugins.**
    - The features in the table register through the extension points and get their entry in

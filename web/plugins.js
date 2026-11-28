@@ -261,7 +261,8 @@ export function makeApi(owner, extra = {}) {
      *  audio.spectrum(zoneId) with audio.spectrum, audio.waveform(zoneId) with audio.waveform. */
     audio: extra.audio || null,
     api: (path, opts) => host.api(path, opts),
-    backend: (path = "", opts) => host.api(`/plugins/${owner}/${String(path).replace(/^\//, "")}`, opts),
+    /** The plugin's own routes (its backend's `http` export): `/api/plugins/<id>/r/<path>`. */
+    backend: (path = "", opts) => host.api(`/plugins/${owner}/r/${String(path).replace(/^\//, "")}`, opts),
     storage: extra.storage || null,
     ui: Object.freeze({
       h: host.h, icon: host.icon, toast: host.toast, modal: host.modal, menu: host.menu, render: host.render,

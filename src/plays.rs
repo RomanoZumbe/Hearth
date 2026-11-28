@@ -175,6 +175,7 @@ impl Tracker {
                 o.insert("artist".into(), c.meta.1.clone().into());
                 o.insert("album".into(), c.meta.2.clone().into());
             }
+            crate::hooks::notify("track_end", &play);
             let _ = self.events.send(Event::PlayEnded { play });
         }
     }
@@ -238,6 +239,7 @@ impl Tracker {
             let info = play_info(id, &start, &along);
             self.zones.insert(z.id.clone(), Current { id, key, meta, heard_ms: 0, last: Instant::now(), playing: true, last_pos: z.position_ms, saved: Instant::now(), along, info: info.clone() });
             let _ = self.events.send(Event::PlaysChanged);
+            crate::hooks::notify("track_start", &info);
             let _ = self.events.send(Event::PlayStarted { play: info });
         }
     }
