@@ -31,4 +31,16 @@ class UpNextTest {
         val last = zone("k", "playing", 1, entry(1, 2), entry(2, 7))
         assertTrue("nothing after the last", UpNext.due(listOf(last), 7, HashSet()).isEmpty())
     }
+
+    @Test
+    fun onlyInASharedZone() {
+        val mine = zone("k", "playing", 0, entry(1, 7), entry(2, 7))
+        assertTrue("my own zone, all mine: nothing to say", UpNext.due(listOf(mine), 7, HashSet()).isEmpty())
+        val party = mine.copy(party = true)
+        assertEquals("party mode on", listOf(2L), UpNext.due(listOf(party), 7, HashSet()).map { it.second.uid })
+        val company = mine.copy(listeners = listOf(7, 3))
+        assertEquals("someone else listening", listOf(2L), UpNext.due(listOf(company), 7, HashSet()).map { it.second.uid })
+        val alone = mine.copy(listeners = listOf(7))
+        assertTrue("only me listening", UpNext.due(listOf(alone), 7, HashSet()).isEmpty())
+    }
 }

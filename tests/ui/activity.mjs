@@ -80,6 +80,14 @@ await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: long.i
 await until(async () => (await call(`/zones/${zone.id}`, { cookie: admin })).json.state === "playing");
 await call(`/zones/${zone.id}/queue`, { method: "POST", body: { track_ids: [tracks[1].id], mode: "next" }, cookie: leo });
 check("your song is up next: said", await until(() => /Your song is up next/.test(toastText()) && toastText().includes(tracks[1].title)), toastText());
+// a queue Leo filled alone (nobody else's songs, no party, nobody else listening): not said
+await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: long.id, mode: "replace" }, cookie: leo });
+await until(async () => (await call(`/zones/${zone.id}`, { cookie: leo })).json.state === "playing");
+await call(`/zones/${zone.id}/listen`, { method: "DELETE", cookie: admin }); // the admin isn't listening here any more
+await until(async () => !((await call(`/zones/${zone.id}`, { cookie: leo })).json.session?.members || []).some((m) => m.id !== leoId));
+await call(`/zones/${zone.id}/queue`, { method: "POST", body: { track_ids: [tracks[2].id], mode: "next" }, cookie: leo });
+await sleep(2500);
+check("…not in a zone only Leo filled", !(/Your song is up next/.test(toastText()) && toastText().includes(tracks[2].title)), toastText());
 
 await call(`/zones/${zone.id}/control`, { method: "POST", body: { action: "stop" }, cookie: admin });
 check("no JS errors", errors.length === 0, errors.join(" | "));

@@ -1179,7 +1179,7 @@ function settingsAccount() {
       h("div", { class: "section-title" }, "Notifications"),
       h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, upnext, h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Tell me when my song is up next"),
-        h("div", { class: "small muted" }, "When something you queued plays next in any zone. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
+        h("div", { class: "small muted" }, "When something you queued plays next in a zone you share: party mode is on, someone else added songs, or someone else is listening there. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Password"),
       h("form", { class: "people-form change-password", onsubmit: changePw },
@@ -3613,11 +3613,20 @@ const UPNEXT = { told: new Set() };
 const upNextOn = () => store.get("hearth.upnext", "on") === "on";
 /// When the item after the one playing in a zone is one you queued: say so (a notification when
 /// the page isn't in front and you allowed them; the Android app posts its own).
+/// Whether a zone's queue is shared, so "your song is up next" is worth saying: party mode is on,
+/// someone else queued something, or someone else is listening there. In your own zone, filled
+/// by you alone, every next track is yours: no point in saying so.
+function queueShared(z, me) {
+  if (z.party) return true;
+  if ((z.queue || []).some((q) => q.added_by != null && q.added_by !== me.id)) return true;
+  return !!z.session?.members?.some((m) => m.id !== me.id);
+}
 function checkUpNext(z) {
   const me = meUser();
   if (!me || !upNextOn() || z.state !== "playing" || z.index == null) return;
   const next = z.queue[z.index + 1];
   if (!next || next.added_by !== me.id || !next.uid || UPNEXT.told.has(next.uid)) return;
+  if (!queueShared(z, me)) return;
   UPNEXT.told.add(next.uid);
   if (window.HearthApp?.setUser) return; // the app's notification
   const title = "Your song is up next", body = `${next.title}${next.artist ? ` · ${next.artist}` : ""} in ${zoneLabel(z)}`;
