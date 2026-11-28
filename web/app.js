@@ -548,7 +548,25 @@ function limitText(L) {
 const initialsOf = (name) => (name || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 function avatar(u, cls = "") {
   if (!u) return h("span", { class: `avatar guest ${cls}`, "aria-hidden": "true" }, icon("artist"));
-  return h("span", { class: `avatar ${cls}`, style: { background: u.color }, "aria-hidden": "true" }, initialsOf(u.name));
+  // multi-user phase 8: an uploaded picture, else initials on the colour
+  const p = PEOPLE.byId.get(u.id) || u;
+  if (p.avatar) return h("span", { class: `avatar pic ${cls}`, style: { background: p.color || u.color }, "aria-hidden": "true" }, h("img", { src: `/api/users/${u.id}/avatar?v=${p.avatar}`, alt: "", loading: "lazy" }));
+  return h("span", { class: `avatar ${cls}`, style: { background: p.color || u.color }, "aria-hidden": "true" }, initialsOf(p.name || u.name));
+}
+/// Everyone's name, colour and picture (`/api/people`), for "added by" and the activity feed.
+const PEOPLE = { byId: new Map(), v: 0 };
+async function loadPeople() {
+  if (ME.mode !== "users" || !ME.who) return;
+  try {
+    const list = await api("/people");
+    PEOPLE.byId = new Map(list.map((p) => [p.id, p]));
+    PEOPLE.v++;
+  } catch { /* not allowed yet */ }
+}
+/// "added by" with the person's avatar (queue items, playlist entries).
+function addedBy(id, name, at) {
+  const p = PEOPLE.byId.get(id) || (id ? { id, name } : null);
+  return h("span", { class: "q-by", title: at ? `Added by ${name} ${new Date(at).toLocaleString()}` : `Added by ${name}` }, " · ", p ? avatar(p, "xs") : null, ` added by ${name}`);
 }
 async function refreshMe() {
   try {
@@ -567,6 +585,10 @@ async function loadMe() {
     if (ME.prefs.profile && ME.prefs.profile !== profileId()) { store.set(PROFILE_KEY, ME.prefs.profile); if (AP.ready) followProfile(); }
   }
   applyCaps();
+  await loadPeople();
+  try { window.HearthApp?.setUser?.(meUser()?.id || 0); } catch { /* an old app */ }
+  const act = document.querySelector('#nav a[data-route="activity"]');
+  if (act) act.hidden = ME.mode !== "users" || !ME.who;
   if (P.limit) renderPlayer(); // zone limits
   renderUserMenu();
   refreshDraftBadge();
@@ -934,6 +956,17 @@ function zoneLimitsEditor() {
   return box;
 }
 
+/// A picture made at most 256 px (JPEG) for an avatar; the file itself where that can't be done.
+async function smallPicture(f) {
+  if (typeof createImageBitmap !== "function") return f;
+  const bmp = await createImageBitmap(f);
+  const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error("no picture"))), "image/jpeg", 0.88));
+}
+
 /// Settings → Account: your colour, password, PIN, where you're logged in, API tokens.
 function settingsAccount() {
   const u = meUser();
@@ -981,11 +1014,45 @@ function settingsAccount() {
     tokenOut.replaceChildren(tokenBox(r.token, "Shown only now. Scripts send it as “Authorization: Bearer …”; they act as you."));
     loadSessions();
   };
+  // your picture (multi-user phase 8): made small here before it goes up
+  const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", hidden: true, "aria-label": "Choose a picture" });
+  file.addEventListener("change", async () => {
+    const f = file.files?.[0];
+    if (!f) return;
+    const blob = await smallPicture(f).catch(() => f);
+    const r = await attempt(() => fetch("/api/me/avatar", { method: "PUT", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob }).then(async (res) => {
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `${res.status}`);
+      return res.json();
+    }), "Picture set");
+    if (r) { ME.who.user = { ...u, avatar: r.avatar }; await loadPeople(); renderUserMenu(); renderSettings(); }
+  });
+  const pic = PEOPLE.byId.get(u.id)?.avatar || u.avatar;
+  const app = window.HearthApp;
+  const upnext = h("input", { type: "checkbox", checked: app?.upNextEnabled ? !!app.upNextEnabled() : upNextOn(), "aria-label": "Tell me when my song is up next" });
+  upnext.addEventListener("change", async () => {
+    store.set("hearth.upnext", upnext.checked ? "on" : "off");
+    try { app?.setUpNext?.(upnext.checked); } catch { /* an old app */ }
+    if (upnext.checked && typeof Notification !== "undefined" && Notification.permission === "default" && !window.HearthApp) {
+      try { await Notification.requestPermission(); } catch { /* not offered */ }
+    }
+  });
   box.append(
     h("div", { class: "settings-group" },
       h("div", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, avatar(u, "lg"), h("div", { class: "grow" },
-        h("div", { style: { fontWeight: 600 } }, u.name), h("div", { class: "small muted um-role" }, u.role))),
+        h("div", { style: { fontWeight: 600 } }, u.name), h("div", { class: "small muted um-role" }, u.role)),
+        h("div", { class: "pic-actions" }, file,
+          h("button", { class: "btn ghost small", "data-action": "pick-avatar", onclick: () => file.click() }, pic ? "Change picture" : "Add a picture"),
+          pic ? h("button", { class: "btn ghost small", "data-action": "remove-avatar", onclick: async () => {
+            try { await api("/me/avatar", { method: "DELETE" }); } catch (e) { return toast(e.message, true); }
+            toast("Picture removed");
+            ME.who.user = { ...u, avatar: null }; await loadPeople(); renderUserMenu(); renderSettings();
+          } }, "Remove picture") : null)),
       h("div", { class: "sub-title" }, "Colour"), chips),
+    h("div", { class: "settings-group" },
+      h("div", { class: "section-title" }, "Notifications"),
+      h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, upnext, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Tell me when my song is up next"),
+        h("div", { class: "small muted" }, "When something you queued plays next in any zone. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Password"),
       h("form", { class: "people-form change-password", onsubmit: changePw },
@@ -1181,6 +1248,7 @@ function onEvent(m) {
     case "zone_changed":
       if (m.zone.recognized) m.zone.recognized._at = performance.now();
       S.zones.set(m.zone.id, m.zone);
+      checkUpNext(m.zone);
       if (WEP.autoSelect && isMyZone(m.zone)) setTimeout(wepRefresh, 0);
       S.pos.set(m.zone.id, { ms: m.zone.position_ms, at: performance.now() });
       scheduleZoneRender();
@@ -1261,6 +1329,12 @@ function onEvent(m) {
       if (RECS.size) loadRecordings();
       if (route().name === "review" && !route().arg) render();
       else if (route().name === "review") REVIEW.changed?.();
+      break;
+    case "activity_changed":
+      if (route().name === "activity") { clearTimeout(onEvent.actTimer); onEvent.actTimer = setTimeout(() => ACT.reload?.(), 250); }
+      break;
+    case "people_changed":
+      loadPeople().then(() => { renderUserMenu(); if (["queue", "playlist", "activity"].includes(route().name)) render(); });
       break;
     case "playlist_changed": {
       // someone (here or elsewhere) changed a playlist: the page showing it follows
@@ -3278,6 +3352,90 @@ function drawPlayerWaveform(z = currentZone()) {
 setInterval(tick, 250);
 
 // ---------- routing ----------
+// ---------- activity (multi-user phase 8): who added, skipped, approved or changed what ----------
+const ACT = { reload: null };
+const ACT_ICON = { play: "play", add: "plus", request: "next-up", approve: "check", request_skip: "x", request_back: "undo", remove: "x", move: "move", clear: "x", skip: "next", stop: "stop",
+  playlist_create: "list", playlist_add: "plus", playlist_remove: "x", playlist_move: "move", playlist_rename: "pencil", playlist_visibility: "users", playlist_delete: "x" };
+async function renderActivity(_arg, token) {
+  if (ME.mode !== "users") return show(h("div", { class: "empty" }, h("h2", {}, "Activity"), "The activity feed needs accounts: create an admin under Settings → Users."));
+  const zoneSel = h("select", { class: "select", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
+    [...S.zones.values()].sort((a, b) => zoneLabel(a).localeCompare(zoneLabel(b))).map((z) => h("option", { value: z.id }, zoneLabel(z))));
+  const userSel = ME.admin ? h("select", { class: "select", "aria-label": "Person" }, h("option", { value: "" }, "Everyone"),
+    [...PEOPLE.byId.values()].map((p) => h("option", { value: p.id }, p.name))) : null;
+  const list = h("div", { class: "act-list" });
+  const more = h("button", { class: "btn ghost small act-more", hidden: true }, "Older");
+  let entries = [];
+  const day = (ms) => new Date(ms).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const draw = () => {
+    if (!entries.length) return list.replaceChildren(h("div", { class: "muted act-none" }, "Nothing yet. What people play, add, skip and approve shows up here."));
+    const out = [];
+    let last = "";
+    for (const e of entries) {
+      const d = day(e.at);
+      if (d !== last) { out.push(h("div", { class: "sub-title act-day" }, d)); last = d; }
+      const person = e.user_id ? PEOPLE.byId.get(e.user_id) || { id: e.user_id, name: e.who } : null;
+      out.push(h("div", { class: "act-row", "data-kind": e.kind, "data-id": e.id },
+        avatar(person, "sm"),
+        h("div", { class: "grow act-text" },
+          h("span", { class: "act-who" }, e.who), " ", e.text,
+          e.zone ? h("span", { class: "muted" }, " in ", h("a", { href: "#/queue", onclick: () => selectZone(e.zone_id) }, e.zone)) : null,
+          e.playlist_id && !/deleted/.test(e.kind) ? h("a", { class: "act-link small", href: `#/playlist/${e.playlist_id}` }, " open") : null),
+        h("span", { class: "act-kind", title: e.kind }, icon(ACT_ICON[e.kind] || "info")),
+        h("span", { class: "small muted act-at", title: new Date(e.at).toLocaleString() }, new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))));
+    }
+    list.replaceChildren(...out);
+  };
+  const qs = (extra = {}) => {
+    const p = new URLSearchParams();
+    if (zoneSel.value) p.set("zone", zoneSel.value);
+    if (userSel?.value) p.set("user", userSel.value);
+    for (const [k, v] of Object.entries(extra)) p.set(k, v);
+    return p.toString();
+  };
+  const load = async () => {
+    const r = await api(`/activity?${qs({ limit: 100 })}`);
+    if (stale(token) && !list.isConnected) return;
+    entries = r.entries;
+    more.hidden = entries.length < 100;
+    draw();
+  };
+  more.addEventListener("click", async () => {
+    const r = await api(`/activity?${qs({ limit: 100, before: entries[entries.length - 1].id })}`);
+    entries = entries.concat(r.entries);
+    more.hidden = r.entries.length < 100;
+    draw();
+  });
+  zoneSel.addEventListener("change", load);
+  userSel?.addEventListener("change", load);
+  ACT.reload = () => { if (list.isConnected) load(); };
+  await load();
+  if (stale(token)) return;
+  show(pageHead(h("h1", {}, "Activity")),
+    h("p", { class: "muted small", style: { margin: "-8px 0 12px", maxWidth: "640px" } },
+      ME.admin ? "Everything people do with the queues and playlists." : "What happens in the zones, your own changes, and changes to playlists you can see."),
+    h("div", { class: "act-filters" }, zoneSel, userSel),
+    list, more);
+}
+
+// ---------- your song is up next (multi-user phase 8) ----------
+const UPNEXT = { told: new Set() };
+const upNextOn = () => store.get("hearth.upnext", "on") === "on";
+/// When the item after the one playing in a zone is one you queued: say so (a notification when
+/// the page isn't in front and you allowed them; the Android app posts its own).
+function checkUpNext(z) {
+  const me = meUser();
+  if (!me || !upNextOn() || z.state !== "playing" || z.index == null) return;
+  const next = z.queue[z.index + 1];
+  if (!next || next.added_by !== me.id || !next.uid || UPNEXT.told.has(next.uid)) return;
+  UPNEXT.told.add(next.uid);
+  if (window.HearthApp?.setUser) return; // the app's notification
+  const title = "Your song is up next", body = `${next.title}${next.artist ? ` · ${next.artist}` : ""} in ${zoneLabel(z)}`;
+  if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    try { new Notification(title, { body, tag: `upnext-${next.uid}` }); return; } catch { /* fall back to a toast */ }
+  }
+  toast(`${title}: ${body}`);
+}
+
 function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   const name = parts[0] || "albums";
@@ -3294,7 +3452,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags");
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -5659,7 +5817,7 @@ async function renderPlaylist(id, token) {
     ],
   }));
   if (ME.mode === "users") tracks.forEach((t, i) => {
-    if (t.added_by_name && body[i]) body[i].querySelector(".sub")?.append(h("span", { class: "q-by" }, ` · added by ${t.added_by_name}`));
+    if (t.added_by_name && body[i]) body[i].querySelector(".sub")?.append(addedBy(t.added_by, t.added_by_name, t.added_at));
   });
   show(
     pageHead(h("div", { class: "album-head" },
@@ -7538,7 +7696,7 @@ function renderQueue(fromEvent = false) {
     rowArt(q),
     h("div", { class: "qbody" }, h("div", { class: "qt ellipsis" }, q.title, SERVICE_NAME[q.source] ? h("span", { class: "src-pill" }, SERVICE_NAME[q.source]) : null),
       h("div", { class: "qs ellipsis" }, isLive(q) ? (z.live_title || q.artist) : [q.artist, q.album].filter(Boolean).join(" · "),
-        ME.mode === "users" && q.added_by_name ? h("span", { class: "q-by", title: q.added_at ? `Added ${new Date(q.added_at).toLocaleString()}` : "" }, ` · added by ${q.added_by_name}`) : null)),
+        ME.mode === "users" && q.added_by_name ? addedBy(q.added_by, q.added_by_name, q.added_at) : null)),
     h("span", { class: "qd" }, q.duration_ms ? fmtTime(q.duration_ms) : h("span", { class: "live-pill" }, "LIVE")),
     q.track_id > 0 ? h("button", { class: "icon-btn sm q-info", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(q.track_id); } }, icon("info")) : null,
     z.external || !mayEditItem(q) ? null : h("button", { class: "icon-btn sm", title: "Remove", onclick: (e) => { e.stopPropagation(); attempt(() => api(q.uid ? `/zones/${z.id}/queue/item/${q.uid}` : `/zones/${z.id}/queue/${i}`, { method: "DELETE" })); } }, icon("x"))));
@@ -7558,7 +7716,7 @@ function renderQueue(fromEvent = false) {
 }
 function queueSig(z) {
   if (!z) return "";
-  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
+  return JSON.stringify([z.id, z.index, z.external, z.live_title, z.name, z.party, ME.voter, PEOPLE.v, z.queue.map((q) => [q.uid, q.track_id, q.title, q.artist, q.album, q.duration_ms, q.art_url, q.source, q.added_by, coverV.get(q.album_id)])]);
 }
 /// May this person reorder or remove this queue item? (everything with "reorder"; else what
 /// they queued themselves)

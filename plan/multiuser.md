@@ -1,6 +1,6 @@
 # Plan: multi-user mode
 
-Status: phases 0–6 done (2026-11-26), phase 7 done (2026-11-28); phases 8–11 planned.
+Status: phases 0–6 done (2026-11-26), phases 7–8 done (2026-11-28); phases 9–11 planned.
 
 ## Context
 You want people to log in with their own accounts. They can add to playlists and queues at the
@@ -294,6 +294,27 @@ users together. Separately, the current queue can be saved as a playlist.
    - Notifications when your song is up next: in the browser, and as an Android
      notification.
    - **Tests:** API and UI.
+
+   **Done (2026-11-28), as built:**
+   - **Avatars:** `PUT/DELETE /api/me/avatar` (PNG, JPEG, WebP or GIF, at most 512 KB, checked
+     by its first bytes; the web app makes it 256 px first), admins for others under
+     `/api/users/{id}/avatar`, shown to everyone let in. `/api/people` gives everyone's name,
+     colour and picture version (no roles). Queue items and playlist entries show the picture
+     (or initials) with "added by"; Settings → Account adds or removes it; `people_changed`
+     redraws.
+   - **Activity feed** (`src/activity.rs`, `GET /api/activity`, the Activity page, live through
+     `activity_changed`): playing, adding (next/at the end), removing, moving, clearing,
+     skipping, stopping, party requests, approvals, taking back and skipping requests, and
+     playlist changes (made, added to, removed from, moved, renamed, visibility, deleted). Admins
+     see everything; others the zones (queues are shared), what they did, and playlists they
+     can see. Filters by zone and (admins) person; kept 90 days. Pausing, seeking and volume
+     aren't logged. Metadata and settings changes go to the admin change log (phase 11).
+   - **Up next:** when the item after the one playing in any zone is yours, the web app says so
+     once (a browser notification when the page isn't in front and you allowed them, else a
+     toast); Settings → Account switches it. The Android app posts a phone notification itself
+     (`UpNext.kt`, from the zone stream its media controls follow; the web app tells it who is
+     logged in with `HearthApp.setUser`), also in the background while the app's media service
+     runs.
 
 9. **Per-user album and track EQ** (added 2026-11-26).
    - **Who may set them:** users (not only admins) set their own EQ for an album or track

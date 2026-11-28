@@ -82,6 +82,7 @@ impl Settings {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         crate::users::create_tables(&conn)?;
+        crate::activity::create_table(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

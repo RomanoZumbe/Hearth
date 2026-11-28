@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(limits_at(&guest, &["a".into()], t("12:00")), Limits { view_only: false, max_volume: Some(50), quiet_until: None, no_play: false });
         assert_eq!(limits_at(&guest, &["a".into()], t("21:00")), Limits { view_only: false, max_volume: Some(20), quiet_until: Some("07:00".into()), no_play: true });
         assert!(limits_at(&guest, &["a".into(), "b".into()], t("12:00")).view_only, "a group with a view-only speaker is view-only");
-        let mut user = crate::users::User { id: 7, name: "Kid".into(), role: Role::Listener, color: String::new(), has_pin: false, disabled: false, created: 0, last_seen: None };
+        let mut user = crate::users::User { id: 7, name: "Kid".into(), role: Role::Listener, color: String::new(), has_pin: false, disabled: false, created: 0, last_seen: None, avatar: None };
         let kid = applying(&s, &Who::User { user: user.clone(), session: "web".into() });
         assert_eq!(limits_at(&kid, &["a".into()], t("21:00")).max_volume, Some(80), "their own rule for a speaker wins");
         assert!(limits_at(&kid, &["b".into()], t("12:00")).view_only, "the role's rule for other speakers still applies");

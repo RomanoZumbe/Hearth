@@ -4,6 +4,7 @@
 pub use hearth_core::{clock, devices, dsp, flac, input, proto, sha256};
 
 pub mod acoustid;
+pub mod activity;
 pub mod alarms;
 pub mod analysis;
 pub mod analyzer;

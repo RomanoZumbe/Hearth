@@ -53,6 +53,10 @@ pub struct User {
     pub disabled: bool,
     pub created: i64,
     pub last_seen: Option<i64>,
+    /// An uploaded picture: its version (when it was set), for `/api/users/{id}/avatar?v=`.
+    /// Without one, initials on the colour.
+    #[serde(default)]
+    pub avatar: Option<i64>,
 }
 
 /// Avatar colours, picked by id when none is chosen.
@@ -85,6 +89,12 @@ pub(crate) fn create_tables(c: &Connection) -> rusqlite::Result<()> {
              expires   INTEGER                 -- NULL: until revoked (API tokens)
          );
          CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+         CREATE TABLE IF NOT EXISTS avatars (
+             user_id   INTEGER PRIMARY KEY,
+             mime      TEXT NOT NULL,
+             data      BLOB NOT NULL,
+             updated   INTEGER NOT NULL        -- milliseconds since the epoch (the version)
+         );
          CREATE TABLE IF NOT EXISTS device_tokens (
              id        INTEGER PRIMARY KEY,
              hash      TEXT NOT NULL UNIQUE,
@@ -180,7 +190,7 @@ fn forget_any() {
 
 // ---- users
 
-const USER_COLS: &str = "id, name, role, color, pin_hash IS NOT NULL, disabled, created, last_seen";
+const USER_COLS: &str = "id, name, role, color, pin_hash IS NOT NULL, disabled, created, last_seen, (SELECT updated FROM avatars WHERE user_id = users.id)";
 
 fn row_user(r: &rusqlite::Row) -> rusqlite::Result<User> {
     let id: i64 = r.get(0)?;
@@ -194,6 +204,7 @@ fn row_user(r: &rusqlite::Row) -> rusqlite::Result<User> {
         disabled: r.get::<_, i64>(5)? != 0,
         created: r.get(6)?,
         last_seen: r.get(7)?,
+        avatar: r.get(8)?,
     })
 }
 
@@ -206,6 +217,54 @@ pub fn list(settings: &Settings) -> Result<Vec<User>> {
 
 pub fn get(settings: &Settings, id: i64) -> Result<Option<User>> {
     Ok(settings.conn().query_row(&format!("SELECT {USER_COLS} FROM users WHERE id = ?1"), [id], row_user).optional()?)
+}
+
+// ---- avatars (multi-user phase 8): a small picture per person
+
+/// The largest avatar accepted (the web app makes them small before uploading).
+pub const AVATAR_MAX: usize = 512 * 1024;
+
+/// What kind of picture these bytes are (PNG, JPEG, WebP, GIF), by their first bytes.
+pub fn image_mime(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if b.len() > 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else {
+        None
+    }
+}
+
+/// Sets someone's picture; returns its version.
+pub fn set_avatar(settings: &Settings, id: i64, data: &[u8]) -> Result<i64> {
+    if data.len() > AVATAR_MAX {
+        bail!("the picture is too large (at most 512 KB)");
+    }
+    let mime = image_mime(data).ok_or_else(|| anyhow!("that isn't a picture (PNG, JPEG, WebP or GIF)"))?;
+    if get(settings, id)?.is_none() {
+        bail!("no such user");
+    }
+    let v = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    settings.conn().execute(
+        "INSERT INTO avatars (user_id, mime, data, updated) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(user_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated = excluded.updated",
+        params![id, mime, data, v],
+    )?;
+    Ok(v)
+}
+
+/// Back to initials on the colour.
+pub fn clear_avatar(settings: &Settings, id: i64) -> Result<bool> {
+    Ok(settings.conn().execute("DELETE FROM avatars WHERE user_id = ?1", [id])? > 0)
+}
+
+/// Someone's picture: its type and bytes.
+pub fn avatar(settings: &Settings, id: i64) -> Result<Option<(String, Vec<u8>)>> {
+    Ok(settings.conn().query_row("SELECT mime, data FROM avatars WHERE user_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
 }
 
 /// People who can switch in with a PIN (enabled, with a PIN).
@@ -329,6 +388,7 @@ pub fn delete(settings: &Settings, id: i64) -> Result<bool> {
         return Err(LastAdmin.into());
     }
     tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
+    tx.execute("DELETE FROM avatars WHERE user_id = ?1", [id])?;
     tx.execute("UPDATE device_tokens SET owner = NULL WHERE owner = ?1", [id])?;
     tx.commit()?;
     drop(c);
