@@ -5650,11 +5650,15 @@ async function npLoadEq(z) {
   } catch { /* no EQ */ }
 }
 
-function npConnect(zoneId) {
-  if (NP.ws && NP.zone === zoneId && NP.ws.readyState <= 1) return;
+/// The live analysis of a zone; `pcm`: frames also carry the raw waveform (a visualizer that
+/// reads it is shown).
+function npConnect(zoneId, pcm = false) {
+  if (NP.ws && NP.zone === zoneId && NP.wsPcm === pcm && NP.ws.readyState <= 1) return;
   npDisconnect();
   NP.zone = zoneId;
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${zoneId}/spectrum`);
+  NP.wsPcm = pcm;
+  NP.pcm = null;
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${zoneId}/spectrum${pcm ? "?pcm=1" : ""}`);
   NP.ws = ws;
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -5666,11 +5670,24 @@ function npConnect(zoneId) {
       NP.spec.last = performance.now();
       // per channel levels for the VU meter (servers before it send only peak_db/rms_db)
       NP.levels = Array.isArray(m.ch_rms_db) && m.ch_rms_db.length ? { rms: m.ch_rms_db, peak: m.ch_peak_db } : { rms: [m.rms_db], peak: [m.peak_db] };
+      if (typeof m.pcm === "string" && m.pcm_samples > 0) {
+        const bytes = pcmBytes(m.pcm);
+        if (bytes.length === m.pcm_samples * 2) NP.pcm = { bytes, n: m.pcm_samples, last: performance.now() };
+      }
     }
   };
-  ws.onclose = () => { if (NP.ws === ws) { NP.ws = null; if (route().name === "now") setTimeout(() => route().name === "now" && currentZone() && npConnect(currentZone().id), 1500); } };
+  ws.onclose = () => { if (NP.ws === ws) { NP.ws = null; if (route().name === "now") setTimeout(() => route().name === "now" && currentZone() && npConnect(currentZone().id, NP.wsPcm), 1500); } };
 }
 function npDisconnect() { const ws = NP.ws; NP.ws = null; if (ws) try { ws.close(); } catch { /* closed */ } }
+/** The base64 waveform of a spectrum frame → bytes (left block, then right; 128 = silence). */
+function pcmBytes(b64) {
+  try {
+    const s = atob(b64);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  } catch { return new Uint8Array(0); }
+}
 
 let npLast = 0;
 function npFrame(t) {
@@ -10368,8 +10385,16 @@ function npPluginOverlay(z, np) {
 }
 
 /** What a visualizer reads each frame: the live analysis of the zone, timed to what is heard. */
-function npFeed() {
+function npFeed(owner) {
+  const pcmOk = pluginMay(owner, "audio.waveform");
   return Object.freeze({
+    /** The raw waveform being heard: { left, right } (Uint8Array, 128 = silence, like a Web
+     *  Audio analyser's byte time-domain data), rate, live. Null without audio.waveform. */
+    waveform: () => {
+      const p = pcmOk && NP.pcm;
+      if (!p) return null;
+      return { left: p.bytes.subarray(0, p.n), right: p.bytes.subarray(p.n), rate: NP.spec?.rate || 48000, live: performance.now() - p.last < 1200 };
+    },
     spectrum: () => (NP.spec ? { centers: NP.spec.centers, bands: NP.spec.shown, live: performance.now() - NP.spec.last < 1200 } : null),
     levels: () => (NP.spec && performance.now() - NP.spec.last < 1200 ? NP.levels || null : null),
     wave: () => SCOPE.shown || null,
@@ -10391,10 +10416,10 @@ function npPluginView(root, viz, z, np) {
   root.append(h("div", { class: "np-viz", "data-viz": viz.id }, canvas), npPluginOverlay(z, np));
   NP.ui = { root, viz: true, canvas };
   show(root);
-  npConnect(z.id);
+  npConnect(z.id, !!viz.waveform && pluginMay(viz.owner, "audio.waveform"));
   if (!NP.viz) {
     let inst = null;
-    try { inst = viz.create(canvas, npFeed()) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
+    try { inst = viz.create(canvas, npFeed(viz.owner)) || {}; } catch (e) { Plugins.reportError(viz.owner, e); inst = { failed: true }; }
     NP.viz = { id: viz.id, owner: viz.owner, canvas, inst, w: 0, h: 0 };
   }
   cancelAnimationFrame(NP.raf);
@@ -10448,6 +10473,48 @@ const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), saf
   } catch { return asked; }
 })() };
 
+/** Whether a running plugin was allowed a permission (built-in parts: everything). */
+function pluginMay(owner, perm) {
+  if (!owner || owner === "core") return true;
+  return !!PLUG.loaded.get(owner)?.permissions?.includes(perm);
+}
+
+/** `hearth.audio`: a zone's live analysis as async iterators of frames (timed to what is
+ *  heard). spectrum frames: { bands, centers, levels }; waveform frames: { left, right, rate }. */
+function pluginAudio(perms) {
+  const stream = (zoneId, pcm) => {
+    const queue = [], waiting = [];
+    let centers = null, rate = 48000, done = false;
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/zones/${encodeURIComponent(zoneId)}/spectrum${pcm ? "?pcm=1" : ""}`);
+    const push = (v) => { const w = waiting.shift(); if (w) w({ value: v, done: false }); else { queue.push(v); if (queue.length > 8) queue.shift(); } };
+    const end = () => { done = true; for (const w of waiting.splice(0)) w({ value: undefined, done: true }); };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === "init") { rate = m.rate; centers = m.edges.slice(0, -1).map((lo, i) => Math.sqrt(lo * m.edges[i + 1])); return; }
+      if (m.type !== "frame") return;
+      if (pcm) {
+        const b = typeof m.pcm === "string" ? pcmBytes(m.pcm) : null;
+        if (b && b.length === m.pcm_samples * 2) push({ left: b.subarray(0, m.pcm_samples), right: b.subarray(m.pcm_samples), rate });
+      } else push({ bands: m.bands, centers, levels: { rms: m.ch_rms_db, peak: m.ch_peak_db }, rate });
+    };
+    ws.onclose = end;
+    ws.onerror = end;
+    const close = () => { try { ws.close(); } catch { /* closed */ } end(); return Promise.resolve({ value: undefined, done: true }); };
+    return {
+      [Symbol.asyncIterator]() { return this; },
+      next: () => (queue.length ? Promise.resolve({ value: queue.shift(), done: false }) : done ? Promise.resolve({ value: undefined, done: true }) : new Promise((r) => waiting.push(r))),
+      return: close,
+      close,
+    };
+  };
+  const spec = perms?.includes("audio.spectrum"), wave = perms?.includes("audio.waveform");
+  if (!spec && !wave) return null;
+  return Object.freeze({
+    spectrum: spec ? (zoneId) => stream(zoneId, false) : undefined,
+    waveform: wave ? (zoneId) => stream(zoneId, true) : undefined,
+  });
+}
+
 /** A plugin's own values (`hearth.storage`): per person and shared, kept on the server. */
 function pluginStorage(id, perms) {
   if (!perms?.includes("storage")) return null;
@@ -10492,7 +10559,7 @@ async function loadPluginsNow() {
       const mod = await load(`${p.entry}?v=${encodeURIComponent(p.version)}`);
       if (typeof mod.activate !== "function") throw new Error("its module has no activate(hearth)");
       PLUG.mods.set(p.id, mod);
-      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions) });
+      await activatePlugin(p.id, mod.activate, { settings: { values: () => ({ ...(PLUG.loaded.get(p.id)?.settings || {}) }) }, storage: pluginStorage(p.id, p.permissions), audio: pluginAudio(p.permissions) });
     } catch (e) {
       Plugins.reportError(p.id, e);
       deactivatePlugin(p.id);

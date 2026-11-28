@@ -2134,16 +2134,24 @@ async fn browser_endpoint_session(s: AppState, mut socket: WebSocket) {
     drop(in_tx); // the core sees the transport closed and unregisters the output
 }
 
+#[derive(Deserialize, Default)]
+struct SpectrumQuery {
+    /// `1`: frames also carry the raw waveform (`pcm`, base64; see `analyzer::Frame::pcm`).
+    #[serde(default)]
+    pcm: Option<u8>,
+}
+
 /// Live spectrum of a zone (WebSocket). Analysis only runs while at least one client listens.
-async fn zone_spectrum(State(s): State<AppState>, Path(id): Path<String>, upgrade: WebSocketUpgrade) -> Response {
+async fn zone_spectrum(State(s): State<AppState>, Path(id): Path<String>, Query(q): Query<SpectrumQuery>, upgrade: WebSocketUpgrade) -> Response {
     if s.zones.snapshot(&id).is_none() {
         return not_found("zone").into_response();
     }
-    upgrade.on_upgrade(move |socket| spectrum_session(id, socket))
+    let pcm = q.pcm == Some(1);
+    upgrade.on_upgrade(move |socket| spectrum_session(id, socket, pcm))
 }
 
-async fn spectrum_session(zone: String, mut socket: WebSocket) {
-    let listener = crate::analyzer::listen(&zone);
+async fn spectrum_session(zone: String, mut socket: WebSocket, pcm: bool) {
+    let listener = if pcm { crate::analyzer::listen_pcm(&zone) } else { crate::analyzer::listen(&zone) };
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
     let (mut last_seq, mut last_rate) = (0u64, 0u32);
     loop {
@@ -2156,12 +2164,16 @@ async fn spectrum_session(zone: String, mut socket: WebSocket) {
                 last_seq = f.seq;
                 if f.rate != last_rate {
                     last_rate = f.rate;
-                    let init = json!({ "type": "init", "rate": f.rate, "edges": crate::analyzer::band_edges(f.rate) });
+                    let init = json!({ "type": "init", "rate": f.rate, "edges": crate::analyzer::band_edges(f.rate), "pcm_samples": if pcm { crate::analyzer::PCM_SAMPLES } else { 0 } });
                     if socket.send(Message::Text(init.to_string().into())).await.is_err() {
                         return;
                     }
                 }
-                let msg = json!({ "type": "frame", "seq": f.seq, "bands": f.bands, "peak_db": f.peak_db, "rms_db": f.rms_db, "ch_peak_db": f.ch_peak_db, "ch_rms_db": f.ch_rms_db, "wave": f.wave });
+                let mut msg = json!({ "type": "frame", "seq": f.seq, "bands": f.bands, "peak_db": f.peak_db, "rms_db": f.rms_db, "ch_peak_db": f.ch_peak_db, "ch_rms_db": f.ch_rms_db, "wave": f.wave });
+                if pcm && !f.pcm.is_empty() {
+                    msg["pcm"] = Value::from(crate::services::base64(&f.pcm));
+                    msg["pcm_samples"] = Value::from(crate::analyzer::PCM_SAMPLES);
+                }
                 if socket.send(Message::Text(msg.to_string().into())).await.is_err() {
                     return;
                 }

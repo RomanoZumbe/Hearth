@@ -52,7 +52,7 @@ server() {
     # Defaults (safe, silent) for every key the suite doesn't set itself.
     for kv in "listen = \"127.0.0.1:$PORT\"" "music_dirs = [\"$WORK/music/$lib\"]" "database = \"$WORK/$SUITE-$$.db\"" \
         "web_root = \"$ROOT/web\"" "themes_dir = \"$ROOT/themes\"" "local_outputs = false" "upnp = false" "mpd = false" "cast = false" \
-        "capture = false" "inputs = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0" "snapcast_announce = false" "mdns_announce = false" "bridge_builds = \"$WORK/no-bridge-builds\""; do
+        "capture = false" "inputs = false" "online_artwork = false" "online_info = false" "online_genres = false" "audio_analysis = false" "endpoint_port = 0" "snapcast_announce = false" "mdns_announce = false" "bridge_builds = \"$WORK/no-bridge-builds\"" "plugins_dir = \"$WORK/no-plugins\""; do
         grep -q "^${kv%% *} " "$cfg" || echo "$kv" >> "$cfg"
     done
     "$BIN" --config "$cfg" > "$WORK/logs/$SUITE-server.log" 2>&1 &
@@ -375,6 +375,8 @@ plugins_dir() { d="$WORK/plugins-$1-$$"; mkdir -p "$d"; cp -r "$ROOT/examples/pl
 suite_plugins() { d=$(plugins_dir api); server basic "null_outputs = 1" "plugins_dir = \"$d\""; run python3 tests/api/plugins.py "$ROOT" "$d"; }
 suite_pluginsgui() { d=$(plugins_dir gui); server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/plugins.mjs web; }
 suite_pluginsafegui() { d=$(plugins_dir safe); server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/plugins.mjs web safe; }
+# the Milkdrop plugin that comes with Hearth (plugins/milkdrop), in a plugins folder of its own
+suite_milkdropgui() { d="$WORK/plugins-md-$$"; mkdir -p "$d"; cp -r "$ROOT/plugins/milkdrop" "$d/"; server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/milkdrop.mjs web "$ROOT"; }
 suite_vujs()     { run node tests/ui/vujs.mjs; }
 suite_zonectlgui() { server basic "null_outputs = 3"; run node tests/ui/zonectl.mjs web; }
 suite_metaedit() {
@@ -638,7 +640,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair pluginpointsgui plugins pluginsgui pluginsafegui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64"

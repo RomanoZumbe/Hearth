@@ -75,7 +75,8 @@ export function activate(hearth) {
 |---|---|
 | `hearth.routes.add(name, { title, icon, nav, render(view, arg) })` | a page at `#/p/<id>/<name>[/<arg>]`, with a nav link when `nav` |
 | `hearth.slots.add(slot, render(ctx))` | content in `player.buttons`, `now.actions`, `now.panel`, `now.overlay`, `album.actions`, `artist.actions`, `queue.actions`, `zone.panel` |
-| `hearth.visualizers.add({ id, name, create(canvas, feed) })` | a Now Playing view; `create` returns `{ frame(dt, t), resize(w, h), destroy() }`; `feed` has `spectrum()`, `levels()`, `wave()`, `zone()`, `item()` |
+| `hearth.visualizers.add({ id, name, waveform, create(canvas, feed) })` | a Now Playing view; `create` returns `{ frame(dt, t), resize(w, h), destroy() }`; `feed` has `spectrum()`, `levels()`, `wave()`, `zone()`, `item()`, and `waveform()` (see below) |
+| `hearth.audio.spectrum(zoneId)` / `.waveform(zoneId)` | a zone's live analysis as an async iterator of frames (`for await … of`, `break` stops it); needs `audio.spectrum` / `audio.waveform` |
 | `hearth.menus.track({ label, icon, run(track) })` | an action on track rows (`track.id`) |
 | `hearth.settings.values()` / `hearth.settings.tab({ title, render(box) })` | its settings; its own Settings tab |
 | `hearth.storage.user` / `.shared` | `get(key)`, `set(key, value)`, `delete(key)`, `keys()`: JSON values (64 KB each), needs `storage` |
@@ -88,3 +89,58 @@ Everything a plugin adds is removed when it is switched off. A plugin that throw
 `activate` is left out, and its error appears in Settings → Plugins.
 
 The example in [`examples/plugins/links`](../examples/plugins/links) uses all of this.
+
+### The live waveform
+
+A visualizer registered with `waveform: true` by a plugin that has the `audio.waveform`
+permission gets the raw waveform of what the zone plays: `feed.waveform()` returns
+`{ left, right, rate, live }`, where `left` and `right` are `Uint8Array`s of the newest 1024
+samples per channel (128 is silence, the same as a Web Audio analyser's byte time-domain data),
+or `null`. The server only sends it while such a view is shown, about 30 times a second, timed
+to when the audio is heard on the speakers (not when it was decoded). The same frames come
+from `hearth.audio.waveform(zoneId)`.
+
+On the wire this is the spectrum WebSocket `/api/zones/{id}/spectrum?pcm=1`: each frame gets
+`pcm` (base64: the left block, then the right block) and `pcm_samples` (1024).
+
+## Milkdrop
+
+Milkdrop draws Winamp's Milkdrop presets in Now Playing. It comes with Hearth, in
+[`plugins/milkdrop`](../plugins/milkdrop), and starts switched off.
+
+**Switching it on.** In Settings → Plugins, switch Milkdrop on. That approves what it asks for:
+the live waveform, and storage for presets and favourites. Then open Now Playing, press the
+Display button and pick **Milkdrop** as the view. A screen with its own appearance profile
+(a Pi kiosk, for example) can use it as its view too, and **F** shows it full window.
+
+**What you see.** butterchurn, a WebGL 2 version of Milkdrop 2, draws the preset with the
+zone's waveform. Because the waveform comes from the server timed to the speakers, the picture
+follows what you hear, even when the browser isn't playing anything itself. When nothing plays,
+the presets keep moving without music. A device without WebGL 2 shows a short note instead.
+
+**Controls.** Over the picture, while Milkdrop is the view:
+
+| | |
+|---|---|
+| ◀ / ▶, or `[` / `]` | previous / next preset |
+| Shuffle, or `\` | a random preset |
+| Heart | add the preset to your favourites (per person) |
+| Shuffle (second) | presets change by themselves, or stay |
+| List | only your favourites |
+| Speaker | always start this zone with this preset (for everyone); again to unpin |
+
+**Settings** (Settings → Plugins → Milkdrop): change presets by themselves, seconds per preset,
+blend time, random order, and light mode. Light mode draws at half the resolution and half the
+frame rate. "Automatic" turns it on for devices with 1 GB of memory or less, such as a Pi 3.
+
+**Presets.** Three presets made for Hearth come with it. Add more on the **Milkdrop** tab in
+Settings: `.milk` files (Milkdrop 1 and 2), converted in the browser, or butterchurn `.json`
+files. Files that can't be used are listed with the reason; the rest are added. Uploaded presets
+are kept on the server for everyone, up to a few hundred (each at most 64 KB once converted).
+Preset packs are around the web, for example the `butterchurn-presets` collection. Hearth
+doesn't ship them, because the presets in them were made by many authors who mostly never
+said whether they may be passed on. Check that you may use a pack before you upload it.
+
+**Licences.** butterchurn 2.6.7 and milkdrop-preset-converter 0.1.2 are MIT and come unchanged
+in `plugins/milkdrop/web/vendor/` with their licence files. The three presets are Hearth's own
+(MIT).
