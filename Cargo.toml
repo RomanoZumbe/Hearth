@@ -19,7 +19,7 @@ parking_lot = { workspace = true }
 roxmltree = "0.21.2"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rtrb = { workspace = true }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "hooks"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 symphonia = { workspace = true }

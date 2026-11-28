@@ -62,6 +62,13 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("devices.serial", "Use the USB devices it names on bridges (and update their firmware)"),
 ];
 
+/// The synchronous hooks a backend may handle (`[backend] hooks`): each is an export
+/// `hook_<name>`. `track_start` / `track_end` only tell (they can't stop anything).
+pub const HOOKS: &[&str] = &["queue_add", "track_start", "track_end", "import", "scan_track", "search"];
+
+/// Who may call a plugin's routes (`[backend] routes`).
+pub const ROUTE_ROLES: &[&str] = &["any", "user", "admin"];
+
 /// Limits of an uploaded zip.
 const ZIP_MAX: usize = 30 << 20;
 const UNZIPPED_MAX: u64 = 60 << 20;
@@ -107,6 +114,12 @@ struct RawBackend {
     wasm: Option<String>,
     #[serde(default)]
     hosts: Vec<String>,
+    /// Synchronous hooks it handles (phase 5; needs the `hooks` permission), see [`HOOKS`].
+    #[serde(default)]
+    hooks: Vec<String>,
+    /// It answers `/api/plugins/<id>/r/…` (its `http` export): who may call them, "any" (anyone
+    /// who may use the plugin), "user" (users and admins) or "admin".
+    routes: Option<String>,
 }
 
 /// One typed setting: the web app builds its form from these.
@@ -145,6 +158,10 @@ pub struct Manifest {
     pub hosts: Vec<String>,
     /// USB serial devices (`vvvv:pppp` / `vvvv:*`) it uses on bridges (`[devices] serial`).
     pub serial: Vec<String>,
+    /// Hooks it handles (`[backend] hooks`).
+    pub hooks: Vec<String>,
+    /// Who may call its routes (`[backend] routes`), None: it has none.
+    pub routes: Option<String>,
     pub settings: Vec<SettingDef>,
 }
 
@@ -263,7 +280,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         None => None,
     };
-    let (wasm, hosts) = match raw.backend {
+    let (wasm, hosts, hooks, routes) = match raw.backend {
         Some(b) => {
             if let Some(w) = &b.wasm {
                 if !safe_rel(w) || !w.ends_with(".wasm") {
@@ -275,9 +292,29 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
                     bail!("backend.hosts: \"{h}\" isn't a host name");
                 }
             }
-            (b.wasm, b.hosts)
+            let mut hooks: Vec<String> = Vec::new();
+            for h in &b.hooks {
+                if !HOOKS.contains(&h.as_str()) {
+                    bail!("backend.hooks: unknown hook \"{h}\" ({})", HOOKS.join(", "));
+                }
+                if !hooks.contains(h) {
+                    hooks.push(h.clone());
+                }
+            }
+            if !hooks.is_empty() && !perms.iter().any(|p| p == "hooks") {
+                bail!("backend.hooks: also ask for the \"hooks\" permission");
+            }
+            if let Some(r) = &b.routes {
+                if !ROUTE_ROLES.contains(&r.as_str()) {
+                    bail!("backend.routes: \"any\", \"user\" or \"admin\"");
+                }
+            }
+            if b.wasm.is_none() && (!hooks.is_empty() || b.routes.is_some()) {
+                bail!("backend: hooks and routes need a wasm module");
+            }
+            (b.wasm, b.hosts, hooks, b.routes)
         }
-        None => (None, vec![]),
+        None => (None, vec![], vec![], None),
     };
     let mut serial: Vec<String> = Vec::new();
     for p in raw.devices.map(|d| d.serial).unwrap_or_default() {
@@ -302,7 +339,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         settings.push(setting(k, v)?);
     }
-    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, serial, settings })
+    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, serial, hooks, routes, settings })
 }
 
 /// A settings value checked against its definition.
@@ -441,6 +478,10 @@ struct Row {
 
 pub struct Plugins {
     dir: PathBuf,
+    /// Hearth's own database file (attached read-only for `library.read`), None in tests.
+    db: Option<PathBuf>,
+    /// Where plugins' own databases live (`<data>/plugin-data/<id>.db`), None in tests.
+    data: Option<PathBuf>,
     conn: Mutex<Connection>,
     found: RwLock<Vec<Found>>,
     /// What the backend runtime reports per plugin (not kept across restarts).
@@ -460,7 +501,14 @@ struct Runtime {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendSpec {
     pub id: String,
+    /// The plugin's folder (its `migrations/`).
+    pub dir: PathBuf,
     pub wasm: PathBuf,
+    pub hooks: Vec<String>,
+    pub routes: Option<String>,
+    /// Its own database file (with `storage`), and Hearth's to attach read-only.
+    pub db: Option<PathBuf>,
+    pub hearth_db: Option<PathBuf>,
     pub permissions: Vec<String>,
     pub hosts: Vec<String>,
     /// Changes when the module, its permissions or its settings change (the runtime restarts it).
@@ -504,7 +552,10 @@ impl Plugins {
         if !has_err {
             conn.execute_batch("ALTER TABLE plugins ADD COLUMN backend_error TEXT NOT NULL DEFAULT ''")?;
         }
-        let p = Arc::new(Plugins { dir, conn: Mutex::new(conn), found: RwLock::new(vec![]), runtime: Mutex::new(HashMap::new()) });
+        let file = db.to_str().is_some_and(|d| d != ":memory:" && !d.is_empty());
+        let hearth_db = file.then(|| std::path::absolute(db).unwrap_or_else(|_| db.to_path_buf()));
+        let data = hearth_db.as_ref().map(|d| d.parent().map(Path::to_path_buf).unwrap_or_default().join("plugin-data"));
+        let p = Arc::new(Plugins { dir, db: hearth_db, data, conn: Mutex::new(conn), found: RwLock::new(vec![]), runtime: Mutex::new(HashMap::new()) });
         p.rescan();
         Ok(p)
     }
@@ -596,6 +647,8 @@ impl Plugins {
                     "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
                     "approved": r.approved, "missing": missing,
                     "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
+                    "hooks": m.hooks, "routes": m.routes,
+                    "data_file": self.data_file(&m.id).filter(|f| f.exists()).map(|f| f.display().to_string()),
                     "devices": { "serial": m.serial },
                     "serial": if m.serial.is_empty() { Value::Null } else { crate::serial::plugin_json(&m.id) },
                     "backend_error": self.backend_error(&m.id),
@@ -748,6 +801,15 @@ impl Plugins {
             c.execute("DELETE FROM plugin_storage WHERE plugin = ?1", [id])?;
         }
         drop(c);
+        // its own database (phase 6) goes with its data
+        if let (false, Some(file)) = (keep_data, self.data_file(id)) {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let f = PathBuf::from(format!("{}{suffix}", file.display()));
+                if f.exists() {
+                    std::fs::remove_file(&f)?;
+                }
+            }
+        }
         self.rescan();
         Ok(true)
     }
@@ -804,10 +866,45 @@ impl Plugins {
                 let md = std::fs::metadata(&wasm).ok()?;
                 let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
                 let settings = Value::Object(Self::values(&m, &r));
-                let fingerprint = format!("{}|{}|{}|{:?}|{}|{}", m.version, md.len(), mtime, m.permissions, m.hosts.join(","), settings);
-                Some(BackendSpec { id: m.id.clone(), wasm, permissions: m.permissions.clone(), hosts: m.hosts.clone(), fingerprint })
+                let fingerprint = format!("{}|{}|{}|{:?}|{}|{}|{:?}|{:?}", m.version, md.len(), mtime, m.permissions, m.hosts.join(","), settings, m.hooks, m.routes);
+                let has = |p: &str| m.permissions.iter().any(|x| x == p);
+                let db = has("storage").then(|| self.data_file(&m.id)).flatten();
+                let hearth_db = (db.is_some() && (has("library.read") || has("history.read"))).then(|| self.db.clone()).flatten();
+                Some(BackendSpec { id: m.id.clone(), dir, wasm, hooks: m.hooks.clone(), routes: m.routes.clone(), db, hearth_db, permissions: m.permissions.clone(), hosts: m.hosts.clone(), fingerprint })
             })
             .collect()
+    }
+
+    /// A plugin's own database file (phase 6), None without a data folder (tests in memory).
+    pub fn data_file(&self, id: &str) -> Option<PathBuf> {
+        valid_id(id).then(|| self.data.as_ref().map(|d| d.join(format!("{id}.db")))).flatten()
+    }
+
+    /// Whether `who` may call a plugin's routes: it is on, has routes, `who` may use it, and has
+    /// the role its manifest asks for. Err: the status and why.
+    pub fn route_allowed(&self, id: &str, who: &Who) -> Result<(), (StatusCode, String)> {
+        let nf = || (StatusCode::NOT_FOUND, format!("no plugin {id} with routes"));
+        let f = self.get(id).ok_or_else(nf)?;
+        let r = self.row(id);
+        let m = Self::usable(&f, &r).ok_or_else(nf)?;
+        let need = m.routes.as_deref().ok_or_else(nf)?;
+        if !may_use(who, &r) {
+            return Err((StatusCode::FORBIDDEN, format!("you may not use the plugin {}", m.name)));
+        }
+        let ok = match need {
+            "admin" => who.is_admin(),
+            "user" => match who {
+                Who::Open | Who::Key => true,
+                Who::User { user, .. } => matches!(user.role, Role::Admin | Role::User),
+                _ => false,
+            },
+            _ => true,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err((StatusCode::FORBIDDEN, format!("only {} may use this", if need == "admin" { "admins" } else { "users" })))
+        }
     }
 
     /// A backend's settings, defaults filled in (the `settings_get` host function).
@@ -956,7 +1053,65 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/plugins/{id}", axum::routing::put(update).delete(remove))
         .route("/api/plugins/{id}/storage/{scope}", get(storage_keys))
         .route("/api/plugins/{id}/storage/{scope}/{key}", get(storage_get).put(storage_put).delete(storage_delete))
+        .route("/api/plugins/{id}/r", axum::routing::any(route_root))
+        .route("/api/plugins/{id}/r/{*rest}", axum::routing::any(route))
         .route("/plugins/{id}/{*path}", get(file))
+}
+
+/// Largest request body a plugin route takes.
+const ROUTE_BODY_MAX: usize = 1 << 20;
+
+async fn route_root(s: State<AppState>, who: axum::Extension<Who>, UrlPath(id): UrlPath<String>, q: axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    plugin_route(s, who, id, String::new(), q, method, headers, body).await
+}
+
+async fn route(s: State<AppState>, who: axum::Extension<Who>, UrlPath((id, rest)): UrlPath<(String, String)>, q: axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    plugin_route(s, who, id, rest, q, method, headers, body).await
+}
+
+/// A plugin's own route (phase 5): checked here (it is on, has routes, who may call them),
+/// then answered by its backend's `http` export.
+#[allow(clippy::too_many_arguments)]
+async fn plugin_route(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, id: String, rest: String, axum::extract::RawQuery(q): axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+    let fail = |code: StatusCode, msg: String| (code, Json(json!({ "error": msg }))).into_response();
+    let Some(p) = s.plugins.as_ref() else { return fail(StatusCode::NOT_FOUND, "plugins are off".into()) };
+    if let Err((code, msg)) = p.route_allowed(&id, &who) {
+        return fail(code, msg);
+    }
+    if body.len() > ROUTE_BODY_MAX {
+        return fail(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large".into());
+    }
+    let (user, role) = match &who {
+        Who::User { user, .. } => (json!({ "id": user.id, "name": user.name }), json!(user.role)),
+        Who::Open | Who::Key => (Value::Null, json!("admin")),
+        Who::Guest => (Value::Null, json!("listener")),
+        Who::Device { label, .. } => (json!({ "device": label }), json!("device")),
+        Who::Nobody => (Value::Null, Value::Null),
+    };
+    let req = json!({
+        "method": method.as_str(),
+        "path": format!("/{rest}"),
+        "query": q.unwrap_or_default(),
+        "content_type": headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or(""),
+        "body": String::from_utf8_lossy(&body),
+        "user": user,
+        "role": role,
+    });
+    match crate::hooks::route(&id, req).await {
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("the plugin didn't answer: {e}")),
+        Ok(v) => {
+            let status = v["status"].as_u64().and_then(|c| StatusCode::from_u16(c as u16).ok()).unwrap_or(StatusCode::OK);
+            let ct = v["content_type"].as_str().unwrap_or("application/json");
+            // only text types: a plugin route can't serve pages that run as Hearth
+            let ct = if ct.starts_with("application/json") || ct.starts_with("text/plain") { ct.to_string() } else { "text/plain; charset=utf-8".into() };
+            let body = match &v["body"] {
+                Value::String(t) => t.clone(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            (status, [(header::CONTENT_TYPE, ct), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string())], body).into_response()
+        }
+    }
 }
 
 async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {

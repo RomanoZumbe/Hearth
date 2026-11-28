@@ -454,3 +454,134 @@ pub mod serial {
         })
     }
 }
+
+// ---------- hooks and routes (phase 5) ----------
+
+/// Synchronous hooks (`[backend] hooks = [...]`, the `hooks` permission). Export
+/// `hook_<name>(input: String) -> FnResult<String>` and answer with one of these; Hearth waits
+/// at most 200 ms for each plugin and goes ahead without it when it is slower or fails.
+///
+/// ```ignore
+/// #[plugin_fn]
+/// pub fn hook_queue_add(input: String) -> FnResult<String> {
+///     let q: Value = serde_json::from_str(&input)?;
+///     if q["items"].as_array().map_or(0, |a| a.len()) > 500 {
+///         return Ok(hooks::veto("that's a lot at once"));
+///     }
+///     Ok(hooks::pass())
+/// }
+/// ```
+pub mod hooks {
+    use super::*;
+
+    /// No change.
+    pub fn pass() -> String {
+        "{}".into()
+    }
+    /// Stop the action (`queue_add`, `import`), with a reason people see.
+    pub fn veto(why: &str) -> String {
+        serde_json::json!({ "veto": why }).to_string()
+    }
+    /// `queue_add`: keep only these items (indices into `items`, in this order).
+    pub fn keep(indices: &[usize]) -> String {
+        serde_json::json!({ "keep": indices }).to_string()
+    }
+    /// `scan_track`: tags to give the track.
+    pub fn tags(names: &[&str]) -> String {
+        serde_json::json!({ "tags": names }).to_string()
+    }
+    /// `search`: results of the plugin's own, (title, subtitle, url); `url` is `https://…` or
+    /// an app link `#/…`.
+    pub fn results(results: &[(&str, &str, &str)]) -> String {
+        let r: Vec<Value> = results.iter().map(|(t, s, u)| serde_json::json!({ "title": t, "subtitle": s, "url": u })).collect();
+        serde_json::json!({ "results": r }).to_string()
+    }
+}
+
+/// A request to one of the plugin's routes (`[backend] routes = "any" | "user" | "admin"`): the
+/// export `http(input: String) -> FnResult<String>` answers `/api/plugins/<id>/r/<path>`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Request {
+    pub method: String,
+    /// Below the plugin's routes: "/album/12".
+    pub path: String,
+    pub query: String,
+    pub content_type: String,
+    pub body: String,
+    /// The person asking (`{"id", "name"}`), or null for guests and devices.
+    pub user: Value,
+    /// "admin", "user", "listener", "device".
+    pub role: String,
+}
+
+impl Request {
+    pub fn parse(input: &str) -> Result<Request, Error> {
+        Ok(serde_json::from_str(input)?)
+    }
+    /// The person's id, when a person asks.
+    pub fn user_id(&self) -> Option<i64> {
+        self.user["id"].as_i64()
+    }
+    /// The body as JSON (Null when empty or not JSON).
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+    /// One query parameter (as given, not decoded).
+    pub fn param(&self, key: &str) -> Option<String> {
+        self.query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.to_string()))
+    }
+}
+
+/// A route's answer: JSON with a status.
+pub fn respond(status: u16, body: &Value) -> String {
+    serde_json::json!({ "status": status, "content_type": "application/json", "body": body.to_string() }).to_string()
+}
+
+/// A route's answer as plain text.
+pub fn respond_text(status: u16, text: &str) -> String {
+    serde_json::json!({ "status": status, "content_type": "text/plain; charset=utf-8", "body": text }).to_string()
+}
+
+// ---------- its own database (phase 6) ----------
+
+#[host_fn("extism:host/user")]
+extern "ExtismHost" {
+    fn hearth_db_exec(sql: String, params: String) -> String;
+    fn hearth_db_query(sql: String, params: String) -> String;
+}
+
+/// The plugin's own SQLite database (with the `storage` permission): its `migrations/NNN-….sql`
+/// run once each, in order, when the backend starts. With `library.read` (and `history.read`
+/// for `plays`) Hearth's library is attached read-only as `hearth`:
+/// `SELECT t.title, r.stars FROM ratings r JOIN hearth.tracks t ON t.id = r.track_id`.
+pub mod db {
+    use super::*;
+
+    /// What a query answered.
+    #[derive(Clone, Debug, Default, Deserialize)]
+    pub struct Rows {
+        pub columns: Vec<String>,
+        pub rows: Vec<Vec<Value>>,
+    }
+
+    impl Rows {
+        /// Each row as an object by column name.
+        pub fn objects(&self) -> Vec<serde_json::Map<String, Value>> {
+            self.rows.iter().map(|r| self.columns.iter().cloned().zip(r.iter().cloned()).collect()).collect()
+        }
+    }
+
+    /// One statement with parameters (`?1`, `?2` … or `?`): how many rows changed, the last id.
+    pub fn exec(sql: &str, params: &[Value]) -> Result<(u64, i64), Error> {
+        let s = checked(unsafe { hearth_db_exec(sql.into(), Value::Array(params.to_vec()).to_string()) }?)?;
+        let v: Value = serde_json::from_str(&s)?;
+        Ok((v["changes"].as_u64().unwrap_or(0), v["last_id"].as_i64().unwrap_or(0)))
+    }
+
+    /// A query (at most 10 000 rows; blobs come as `{"b64": …}`).
+    pub fn query(sql: &str, params: &[Value]) -> Result<Rows, Error> {
+        let s = checked(unsafe { hearth_db_query(sql.into(), Value::Array(params.to_vec()).to_string()) }?)?;
+        Ok(serde_json::from_str(&s)?)
+    }
+}

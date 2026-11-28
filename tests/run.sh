@@ -397,6 +397,22 @@ suite_wasmplugins() {
     export HEARTH_PLAYS_SCALE=10; server basic "null_outputs = 1" "plugins_dir = \"$d\""; unset HEARTH_PLAYS_SCALE
     run python3 tests/api/wasmplugins.py "$WORK/http-fake.json"
 }
+suite_wasmhooks() {
+    if ! "$ROOT/tools/build_wasm_plugins.sh" tests/plugins/hooktest examples/plugins/ratings > "$WORK/logs/wasmhooks-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugins failed, see %s\n' "$SUITE" "$WORK/logs/wasmhooks-build.log"; return
+    fi
+    d="$WORK/plugins-hooks-$$"; mkdir -p "$d"
+    for p in tests/plugins/hooktest examples/plugins/ratings; do
+        n=$(basename "$p"); mkdir -p "$d/$n"; cp "$ROOT/$p/plugin.toml" "$ROOT/$p/plugin.wasm" "$d/$n/"
+        for sub in web migrations; do [ -d "$ROOT/$p/$sub" ] && cp -r "$ROOT/$p/$sub" "$d/$n/"; done
+    done
+    # its own copy of the library: the test changes a file and imports an album into it
+    lib="hooks-$$"; cp -r "$WORK/music/basic" "$WORK/music/$lib"; staging="$WORK/staging-$SUITE-$$"
+    export HEARTH_TEST_DRAFTS=1 HEARTH_PLAYS_SCALE=10
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "plugins_dir = \"$d\"" "staging_dir = \"$staging\""
+    unset HEARTH_TEST_DRAFTS HEARTH_PLAYS_SCALE
+    run python3 tests/api/wasmhooks.py "$WORK/music/$lib" "$WORK"
+}
 suite_vujs()     { run node tests/ui/vujs.mjs; }
 suite_zonectlgui() { server basic "null_outputs = 3"; run node tests/ui/zonectl.mjs web; }
 suite_metaedit() {
@@ -688,7 +704,7 @@ suite_localmedia() {
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins knob"
+docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins wasmhooks knob"
 SUITES=${*:-$ALL}
 
 say "unit tests"

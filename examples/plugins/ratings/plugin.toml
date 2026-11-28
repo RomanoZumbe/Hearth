@@ -1,0 +1,16 @@
+# Example Hearth plugin (plugins plan, phase 6): star ratings for albums, per person, kept in the
+# plugin's own database and joined with Hearth's library (attached read-only). The album page
+# shows them (a slot); the backend's routes read and store them.
+id = "ratings"
+name = "Ratings"
+version = "1.0.0"
+hearth = 1
+description = "Rate albums with one to five stars: everyone's average and your own on the album page."
+permissions = ["storage", "library.read"]
+
+[frontend]
+entry = "web/main.js"
+
+[backend]
+wasm = "plugin.wasm"
+routes = "any"

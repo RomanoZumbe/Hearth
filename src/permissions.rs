@@ -226,6 +226,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/eq/assignments"
         || path.starts_with("/api/changelog")
         || path.starts_with("/api/plugins/{id}/storage")
+        || path.starts_with("/api/plugins/{id}/r")
         || path.starts_with("/api/serial")
         || path.starts_with("/api/links")
         || path.starts_with("/api/linked")

@@ -59,8 +59,23 @@
 //! same queue as events, so a backend handles one thing at a time; ports and level
 //! subscriptions end with the instance (a failure, a restart, switching the plugin off).
 //!
-//! Deferred from phase 5: synchronous hooks (queue_add, track_start, import, scan, search)
-//! and plugin HTTP routes.
+//! Phase 5, synchronous calls: **hooks** (`crate::hooks`: exports `hook_<name>`, answered
+//! within 200 ms or skipped) and **routes** (`/api/plugins/<id>/r/…` → the export `http`,
+//! `{"method", "path", "query", "content_type", "body", "user", "role"}` →
+//! `{"status", "content_type", "body"}`). They wait in the same queue as everything else, so a
+//! busy backend makes a hook skip, never Hearth wait long.
+//!
+//! Phase 6, **its own database** (with `storage`): `<data>/plugin-data/<id>.db`, its
+//! `migrations/NNN*.sql` run once each, in order, when the backend starts. With `library.read`
+//! or `history.read` Hearth's database is attached **read-only** as `hearth`, and an SQLite
+//! authorizer lets the plugin read only [`HEARTH_TABLES`] there (`plays` with `history.read`):
+//! users, sessions, settings, keys and credentials stay out of reach, and nothing in `hearth`
+//! can be written. ATTACH, DETACH and most pragmas are refused.
+//!
+//! | function | permission | does |
+//! |---|---|---|
+//! | `hearth_db_exec(sql, params)` | `storage` | one statement with `params` (a JSON array) → `{"changes", "last_id"}` |
+//! | `hearth_db_query(sql, params)` | `storage` | → `{"columns": […], "rows": [[…], …]}` (at most 10 000 rows; blobs as `{"b64": …}`) |
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -109,19 +124,34 @@ struct Runner {
     stop: Arc<AtomicBool>,
     dropped: Arc<AtomicU64>,
     wants_events: bool,
+    /// Hooks it handles (phase 5).
+    hooks: Vec<String>,
 }
+
+/// What a synchronous call answers: the export's output, or why there is none.
+type Reply = Result<String, String>;
 
 enum Job {
     Event(Arc<str>),
     /// A pushed call: an export (`on_serial`, `on_levels`) with its JSON.
     Call { export: &'static str, input: String },
+    /// A call someone waits for (a hook, a route): the answer goes back on `reply`.
+    Request { export: &'static str, input: String, reply: SyncSender<Reply> },
     Stop,
+}
+
+/// The running runtime, for hooks and routes (`crate::hooks`).
+static HOST: std::sync::OnceLock<Arc<Host>> = std::sync::OnceLock::new();
+
+pub fn host() -> Option<Arc<Host>> {
+    HOST.get().cloned()
 }
 
 /// Start the runtime: backends of plugins that are on start now, and follow every change.
 /// Called from within the tokio runtime (zone and library calls are made through it).
 pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path, lib: Arc<Library>) -> Arc<Host> {
     let host = Arc::new(Host { plugins, events: events.clone(), cache: cache_config(data_dir), runners: Mutex::new(HashMap::new()), lib, rt: tokio::runtime::Handle::current() });
+    let _ = HOST.set(host.clone());
     host.sync();
     let h = host.clone();
     let mut rx = events.subscribe();
@@ -178,7 +208,7 @@ impl Host {
             let dropped = Arc::new(AtomicU64::new(0));
             let wants_events = spec.permissions.iter().any(|p| p == "events");
             let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop: stop.clone(), dropped: dropped.clone(), lib: self.lib.clone(), rt: self.rt.clone(), jobs: tx.clone() };
-            let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events };
+            let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events, hooks: spec.hooks.clone() };
             let id = spec.id.clone();
             match std::thread::Builder::new().name(format!("plugin-{}", spec.id)).spawn(move || worker.run(rx)) {
                 Ok(_) => {
@@ -187,6 +217,48 @@ impl Host {
                 Err(e) => tracing::warn!("plugin {id}: couldn't start its backend: {e}"),
             }
         }
+    }
+
+    /// The plugins whose running backends handle `hook`, in the order of their ids.
+    pub fn with_hook(&self, hook: &str) -> Vec<String> {
+        let mut v: Vec<String> = self.runners.lock().iter().filter(|(_, r)| r.hooks.iter().any(|h| h == hook)).map(|(id, _)| id.clone()).collect();
+        v.sort();
+        v
+    }
+
+    /// Call `export` of a plugin's backend and wait for its answer, at most `timeout`. A backend
+    /// that is busy (its queue full) or slower counts as no answer; the call itself still runs.
+    pub fn request(&self, plugin: &str, export: &'static str, input: String, timeout: Duration) -> Reply {
+        let (reply, answer) = sync_channel(1);
+        {
+            let runners = self.runners.lock();
+            let r = runners.get(plugin).ok_or("its backend isn't running")?;
+            match r.tx.try_send(Job::Request { export, input, reply }) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => return Err("its backend is busy".into()),
+                Err(TrySendError::Disconnected(_)) => return Err("its backend stopped".into()),
+            }
+        }
+        match answer.recv_timeout(timeout) {
+            Ok(r) => r,
+            Err(RecvTimeoutError::Timeout) => Err(format!("too slow (more than {} ms)", timeout.as_millis())),
+            Err(RecvTimeoutError::Disconnected) => Err("its backend stopped".into()),
+        }
+    }
+
+    /// Call `export` without waiting (a hook that only tells); dropped when the backend is busy.
+    pub fn tell(&self, plugin: &str, export: &'static str, input: String) {
+        if let Some(r) = self.runners.lock().get(plugin) {
+            if r.tx.try_send(Job::Call { export, input }).is_err() {
+                r.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// A line in a plugin's log (Settings → Plugins), e.g. a skipped hook.
+    pub fn note(&self, plugin: &str, line: String) {
+        tracing::info!("plugin {plugin}: {line}");
+        self.plugins.backend_log(plugin, line);
     }
 
     fn fan_out(&self, ev: &Event) {
@@ -239,6 +311,8 @@ struct Ctx {
     ports: HashMap<u32, Arc<crate::serial::Port>>,
     /// The zone whose levels go to `on_levels`, and the flag that ends that feed.
     levels: Option<(String, Arc<AtomicBool>)>,
+    /// Its own database (phase 6), opened when the instance starts.
+    db: Option<rusqlite::Connection>,
 }
 
 impl Ctx {
@@ -356,6 +430,25 @@ impl Worker {
                             Ok(())
                         }
                     }
+                    Some(Job::Request { export, input, reply }) => {
+                        if plugin.function_exists(export) {
+                            calls += 1;
+                            match plugin.call::<&str, String>(export, &input) {
+                                Ok(out) => {
+                                    let _ = reply.send(Ok(out));
+                                    Ok(())
+                                }
+                                Err(e) => {
+                                    let e = format!("{export}: {e:#}");
+                                    let _ = reply.send(Err(short_error(&e)));
+                                    Err(e)
+                                }
+                            }
+                        } else {
+                            let _ = reply.send(Err(format!("it has no {export}")));
+                            Ok(())
+                        }
+                    }
                     None => {
                         // every schedule that is due, each once
                         let now = Instant::now();
@@ -423,7 +516,15 @@ impl Worker {
         let bytes = std::fs::read(&self.spec.wasm)?;
         // HTTP goes through hearth_http (which refuses instead of trapping), never Extism's own
         let manifest = Manifest::new([Wasm::data(bytes)]).with_memory_max(MEMORY_MB * 16).with_timeout(CALL_TIMEOUT).disallow_all_hosts();
+        let db = match &self.spec.db {
+            Some(file) => {
+                let has = |p: &str| self.spec.permissions.iter().any(|x| x == p);
+                Some(open_db(file, &self.spec.dir, self.spec.hearth_db.as_deref(), has("library.read"), has("history.read")).map_err(|e| anyhow::anyhow!("its database: {e}"))?)
+            }
+            None => None,
+        };
         let ctx = Ctx {
+            db,
             id: self.spec.id.clone(),
             permissions: self.spec.permissions.clone(),
             hosts: self.spec.hosts.clone(),
@@ -492,6 +593,8 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_serial_close", 1, &data, hearth_serial_close),
         func("hearth_serial_flash", 3, &data, hearth_serial_flash),
         func("hearth_serial_flash_status", 1, &data, hearth_serial_flash_status),
+        func("hearth_db_exec", 2, &data, hearth_db_exec),
+        func("hearth_db_query", 2, &data, hearth_db_query),
     ]
 }
 
@@ -964,6 +1067,216 @@ host_fn!(hearth_serial_flash_status(data: Ctx; device: String) -> String {
         match crate::serial::flash_status(&device) {
             Some(f) if f.plugin == c.id => json!(f).to_string(),
             _ => "null".into(),
+        }
+    })
+});
+
+// ---------- phase 6: its own database ----------
+
+/// What a plugin may read in Hearth's database (attached as `hearth`): with `library.read`…
+pub const HEARTH_TABLES: &[&str] = &["artists", "albums", "tracks", "track_artists", "tags", "tag_links", "tag_categories", "playlists", "playlist_tracks", "favorites", "origins"];
+/// …and with `history.read`.
+pub const HISTORY_TABLES: &[&str] = &["plays"];
+/// Pragmas a plugin may use on its own database.
+const SAFE_PRAGMAS: &[&str] = &["table_info", "table_xinfo", "index_list", "index_info", "foreign_keys", "foreign_key_list", "user_version"];
+/// The largest a plugin's database may grow (pages of 4 KiB): 256 MiB.
+const DB_MAX_PAGES: i64 = 65_536;
+/// Rows a query answers at most, and how long one statement may run.
+const DB_ROWS_MAX: usize = 10_000;
+const DB_TIME: Duration = Duration::from_secs(2);
+
+/// The SQLite authorizer of a plugin's connection: its own database freely (no ATTACH, few
+/// pragmas), Hearth's only to read, and there only the tables its permissions name.
+fn authorize(ctx: rusqlite::hooks::AuthContext<'_>, lib: bool, hist: bool) -> rusqlite::hooks::Authorization {
+    use rusqlite::hooks::{AuthAction as A, Authorization as Z};
+    let hearth = ctx.database_name == Some("hearth");
+    match ctx.action {
+        A::Attach { .. } | A::Detach { .. } => Z::Deny,
+        A::Pragma { pragma_name, .. } => {
+            if !hearth && SAFE_PRAGMAS.contains(&pragma_name.to_ascii_lowercase().as_str()) {
+                Z::Allow
+            } else {
+                Z::Deny
+            }
+        }
+        A::Read { table_name, .. } if hearth => {
+            if (lib && HEARTH_TABLES.contains(&table_name)) || (hist && HISTORY_TABLES.contains(&table_name)) {
+                Z::Allow
+            } else {
+                Z::Deny
+            }
+        }
+        A::Function { function_name } if function_name.eq_ignore_ascii_case("load_extension") => Z::Deny,
+        A::Select | A::Read { .. } | A::Function { .. } | A::Transaction { .. } | A::Savepoint { .. } | A::Recursive => Z::Allow,
+        // anything that would change Hearth's data or schema
+        _ if hearth => Z::Deny,
+        _ => Z::Allow,
+    }
+}
+
+/// A path as an SQLite URI (`file:` with the characters URIs reserve escaped).
+fn sqlite_uri(p: &Path, query: &str) -> String {
+    let mut out = String::from("file:");
+    for b in p.to_string_lossy().bytes() {
+        match b {
+            b'%' | b'?' | b'#' | b' ' => out.push_str(&format!("%{b:02X}")),
+            _ => out.push(b as char),
+        }
+    }
+    out.push('?');
+    out.push_str(query);
+    out
+}
+
+/// Open (create) a plugin's database: run its migrations, attach Hearth's read-only, guard it.
+fn open_db(file: &Path, dir: &Path, hearth: Option<&Path>, lib: bool, hist: bool) -> Result<rusqlite::Connection, String> {
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut conn = rusqlite::Connection::open(file).map_err(|e| e.to_string())?;
+    conn.busy_timeout(Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    conn.pragma_update(None, "max_page_count", DB_MAX_PAGES).map_err(|e| e.to_string())?;
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS _hearth_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)").map_err(|e| e.to_string())?;
+    let guard = move |c: &mut rusqlite::Connection| c.authorizer(Some(move |ctx: rusqlite::hooks::AuthContext<'_>| authorize(ctx, lib, hist)));
+    // without its guard, the connection isn't handed to the plugin at all
+    guard(&mut conn).map_err(|e| e.to_string())?;
+    run_migrations(&conn, &dir.join("migrations"))?;
+    if let Some(h) = hearth {
+        // our own ATTACH (the authorizer refuses the plugin's)
+        conn.authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>).map_err(|e| e.to_string())?;
+        let r = conn.execute("ATTACH DATABASE ?1 AS hearth", [sqlite_uri(h, "mode=ro")]);
+        guard(&mut conn).map_err(|e| e.to_string())?;
+        r.map_err(|e| format!("Hearth's library can't be attached: {e}"))?;
+    }
+    Ok(conn)
+}
+
+/// `migrations/NNN-name.sql`, each run once (in a transaction), in the order of their numbers.
+fn run_migrations(conn: &rusqlite::Connection, dir: &Path) -> Result<(), String> {
+    let mut files: Vec<(i64, String, PathBuf)> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".sql") {
+                continue;
+            }
+            let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let Ok(v) = digits.parse::<i64>() else { return Err(format!("migrations/{name}: the name must start with its number (001-…)")) };
+            if files.iter().any(|(x, _, _)| *x == v) {
+                return Err(format!("migrations: two files numbered {v}"));
+            }
+            files.push((v, name, e.path()));
+        }
+    }
+    files.sort();
+    let done: Vec<i64> = {
+        let mut st = conn.prepare("SELECT version FROM _hearth_migrations").map_err(|e| e.to_string())?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    for (v, name, path) in files {
+        if done.contains(&v) {
+            continue;
+        }
+        let sql = std::fs::read_to_string(&path).map_err(|e| format!("migrations/{name}: {e}"))?;
+        let r = conn.execute_batch(&format!("BEGIN; {sql}\n; INSERT INTO _hearth_migrations(version, name, applied_at) VALUES ({v}, '{}', strftime('%s','now')); COMMIT;", name.replace('\'', "''")));
+        if let Err(e) = r {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(format!("migrations/{name}: {e}"));
+        }
+    }
+    Ok(())
+}
+
+/// JSON parameters (an array) as SQLite values.
+fn sql_params(params: &str) -> Result<Vec<rusqlite::types::Value>, String> {
+    use rusqlite::types::Value as V;
+    if params.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let v: Value = serde_json::from_str(params).map_err(|_| "params: a JSON array".to_string())?;
+    let arr = v.as_array().ok_or("params: a JSON array")?;
+    Ok(arr
+        .iter()
+        .map(|p| match p {
+            Value::Null => V::Null,
+            Value::Bool(b) => V::Integer(*b as i64),
+            Value::Number(n) => n.as_i64().map(V::Integer).unwrap_or_else(|| V::Real(n.as_f64().unwrap_or(0.0))),
+            Value::String(s) => V::Text(s.clone()),
+            other => match other.get("b64").and_then(|b| b.as_str()).and_then(crate::services::unbase64) {
+                Some(bytes) => V::Blob(bytes),
+                None => V::Text(other.to_string()),
+            },
+        })
+        .collect())
+}
+
+fn sql_json(v: rusqlite::types::ValueRef<'_>) -> Value {
+    use rusqlite::types::ValueRef as R;
+    match v {
+        R::Null => Value::Null,
+        R::Integer(i) => json!(i),
+        R::Real(f) => json!(f),
+        R::Text(t) => json!(String::from_utf8_lossy(t)),
+        R::Blob(b) => json!({ "b64": crate::services::base64(b) }),
+    }
+}
+
+/// One statement on a plugin's database, stopped after [`DB_TIME`].
+fn with_db<R>(c: &mut Ctx, f: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<R>) -> Result<R, String> {
+    if !c.may("storage") {
+        return Err("needs the storage permission".into());
+    }
+    let db = c.db.as_mut().ok_or("it has no database")?;
+    let deadline = Instant::now() + DB_TIME;
+    db.progress_handler(10_000, Some(move || Instant::now() > deadline)).map_err(|e| e.to_string())?;
+    let r = f(db);
+    let _ = db.progress_handler(0, None::<fn() -> bool>);
+    r.map_err(|e| match e {
+        rusqlite::Error::SqliteFailure(ref f, _) if f.code == rusqlite::ErrorCode::OperationInterrupted => format!("the statement took longer than {} s", DB_TIME.as_secs()),
+        rusqlite::Error::SqliteFailure(ref f, _) if f.code == rusqlite::ErrorCode::AuthorizationForStatementDenied => format!("not allowed: {e}"),
+        _ => e.to_string(),
+    })
+}
+
+host_fn!(hearth_db_exec(data: Ctx; sql: String, params: String) -> String {
+    with_ctx_mut(&data, |c| {
+        let params = match sql_params(&params) {
+            Ok(p) => p,
+            Err(e) => return format!("error: {e}"),
+        };
+        match with_db(c, |db| {
+            let n = db.prepare(&sql)?.execute(rusqlite::params_from_iter(params.iter()))?;
+            Ok((n, db.last_insert_rowid()))
+        }) {
+            Ok((n, id)) => json!({ "changes": n, "last_id": id }).to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+host_fn!(hearth_db_query(data: Ctx; sql: String, params: String) -> String {
+    with_ctx_mut(&data, |c| {
+        let params = match sql_params(&params) {
+            Ok(p) => p,
+            Err(e) => return format!("error: {e}"),
+        };
+        match with_db(c, |db| {
+            let mut st = db.prepare(&sql)?;
+            let columns: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+            let n = columns.len();
+            let mut rows = st.query(rusqlite::params_from_iter(params.iter()))?;
+            let mut out: Vec<Value> = Vec::new();
+            while let Some(r) = rows.next()? {
+                if out.len() >= DB_ROWS_MAX {
+                    break;
+                }
+                out.push(Value::Array((0..n).map(|i| r.get_ref(i).map(sql_json).unwrap_or(Value::Null)).collect()));
+            }
+            Ok(json!({ "columns": columns, "rows": out }))
+        }) {
+            Ok(v) => v.to_string(),
+            Err(e) => format!("error: {e}"),
         }
     })
 });
