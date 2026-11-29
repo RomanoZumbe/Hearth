@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phases 5–8 planned
+Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phase 5 done (2026-11-29): CI on GitHub Actions; phases 6–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -460,6 +460,30 @@ You want:
    - The `local` suite group in `run.sh`.
    - Caching.
    - The first green run on GitHub, after your OK to push the workflow.
+
+   **Done, as built (2026-11-29, branch `ci-setup`):**
+   - **`.github/workflows/ci.yml`** on every push and pull request:
+     - *Build and unit tests* (release build, `cargo test --workspace --lib`, binaries kept as an
+       artifact for the suites), about 3 minutes warm (7½ cold), cached with `Swatinem/rust-cache`;
+     - *Checks*: `tools/check_versions.sh`, `node --check` on the web scripts, rustfmt and clippy
+       report-only (the code isn't rustfmt-formatted: about 600 places even at width 200; whether
+       to adopt rustfmt is your call);
+     - *Suites 1/5…5/5* (`HEARTH_CI=1 HEARTH_DOCKER=0 HEARTH_SHARD=i/5`, 6½–9½ minutes each)
+       and *Suites that need Docker* (8½ minutes). Failed jobs upload their logs.
+     - About 13 minutes wall time per push.
+   - **`tests/run.sh`**: `--list`, `HEARTH_SHARD`, `HEARTH_CI` (the `local` group),
+     `HEARTH_DOCKER=0|only`, `HEARTH_SKIP_BUILD`, `HEARTH_SKIP_UNIT`; `fake()` waits until the
+     fake listens. Documented in `tests/README.md`.
+   - **The `local` group** (left out in CI): the qemu/arm64 suites, `groupsync` (millisecond
+     sync on shared runners) and `cast` (its fake Cast device sometimes got no audio in its
+     measuring window on the runners, twice in eight runs, also after a fix; passes locally).
+   - **Real bugs CI found and fixed:** "database is locked" between the library's and the
+     settings' connections (busy timeout, IMMEDIATE transactions); a failed scan never reported
+     its end (clients showed "scanning"); a bridge card's mixer level arriving during setup was
+     lost (slider at 100); History filters could show an older answer.
+   - **Test fixes:** four fakes saved their state from several threads through one temp file;
+     slow-start tolerance in flac/cast; stale snapshots in party, activitygui, thisbrowsergui;
+     millisecond rounding in mpd; the flac tool installed.
 
 6. **GitHub Actions: releases.**
    - `release.yml`: binaries, plugins, Docker images (GHCR), APK (debug-signed until the key

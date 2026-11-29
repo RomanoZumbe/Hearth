@@ -44,8 +44,10 @@ HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release
   `roomcorrection`, `roomcorrectiongui`) need Docker: a headless browser for the screenshots and
   the WASM plugin builds. Without Docker they're left out.
 - **The "local" group** runs only on a developer's machine and is left out with `HEARTH_CI=1`:
-  the Pi builds under qemu (`*arm64`, only present after `tools/build_arm64.sh`) and `groupsync`,
-  which checks sync to a few milliseconds and needs an unloaded machine.
+  the Pi builds under qemu (`*arm64`, only present after `tools/build_arm64.sh`), `groupsync`,
+  which checks sync to a few milliseconds and needs an unloaded machine, and `cast`, whose fake
+  Cast device on GitHub's runners sometimes receives no audio in its two-second measuring window
+  (twice in eight runs, also after waiting for the first bytes; it passes reliably locally).
 - **GitHub Actions** (`.github/workflows/ci.yml`) builds once, runs the unit tests, then the
   suites in five parallel shards with `HEARTH_CI=1 HEARTH_DOCKER=0`, plus one job for the Docker
   suites. Failed jobs upload their logs as an artifact. The HA suites set up their own venv

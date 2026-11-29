@@ -822,7 +822,7 @@ esac
 # The "local" group: suites only for this machine, left out with HEARTH_CI=1. The Pi builds
 # under qemu, and suites that measure timing closely (sync within milliseconds, buffers riding
 # out stalls), which shared CI runners with 2-4 cores can't hold reliably.
-LOCAL="bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64 groupsync"
+LOCAL="bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64 groupsync cast"
 if [ -n "${HEARTH_CI:-}" ]; then
     keep=""; for t in $ALL; do case " $LOCAL " in *" $t "*) ;; *) keep="$keep $t" ;; esac; done; ALL=$keep
 fi
