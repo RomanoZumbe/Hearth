@@ -61,6 +61,7 @@ hearth.slots.add("album.actions", (ctx) => h("button", { class: "btn small" }, "
 | `artist.actions` | an artist page's buttons | `{ artist: { id, name }, albums }` |
 | `queue.actions` | the queue page's header | `{ zone }` |
 | `zone.panel` | the zone panel | `{ zone }` |
+| `foryou.rows` | under the rows on **For you** (the start page) | `{}` |
 
 `item` is what the zone plays (as in the zone's `now_playing`).
 

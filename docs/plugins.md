@@ -83,6 +83,12 @@ gets `{output}`). The Room correction plugin ([`plugins/roomcorrection`](../plug
 see [measuring](room-correction.md#measuring-and-correcting-the-room-correction-plugin)) uses
 all of this; its signal processing is a plain Rust crate (`plugins/roomcorrection/dsp`).
 
+## Mixes
+
+Mixes adds mixes from your listening, mood mixes, smart playlists and a radio that keeps going to
+**For you**. It comes with Hearth, in [`plugins/mixes`](../plugins/mixes), and starts switched
+off. See [mixes, smart playlists and radio](for-you.md).
+
 ## Milkdrop
 
 Milkdrop draws Winamp's Milkdrop presets in Now Playing. It comes with Hearth, in

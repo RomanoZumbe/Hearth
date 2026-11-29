@@ -15,7 +15,7 @@ USB connection through.
 | Turn | Volume of its zone, in steps (faster turns take bigger steps). Zone limits apply. |
 | Press | Play / pause |
 | Double press | Next track |
-| Long press | The menu: play/pause, next, previous, **Zone** (which zone it controls), favourite albums, playlists, radio, inputs |
+| Long press | The menu: play/pause, next, previous, **Zone** (which zone it controls), favourite albums, playlists, **For you** (the [Mixes](for-you.md) plugin's mixes, when it is on), radio, inputs |
 | Swipe left / right | Next / previous track |
 
 In the menu, **Drive the screen** appears when the knob's bridge also shows Hearth on a screen

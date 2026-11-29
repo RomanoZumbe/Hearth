@@ -1,0 +1,20 @@
+[package]
+name = "mixes"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hearth-plugin = { path = "../../crates/hearth-plugin" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+
+# its own workspace (built by tools/build_wasm_plugins.sh)
+[workspace]

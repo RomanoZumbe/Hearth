@@ -37,7 +37,7 @@ for _ in $(seq 1 60); do
 done
 check "it scanned /music ($n tracks)" $ok
 plugins=$(curl -fsS "$URL/api/plugins" | python3 -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["plugins"])))')
-[ "$plugins" = "knob mcp milkdrop roomcorrection" ]; check "the plugins that come with it: $plugins" $?
+[ "$plugins" = "knob mcp milkdrop mixes roomcorrection" ]; check "the plugins that come with it: $plugins" $?
 backend=$(curl -fsS "$URL/api/plugins" | python3 -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["plugins"] if p.get("backend"))))')
 [ "$backend" = "knob mcp roomcorrection" ]; check "…with their WASM backends: $backend" $?
 curl -fsS "$URL/" | grep -q "<title>"; check "the web app is served" $?

@@ -83,6 +83,7 @@ audio feeds may do.
 | `hosts` | host names the server part's HTTP may reach (needs `http`); `"*.example.org"` allows subdomains |
 | `hooks` | any of `queue_add`, `track_start`, `track_end`, `import`, `scan_track`, `search` (needs `hooks`); see [hooks](backend.md#hooks) |
 | `routes` | `"any"`, `"user"` or `"admin"`: it answers `/api/plugins/<id>/r/…`, and who may call them; see [routes](backend.md#routes) |
+| `foryou` | `true`: it adds rows to **For you** (needs `routes`); its routes answer `GET /foryou` and `GET /foryou/<item>/tracks`, see [For you rows](backend.md#for-you-rows) |
 
 Hooks and routes need a `wasm` module.
 

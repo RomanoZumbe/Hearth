@@ -28,6 +28,9 @@ People who are logged in get **For you** rows above the albums:
   tags with your favourites and most played artists (at most two per artist).
 - **New from artists you like:** albums added in the last 30 days by artists you play.
 
+With the **Mixes** plugin on, For you also has your mixes, mood mixes, smart playlists and radio:
+see [mixes, smart playlists and radio](for-you.md).
+
 ## An album
 
 ![An album page](images/album.png)

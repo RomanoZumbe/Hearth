@@ -1,6 +1,6 @@
 # Plan: automatic playlists
 
-Status: **phase 1 done** (2026-11-29: sound features and moods as data); phases 2–6 planned. Split into core + the `plugins/mixes` plugin on 2026-11-29.
+Status: **done** (2026-11-29: phase 1 sound features and moods as data; phases 2–6 the For You slot, the Mixes plugin with smart playlists, mixes, mood mixes and radio, the docs). Split into core + the `plugins/mixes` plugin on 2026-11-29.
 
 ## Context
 From your list of ideas (cluster C): playlists that make and update themselves.
@@ -278,6 +278,85 @@ From your list of ideas (cluster C): playlists that make and update themselves.
 6. **Documentation.** `docs/for-you.md` (mixes, smart playlists, radio, moods, the search
    fields; that they come from the Mixes plugin), docs/search.md, docs/library.md,
    docs/plugins (the new slot and read paths), README (docs-after-plans).
+
+   **Done, as built (2026-11-29), phases 2–6:**
+   - **Phase 2, core** (`src/plugins.rs`, `src/permissions.rs`, `src/api.rs`, `src/wasmhost.rs`,
+     `web/plugins.js`, `web/app.js`):
+     - Manifest `[backend] foryou = true` (needs `routes`). Hearth asks such a plugin's routes
+       `GET /foryou` (rows) and `GET /foryou/<item>/tracks`, **as the person looking**, through
+       the same checks as `/api/plugins/<id>/r/…` (`call_route`).
+     - `GET /api/foryou/plugins` (all rows, a failing plugin left out),
+       `GET /api/foryou/plugins/<id>/<item>/tracks`, and
+       `POST /api/foryou/plugins/<id>/<item>/play {zone, mode, shuffle}`: the tracks from the
+       plugin, queued **with the caller's rights** (zone limits, party requests). An answer
+       with `radio` then gets `POST /radio/follow`, unless party mode made it a request.
+     - `/api/query?fav_of=<user>`, for plugin principals only: `is:fav` for a smart
+       playlist's owner.
+     - `track_analysis` added to the plugin database's readable tables, so the sound
+       features are there once phase 1 lands.
+     - Web: the `foryou.rows` slot; plugin rows on For you as cards with a mosaic of four
+       covers, play, shuffle, and "Keep as playlist" (done in the browser as the person, so
+       the plugin needs no `library.write`).
+     - Home Assistant: For you lists plugin rows as folders (`hearth://foryou/plugin:<p>:<row>`);
+       items play whole (`hearth://foryouplugin/<p>/<item>`).
+     - Knob: a **For you** menu entry. It plays an item's tracks with `zones::post`, without
+       radio top-ups.
+   - **Phases 3–5, `plugins/mixes`** (Rust → WASM, its own workspace, in CI's rustfmt loop
+     and the Docker image):
+     - **Manifest:** `storage`, `library.read`, `history.read`, `zones.read`,
+       `zones.control`, `events`. Settings: tracks per mix, mood mixes on/off, radio batch.
+       `routes = "any"`, so listeners, guests and the knob get rows; the routes that change
+       something check roles themselves.
+     - **Data:** the library (tracks, artists, genres plus genre tags, features when there)
+       is loaded from the `hearth` schema, in pages, per instance; it's dropped after a scan
+       and at the nightly run. Its own tables: `smartlists`, `mixes`, `radios`.
+     - **Smart playlists:** a search through `/api/query` (with `fav_of`), then a sort
+       (random, title, artist, added, year, plays, least played, tempo) and count/minute
+       limits.
+       - Private or shared. Only the owner (or an admin) changes one. A bad search is
+         refused with the search's own message.
+       - Web: an editor with a live preview, and a manager (edit, delete).
+     - **Mixes** per person, and 0 for the household:
+       - On repeat (≥ 2 plays in 30 days);
+       - Forgotten favourites (≥ 3 plays or a favourite, none in 90 days);
+       - Discover (≤ 1 play, scored by your genre weights);
+       - Daily mixes 1–3 (your top three genres, about 3 favourites to 2 fresh);
+       - moods Calm/Focus/Energetic/Party (Hearth's moods once analysed, genre words before).
+       - Rules: no track twice; no artist three in a row unless only that artist is left;
+         often-skipped tracks out.
+       - Made when missing or older than 20 h, nightly at 04:00 for everyone who listened,
+         or on `POST /refresh`. Picks are seeded per day, so they're stable within a day.
+     - **Radio:** a profile of the seed (artists, genres, era, tempo/energy when known), plus
+       the last five played (drift) and "more like this". Minus "less like this" and early
+       skips. Plus co-listening (plays within two hours, by anyone). Plus a little noise.
+       - No repeats (the last 200). Variety against the two before.
+       - Tops up 10 tracks when fewer than 5 are left (`on_event` zone changes).
+       - It stops when something else plays, the zone refuses, or party mode turns the
+         addition into a request.
+       - `follow` and `steer` are for users and admins only.
+       - Web: "Start radio" in the track actions, "Radio" on album and artist pages,
+         More / Less like this on Now Playing while a radio follows the zone.
+   - **Phase 6, docs:** `docs/for-you.md` (new), `docs/plugins.md` (Mixes),
+     `docs/plugins/{manifest,frontend-api,backend,database}.md` (the `foryou` flag, the
+     slot, For you rows, `track_analysis`), and links from library, Home Assistant, knob and
+     the docs index.
+   - **Tests:** `mixes` (API), `mixesgui` (UI), `mixesha` (HA media browser), on the new
+     "mixes" test library from `tests/gen_music.sh`. The knob suite's menu check still holds.
+   - **Decisions (conservative, yours to change):**
+     - `routes = "any"` instead of "users", so the knob, Home Assistant and listeners see
+       rows.
+     - No `library.write`: "Keep as playlist" runs in the browser as the person.
+     - Only users/admins keep a radio going. Listeners can play its first batch.
+     - The knob plays mixes without radio top-ups.
+     - Melancholic isn't a mood mix (the plan's "if you want it").
+     - "More / Less like this" are on Now Playing, not on each queue item.
+   - **Left over:**
+     - the form-style rule builder (the editor takes search text, with a hint line);
+     - "Start radio" from Now Playing itself;
+     - Android's start page;
+     - an accelerated test of the nightly schedule (the cron is set; generation on demand is
+       tested);
+     - more than 10 000 distinct played tracks per person are cut off in the history query.
 
 ## Critical files
 - **New, core:**

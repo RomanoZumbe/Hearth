@@ -165,6 +165,24 @@ pub fn http(input: String) -> FnResult<String> {
   `Mcp-Session-Id`, `Allow`, `Cache-Control`. Others are dropped.
 - The request body is at most 1 MB; a route has 6 seconds.
 
+### For you rows
+
+With `foryou = true` in `[backend]` (and `routes`), the plugin adds rows to **For you**. Hearth
+asks its routes, as the person looking:
+
+- `GET /foryou` → `{"rows": [{"id", "title", "items": [{"id", "title", "subtitle", "kind",
+  "covers": [album ids], "count", "minutes"}]}]}`. Item ids use letters, digits and `_ . : -`.
+  `kind` is free text; `"radio"` hides shuffle and "Keep as playlist".
+- `GET /foryou/<item>/tracks` → `{"tracks": [track ids]}`, optionally with
+  `"radio": {...}`: a seed the plugin keeps going.
+
+Hearth lists the rows at `/api/foryou/plugins` (for the web app, Home Assistant and the knob)
+and plays an item with `POST /api/foryou/plugins/<id>/<item>/play {"zone", "mode", "shuffle"}`.
+It asks the plugin for the tracks and queues them **with the caller's own rights**, so zone
+limits and party mode apply as usual. When the answer carries `radio` and the queue was
+replaced (not turned into a party request), Hearth then calls the plugin's
+`POST /radio/follow {"zone", "seed", "tracks"}`. A plugin that fails or is slow just has no rows.
+
 ## USB serial devices on bridges
 
 With `devices.serial` and `[devices] serial = ["303a:1001"]`, the plugin uses matching USB

@@ -2,12 +2,28 @@
 # Generate the test libraries (sine tones, tagged) into $1. Needs ffmpeg. Deterministic.
 set -e
 out=${1:?usage: gen_music.sh DIR}
-[ -f "$out/.done" ] && exit 0
 tone() { # file freq seconds rate channels codec-args... tags...
     f=$1 freq=$2 dur=$3 rate=$4 ch=$5; shift 5
     mkdir -p "$(dirname "$f")"
     ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=$freq:duration=$dur:sample_rate=$rate" -ac "$ch" "$@" "$f"
 }
+# mixes: six artists in six genres, two albums of five short tracks each (the Mixes plugin's
+# mixes, moods and radio; made on their own so older test folders get them too)
+if [ ! -f "$out/.done-mixes" ]; then
+    n=0 k=0
+    for ag in "Calm Waters:Ambient:1995" "Quartet Nine:Classical:1970" "Blue Hour:Jazz:1962" "Loud Engines:Rock:1991" "Night Floor:House:2012" "Block Words:Hip Hop:2004"; do
+        k=$((k + 1)); a=${ag%%:*}; rest=${ag#*:}; g=${rest%%:*}; y=${rest#*:}
+        for al in 1 2; do
+            for i in 1 2 3 4 5; do
+                n=$((n + 1))
+                tone "$out/mixes/$k-$al/0$i.flac" $((200 + n * 7 + i * 13)) 2 22050 1 -metadata title="$a $al.$i" -metadata artist="$a" \
+                    -metadata album="$a $al" -metadata track=$i -metadata date=$((y + al)) -metadata genre="$g" -sample_fmt s16
+            done
+        done
+    done
+    touch "$out/.done-mixes"
+fi
+[ -f "$out/.done" ] && exit 0
 # basic: four small albums (16-bit FLAC with cover, 24/96 FLAC compilation, MP3, a long track)
 for i in 1 2 3; do
     tone "$out/basic/a1/0$i.flac" $((300 * i)) 4 44100 1 -metadata title="Tone $i" -metadata artist="Test Band" \

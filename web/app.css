@@ -1924,3 +1924,9 @@ html.np-expanded .np-viz { padding: 0; }
 .sug-table { border-collapse: collapse; margin: 6px 0; }
 .sug-table th, .sug-table td { text-align: left; padding: 3px 10px 3px 0; vertical-align: top; }
 .sug-json { max-height: 220px; overflow: auto; background: var(--bg); padding: 8px; border-radius: var(--radius-sm); }
+/* autoplaylists plan, phase 2: rows plugins add to "For you" (mixes, smart playlists) */
+.fy-plugin-card .fy-cover { position: relative; cursor: pointer; }
+.fy-mosaic { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; border-radius: var(--radius-sm); overflow: hidden; aspect-ratio: 1; }
+.fy-mosaic.one { grid-template-columns: 1fr; }
+.fy-mosaic > * { width: 100%; height: 100%; min-width: 0; aspect-ratio: 1; }
+.fy-actions { display: flex; gap: 4px; margin-top: 2px; }

@@ -1,7 +1,8 @@
 """Hearth's library in Home Assistant's media browser.
 
 Ids are `hearth://<kind>/<id>`: album, artist, track, playlist, tag, radio (station uuid),
-input, search (a query in Hearth's search syntax). Long lists (albums, artists) are split by
+input, search (a query in Hearth's search syntax), foryouplugin (`<plugin>/<item>`: a
+plugin's mix, smart playlist or radio on For you). Long lists (albums, artists) are split by
 first letter so the browser stays quick. Home Assistant's own media sources are listed too.
 """
 
@@ -75,6 +76,21 @@ class _Builder:
 
     def thumb(self, kind: str, ident: Any) -> str:
         return self.player.get_browse_image_url(kind, str(ident))
+
+    async def plugin_rows(self) -> list[dict[str, Any]]:
+        """Rows plugins add to For you (none when plugins are off or none adds rows)."""
+        try:
+            r = await self.client.get("/api/foryou/plugins")
+        except HearthError:
+            return []
+        return [row for row in (r or {}).get("rows", []) if row.get("items")]
+
+    def plugin_item(self, plugin: str, it: dict[str, Any]) -> BrowseMedia:
+        """A mix, smart playlist or radio from a plugin: played whole (`hearth://foryouplugin/<plugin>/<item>`)."""
+        covers = it.get("covers") or []
+        thumb = self.thumb("album", covers[0]) if covers else None
+        title = f"{it['title']} – {it['subtitle']}" if it.get("subtitle") else it["title"]
+        return _item("foryouplugin", f"{plugin}/{it['id']}", title, MediaClass.PLAYLIST, thumb, MediaType.PLAYLIST)
 
     def album(self, a: dict[str, Any]) -> BrowseMedia:
         title = f"{a['title']} – {a['artist']}" if a.get("artist") else a["title"]
@@ -164,6 +180,18 @@ class _Builder:
             for key, title in (("recent", "Recently added"), ("lately", "Played lately"), ("like", "You might like"), ("new", "New to you")):
                 if r.get(key):
                     node.children.append(_dir("foryou", key, title, MediaClass.DIRECTORY, MediaClass.ALBUM))
+            # plugins' rows (mixes, smart playlists, radio): `plugin:<plugin>:<row>`
+            rows = await self.plugin_rows()
+            for row in rows:
+                node.children.append(_dir("foryou", f"plugin:{row['plugin']}:{row['id']}", row["title"], MediaClass.DIRECTORY, MediaClass.PLAYLIST))
+            if ident.startswith("plugin:"):
+                _, plugin, row_id = ident.split(":", 2)
+                row = next((x for x in rows if x["plugin"] == plugin and x["id"] == row_id), None)
+                if row is None:
+                    raise BrowseError("that row isn't on For you any more")
+                sub = _dir("foryou", ident, row["title"], MediaClass.DIRECTORY, MediaClass.PLAYLIST)
+                sub.children = [self.plugin_item(plugin, it) for it in row.get("items", [])]
+                return sub
             if ident:
                 sub = _dir("foryou", ident, dict((("recent", "Recently added"), ("lately", "Played lately"), ("like", "You might like"), ("new", "New to you"))).get(ident, ident), MediaClass.DIRECTORY, MediaClass.ALBUM)
                 sub.children = [self.album(a) for a in r.get(ident, [])]

@@ -139,6 +139,10 @@ struct RawBackend {
     /// suggestion calls run with that person's rights and limits instead of the plugin's own.
     #[serde(default)]
     act_as_caller: bool,
+    /// It adds rows to "For you" (autoplaylists plan, phase 2): its routes answer `GET /foryou`
+    /// (the rows) and `GET /foryou/<item>/tracks` (an item's tracks).
+    #[serde(default)]
+    foryou: bool,
 }
 
 /// One typed setting: the web app builds its form from these.
@@ -183,6 +187,8 @@ pub struct Manifest {
     pub routes: Option<String>,
     /// Its routes act as the person asking (`[backend] act_as_caller`).
     pub act_as_caller: bool,
+    /// It adds rows to "For you" through its routes (`[backend] foryou`).
+    pub foryou: bool,
     /// Who may write its shared storage through the API (`[storage] shared_writes`): "admin"
     /// (the default) or "user" (users and admins).
     pub shared_writes: String,
@@ -304,7 +310,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         None => None,
     };
-    let (wasm, hosts, hooks, routes, act_as_caller) = match raw.backend {
+    let (wasm, hosts, hooks, routes, act_as_caller, foryou) = match raw.backend {
         Some(b) => {
             if let Some(w) = &b.wasm {
                 if !safe_rel(w) || !w.ends_with(".wasm") {
@@ -339,9 +345,12 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
             if b.act_as_caller && b.routes.is_none() {
                 bail!("backend.act_as_caller: only with routes");
             }
-            (b.wasm, b.hosts, hooks, b.routes, b.act_as_caller)
+            if b.foryou && b.routes.is_none() {
+                bail!("backend.foryou: its rows come from its routes, so it needs `routes` too");
+            }
+            (b.wasm, b.hosts, hooks, b.routes, b.act_as_caller, b.foryou)
         }
-        None => (None, vec![], vec![], None, false),
+        None => (None, vec![], vec![], None, false, false),
     };
     let mut serial: Vec<String> = Vec::new();
     for p in raw.devices.map(|d| d.serial).unwrap_or_default() {
@@ -384,6 +393,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         hooks,
         routes,
         act_as_caller,
+        foryou,
         shared_writes,
         settings,
     })
@@ -695,7 +705,7 @@ impl Plugins {
                     "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
                     "approved": r.approved, "missing": missing,
                     "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
-                    "hooks": m.hooks, "routes": m.routes, "shared_writes": m.shared_writes,
+                    "hooks": m.hooks, "routes": m.routes, "foryou": m.foryou, "shared_writes": m.shared_writes,
                     "data_file": self.data_file(&m.id).filter(|f| f.exists()).map(|f| f.display().to_string()),
                     "devices": { "serial": m.serial },
                     "serial": if m.serial.is_empty() { Value::Null } else { crate::serial::plugin_json(&m.id) },
@@ -978,6 +988,18 @@ impl Plugins {
         if ok { Ok(()) } else { Err((StatusCode::FORBIDDEN, format!("only {} may use this", if need == "admin" { "admins" } else { "users" }))) }
     }
 
+    /// Plugins that are on and add rows to "For you" (`[backend] foryou`): (id, name).
+    pub fn foryou_plugins(&self) -> Vec<(String, String)> {
+        let found = self.found.read().clone();
+        found
+            .iter()
+            .filter_map(|f| {
+                let m = Self::usable(f, &self.row(&f.id))?;
+                m.foryou.then(|| (m.id.clone(), m.name.clone()))
+            })
+            .collect()
+    }
+
     /// A backend's settings, defaults filled in (the `settings_get` host function).
     pub fn backend_settings(&self, id: &str) -> Value {
         match self.get(id).and_then(|f| f.manifest.ok()) {
@@ -1130,6 +1152,9 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/plugins/{id}/storage/{scope}/{key}", get(storage_get).put(storage_put).delete(storage_delete))
         .route("/api/plugins/{id}/r", axum::routing::any(route_root))
         .route("/api/plugins/{id}/r/{*rest}", axum::routing::any(route))
+        .route("/api/foryou/plugins", get(foryou_rows))
+        .route("/api/foryou/plugins/{id}/{item}/tracks", get(foryou_tracks))
+        .route("/api/foryou/plugins/{id}/{item}/play", axum::routing::post(foryou_play))
         .route("/plugins/{id}/{*path}", get(file));
     // tests: send a plugin's backend message (`hearth_message`) without a backend
     if std::env::var("HEARTH_TEST_PLUGIN_MESSAGES").as_deref() == Ok("1") { r.route("/api/plugins/{id}/test-message", axum::routing::post(test_message)) } else { r }
@@ -1195,13 +1220,8 @@ async fn plugin_route(
     if body.len() > ROUTE_BODY_MAX {
         return fail(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large".into());
     }
-    let (user, role) = match &who {
-        Who::User { user, .. } => (json!({ "id": user.id, "name": user.name }), json!(user.role)),
-        Who::Open | Who::Key => (Value::Null, json!("admin")),
-        Who::Guest => (Value::Null, json!("listener")),
-        Who::Device { label, .. } => (json!({ "device": label }), json!("device")),
-        Who::Nobody => (Value::Null, Value::Null),
-    };
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let mut req = route_request(&who, method.as_str(), &format!("/{rest}"), &q.unwrap_or_default(), ct, &String::from_utf8_lossy(&body));
     // a few request headers a plugin may need (MCP sessions and versions), lowercased
     let mut hdrs = serde_json::Map::new();
     for name in ROUTE_REQUEST_HEADERS {
@@ -1209,16 +1229,7 @@ async fn plugin_route(
             hdrs.insert((*name).to_string(), Value::String(v.chars().take(500).collect()));
         }
     }
-    let req = json!({
-        "method": method.as_str(),
-        "path": format!("/{rest}"),
-        "query": q.unwrap_or_default(),
-        "content_type": headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or(""),
-        "body": String::from_utf8_lossy(&body),
-        "user": user,
-        "role": role,
-        "headers": hdrs,
-    });
+    req["headers"] = Value::Object(hdrs);
     match crate::hooks::route(&id, req, Some(who.clone())).await {
         Err(e) => fail(StatusCode::BAD_GATEWAY, format!("the plugin didn't answer: {e}")),
         Ok(v) => {
@@ -1245,6 +1256,137 @@ async fn plugin_route(
             }
             res
         }
+    }
+}
+
+/// What a plugin's `http` export gets: the request, and who asks (their id and role).
+fn route_request(who: &Who, method: &str, path: &str, query: &str, content_type: &str, body: &str) -> Value {
+    let (user, role) = match who {
+        Who::User { user, .. } => (json!({ "id": user.id, "name": user.name }), json!(user.role)),
+        Who::Open | Who::Key => (Value::Null, json!("admin")),
+        Who::Guest => (Value::Null, json!("listener")),
+        Who::Device { label, .. } => (json!({ "device": label }), json!("device")),
+        Who::Nobody => (Value::Null, Value::Null),
+    };
+    json!({ "method": method, "path": path, "query": query, "content_type": content_type, "body": body, "user": user, "role": role })
+}
+
+/// Call a plugin's route from Hearth itself, for `who` (the same checks as a request from
+/// outside): the JSON it answered, or the status and why.
+pub async fn call_route(s: &AppState, who: &Who, id: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value, (StatusCode, String)> {
+    let p = s.plugins.as_ref().ok_or((StatusCode::NOT_FOUND, "plugins are off".to_string()))?;
+    p.route_allowed(id, who)?;
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    let req = route_request(who, method, path, query, if body.is_empty() { "" } else { "application/json" }, &body);
+    let v = crate::hooks::route(id, req, Some(who.clone())).await.map_err(|e| (StatusCode::BAD_GATEWAY, format!("the plugin {id} didn't answer: {e}")))?;
+    let status = v["status"].as_u64().unwrap_or(200) as u16;
+    let parsed: Value = match &v["body"] {
+        Value::String(t) if t.is_empty() => Value::Null,
+        Value::String(t) => serde_json::from_str(t).unwrap_or(Value::String(t.clone())),
+        other => other.clone(),
+    };
+    if (200..300).contains(&status) {
+        Ok(parsed)
+    } else {
+        let msg = parsed["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("the plugin {id} answered {status}"));
+        Err((StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), msg))
+    }
+}
+
+// ---------- plugins' rows on "For you" (autoplaylists plan, phase 2) ----------
+
+/// An item id from a plugin: letters, digits and `_ . : -`, so it fits one path part.
+fn item_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 120 && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
+/// The rows plugins add to "For you" for whoever asks: `{rows: [{plugin, plugin_name, id,
+/// title, items: [{id, title, subtitle, covers, count, minutes, kind}]}]}`. A plugin that fails
+/// or may not be used is left out (logged), so the page still shows the rest.
+async fn foryou_rows(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
+    let list = s.plugins.as_ref().map(|p| p.foryou_plugins()).unwrap_or_default();
+    let mut rows = Vec::new();
+    for (id, name) in list {
+        match call_route(&s, &who, &id, "GET", "/foryou", None).await {
+            Ok(v) => {
+                for mut r in v["rows"].as_array().cloned().unwrap_or_default() {
+                    let items: Vec<Value> = r["items"].as_array().cloned().unwrap_or_default().into_iter().filter(|it| it["id"].as_str().is_some_and(item_ok)).collect();
+                    if items.is_empty() || r["title"].as_str().is_none() {
+                        continue;
+                    }
+                    r["items"] = json!(items);
+                    r["plugin"] = json!(id);
+                    r["plugin_name"] = json!(name);
+                    rows.push(r);
+                }
+            }
+            Err((code, msg)) if code != StatusCode::FORBIDDEN && code != StatusCode::NOT_FOUND => tracing::warn!("plugin {id}: For you rows failed: {msg}"),
+            Err(_) => {}
+        }
+    }
+    Ok(Json(json!({ "rows": rows })))
+}
+
+/// One item's tracks (`{tracks: [ids], radio?: {…}}`), as the plugin gives them.
+async fn foryou_tracks(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, item)): UrlPath<(String, String)>) -> ApiResult<Value> {
+    if !item_ok(&item) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such item".into()));
+    }
+    Ok(Json(call_route(&s, &who, &id, "GET", &format!("/foryou/{item}/tracks"), None).await.map_err(err)?))
+}
+
+#[derive(Deserialize)]
+struct ForYouPlay {
+    zone: String,
+    /// "replace" (the default), "next" or "append".
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    shuffle: bool,
+}
+
+/// Play an item on a zone **as the caller**: the plugin only says which tracks; the queue is
+/// changed through Hearth's own API with the caller's rights (zone limits, party mode). A radio
+/// item then asks the plugin to keep the queue topped up (`POST /radio/follow`).
+async fn foryou_play(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath((id, item)): UrlPath<(String, String)>, Json(b): Json<ForYouPlay>) -> ApiResult<Value> {
+    if !item_ok(&item) || !item_ok(&b.zone) {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such item or zone".into()));
+    }
+    let v = call_route(&s, &who, &id, "GET", &format!("/foryou/{item}/tracks?zone={}", b.zone), None).await.map_err(err)?;
+    let mut ids: Vec<i64> = v["tracks"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    if ids.is_empty() {
+        return Err(ApiError(StatusCode::CONFLICT, "nothing to play yet".into()));
+    }
+    if b.shuffle {
+        shuffle(&mut ids);
+    }
+    let mode = match b.mode.as_deref() {
+        Some("next") => "next",
+        Some("append") => "append",
+        _ => "replace",
+    };
+    let (status, answer) = crate::changelog::call(&who, axum::http::Method::POST, &format!("/api/zones/{}/queue", b.zone), Some(&json!({ "track_ids": ids, "mode": mode }))).await;
+    if !status.is_success() {
+        return Err(ApiError(status, answer["error"].as_str().unwrap_or("the zone refused it").to_string()));
+    }
+    // (not when party mode made it a request: then the guests decide what plays)
+    if v["radio"].is_object() && mode == "replace" && answer.get("requested").is_none() {
+        if let Err((_, msg)) = call_route(&s, &who, &id, "POST", "/radio/follow", Some(&json!({ "zone": b.zone, "seed": v["radio"], "tracks": ids }))).await {
+            tracing::warn!("plugin {id}: radio follow failed: {msg}");
+        }
+    }
+    Ok(Json(json!({ "ok": true, "tracks": ids.len(), "zone": answer })))
+}
+
+/// Fisher–Yates with a small time-seeded generator (no need for good randomness here).
+fn shuffle(v: &mut [i64]) {
+    let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7) | 1;
+    for i in (1..v.len()).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x % (i as u64 + 1)) as usize);
     }
 }
 

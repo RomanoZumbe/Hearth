@@ -58,7 +58,8 @@ If the link or token is removed in Hearth, Home Assistant asks you to log in aga
 There is one media player per speaker rather than per zone, because zones come and go as
 you group speakers. A grouped speaker shows its partners in `group_members`.
 
-**Media browser:** Albums, Artists, Playlists, Tags, Radio, Live inputs, Favourites and For you,
+**Media browser:** Albums, Artists, Playlists, Tags, Radio, Live inputs, Favourites and For you
+(with the [Mixes](for-you.md) plugin's mixes, smart playlists and radio when it is on),
 plus Home Assistant's own media sources. Everything plays with Home Assistant's queue modes:
 replace, play next, add to the end.
 
