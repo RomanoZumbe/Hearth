@@ -342,15 +342,16 @@ export function activate(hearth) {
         const files = [...(file.files || [])];
         file.value = "";
         const r = await uploadPresets(files);
-        status.replaceChildren(
+        status.replaceChildren(...[
           h("div", { class: "md-added" }, `Added ${r.added.length} preset${r.added.length === 1 ? "" : "s"}.`),
-          r.failed.length ? h("div", { class: "md-failed" }, h("div", {}, `${r.failed.length} couldn't be used:`), h("ul", {}, r.failed.map(([n, why]) => h("li", {}, `${n}: ${why}`)))) : null);
+          r.failed.length ? h("div", { class: "md-failed" }, h("div", {}, `${r.failed.length} couldn't be used:`), h("ul", {}, r.failed.map(([n, why]) => h("li", {}, `${n}: ${why}`)))) : null,
+        ].filter(Boolean)); // (replaceChildren would print a null as the text "null")
         draw();
       });
       box.append(
         h("div", { class: "section-title" }, "Milkdrop"),
         h("p", { class: "muted small", style: { maxWidth: "680px" } },
-          "Milkdrop draws Winamp's Milkdrop presets in Now Playing (pick “Milkdrop” as the view). It needs WebGL 2. Three presets of Hearth's own come with it; add more as .milk files (Milkdrop 1 and 2) or butterchurn .json files. Packs of presets are around the web, e.g. the butterchurn-presets collection; check that you may use them."),
+          "Milkdrop draws Winamp's Milkdrop presets in Now Playing (pick “Milkdrop” as the view, or as the background). It needs WebGL 2. Three presets of Hearth's own and the Milkdrop community packs (butterchurn-presets; a setting switches them off) come with it; add more as .milk files (Milkdrop 1 and 2) or butterchurn .json files."),
         store ? h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "md-upload", onclick: () => file.click() }, icon("plus"), "Add presets…"), file) : h("p", { class: "muted small" }, "Uploading needs the “storage” permission."),
         status, list);
       await draw();

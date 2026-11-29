@@ -7,6 +7,11 @@ import * as Plugins from "./plugins.js";
 const $ = (sel, root = document) => root.querySelector(sel);
 
 /** Create an element. Children may be nodes, strings, arrays, or null. Text is never parsed as HTML. */
+/** Replace an element's children, leaving out null/false ones (the DOM's replaceChildren
+ *  would print them as text). */
+function fillWith(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+}
 function h(tag, attrs = {}, ...children) {
   const el = document.createElementNS(
     tag === "svg" || tag === "use" ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml",
@@ -812,7 +817,7 @@ function settingsUsers() {
         if (ok) load();
       };
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-      edit.replaceChildren(input, h("button", { class: "btn primary small", onclick: save }, "Save"),
+      fillWith(edit, input, h("button", { class: "btn primary small", onclick: save }, "Save"),
         what === "pin" && u.has_pin ? h("button", { class: "btn ghost small", onclick: async () => { await attempt(() => api(`/users/${u.id}`, { method: "PATCH", body: { pin: null } }), "PIN removed"); load(); } }, "Remove PIN") : null,
         h("button", { class: "btn ghost small", onclick: () => { edit.hidden = true; } }, "Cancel"));
       edit.hidden = false;
@@ -949,7 +954,7 @@ function permissionsEditor() {
       return h("td", { class: "pm-cell" }, cb);
     };
     const same = JSON.stringify([...m.user].sort()) === JSON.stringify([...r.defaults.user].sort()) && JSON.stringify([...m.listener].sort()) === JSON.stringify([...r.defaults.listener].sort());
-    body.replaceChildren(
+    fillWith(body, 
       h("table", { class: "pm-table" },
         h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Admins"), h("th", {}, "Users"), h("th", {}, "Listeners"))),
         h("tbody", {}, r.caps.map((c) => h("tr", { "data-cap": c.id }, h("td", {}, c.name), h("td", { class: "pm-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": `Admins: ${c.name}` })), cell("user", c), cell("listener", c)))),
@@ -1009,7 +1014,7 @@ function zoneLimitsEditor() {
   const draw = () => {
     const taken = new Set(rules.map((r) => `${r.who}|${r.output}`));
     const free = ["role:listener", "role:user"].flatMap((w) => outputs.map((o) => [w, o.id])).find(([w, o]) => !taken.has(`${w}|${o}`));
-    body.replaceChildren(
+    fillWith(body, 
       rules.length ? h("div", { class: "zl-scroll" }, h("table", { class: "pm-table zl-table" },
         h("thead", {}, h("tr", {}, ["For", "Speaker", "May control", "Highest volume", "Quiet hours", "Volume then", "No playing", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, rules.map(row)))) : h("div", { class: "muted small zl-none" }, "No limits: everyone may control every speaker their role allows."),
@@ -7355,7 +7360,7 @@ function rippingSettings() {
     secure.addEventListener("change", () => save({ secure: secure.checked }));
     const offset = h("input", { class: "rename-input", type: "number", min: -3000, max: 3000, step: 1, value: r.offset ?? "", placeholder: "0", style: { width: "90px" }, "aria-label": "Drive read offset (samples)" });
     offset.addEventListener("change", () => save({ offset: offset.value === "" ? null : +offset.value }));
-    box.replaceChildren(h("h3", {}, "Ripping CDs"),
+    fillWith(box, h("h3", {}, "Ripping CDs"),
       h("p", { class: "muted small", style: { maxWidth: "640px" } }, "An audio CD put into a drive is ripped to FLAC, named from MusicBrainz and checked against AccurateRip. Rips Hearth is sure about go straight into the music folder (as set above); the others wait in Review."),
       rips.tools ? null : h("p", { class: "small" }, "The server needs libcdio's tools for this: cd-info and cd-paranoia (Debian: libcdio-utils and cd-paranoia; Gentoo: dev-libs/libcdio and dev-libs/libcdio-paranoia)."),
       rips.drives.length ? h("div", { class: "rip-drives" }, rips.drives.map((d) => {
@@ -9010,7 +9015,8 @@ async function renderSpotifySettings(card) {
   } }, "Disconnect") : null;
   const who = a.user ? (a.user.display_name || a.user.id) : "";
   const premium = a.user?.product === "premium";
-  card.replaceChildren(
+  // (replaceChildren would print a null as the text "null")
+  fillWith(card,
     h("h3", {}, "Spotify", a.connected ? h("span", { class: "badge playing" }, "connected") : h("span", { class: "badge" }, "not set up")),
     a.connected ? h("div", { class: "small muted sp-who" }, `Logged in as ${who}${a.user?.product ? ` · ${premium ? "Premium" : a.user.product}` : ""}${a.user?.country ? ` · catalog ${a.user.country}` : ""}`) : null,
     a.connected && a.user && !premium ? h("div", { class: "small", style: { color: "var(--danger)" } }, "Playing on Hearth's Spotify devices needs Spotify Premium. Search and browsing work without it.") : null,
@@ -10630,7 +10636,7 @@ function corrSpeakersSection(c, info, id, changed) {
     swap.addEventListener("change", () => { s.swap = swap.checked; changed(); });
     const mono = h("input", { type: "checkbox", checked: !!s.mono, "aria-label": "Mono" });
     mono.addEventListener("change", () => { s.mono = mono.checked; changed(); });
-    box.replaceChildren(
+    fillWith(box, 
       h("div", { class: "section-title" }, "Speaker setup"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
         "Distances are from your seat: nearer speakers are delayed so every speaker's sound arrives together, and group sync counts the farthest one. A subwoofer on another speaker output gets the mono sum below the crossover; set the main speakers to “Main speakers” with the same crossover and group them with it."),
@@ -11059,7 +11065,7 @@ function settingsPlugins() {
       file.value = "";
       if (f) await uploadPlugin(await f.arrayBuffer(), draw);
     });
-    box.replaceChildren(
+    fillWith(box, 
       h("div", { class: "section-title" }, "Plugins"),
       h("p", { class: "muted small", style: { maxWidth: "680px", margin: "-6px 0 12px" } },
         `Plugins add pages, buttons and views to Hearth. Install one by putting its folder into “${r.dir}”, or upload its .zip here. A plugin starts switched off; switching it on approves what it asks for. Plugins run in everyone's browser with the app's rights: install only plugins you trust. If one breaks the app, open Hearth with #/?noplugins to start without plugins.`),

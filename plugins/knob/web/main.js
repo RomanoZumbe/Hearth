@@ -64,7 +64,7 @@ export function activate(hearth) {
             } catch (err) { toast(err.message); e.currentTarget && (e.currentTarget.disabled = false); }
           },
         }, `Update to ${fw.version || "?"}`);
-        view.replaceChildren(
+        view.replaceChildren(...[
           h("h2", {}, "Rotary knob"),
           h("p", { class: "muted" }, "Plug a CrowPanel 1.46\" knob into a Hearth bridge by USB. Turn it for the volume, press to pause, double-press for the next track, long-press for the menu (zone, favourites, playlists, radio, inputs)."),
           h("p", { class: "small muted" }, fw.available ? `This plugin carries firmware ${fw.version}.` : "This plugin carries no firmware build, so it can't update knobs (see docs/knob.md)."),
@@ -79,7 +79,7 @@ export function activate(hearth) {
             }))
             : h("p", { class: "muted knob-none" }, "No knob connected."),
           note ? h("p", { class: "small muted knob-note" }, String(note)) : null,
-        );
+        ].filter(Boolean)); // (replaceChildren would print a null as the text "null")
       };
       await paint();
       const timer = setInterval(() => { if (view.isConnected) paint(); else clearInterval(timer); }, 3000);
