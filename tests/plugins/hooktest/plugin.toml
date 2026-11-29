@@ -5,7 +5,7 @@ name = "Hook test"
 version = "1.0.0"
 hearth = 1
 description = "Answers every hook as its settings say, and checks what its database may reach."
-permissions = ["hooks", "storage", "library.read"]
+permissions = ["hooks", "storage", "library.read", "library.write"]
 
 [backend]
 wasm = "plugin.wasm"

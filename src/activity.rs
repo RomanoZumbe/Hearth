@@ -56,6 +56,7 @@ pub fn name_of(who: &Who) -> String {
         Who::User { user, .. } => user.name.clone(),
         Who::Guest => "A guest".into(),
         Who::Device { label, .. } => label.clone(),
+        Who::Key => "Someone with the access key".into(),
         _ => "Someone".into(),
     }
 }

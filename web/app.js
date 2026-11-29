@@ -2600,11 +2600,14 @@ function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 /// A track row's actions. Phones show only the favourite and a ⋯ button, which lists the
 /// others with their names (app.css); larger screens show them all on hover as before.
 function rowActions(...items) {
+  // the row's track, when the caller says (`{ track: t }` first): plugins' `when` decides on it
+  const t = items[0] && !(items[0] instanceof Node) && items[0].track ? items.shift().track : null;
+  const info = t ? { id: t.id, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration_ms: t.duration_ms } : null;
   // plugins' items (menus.track): which track is read from the row when clicked
-  const plug = Plugins.trackMenu().map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
+  const plug = Plugins.trackMenu(info).map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
     e.stopPropagation();
     const id = +e.currentTarget.closest("[data-track]")?.dataset.track;
-    if (id) Plugins.runMenu(it, { id });
+    if (id) Plugins.runMenu(it, info && info.id === id ? info : { id });
   } }, icon(it.icon)));
   const btns = [...items.flat().filter(Boolean), ...plug];
   const more = h("button", { class: "icon-btn sm row-more", type: "button", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => {
@@ -3945,7 +3948,7 @@ async function renderAlbum(id, token) {
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
       h("span", { class: "ttags", hidden: !cols.has("tags") })),
     variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
-    rowActions(
+    rowActions({ track: t },
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
@@ -4359,7 +4362,7 @@ async function renderSearch(q, token) {
         h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
           h("td", { class: "num" }, selBox(t.id), art(t.album_id, t.album)),
           h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
-          rowActions(
+          rowActions({ track: t },
             trackTagButton(t),
             h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
             editInfoButton(t),
@@ -4368,6 +4371,8 @@ async function renderSearch(q, token) {
             h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
           h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
   }
+  // plugins' own results (their `search` hook), each under the plugin's name
+  nodes.push(pluginSearchSection(q, token));
   // Streaming services and radio only understand plain words.
   if (res.plain) {
     for (const svc of configuredServices()) nodes.push(streamingSection(svc, q, token));
@@ -4413,6 +4418,26 @@ function radioSection(q, token) {
     if (stale(token) || !stations.length) return;
     box.replaceChildren(...[h("div", { class: "section-title" }, "Radio stations"), stationList(stations.slice(0, 6)),
       stations.length > 6 ? h("a", { href: `#/radio/${encodeURIComponent(q)}`, class: "small", style: { color: "var(--accent)" } }, `All ${stations.length} stations`) : null].filter(Boolean));
+  }).catch(() => {});
+  return box;
+}
+
+/// Results plugins add to a search (their `search` hook): a section per plugin, under its name;
+/// a result links to a web page (new tab) or a page of the app, or is plain text.
+function pluginSearchSection(q, token) {
+  const box = h("div", { class: "plugin-search" });
+  api(`/search?q=${encodeURIComponent(q)}&plugins_only=true`).then((r) => {
+    if (stale(token) || !r.plugins?.length) return;
+    box.replaceChildren(...r.plugins.flatMap((p) => [
+      h("div", { class: "section-title", "data-plugin": p.plugin }, p.name || p.plugin),
+      h("div", { class: "device-list plugin-results" }, p.results.map((x) => {
+        const inner = [h("div", { class: "ellipsis", style: { fontWeight: 600 } }, x.title), x.subtitle ? h("div", { class: "small muted ellipsis" }, x.subtitle) : null].filter(Boolean);
+        const web = /^https?:\/\//.test(x.url || "");
+        return x.url
+          ? h("a", { class: "device-row plugin-result", href: x.url, ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }, h("div", { class: "grow", style: { minWidth: 0 } }, ...inner), web ? icon("link") : null)
+          : h("div", { class: "device-row plugin-result" }, h("div", { class: "grow", style: { minWidth: 0 } }, ...inner));
+      })),
+    ]));
   }).catch(() => {});
   return box;
 }
@@ -6131,7 +6156,7 @@ function trackRow(t, i, onPlay, opts = {}) {
   return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
     h("td", { class: "num" }, t.album_id ? selBox(t.id) : null, h("span", { class: "n" }, opts.number ?? (t.track_no ?? i + 1))),
     h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
-    rowActions(
+    rowActions({ track: t },
       favButton("track", t.id),
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
@@ -8568,9 +8593,54 @@ function settingsZones() {
           h("div", { class: "ellipsis", style: { fontWeight: 600 } }, z.name),
           h("div", { class: "small muted ellipsis" },
             [z.custom_name ? `Default: ${z.default_name}` : null, z.outputs.length > 1 ? `${z.outputs.length} speakers` : (KIND_LABEL[z.outputs[0]?.kind] || "")].filter(Boolean).join(" · "))),
+        can("settings") ? h("button", { class: "btn ghost small zone-announce-btn", "data-zone": z.id, title: `How announcements play in ${z.name}`, onclick: (e) => announcePopover(e.currentTarget, z) }, icon("mic"), "Announcements") : null,
         h("button", { class: "btn ghost small", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"), "Edit"))))
       : h("div", { class: "empty" }, "No zones yet."),
   ];
+}
+
+/// How announcements (Home Assistant, TTS, `POST /api/zones/{id}/announce`) play in a zone: duck
+/// the music or pause it, how much quieter, a chime first, and their volume (capped by the
+/// server's announce_max_volume). Saved as each field changes.
+function announcePopover(anchor, zone) {
+  popover(anchor, (pop) => {
+    pop.classList.add("announce-pop");
+    const body = h("div", { class: "announce-form" }, h("div", { class: "muted small" }, "Loading…"));
+    pop.append(h("div", { class: "ph" }, `Announcements · ${zone.name}`), body);
+    const url = `/zones/${encodeURIComponent(zone.id)}/announce/settings`;
+    let st = null, max = 60;
+    const save = async (patch) => {
+      try {
+        const out = await api(url, { method: "PUT", body: { ...st, ...patch } });
+        st = { ...out.settings };
+        draw();
+      } catch (e) { toast(e.message); draw(); }
+    };
+    const draw = () => {
+      const mode = h("select", { class: "announce-mode", "aria-label": "While an announcement plays" },
+        h("option", { value: "duck", selected: st.mode === "duck" }, "Turn the music down"),
+        h("option", { value: "pause", selected: st.mode === "pause" }, "Pause the music"));
+      mode.addEventListener("change", () => save({ mode: mode.value }));
+      const duck = h("input", { type: "number", class: "announce-duck", min: -60, max: 0, step: 1, value: Math.round(st.duck_db), "aria-label": "How much quieter (dB)" });
+      duck.addEventListener("change", () => save({ duck_db: Number(duck.value) }));
+      const chime = h("input", { type: "checkbox", class: "announce-chime", checked: !!st.chime, "aria-label": "A chime first" });
+      chime.addEventListener("change", () => save({ chime: chime.checked }));
+      const own = h("input", { type: "checkbox", class: "announce-own", checked: st.volume == null, "aria-label": "At the speaker's volume" });
+      own.addEventListener("change", () => save({ volume: own.checked ? null : Math.min(max, 40) }));
+      const vol = h("input", { type: "number", class: "announce-volume", min: 0, max: 100, step: 1, value: st.volume ?? 0, "aria-label": "Announcement volume" });
+      vol.addEventListener("change", () => save({ volume: Math.max(0, Math.min(100, Number(vol.value))) }));
+      fillWith(body,
+        h("label", { class: "device-row", style: { borderTop: 0 } }, h("span", { class: "grow" }, "While it plays"), mode),
+        st.mode === "duck" ? h("label", { class: "device-row" }, h("span", { class: "grow" }, "Music quieter by (dB)"), duck) : null,
+        h("label", { class: "device-row" }, chime, h("span", { class: "grow" }, "A short chime first")),
+        h("label", { class: "device-row" }, own, h("span", { class: "grow" }, "At the speaker's current volume")),
+        st.volume != null ? h("label", { class: "device-row" }, h("span", { class: "grow" }, "Volume (%)"), vol) : null,
+        h("div", { class: "small muted", style: { marginTop: "8px", maxWidth: "320px" } }, `Announcements never play louder than ${max} % (announce_max_volume in hearth.toml) and never turn up a speaker that keeps its own volume.`));
+      placePopover(pop, anchor);
+    };
+    api(url).then((r) => { st = { ...r.settings }; max = r.max_volume; draw(); })
+      .catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  });
 }
 
 function settingsDevices() {

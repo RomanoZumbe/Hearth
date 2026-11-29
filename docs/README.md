@@ -73,8 +73,6 @@
   and not built.
 - **Room correction:** generated FIR correction filters, and measuring with the Android app's
   microphone (measuring in a phone's browser works over HTTPS).
-- **Announcements:** a page for each zone's announcement settings (they're set through the API
-  for now).
 - **Home Assistant players** that only take MP3 or AAC: Hearth has no such encoder yet.
 - **AirPlay** and **Squeezebox** speakers.
 

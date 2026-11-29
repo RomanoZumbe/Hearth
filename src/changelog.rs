@@ -201,6 +201,8 @@ struct Ctx<'a> {
     params: HashMap<String, String>,
     qs: HashMap<String, String>,
     body: Value,
+    /// The speaker's name before the request (a rename changes it).
+    out_name: Option<String>,
 }
 
 impl Ctx<'_> {
@@ -418,7 +420,7 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
                 _ => None,
             };
             let text = if !added.is_empty() {
-                format!("tagged {item} {}", added.join(", "))
+                format!("tagged {item} with {}", added.join(", "))
             } else if !removed.is_empty() {
                 format!("removed the tag {} from {item}", removed.join(", "))
             } else {
@@ -475,7 +477,7 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
                 "/api/tracks/write" => "wrote metadata to files".into(),
                 "/api/tags/{id}" => format!("deleted the tag \"{}\"", before["name"].as_str().unwrap_or("")),
                 "/api/tags/{id}/merge" => "merged tags".into(),
-                _ => format!("{verb}{}", matched.trim_start_matches("/api/").replace(['{', '}'], "").replace('/', " ")).trim().to_string(),
+                _ => sent_summary(c, m, matched).unwrap_or_else(|| format!("{verb}{}", plain_path(c, matched)).trim().to_string()),
             };
             let link = if matched.starts_with("/api/users") || matched.starts_with("/api/devices") || matched == "/api/settings/access" {
                 Some("#/settings/users".to_string())
@@ -487,6 +489,116 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
             (what, link)
         }
     }
+}
+
+/// What a logged request did, in words, naming the speaker, bridge, input or setting it was
+/// about ("changed the room correction of Living room"). None: not one of these.
+fn sent_summary(c: &Ctx<'_>, m: &str, matched: &str) -> Option<String> {
+    let s = c.s;
+    let del = m == "DELETE";
+    let out = || c.out_name.clone().or_else(|| c.params.get("id").map(|o| output_name(s, o))).unwrap_or_else(|| "a speaker".into());
+    let bridge = || c.params.get("id").map(|b| crate::bridge::name_of(b)).unwrap_or_else(|| "a bridge".into());
+    let input = || c.params.get("id").map(|i| crate::capture::get(i).map(|x| x.name.clone()).unwrap_or_else(|| i.clone())).unwrap_or_else(|| "an input".into());
+    let on = |k: &str| c.body[k].as_bool();
+    Some(match matched {
+        "/api/outputs/{id}/correction" => {
+            if del {
+                format!("removed the room correction of {}", out())
+            } else {
+                format!("changed the room correction of {}", out())
+            }
+        }
+        "/api/outputs/{id}/correction/fir" => {
+            if del {
+                format!("removed the correction filter of {}", out())
+            } else {
+                format!("installed a correction filter on {}", out())
+            }
+        }
+        "/api/outputs/{id}/test-tone" => {
+            if del {
+                format!("stopped the test tone on {}", out())
+            } else {
+                format!("played a test tone on {}", out())
+            }
+        }
+        "/api/outputs/{id}/calibration" | "/api/outputs/{id}/calibration/result" => format!("calibrated the delay of {}", out()),
+        "/api/outputs/{id}/sync-offset" => format!("changed the sync offset of {}", out()),
+        "/api/outputs/{id}/range" => format!("changed the volume range of {}", out()),
+        "/api/outputs/{id}/volume" => match c.body["volume"].as_u64() {
+            Some(v) => format!("set the volume of {} to {v}", out()),
+            None => format!("changed the volume of {}", out()),
+        },
+        "/api/outputs/{id}/name" => match c.body["name"].as_str().filter(|n| !n.is_empty()) {
+            Some(n) => format!("renamed {} to \"{n}\"", out()),
+            None => format!("gave {} its own name back", out()),
+        },
+        "/api/outputs/{id}/enabled" => match on("enabled") {
+            Some(true) => format!("showed {}", out()),
+            Some(false) => format!("hid {}", out()),
+            None => format!("changed {}", out()),
+        },
+        "/api/bridges/{id}" => {
+            if del {
+                format!("forgot the bridge {}", bridge())
+            } else {
+                format!("changed the bridge {}", bridge())
+            }
+        }
+        "/api/bridges/{id}/devices/{dev}" => format!("changed a sound card of the bridge {}", bridge()),
+        "/api/bridges/{id}/display" => format!("changed the screen of the bridge {}", bridge()),
+        "/api/bridges/{id}/controls" => format!("changed the buttons and knob of the bridge {}", bridge()),
+        "/api/bridges/{id}/power" => match c.body["action"].as_str() {
+            Some("reboot" | "restart") => format!("restarted the bridge {}", bridge()),
+            Some("shutdown" | "poweroff") => format!("shut down the bridge {}", bridge()),
+            _ => format!("restarted or shut down the bridge {}", bridge()),
+        },
+        "/api/bridges/{id}/update" => format!("updated the bridge {}", bridge()),
+        "/api/inputs/{id}/enabled" => match on("enabled") {
+            Some(true) => format!("switched on the input {}", input()),
+            Some(false) => format!("switched off the input {}", input()),
+            None => format!("changed the input {}", input()),
+        },
+        "/api/inputs/{id}/name" => format!("renamed the input {}", input()),
+        "/api/inputs/{id}/recognition" => format!("changed what recognises the input {}", input()),
+        "/api/recognition" => "changed the recognition settings".into(),
+        _ if matched.starts_with("/api/sonos") => "changed the Sonos setup".into(),
+        _ if matched.starts_with("/api/services/") => {
+            let svc = matched.trim_start_matches("/api/services/").split('/').next().unwrap_or("");
+            let svc = c.params.get(svc.trim_matches(['{', '}'])).cloned().unwrap_or_else(|| svc.to_string());
+            let name = match svc.as_str() {
+                "tidal" => "TIDAL".to_string(),
+                "spotify" => "Spotify".into(),
+                "radio" => "radio".into(),
+                other => other.to_string(),
+            };
+            if del { format!("removed the {name} account") } else { format!("changed the {name} settings") }
+        }
+        _ if matched.starts_with("/api/settings/") => {
+            let what = matched.trim_start_matches("/api/settings/").replace(['-', '_', '/'], " ");
+            let what = match what.as_str() {
+                "discogs" => "Discogs".to_string(),
+                "snapcast" => "Snapcast server".into(),
+                other => other.to_string(),
+            };
+            format!("changed the {what} settings")
+        }
+        _ => return None,
+    })
+}
+
+/// A route as words, its `{id}` parts replaced by what they name where that is known (a
+/// speaker's name), the rest dropped: the fallback for requests without their own summary.
+fn plain_path(c: &Ctx<'_>, matched: &str) -> String {
+    matched
+        .trim_start_matches("/api/")
+        .split('/')
+        .filter_map(|part| match part.strip_prefix('{').and_then(|p| p.strip_suffix('}')) {
+            Some(k) => c.params.get(k).map(|v| if matched.starts_with("/api/outputs") && k == "id" { output_name(c.s, v) } else { v.clone() }),
+            None => Some(part.replace(['-', '_'], " ")),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn is_undoable(snap: Snap, before: &Value) -> bool {
@@ -515,7 +627,9 @@ pub async fn layer(State(s): State<AppState>, req: Request, next: Next) -> Respo
     };
     let json_body: Value =
         if parts.headers.get("content-type").is_some_and(|v| v.to_str().unwrap_or("").starts_with("application/json")) { serde_json::from_slice(&bytes).unwrap_or(Value::Null) } else { Value::Null };
-    let ctx = Ctx { s: &s, who: &who, params: path_params(&matched, &path), qs: query_params(query.as_deref()), path, query, body: json_body };
+    let params = path_params(&matched, &path);
+    let out_name = if matched.starts_with("/api/outputs/{id}") { params.get("id").map(|o| output_name(&s, o)) } else { None };
+    let ctx = Ctx { s: &s, who: &who, params, qs: query_params(query.as_deref()), path, query, body: json_body, out_name };
     // the EQ: only the household's (someone's own EQ is theirs)
     if rc.snap == Snap::EqAssign && !ctx.eq_household() {
         return next.run(Request::from_parts(parts, Body::from(bytes))).await;

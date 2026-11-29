@@ -60,6 +60,7 @@ pub fn on_event(input: String) -> FnResult<()> {
 | `http::get/post_json/request` | `hearth_http(json)` | `http` | HTTP to the hosts in `[backend] hosts` only; no redirects; 10 s and 4 MB per response; a refused host is an error |
 | `get(path)`, `zones::list()` | `hearth_get(path)` | see below | read Hearth's API |
 | `zones::control(zone, json)`, `zones::post(zone, what, json)` | `hearth_zone(zone, what, json)` | `zones.control` | post to `/api/zones/<zone>/<what>`: `control`, `queue`, `radio`, `input`, `url` |
+| `library::tag/untag/create_tag`, `library::create_playlist/edit_playlist/add_to_playlist`, `library::favorite/unfavorite`, `library::send_raw` | `hearth_library(method, path, json)` | `library.write` | POST/PATCH/DELETE through Hearth's API as the plugin, only on: `/api/tags`, `/api/tags/of/<kind>/<id>[/<tag>]`, `/api/playlists`, `/api/playlists/<id>` (PATCH), `…/tracks`, `…/tracks/<i>`, `…/entries/<uid>`, `…/move`, `…/move_entry`, `/api/favorites[/<kind>/<id>]`; it acts for the household (user 0) with an admin's rights on these routes only, since an admin approved the permission: playlists and favourites it makes are the household's, and the change log names "plugin <id>" |
 | `cover_rgb565(album, w, h)` | `hearth_cover({album_id, w, h, fmt})` | `library.read` | an album's cover cropped square and scaled (1–400 px, 150 by default), `rgb565le` or `rgb888` bytes |
 | `follow_levels(zone)` | `hearth_levels(zone)` | `audio.spectrum` | deliver that zone's live levels to `on_levels`; `""` stops |
 | `serial::…` | `hearth_serial_*` | `devices.serial` | [USB serial devices](#usb-serial-devices-on-bridges) |
@@ -106,7 +107,7 @@ With the `hooks` permission and `hooks = [...]` in `[backend]`, a plugin steps i
 | `track_start`, `track_end` | the play, as in `play_started` / `play_ended` | nothing; Hearth doesn't wait |
 | `import` | `{draft}` before a Review draft is filed | a veto, or changes like a draft edit: `{"album", "album_artist", "year", "genre", "tracks": [{"id", "title", "artist"}]}` |
 | `scan_track` | `{track, path}` for each track a scan added or changed | `hooks::tags(&["name"])`: tags for the track |
-| `search` | `{query}` | `hooks::results(&[(title, subtitle, url)])`: added to `/api/search` as `plugins` |
+| `search` | `{query}` | `hooks::results(&[(title, subtitle, url)])`: added to `/api/search` as `plugins` (with the plugin's name) and shown on the search page under the plugin's name; `url` is `https://…`, `http://…` or an app page `#/…` (else the result is plain text) |
 
 ```rust
 #[plugin_fn]

@@ -53,9 +53,10 @@ stars = { kind = "num", label = "Most stars", min = 3, max = 10, default = 5 }
 | `http` | HTTP to the hosts in `[backend] hosts` |
 | `notify` | toasts in the web app |
 | `devices.serial` | the USB devices in `[devices] serial`, on bridges, and updating their firmware |
-| `library.write` | reserved: nothing uses it yet |
-| `audio.capture` | reserved for room correction measuring |
-| `outputs.test_signal` | reserved for room correction measuring |
+| `library.write` | tag albums, artists and tracks, make and change playlists, add and remove favourites, through Hearth's API (`library::…`; not deleting tags or playlists, not metadata) |
+| `audio.capture` | record from a live input for a short time (`capture::start/take`; room correction measuring) |
+| `outputs.test_signal` | play a test signal on an idle speaker, under Hearth's level cap (`test_signal::play/stop`) |
+| `outputs.correction` | read and replace a speaker's room correction and filter (`correction::get/put/fir`) |
 
 The web part reaches Hearth's API with the viewer's own rights (`hearth.api`), whatever
 permissions the plugin has. Permissions limit what the server part, storage and the live
@@ -86,6 +87,17 @@ Hooks and routes need a `wasm` module.
 
 Bridges offer the matching USB serial devices to the plugin once it's on; see
 [serial devices](backend.md#usb-serial-devices-on-bridges).
+
+## `[storage]`
+
+| Key | Rules |
+|---|---|
+| `shared_writes` | who may change the plugin's **shared** values from the web app: `"admin"` (the default) or `"user"` (users and admins). Listeners, guests and devices never may. |
+
+Shared values are the same for everyone, so by default only admins change them through the API
+(`hearth.storage.shared.set/delete`). Ask for `"user"` only when everyday users should, e.g. a
+shared shopping list. Per-person values (`hearth.storage.user`) are always the person's own, and
+the plugin's server part writes any scope itself.
 
 ## `[settings]`
 

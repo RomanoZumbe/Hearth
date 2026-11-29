@@ -43,6 +43,7 @@
 //! |---|---|---|
 //! | `hearth_get(path)` | `zones.read` / `library.read` | a GET through Hearth's own API (see `READ_PATHS`) → `{"status", "body"}` |
 //! | `hearth_zone(zone, what, json)` | `zones.control` | POST `/api/zones/<zone>/<what>` (`control`, `queue`, `radio`, `input`, `url`) → `{"status", "body"}` |
+//! | `hearth_library(method, path, json)` | `library.write` | POST/PATCH/DELETE through Hearth's API on tags of items, playlists and favourites (see `WRITE_ROUTES`), as the household with an admin's rights → `{"status", "body"}` |
 //! | `hearth_cover(json)` | `library.read` | `{"album_id", "w", "h", "fmt": "rgb565le" or "rgb888"}` → the cover cropped square and scaled, base64 |
 //! | `hearth_levels(zone)` | `audio.spectrum` | the zone's live levels to `on_levels` (~30/s); `""` stops |
 //! | `hearth_serial_devices()` | `devices.serial` | the declared USB devices plugged into bridges, JSON |
@@ -357,6 +358,26 @@ impl Ctx {
     fn who(&self) -> Who {
         Who::Device { id: None, label: format!("plugin {}", self.id) }
     }
+
+    /// Who library writes (`library.write`) act as: the household (user 0) with an admin's
+    /// rights, named after the plugin. An admin approved the permission, and `WRITE_ROUTES`
+    /// limits what it reaches; playlists and favourites it makes are the household's.
+    fn library_who(&self) -> Who {
+        Who::User {
+            user: crate::users::User {
+                id: 0,
+                name: format!("plugin {}", self.id),
+                role: crate::users::Role::Admin,
+                color: String::new(),
+                has_pin: false,
+                disabled: false,
+                created: 0,
+                last_seen: None,
+                avatar: None,
+            },
+            session: "plugin".into(),
+        }
+    }
 }
 
 impl Drop for Ctx {
@@ -619,6 +640,7 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_http", 1, &data, hearth_http),
         func("hearth_get", 1, &data, hearth_get),
         func("hearth_zone", 3, &data, hearth_zone),
+        func("hearth_library", 3, &data, hearth_library),
         func("hearth_cover", 1, &data, hearth_cover),
         func("hearth_levels", 1, &data, hearth_levels),
         func("hearth_serial_devices", 0, &data, hearth_serial_devices),
@@ -874,8 +896,41 @@ fn read_permission(path: &str) -> Option<&'static str> {
 /// What `hearth_zone` may post to, under `/api/zones/<zone>/`.
 const ZONE_ACTIONS: &[&str] = &["control", "queue", "radio", "input", "url"];
 
+/// What `hearth_library` may change (`library.write`): tags on items, playlists and favourites,
+/// through Hearth's own API for the household with an admin's rights (see `Ctx::library_who`).
+/// `{…}` stands for one path part of letters, digits and `_ . : -`. Deleting tags or playlists,
+/// merging tags and editing metadata stay out.
+const WRITE_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/api/tags"),
+    ("POST", "/api/tags/of/{kind}/{id}"),
+    ("DELETE", "/api/tags/of/{kind}/{id}/{tag}"),
+    ("POST", "/api/playlists"),
+    ("PATCH", "/api/playlists/{id}"),
+    ("POST", "/api/playlists/{id}/tracks"),
+    ("DELETE", "/api/playlists/{id}/tracks/{index}"),
+    ("DELETE", "/api/playlists/{id}/entries/{uid}"),
+    ("POST", "/api/playlists/{id}/move"),
+    ("POST", "/api/playlists/{id}/move_entry"),
+    ("POST", "/api/favorites"),
+    ("DELETE", "/api/favorites/{kind}/{id}"),
+];
+
+/// Whether `hearth_library` may send `method` to `path`.
+fn write_allowed(method: &str, path: &str) -> bool {
+    let part_ok = |p: &str| !p.is_empty() && p.len() <= 200 && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b));
+    let parts: Vec<&str> = path.split('/').collect();
+    WRITE_ROUTES.iter().any(|(m, pattern)| {
+        let want: Vec<&str> = pattern.split('/').collect();
+        *m == method && want.len() == parts.len() && want.iter().zip(&parts).all(|(w, p)| if w.starts_with('{') { part_ok(p) } else { w == p })
+    })
+}
+
 fn api_answer(c: &Ctx, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
-    let (status, v) = c.rt.block_on(crate::changelog::call(&c.who(), method, uri, body));
+    api_answer_as(c, &c.who(), method, uri, body)
+}
+
+fn api_answer_as(c: &Ctx, who: &Who, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
+    let (status, v) = c.rt.block_on(crate::changelog::call(who, method, uri, body));
     json!({ "status": status.as_u16(), "body": v }).to_string()
 }
 
@@ -888,6 +943,32 @@ host_fn!(hearth_get(data: Ctx; path: String) -> String {
             return format!("error: needs the {perm} permission");
         }
         api_answer(c, axum::http::Method::GET, &path, None)
+    })
+});
+
+host_fn!(hearth_library(data: Ctx; method: String, path: String, body: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("library.write") {
+            return "error: needs the library.write permission".into();
+        }
+        let method = method.to_ascii_uppercase();
+        if !write_allowed(&method, &path) {
+            return format!("error: plugins can't {method} {path} (see WRITE_ROUTES)");
+        }
+        let body: Option<Value> = if body.trim().is_empty() {
+            None
+        } else {
+            match serde_json::from_str(&body) {
+                Ok(v) => Some(v),
+                Err(_) => return "error: the body isn't JSON".into(),
+            }
+        };
+        let m = match method.as_str() {
+            "POST" => axum::http::Method::POST,
+            "PATCH" => axum::http::Method::PATCH,
+            _ => axum::http::Method::DELETE,
+        };
+        api_answer_as(c, &c.library_who(), m, &path, body.as_ref())
     })
 });
 
@@ -1604,6 +1685,29 @@ host_fn!(hearth_correction(data: Ctx; output: String, action: String, body: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_writes_allowed_only_on_the_list() {
+        assert!(write_allowed("POST", "/api/tags/of/album/12"));
+        assert!(write_allowed("DELETE", "/api/tags/of/track/3/7"));
+        assert!(write_allowed("POST", "/api/playlists"));
+        assert!(write_allowed("PATCH", "/api/playlists/5"));
+        assert!(write_allowed("POST", "/api/favorites"));
+        assert!(write_allowed("DELETE", "/api/favorites/album/9"));
+        for (m, p) in [
+            ("DELETE", "/api/playlists/5"),      // deleting a playlist: not for plugins
+            ("DELETE", "/api/tags/4"),           // nor deleting a tag
+            ("POST", "/api/tags/4/merge"),       // nor merging
+            ("PATCH", "/api/tracks/1/meta"),     // nor metadata
+            ("POST", "/api/users"),              // nor anything else
+            ("GET", "/api/playlists"),           // reads go through hearth_get
+            ("POST", "/api/tags/of/album/../x"), // no tricks in the parts
+            ("POST", "/api/tags/of/album/1?x=1"),
+            ("POST", "/api/playlists/5/tracks/extra"),
+        ] {
+            assert!(!write_allowed(m, p), "{m} {p}");
+        }
+    }
 
     #[test]
     fn cron_expressions() {

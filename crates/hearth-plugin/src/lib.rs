@@ -318,6 +318,7 @@ pub mod b64 {
 extern "ExtismHost" {
     fn hearth_get(path: String) -> String;
     fn hearth_zone(zone: String, what: String, body: String) -> String;
+    fn hearth_library(method: String, path: String, body: String) -> String;
     fn hearth_cover(request: String) -> String;
     fn hearth_levels(zone: String) -> String;
     fn hearth_serial_devices() -> String;
@@ -367,6 +368,65 @@ pub mod zones {
     /// A control: `{"action": "play_pause"}`, `{"action": "next"}`, `{"action": "volume", "volume": 40}` …
     pub fn control(zone: &str, body: &Value) -> Result<(), Error> {
         post(zone, "control", body).map(|_| ())
+    }
+}
+
+/// Changing the library through Hearth's API (`library.write`): tags on items, playlists and
+/// favourites. The plugin acts for the household with an admin's rights on these routes only (an
+/// admin approved the permission): playlists and favourites it makes are the household's, and the
+/// change log names "plugin <id>". Deleting tags or playlists and editing metadata aren't
+/// available to plugins.
+pub mod library {
+    use super::*;
+
+    fn send(method: &str, path: &str, body: Option<&Value>) -> Result<Value, Error> {
+        api_body(unsafe { hearth_library(method.into(), path.into(), body.map(|b| b.to_string()).unwrap_or_default()) }?)
+    }
+
+    /// Tag an album, artist or track (`kind`) with an existing tag (`{"id": …}`) or a new one
+    /// by name (`{"name": …}`), as `POST /api/tags/of/<kind>/<id>` takes it.
+    pub fn tag(kind: &str, id: i64, body: &Value) -> Result<Value, Error> {
+        send("POST", &format!("/api/tags/of/{kind}/{id}"), Some(body))
+    }
+
+    /// Take a tag off an item.
+    pub fn untag(kind: &str, id: i64, tag: i64) -> Result<(), Error> {
+        send("DELETE", &format!("/api/tags/of/{kind}/{id}/{tag}"), None).map(|_| ())
+    }
+
+    /// A new tag (`POST /api/tags`).
+    pub fn create_tag(body: &Value) -> Result<Value, Error> {
+        send("POST", "/api/tags", Some(body))
+    }
+
+    /// A new playlist (`{"name", "track_ids"?}`); returns it with its id.
+    pub fn create_playlist(body: &Value) -> Result<Value, Error> {
+        send("POST", "/api/playlists", Some(body))
+    }
+
+    /// Rename a playlist or change its visibility (`PATCH /api/playlists/<id>`).
+    pub fn edit_playlist(id: i64, body: &Value) -> Result<Value, Error> {
+        send("PATCH", &format!("/api/playlists/{id}"), Some(body))
+    }
+
+    /// Add tracks to a playlist (`{"track_ids": [...]}`).
+    pub fn add_to_playlist(id: i64, body: &Value) -> Result<Value, Error> {
+        send("POST", &format!("/api/playlists/{id}/tracks"), Some(body))
+    }
+
+    /// Add a favourite (`{"kind", "id"}` as `POST /api/favorites` takes it).
+    pub fn favorite(body: &Value) -> Result<Value, Error> {
+        send("POST", "/api/favorites", Some(body))
+    }
+
+    /// Remove a favourite.
+    pub fn unfavorite(kind: &str, id: i64) -> Result<(), Error> {
+        send("DELETE", &format!("/api/favorites/{kind}/{id}"), None).map(|_| ())
+    }
+
+    /// Any other allowed change: `method` POST/PATCH/DELETE on one of the routes above.
+    pub fn send_raw(method: &str, path: &str, body: Option<&Value>) -> Result<Value, Error> {
+        send(method, path, body)
     }
 }
 
