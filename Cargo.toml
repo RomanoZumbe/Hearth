@@ -70,7 +70,7 @@ default-members = [".", "crates/hearth-bridge"]
 # One version for the server, the bridge, the web app, the Android app and the Home Assistant
 # integration (release plan): set with tools/bump_version.sh, checked by tools/check_versions.sh.
 [workspace.package]
-version = "0.9.0"
+version = "0.9.0-rc.1"
 
 # Versions shared by the server, hearth-core and hearth-bridge.
 [workspace.dependencies]

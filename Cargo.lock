@@ -1504,7 +1504,7 @@ dependencies = [
 
 [[package]]
 name = "hearth"
-version = "0.9.0"
+version = "0.9.0-rc.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-bridge"
-version = "0.9.0"
+version = "0.9.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "0.9.0"
+version = "0.9.0-rc.1"
 dependencies = [
  "alsa",
  "anyhow",

@@ -4,7 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
-## [Unreleased]
+## [0.9.0-rc.1] – 2026-11-29
+
+The first release candidate of Hearth, and the first with ready-made downloads. It brings
+everything built so far: the library and zones; bridges, Sonos, Cast, MPD and Snapcast
+speakers in sync; multi-user mode; Spotify Connect (still to be tried with a real account);
+plugins with WebAssembly backends (Milkdrop, the rotary knob, room correction); Home Assistant;
+recording and CD ripping. New in setting up: no config file needed (environment variables, a
+setup wizard), a Docker image, release archives with an install script, and the Raspberry Pi
+image. Expect rough edges: this is a candidate for 0.9.0.
 
 ### Plugins
 - Plugins phase 1: extension points in the web app (99f5ce5)
@@ -17,6 +25,10 @@ commit messages, grouped by area.
 - Plugins phase 7: Hearth's optional features as built-in plugins (f5d8cfa)
 - Room correction plugin: scale the inverse filter without a second full convolution (1b1d986)
 - Room correction plugin: analyses fit the plugin's 64 MB (fc7e6b5)
+- Plugins: only admins change shared values, unless the manifest lets users (17eaa81)
+- Plugins: track actions honour when(track) and get the row's track (cae57b0)
+- Plugins: library.write does something now (7fecbd5)
+- Plugins: library writes act for the household with an admin's rights (05b65e6)
 
 ### Room correction
 - Room correction phase 1: the per-output correction chain with stage slots (6ca7139)
@@ -44,6 +56,9 @@ commit messages, grouped by area.
 - Up next: only say so in a zone you share (a5d8380)
 - Shared listening: starting playback or adding songs makes you a listener (c6bd134)
 - Permissions test: announcements need the Control ability (e9b5507)
+- Permissions test: listeners see the new About tab (the version; setup is for admins) (544b463)
+- Change log: summaries name what changed (3518aec)
+- Change log: a speaker is named as it was before the change (a rename named the new name twice) (c93aefd)
 
 ### Bridges and the Pi image
 - Bridge phase 1: Cargo workspace with shared hearth-core crate (ee01479)
@@ -64,6 +79,7 @@ commit messages, grouped by area.
 - Bridge: generic USB serial passthrough and ESP32 flasher (HEP messages 33-38) (c18d679)
 - Server: USB serial devices on bridges for plugins (devices.serial) (e28ddf7)
 - Pi image: USB serial devices for the hearth user; knob plan phase 3 done (bb7e20d)
+- Pi image check: mtools on the host when installed; exits 1 on a failure (1b583ea)
 
 ### Speakers and sync
 - MPD players as outputs (HiFiBerry OS, Volumio, moOde); new themes (7203f82)
@@ -185,6 +201,24 @@ commit messages, grouped by area.
 - Cargo.lock: libc for hearth-core (9ee3264)
 - Initial commit (57ed331)
 - Convolution test: leave room for a shared CPU in the timing check (00d63d4)
+- Release plan phase 1: one version for all of Hearth (a80ef55)
+- Release plan phase 2: no config file needed, a setup wizard, music folders in the app (50b6689)
+- Release plan phase 3: Docker images for the server and the bridge (a510c23)
+- Config tests: look for the default hearth.toml in an empty folder, not the working directory (029fb26)
+- Release plan phase 4: release archives for Linux x86-64 and arm64 (8691435)
+- Setup test: read the version from the About tab's version field (2460801)
+- CI: GitHub Actions workflow; tests/run.sh lists, shards and leaves out the local group (7decee2)
+- CI: the test folder as a fixed path (runner.temp isn't available in job-level env) (4d80c89)
+- Fix races CI found: database locked, a failed scan, bridge mixer levels, History filters (f1a357e)
+- Database writes begin as IMMEDIATE transactions; party test counts from one snapshot (e03885d)
+- CI: cast joins the local group; plan: phase 5 done, as built (946feda)
+- Format with rustfmt; CI enforces it (8da2297)
+- Release workflow: archives, Docker images, app, HACS zip, Pi image, checksums and provenance (619cbb4)
+- Release workflow: ffmpeg for the Docker smoke test's test music (9d83cce)
+- Release workflow: image tags without "+" (dry runs of development versions) (3e05042)
+- Release workflow: download only the release's own artifacts (6aec13e)
+- Announcements: each zone's settings in Settings → Zones (a619cb2)
+- Search page: results plugins add, under each plugin's name (6821faf)
 
 ### Docs
 - Documentation: a guide per feature area, with screenshots (1c288b7)
@@ -216,4 +250,11 @@ commit messages, grouped by area.
 - Plan (Roon-inspired): optional phases 5–6 dropped (a1d6261)
 - Docs and plan: plugin hooks, routes and databases (plugins phases 5 and 6) (7e2977a)
 - Docs and plan: built-in plugins (plugins phase 7) (6dac0bb)
+- Plan: easy setup, releases and versioning (f3162e8)
+- Plan: playback fine-tuning (buffer per speaker with Auto, loudness-matched EQ with a peak limiter) (4330a12)
+- Plan: automatic playlists (sound features, smart playlists, mixes, radio, moods) (bb73049)
+- Plan: AI through MCP (Hearth as an MCP server plugin) (4a2e467)
+- Plan (automatic playlists): sound features and the For You slot in the core, everything else as the plugins/mixes plugin (34da653)
+- Plan: finalization of the current phase (check every feature, fix, then the docs) (792da53)
+- Plan (release): phase 6 done, as built (63e37c7)
 
