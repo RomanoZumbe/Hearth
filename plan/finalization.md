@@ -260,3 +260,30 @@ and correction).
     Correction on/off with a measured correction.
   - [ ] The signal path shows "Peak limiter" while a boosted EQ plays and not with the EQ off
     (bit-perfect again).
+
+#### Hearth on Windows
+From `plan/windows.md` (the platform layer, a native Windows server and bridge, exclusive
+mode, the native CD reader, the MSI).
+
+- **Automated:**
+  - Linux: the full `tests/run.sh` unchanged after the platform layer (phase 1), and the CI
+    check that no OS-specific code lives outside `hearth-core/src/platform/`;
+  - unit tests for each platform interface's fake, and for the CD reader's re-read and offset
+    logic on recorded sector data;
+  - the plugin-zip unpacker's security test with Unix and Windows paths, on both systems;
+  - Windows CI: build, `cargo test --workspace`, the Windows suite group on fake devices, and
+    the MSI install → service answers → uninstall round trip;
+  - the release artifact check also covers `hearth-<version>-windows-x86_64.msi` and `.zip`.
+- **Manual (you, on a Windows PC):**
+  - install the MSI as server; the setup, firewall rules and the Start menu link work;
+  - music on a local drive and on a network share (`\\nas\music`) is scanned; new files appear
+    (watched locally, by the periodic rescan on the share);
+  - play to a Sonos and to the PC's sound card in shared mode; the signal path is right;
+  - exclusive mode on a DAC, silent first: the file's rate reaches the DAC, sync with a second
+    zone holds, the device is released on stop;
+  - Hearth's volume and Windows' volume keys stay in step;
+  - system sound capture, with title and artist from the playing app;
+  - rip one CD and compare with a Linux rip of the same disc (AccurateRip verdicts, identical
+    files);
+  - a Windows bridge for a Linux server: cards, system sound, a bridge update from the server;
+  - optional: the knob on a Windows bridge; Spotify devices with Chrome or Edge.
