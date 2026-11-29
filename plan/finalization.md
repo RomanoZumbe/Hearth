@@ -162,6 +162,39 @@ Before new features (playback fine-tuning, automatic playlists, AI/MCP), you wan
   - **1.0.0:** if setup is easy enough by then; the release plan's phase 8 decision.
 - Tag it, then let the release workflow publish.
 
+### Added by later plans
+Plans built after this one was written append their checks here, and phase 1 folds them into
+`plan/acceptance.md`.
+
+#### Automatic playlists: For You and the Mixes plugin
+- **Automated:**
+  - the `mixes` API suite (the plugin built to WASM, on a six-genre test library with a seeded
+    history): plugin rows on For you and switching them off, playing an item with the caller's
+    rights, On repeat / Forgotten favourites / Discover / Daily mixes membership, the variety
+    rules, per-person separation, mood mixes from genres, smart playlists (sort, count and
+    minute limits, `is:fav` for the owner, private/shared, owner-only edits), radio (first
+    batch, no repeats, top-up on a silent virtual output, steering, users only, stops when
+    something else plays, party mode makes it a request);
+  - the `mixesgui` UI suite: the rows and covers, play, Keep as playlist, the smart playlist
+    editor with its live preview, Radio on an album page, More / Less like this on Now Playing;
+  - the `mixesha` suite: For you's plugin rows in Home Assistant's media browser, one played;
+  - `knob` (the menu still has its entries), `foryou`, `foryougui`, `wasmhooks`,
+    `permissions` unchanged.
+- **Manual (you):**
+  - switch Mixes on (Settings → Plugins), then look at **your** For you after a few days of
+    listening: do On repeat, Forgotten favourites, Discover and the Daily mixes feel like
+    yours? Is anything missing or wrong?
+  - the mood mixes on your library (by genre at first; by sound once the re-analysis from
+    phase 1 is done): Calm, Focus, Energetic, Party. Do they fit?
+  - make two smart playlists you'd really use (e.g. a decade, `is:fav` with a genre); play one,
+    keep one as a playlist.
+  - **An evening of radio** on the Sonos (your volume): start it from a track, an album and an
+    artist. Is it pleasant, does it drift without wandering off, do More / Less like this and
+    skips steer it, does it stop when you play something else?
+  - Benny logged in: his mixes are his; a listener can play a mix but not keep a radio going.
+  - Home Assistant's media browser (if you use it): For you → Your mixes; one plays. The knob:
+    For you in its menu.
+
 ## Phases (each committed when you say so)
 
 0. **Housekeeping.** Save this plan as `plan/finalization.md`.

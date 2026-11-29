@@ -15,6 +15,8 @@
 
 - [Library](library.md): albums, artists, For you, album and artist pages, artwork,
   playlists, favourites, how music came into the library.
+- [Mixes, smart playlists and radio](for-you.md): the Mixes plugin's rows on For you, mood mixes,
+  radio that keeps going.
 - [Search](search.md): the query language and the filter builder.
 - [Tags and genres](tags.md): categories, automatic genres, tag pages.
 - [Playback](playback.md): the player bar, Now Playing (with visualizers as its background),
