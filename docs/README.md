@@ -15,13 +15,15 @@
   playlists, favourites, how music came into the library.
 - [Search](search.md): the query language and the filter builder.
 - [Tags and genres](tags.md): categories, automatic genres, tag pages.
-- [Playback](playback.md): the player bar, Now Playing, VU meters, the queue, signal path,
-  ReplayGain, sleep timer, alarms, keyboard shortcuts.
+- [Playback](playback.md): the player bar, Now Playing (with visualizers as its background),
+  VU meters, the queue, signal path, ReplayGain, sleep timer, alarms, announcements, keyboard
+  shortcuts.
 - [Zones and grouping](zones.md): zones, groups, transfer, names, sync and calibration,
   volume.
 - [EQ](eq.md): parametric EQ per speaker, presets, EQ per album or track.
 - [History and reports](history.md): what you played, charts, year in review.
-- [Streaming and radio](streaming-and-radio.md): internet radio, TIDAL and Spotify.
+- [Streaming and radio](streaming-and-radio.md): internet radio, TIDAL, and Spotify with your
+  speakers as Spotify Connect devices.
 
 ## Speakers and devices
 
@@ -50,7 +52,9 @@
 ## Look and people
 
 - [Appearance](appearance.md): themes, the theme editor, profiles, icons, layout, wave bar.
-- [Users and roles](users.md): accounts, roles, permissions, guests, PINs, tokens, party mode.
+- [Users and roles](users.md): accounts, roles, permissions, guests, PINs, tokens, linked
+  apps, party mode, zone limits, activity and pictures, your own EQ, shared listening, the
+  change log.
 
 ## Under the hood
 
@@ -62,10 +66,21 @@
 
 ## Not built yet
 
+- **Spotify with a real account:** Spotify Connect is built and tested against stand-ins, but
+  hasn't been tried with a real Premium account yet; Spotify devices on bridges are optional
+  and not built.
+- **Room correction:** generated FIR correction filters, and measuring with the Android app's
+  microphone (measuring in a phone's browser works over HTTPS).
+- **Announcements:** a page for each zone's announcement settings (they're set through the API
+  for now).
+- **Home Assistant players** that only take MP3 or AAC: Hearth has no such encoder yet.
 - **AirPlay** and **Squeezebox** speakers.
 
 ## About the screenshots
 
 The screenshots show a real Hearth library with the theme its owner uses (a Neon Tokyo
 variant with a photo wallpaper), plus a few bundled themes. The album "Northern Lights" by The
-Quiet Hours was made up for the screenshots, so that something could play.
+Quiet Hours was made up for the screenshots, so that something could play. The newer
+screenshots (correction, plugins, Home Assistant, activity, change log, Milkdrop) come from a
+test server with only that album, made-up people (Alex and Sam), silent virtual speakers and a
+stand-in Home Assistant.

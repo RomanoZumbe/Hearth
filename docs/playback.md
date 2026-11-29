@@ -44,6 +44,8 @@ The bar at the bottom controls the selected zone:
   view behind the cover, titles and controls, a little dimmed so the text stays readable, and
   the spectrum strip is hidden meanwhile. Kept in the appearance profile.
 
+![Now Playing with Milkdrop as its background](images/now-milkdrop.png)
+
 **Expanded** (`F`) covers the whole window: no sidebar, no player bar. It fits very wide,
 short screens too (such as 1920×480 bar displays) and is what a [kiosk screen](pi-image.md#a-screen)
 shows.
@@ -138,6 +140,24 @@ Settings → Alarms starts music at a set time:
 - **How:** a volume, and a fade-in.
 
 **Test** tries an alarm right away.
+
+## Announcements
+
+A zone can play an announcement (a doorbell chime, a text-to-speech message) on top of what
+plays: the music ducks (−20 dB by default) or pauses, an optional chime plays, then the
+announcement, then the music continues where it was. With nothing playing, the announcement
+plays alone and the zone stays as it was. Several announcements queue up, and an announcement
+to a group or to several zones starts together on Hearth's own speakers.
+
+- **Volume:** capped by `announce_max_volume` (default 60); Hearth only ever turns a speaker
+  down for an announcement, never up, and a muted speaker stays silent.
+- **Where they come from:** [Home Assistant](home-assistant.md#announcements-and-text-to-speech)
+  (`tts.speak`, automations with `announce: true`) or the [API](api.md)
+  (`POST /api/zones/{id}/announce`). Only audio from this machine or the local network, at most
+  10 MB or 5 minutes ([configuration](configuration.md#announcements)).
+- **Per zone** (duck or pause, how far to duck, the chime, the volume): set through the API for
+  now; there's no page for it in the web app yet.
+- Announcements are never recorded and don't count as plays.
 
 ## Recording
 

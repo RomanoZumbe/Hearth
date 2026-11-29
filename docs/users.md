@@ -145,6 +145,9 @@ The buttons and knob on a bridge aren't limited.
 
 ## Activity
 
+![Activity](images/activity.png)
+
+
 The **Activity** page (in the sidebar when there are accounts) shows who did what:
 
 - playing, adding, removing, moving and clearing in the queues;
@@ -200,6 +203,9 @@ Press it again to leave.
 - Guests can't join, because sessions are for people with accounts.
 
 ## Change log
+
+![Settings → Change log](images/settings-changelog.png)
+
 
 **Settings → Change log** (admins) lists every change made by an admin, or by someone with the
 right, to:

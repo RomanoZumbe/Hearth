@@ -2,7 +2,9 @@
 
 **Settings** is the last item in the sidebar. Its tabs depend on your role and on what Hearth
 found: *Sonos* appears only with Sonos speakers, *App* only inside the Android app, *Users*
-only for admins once accounts exist. The tab you're on is part of the address, so links and
+and *Change log* only for admins once accounts exist. Plugins can add tabs of their own (for
+example *Milkdrop* or *Rotary knob*), and parts of Hearth switched off in *Plugins* take their
+tabs with them. The tab you're on is part of the address, so links and
 reloads keep it.
 
 Settings that the server needs before it starts (folders, ports, kinds of devices) live in
@@ -22,10 +24,12 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 | **This Browser** | Use this browser as a speaker, and its name | [Speakers](speakers.md#browsers) |
 | **Sonos** | Stereo pairs | [Speakers](speakers.md#sonos) |
 | **Streaming** | TIDAL credentials, the Spotify account login, the Discogs token, the AcoustID key and silence settings | [Streaming](streaming-and-radio.md) |
+| **Home Assistant** | (Admins) The address and token of your Home Assistant, a connection test, and which of its players become Hearth speakers | [Home Assistant](home-assistant.md#home-assistants-players-as-hearth-speakers) |
 | **Import** | Music folder and naming pattern for imports, recording limits, CD ripping | [Recording and ripping](recording-and-ripping.md#settings--import) |
 | **App** | (In the Android app) the phone as a speaker, sharing its audio, calibration, update check, the server address | [Android app](android.md) |
 | **Account** | Your colour, password, PIN, where you're logged in, API tokens | [Users](users.md#settings--account-everyone) |
-| **Users** | Guests, people, permissions, device tokens | [Users](users.md#settings--users-admins) |
+| **Users** | Guests, people, permissions, zone limits, device tokens, linked apps (such as Home Assistant) | [Users](users.md#settings--users-admins) |
+| **Change log** | (Admins) What admins changed, with undo where possible | [Users](users.md#change-log) |
 | **Plugins** | (Admins) Installed plugins: switch on and approve, settings, who may use them, upload, remove. **Built into Hearth:** switch off parts of Hearth you don't use (party mode, alarms, reports, radio, streaming services, recording, speaker kinds, the VU meter, …); their tabs below disappear while they're off | [Plugins](plugins.md#built-into-hearth) |
 
 ![Settings → Playback](images/settings-playback.png)

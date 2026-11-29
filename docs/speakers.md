@@ -50,6 +50,11 @@ Sonos speakers are found automatically (`upnp = true`).
   in the history. Spotify plays through Hearth instead, like any other source.
 - Sonos speakers buffer the stream themselves; Hearth sends them `network_buffer_ms` (8 s) of
   audio ahead so Wi-Fi stalls don't cause stutters. Pause and skip still react at once.
+- **If a speaker stops by itself** (it ran dry and gave up, which Sonos does without asking
+  for the stream again), Hearth notices within a few seconds and starts it again, at most three
+  times in five minutes; each restart counts as an interruption in the signal path. If another
+  app took the speaker over, Hearth lets it go and the speaker leaves the zone, instead of the
+  zone showing "playing" with nothing coming out. The same applies to other UPnP renderers.
 
 ## Other UPnP/DLNA renderers
 

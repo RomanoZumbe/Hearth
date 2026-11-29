@@ -7,6 +7,9 @@ permission an admin approves. Writing one: [the plugin guides](plugins/README.md
 
 ## Installing a plugin (admins)
 
+![Settings → Plugins](images/settings-plugins.png)
+
+
 1. Put the plugin's folder into the plugins folder (`plugins_dir` in `hearth.toml`, `plugins/`
    by default). The folder must be named like the plugin's id. Or open **Settings → Plugins**
    and **Upload .zip**.

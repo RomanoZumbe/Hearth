@@ -27,6 +27,9 @@ folder and restart. Tested with Home Assistant 2026.10.
 
 ## Linking
 
+![A linked app waiting for approval (Settings → Users)](images/settings-linked-apps.png)
+
+
 How Home Assistant logs in depends on how Hearth is set up:
 
 - **With user accounts:** choose **Link**. Home Assistant asks Hearth for access and shows a
@@ -117,6 +120,9 @@ automation:
 
 ## Home Assistant's players as Hearth speakers
 
+![Settings → Home Assistant](images/settings-homeassistant.png)
+
+
 Some players are only reachable through Home Assistant (for example smart speakers with their
 own integration). Hearth can use them as speakers:
 
@@ -157,8 +163,10 @@ Limits:
   `https://`; self-signed certificates aren't accepted. Use `http://` on your home network
   instead.
 
-## Later
+## Switching it off
 
-The Hearth side of this (Settings → Home Assistant, the `ha` speakers, linked apps) will become
-a built-in plugin that can be switched off, once the plugin system has built-in plugins
-([plugins](plugins.md)).
+Home Assistant's players as Hearth speakers are a part of Hearth you can switch off: Settings →
+Plugins → *Built into Hearth* → **Home Assistant players**. Off, the Settings tab disappears
+and, from the next start, Hearth doesn't connect to Home Assistant
+([plugins](plugins.md#built-into-hearth)). The integration in Home Assistant and linked apps
+keep working, since they only use Hearth's API.
