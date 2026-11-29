@@ -101,7 +101,17 @@ server_noconf() {
     sleep 1
 }
 
-fake() { "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & FAKE_PIDS="$FAKE_PIDS $!"; sleep 0.5; }
+# fake COMMAND...: start a fake service and wait (up to 3 s) until it listens on a port, so the
+# server never probes it before it's up (a cold Python start on a slow machine can take > 0.5 s)
+fake() {
+    "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & pid=$!; FAKE_PIDS="$FAKE_PIDS $pid"
+    sleep 0.2
+    for _ in $(seq 1 28); do
+        ss -ltnupH 2> /dev/null | grep -q "pid=$pid," && break
+        sleep 0.1
+    done
+    sleep 0.3
+}
 
 cleanup() {
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2> /dev/null

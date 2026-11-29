@@ -25,11 +25,15 @@ subscribers = []  # (writer, sub id)
 loop = None
 
 
+_save_lock = threading.Lock()
+
 def save():
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({**state, "players": {k: {"s": v["s"], **v["a"]} for k, v in players.items()}}, f)
-    os.replace(tmp, STATE)
+    # one thread at a time: else one could publish another's half-written temp file
+    with _save_lock:
+        tmp = STATE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({**state, "players": {k: {"s": v["s"], **v["a"]} for k, v in players.items()}}, f)
+        os.replace(tmp, STATE)
 
 
 def frame(text):

@@ -104,7 +104,7 @@ jobs:
           path: target/release
       - run: chmod +x target/release/hearth target/release/hearth-bridge target/release/hearth-endpoint
       - name: System packages
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg libasound2t64
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac libasound2t64
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
@@ -151,7 +151,7 @@ jobs:
           path: target/release
       - run: chmod +x target/release/hearth target/release/hearth-bridge target/release/hearth-endpoint
       - name: System packages
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg libasound2t64
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac libasound2t64
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
