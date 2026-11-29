@@ -56,7 +56,11 @@ now = int(time.time() * 1000)
 rows = [("Uma", "Artist A", 200, "Living", 4), ("Uma", "Artist B", 100, "Living", 2), ("Leo", "Artist A", 100, "Kitchen", 3), ("Leo", "Artist C", 100, "Kitchen", 1),
         ("Vic", "Artist D", 100, "Living", 2), (None, "Artist A", 60, "Kitchen", 1)]
 db = sqlite3.connect(DB, timeout=10)
-t = now - 3 * 3600_000
+# all on one local day (the "days" columns count days): from shortly after midnight today, or,
+# in the first 40 minutes of a day, from shortly after midnight yesterday
+lt = time.localtime(now / 1000)
+day_start = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)) * 1000)
+t = (day_start if now - day_start > 40 * 60_000 else day_start - 24 * 3600_000) + 60_000
 for who, artist, secs, zone, n in rows:
     for _ in range(n):
         db.execute("INSERT INTO plays(kind, started, ended, played_ms, counted, title, artist, album, zone_id, zone_name, outputs, user_id, user_name) VALUES ('library', ?, ?, ?, 1, 'Song', ?, 'Album', ?, ?, '[]', ?, ?)",

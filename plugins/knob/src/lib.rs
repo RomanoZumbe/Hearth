@@ -559,11 +559,11 @@ fn write_status() {
 /// Update a knob's firmware with the build this plugin carries. Only reached through the
 /// plugin's route, which Hearth lets only admins call (`[backend] routes = "admin"`).
 fn flash(device: &str) -> (u16, String) {
-    if FIRMWARE.is_empty() {
-        return (409, "This plugin carries no firmware build (see docs/knob.md).".into());
-    }
     if !with_state(|s| s.knobs.values().any(|k| k.device == device)) {
         return (404, format!("no knob {device} is connected"));
+    }
+    if FIRMWARE.is_empty() {
+        return (409, "This plugin carries no firmware build (see docs/knob.md).".into());
     }
     // the port closes for the flash; the knob is opened again once it's back
     let open: Vec<u32> = with_state(|s| s.knobs.iter().filter(|(_, k)| k.device == device).map(|(h, _)| *h).collect());
