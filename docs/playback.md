@@ -44,6 +44,8 @@ The bar at the bottom controls the selected zone:
   view behind the cover, titles and controls, a little dimmed so the text stays readable, and
   the spectrum strip is hidden meanwhile. Kept in the appearance profile.
 
+![Now Playing with Milkdrop as its background](images/now-milkdrop.png)
+
 **Expanded** (`F`) covers the whole window: no sidebar, no player bar. It fits very wide,
 short screens too (such as 1920×480 bar displays) and is what a [kiosk screen](pi-image.md#a-screen)
 shows.

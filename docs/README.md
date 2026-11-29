@@ -80,4 +80,7 @@
 
 The screenshots show a real Hearth library with the theme its owner uses (a Neon Tokyo
 variant with a photo wallpaper), plus a few bundled themes. The album "Northern Lights" by The
-Quiet Hours was made up for the screenshots, so that something could play.
+Quiet Hours was made up for the screenshots, so that something could play. The newer
+screenshots (correction, plugins, Home Assistant, activity, change log, Milkdrop) come from a
+test server with only that album, made-up people (Alex and Sam), silent virtual speakers and a
+stand-in Home Assistant.

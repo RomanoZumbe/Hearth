@@ -26,6 +26,8 @@ The status line under the switch shows:
 The signal path shows a **Room correction** step and a **Speaker setup** step while they are
 on.
 
+![Settings → Correction](images/settings-correction.png)
+
 ## Headroom
 
 Boosts can clip. **Automatic** headroom lowers the level before the chain by its largest
@@ -106,6 +108,8 @@ speaker's correction above. Switching the plugin off keeps the corrections it ma
 
 Open it with **Measure…** on the Correction page (it opens on that speaker) or in **Settings →
 Room correction**.
+
+![The Room correction plugin](images/rc-wizard.png)
 
 ### Measuring
 

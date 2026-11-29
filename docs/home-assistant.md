@@ -27,6 +27,9 @@ folder and restart. Tested with Home Assistant 2026.10.
 
 ## Linking
 
+![A linked app waiting for approval (Settings → Users)](images/settings-linked-apps.png)
+
+
 How Home Assistant logs in depends on how Hearth is set up:
 
 - **With user accounts:** choose **Link**. Home Assistant asks Hearth for access and shows a
@@ -116,6 +119,9 @@ automation:
 ```
 
 ## Home Assistant's players as Hearth speakers
+
+![Settings → Home Assistant](images/settings-homeassistant.png)
+
 
 Some players are only reachable through Home Assistant (for example smart speakers with their
 own integration). Hearth can use them as speakers:
