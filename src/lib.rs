@@ -39,6 +39,7 @@ pub mod info;
 pub mod inputs;
 pub mod library;
 pub mod links;
+pub mod loudness;
 pub mod mbfill;
 pub mod media;
 pub mod metadata;

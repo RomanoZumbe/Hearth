@@ -75,7 +75,11 @@ e = step(p["outputs"][0]["steps"], "eq") if p else None
 check("EQ: enhanced", e and e["quality"] == "enhanced" and e["label"] == "EQ · 1 band", p)
 check("no clipping at +3 dB", p and not p["clipping"])
 api(f"/api/outputs/{null1}/eq", {"enabled": True, "preamp_db": 24, "auto_preamp": False, "bands": []}, "PUT")
-check("clipping shown at +24 dB preamp", wait(lambda: path(null1)["clipping"], 6), path(null1))
+# the peak limiter at the chain end catches what the +24 dB preamp pushes over full scale
+# (playback fine-tuning plan, phase 3): no clipping, and the limiter step says how hard it worked
+lim = wait(lambda: (lambda l: l if l and "caught peaks" in l.get("detail", "") else None)((lambda p: step(p["outputs"][0]["steps"], "limiter") if p else None)(path(null1))), 8)
+check("+24 dB preamp: the peak limiter shows up and works", lim and "caught peaks" in lim["detail"], path(null1))
+check("…so nothing clips", not path(null1)["clipping"], path(null1))
 api(f"/api/outputs/{null1}/eq", method="DELETE")
 check("clipping clears", wait(lambda: not path(null1)["clipping"], 6))
 

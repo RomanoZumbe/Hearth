@@ -2683,7 +2683,8 @@ async fn zone_url(State(s): State<AppState>, Path(zone): Path<String>, axum::Ext
 /// What a virtual output got (tests only, `HEARTH_TEST_LEVELS=1`; 404 otherwise).
 async fn test_levels(Path(output): Path<String>) -> ApiResult<Value> {
     let l = crate::output::null::recorded_levels(&output).ok_or_else(|| not_found("level recording (HEARTH_TEST_LEVELS=1)"))?;
-    Ok(Json(json!({ "levels": l })))
+    let power = crate::output::null::recorded_power(&output).unwrap_or_default();
+    Ok(Json(json!({ "levels": l, "power": power })))
 }
 
 #[derive(Deserialize)]

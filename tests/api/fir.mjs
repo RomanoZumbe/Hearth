@@ -56,6 +56,9 @@ await sleep(1500);
 base = recentDb();
 check("the 300 Hz tone plays into the fake speaker", base > -40, base);
 
+// the "safe" level (playback fine-tuning plan), so the filter's own gain is what the speaker
+// gets; "matched", the default, would make up a flat −6 dB filter (the leveling suite covers it)
+await api(`/api/outputs/${enc}/correction`, "PUT", { version: 1, enabled: true, headroom: { auto: true, db: 0, mode: "safe" }, peq: [] });
 // a one-tap filter at half gain
 r = await upload(wav(48000, 1, 1024, delta(0.5)), "half.wav");
 check("a mono filter at half gain: applied, imported, ~5.3 ms added", r.status === 200 && r.body.correction.fir?.name === "half.wav" && r.body.correction.fir.taps === 1024 && r.body.correction.source === "imported" && Math.abs(r.body.latency_ms - 5.333) < 0.01, r.body);

@@ -64,6 +64,23 @@ struct OpenSink {
     /// The announcement this output is mixing in: (clip id, its start on this output). A
     /// buffering device that got the request late starts it later than Hearth's own outputs.
     ann: Option<(u64, i64)>,
+    /// The peak limiter at the end of the chain (`crate::correction::limiter`) with the rate and
+    /// channels it was made for. Its 2 ms lookahead is a delay every output has, so a group's
+    /// speakers stay in step.
+    limiter: Option<(u32, usize, crate::correction::limiter::Limiter)>,
+    /// Whether something before the limiter can exceed full scale (only then it works), and
+    /// the EQ/correction versions that was worked out for.
+    armed: (bool, (u64, bool, u64, u64)),
+    /// What the limiter did since the stream started: (frames, frames limited, deepest dB).
+    lim_stats: (f64, f64, f64),
+}
+
+/// Can the chain before the limiter make a peak louder than full scale? Its EQs' and the
+/// correction's largest gain (preamp or headroom plus the largest boost) above 0 dB.
+fn chain_can_exceed(speaker: Option<&crate::eq::EqSettings>, item: Option<&crate::eq::EqSettings>, corr: Option<&crate::correction::Correction>, rate: f64) -> bool {
+    let eq = |e: Option<&crate::eq::EqSettings>| e.filter(|e| e.is_active()).map_or(0.0, |e| e.max_gain_db(rate));
+    let c = corr.filter(|c| c.is_active()).map_or(0.0, |c| c.max_gain_db(rate));
+    eq(speaker) + eq(item) + c > 0.01
 }
 
 /// The filters before an album/track EQ change, faded out over `left` frames so it doesn't click.
@@ -237,8 +254,23 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
     let eq_changed = was != (s.eq.active(), s.item_eq.active()) || s.chain.version() != corr_version;
     let corr = s.output.correction();
     s.chain.update(corr_version, corr.as_deref(), fmt.rate, ch);
+    // the limiter: armed only while something before it can exceed full scale
+    let akey = (key.0, replace, key.2, corr_version);
+    if s.armed.1 != akey {
+        s.armed = (chain_can_exceed(speaker_eq.as_deref(), ie.map(|e| &e.eq), corr.as_deref(), fmt.rate as f64), akey);
+    }
+    let armed = s.armed.0 || ann.is_some();
+    if s.limiter.as_ref().is_none_or(|(r, c, _)| *r != fmt.rate || *c != ch) {
+        s.limiter = Some((fmt.rate, ch, crate::correction::limiter::Limiter::new(fmt.rate, ch)));
+    }
     let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() && !s.chain.active() && ann.is_none() {
-        (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
+        // nothing changes the samples: only the limiter's delay (unarmed, bit-exact)
+        scaled.clear();
+        scaled.extend_from_slice(pcm);
+        if let Some((_, _, l)) = s.limiter.as_mut() {
+            l.process(scaled, false);
+        }
+        (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     } else {
         scaled.clear();
         scaled.extend(pcm.iter().map(|x| x * gain));
@@ -272,8 +304,12 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
         if let Some((c, start, g)) = ann {
             crate::announcements::mix(c, start, ref_at, fmt.rate, ch, scaled, g);
         }
-        // the room correction and speaker setup, then clipping is judged on what the device gets
+        // the room correction and speaker setup, then the peak limiter; clipping is judged on
+        // what the device gets
         s.chain.process(scaled);
+        if let Some((_, _, l)) = s.limiter.as_mut() {
+            l.process(scaled, armed);
+        }
         (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     };
     if clipped {
@@ -545,6 +581,9 @@ impl Player {
                     chain: crate::correction::Chain::new(),
                     health: Default::default(),
                     held: VecDeque::new(),
+                    limiter: None,
+                    armed: (false, (u64::MAX, false, u64::MAX, u64::MAX)),
+                    lim_stats: (0.0, 0.0, 0.0),
                     base_delay: None,
                     slip: 0,
                     ann: None,
@@ -898,6 +937,8 @@ impl Player {
         self.health_tick = None;
         for s in &mut self.sinks {
             s.held.clear();
+            s.limiter = None;
+            s.lim_stats = (0.0, 0.0, 0.0);
             s.base_delay = None;
             s.slip = 0;
             s.sink.flush();
@@ -1096,6 +1137,15 @@ impl Player {
             h.acc.dropouts += dd;
             h.acc.dropout_ms += dms;
             h.acc.interruptions += di;
+            if let Some((_, _, l)) = s.limiter.as_mut() {
+                let (f, lim, db) = l.take_stats();
+                s.lim_stats.0 += f as f64;
+                s.lim_stats.1 += lim as f64;
+                if lim > 0 {
+                    s.lim_stats.2 = s.lim_stats.2.min(db);
+                }
+            }
+            let h = &mut s.health;
             if dd > 0 || di > 0 {
                 h.window.push_back((now, dd, di));
                 crate::buffering::note_dropouts(&s.output, (dd + di).min(u32::MAX as u64) as u32);
@@ -1302,6 +1352,16 @@ impl Player {
             }
             let browser = o.kind == crate::output::OutputKind::Browser;
             let ahead = output_ahead_ns(o).min(ahead);
+            // the peak limiter at the end of the chain, when it is armed
+            if s.armed.0 {
+                let (frames, limited, db) = s.lim_stats;
+                let detail = if limited > 0.0 && frames > 0.0 {
+                    format!("caught peaks {:.1} % of the time, at most {db:.1} dB", 100.0 * limited / frames)
+                } else {
+                    "ready: nothing over −1 dBTP so far".to_string()
+                };
+                steps.push(Step::new("limiter", None, "Peak limiter").detail(detail));
+            }
             // the buffer setting (crate::buffering): its mode and how late volume and EQ changes
             // are heard
             if (!o.synced || browser) && ahead > AHEAD_NS {

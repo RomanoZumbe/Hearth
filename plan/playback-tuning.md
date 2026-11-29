@@ -1,6 +1,6 @@
 # Plan: playback fine-tuning (delay per speaker, loudness-matched EQ)
 
-Status: **phases 1–2 done** (2026-11-29); phases 3–5 next
+Status: **phases 1–4 done** (2026-11-29); phase 5 next
 
 ## Context
 From your list of ideas (cluster B), two things:
@@ -223,6 +223,32 @@ From your list of ideas (cluster B), two things:
      - **Suite:** a boosted EQ on a virtual output never exceeds −1 dBTP, and the stats show
        up.
 
+   **Done, as built:**
+   - `src/correction/limiter.rs`: 4× polyphase (windowed-sinc) true-peak detection, ceiling
+     −1 dBTP, 2 ms lookahead with the gain reaching its target within it, ~80 ms one-pole
+     release snapping back to exactly 1.0, stereo-linked (one gain for all channels), f64 inside.
+   - **At the end of every output's chain** (after the EQs, announcements, correction and
+     speaker setup; before the sink). It runs always, as a delay line, so every output has the
+     same 2 ms + 4 frames of delay: grouped speakers stay in step without extra bookkeeping in
+     `delay_plan` (the "latency into group sync" requirement is met by making it equal
+     everywhere rather than reporting it per output).
+   - **Armed** only when something before it can go over full scale: the speaker EQ's, the
+     album/track EQ's and the correction's largest gain (effective preamp or headroom plus the
+     largest boost) summed above 0 dB, or an announcement playing. Worked out once per EQ /
+     correction version. Unarmed it is a pure delay: **bit-exact**, and the signal path keeps
+     "lossless".
+   - The stats (how often, how deep) are collected in the health check and shown as a
+     **Peak limiter** step while it is armed. The clip counter stays (it counts what still goes
+     over after the limiter, e.g. a device's own gain).
+   - Known limits: the last 2 ms of a stream stay in the delay line at a stop (inaudible, it's
+     after the music ends); switching from armed to unarmed mid-stream snaps the gain back to 1
+     at once (only when the EQ changes, which crossfades anyway).
+   - **Tests:** unit (pure delay when unarmed, bit-exact below the ceiling, the ceiling held on
+     loud sines, square bursts and inter-sample peaks, smooth release, latency at 44.1 and
+     48 kHz); suite `leveling` (peaks ≤ −1 dBTP at the virtual output with a boosted EQ, the
+     step shown only while it can work); `signalpath` and `signalpathgui` now expect the limiter
+     step instead of clipping at +24 dB preamp.
+
 4. **Loudness-matched EQ.**
    - ΔL against the K-weighted reference spectrum for EQ curves and the correction chain.
    - The modes (Matched + limiter default / Safe / Manual), and migration of saved EQs.
@@ -234,6 +260,35 @@ From your list of ideas (cluster B), two things:
        within ±0.5 dB.
      - **Correction:** A/B is equally loud too.
      - **Migration:** of old settings.
+
+   **Done, as built:**
+   - `src/loudness.rs`: the K-weighting's power response (BS.1770 at 48 kHz), the reference
+     spectrum (pink, −3 dB/oct more above 1 kHz), 400 log-spaced points 20 Hz–20 kHz, ΔL as
+     designed. Also `KMeter`, a running K-weighted power meter used by the test recording.
+   - **EQ:** `level: matched | safe | manual` next to the old `auto_preamp` (kept, and kept in
+     step, so older clients still work). Without `level`: `auto_preamp: true` → matched,
+     `false` → manual. Nothing is rewritten in storage; old EQs are read that way.
+   - **Correction:** `headroom.mode` the same way (`auto: true` → matched). Matched compensates
+     the parametric bands and the FIR (its magnitude from an FFT of the loaded filter, cached
+     per filter), averaged over both channels by power. Speaker-setup level trims are not
+     compensated: they are deliberate. Safe is the old automatic headroom.
+   - **UI:** the EQ window's checkbox became a Level select; the preamp shows the compensation
+     and its tooltip "−1.4 dB to stay equally loud". Settings → Correction: the Headroom section
+     became Level with the same three modes; the status line shows the level and its mode. The
+     web app computes the same ΔL for the live display.
+   - **Tests:** unit (`loudness::tests`: flat 0, constant gains exact, shelf/peak/notch ranges,
+     cut ≈ −boost; the matched/safe/manual and migration cases in `eq` and `correction`); suite
+     `leveling` (pink noise EQ on/off within ±0.5 dB K-weighted for a boost and a cut, Safe
+     quieter, Preamp-only louder, correction A/B within ±0.5 dB, Safe correction, migration);
+     `eqapi` now checks Safe for the old "cancels the boost" behaviour and matched in between.
+   - **Deviation:** the plan's unit target was "known shelves within 0.2 dB"; there is no
+     external reference value for this exact reference spectrum, so the unit tests check ranges
+     and symmetry, and the 0.5 dB suite check against the measured output is the accuracy test.
+     The suite plays noise shaped like the reference spectrum (ffmpeg pink noise through a
+     −3 dB/oct tilt above 1 kHz): with plain pink noise the measured change differed from the
+     prediction by 0.8–1.0 dB for its curves, exactly the tilt's share, so the test signal
+     follows the reference rather than loosening the tolerance.
+   - Compensation changes ride on the existing EQ/correction crossfades (10 ms).
 
 5. **Documentation.** docs/playback.md (buffers, Auto, reaction time), docs/eq.md (loudness
    matching, modes), docs/room-correction.md (matched headroom, limiter), docs/speakers.md;
