@@ -158,7 +158,9 @@ const favs = await hearth.storage.user.get("favourites");
 - `user`: the viewer's own values; `shared`: the plugin's, the same for everyone.
 - `get(key)`, `set(key, value)`, `delete(key)`, `keys()`. Values are JSON, at most 64 KB each,
   500 keys per scope. Keys: letters, digits, `.`, `-`, `_`, at most 100.
-- Only users and admins may change shared values; listeners and guests may read them.
+- Only admins may change shared values, or also users when the manifest says
+  `[storage] shared_writes = "user"` ([manifest](manifest.md#storage)); listeners and guests may
+  read them.
 - The server part sees the same values (`kv::…` with `Scope::Shared` / `Scope::User(id)`).
 
 ## API

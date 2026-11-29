@@ -87,6 +87,17 @@ Hooks and routes need a `wasm` module.
 Bridges offer the matching USB serial devices to the plugin once it's on; see
 [serial devices](backend.md#usb-serial-devices-on-bridges).
 
+## `[storage]`
+
+| Key | Rules |
+|---|---|
+| `shared_writes` | who may change the plugin's **shared** values from the web app: `"admin"` (the default) or `"user"` (users and admins). Listeners, guests and devices never may. |
+
+Shared values are the same for everyone, so by default only admins change them through the API
+(`hearth.storage.shared.set/delete`). Ask for `"user"` only when everyday users should, e.g. a
+shared shopping list. Per-person values (`hearth.storage.user`) are always the person's own, and
+the plugin's server part writes any scope itself.
+
 ## `[settings]`
 
 Each key is a setting; the web app builds a form from them in the plugin's row. Values reach

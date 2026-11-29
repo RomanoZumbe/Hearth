@@ -1902,11 +1902,8 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     // plugins (phase 5) add results of their own, under their names
     if crate::hooks::has("search") {
         let query = text.clone();
-        let names: std::collections::HashMap<String, String> = s
-            .plugins
-            .as_ref()
-            .map(|p| p.list().into_iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect())
-            .unwrap_or_default();
+        let names: std::collections::HashMap<String, String> =
+            s.plugins.as_ref().map(|p| p.list().into_iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect()).unwrap_or_default();
         let extra = tokio::task::spawn_blocking(move || {
             crate::hooks::plugins_with("search")
                 .into_iter()

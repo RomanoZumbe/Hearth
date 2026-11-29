@@ -10,7 +10,8 @@
    be switched on.
 4. Storage: per user and shared values, limits, refused when the plugin may not keep data.
 5. With people: only admins manage plugins; users get the plugin, listeners only when allowed;
-   listeners and guests can't change shared values, users can; everyone has their own values.
+   only admins change shared values unless the manifest lets users ([storage] shared_writes);
+   everyone has their own values.
 6. Removing it, with or without its data.
 """
 import io, json, os, shutil, sys, urllib.error, urllib.request, zipfile
@@ -152,7 +153,17 @@ check("users get the plugin, listeners don't (by default)", "links" in active(us
 check("…the listener may not use its storage", req(f"{S}/user/x", cookie=listener)[0] == 403)
 code, r = req("/api/plugins/links", "PUT", {"roles": {"listener": True}}, cookie=admin)
 check("allowed for listeners", code == 200 and r["roles"]["listener"] is True and "links" in active(listener))
-check("…listeners may not change shared values, users may", req(f"{S}/shared/k", "PUT", {"value": 1}, cookie=listener)[0] == 403 and req(f"{S}/shared/k", "PUT", {"value": 2}, cookie=user)[0] == 200 and req(f"{S}/shared/k", cookie=listener)[1]["value"] == 2)
+check("…shared values: only admins change them by default (listeners and users refused)", req(f"{S}/shared/k", "PUT", {"value": 1}, cookie=listener)[0] == 403 and req(f"{S}/shared/k", "PUT", {"value": 2}, cookie=user)[0] == 403
+      and req(f"{S}/shared/k", "DELETE", cookie=user)[0] == 403 and req(f"{S}/shared/k", "PUT", {"value": 3}, cookie=admin)[0] == 200 and req(f"{S}/shared/k", cookie=listener)[1]["value"] == 3)
+# a plugin whose manifest lets users write its shared values
+SHM = 'id = "board"\nname = "Board"\nversion = "1.0.0"\nhearth = 1\npermissions = ["storage"]\n[storage]\nshared_writes = "user"\n[frontend]\nentry = "web/main.js"\n'
+code, r = upload(zipped({"plugin.toml": SHM.replace('"user"\n[frontend]', '"everyone"\n[frontend]'), "web/main.js": JS}), cookie=admin)
+check("refused: storage.shared_writes other than admin or user", code == 400, (code, r))
+code, r = upload(zipped({"plugin.toml": SHM, "web/main.js": JS}), cookie=admin)
+req("/api/plugins/board", "PUT", {"approve": ["storage"], "enabled": True}, cookie=admin)
+check("[storage] shared_writes = \"user\": listed", code == 200 and plugin("board", admin)["shared_writes"] == "user", plugin("board", admin))
+B2 = "/api/plugins/board/storage"
+check("…users may change its shared values, listeners still not", req(f"{B2}/shared/note", "PUT", {"value": "hi"}, cookie=user)[0] == 200 and req(f"{B2}/shared/note", "PUT", {"value": "x"}, cookie=listener)[0] == 403 and req(f"{B2}/shared/note", cookie=admin)[1]["value"] == "hi")
 req(f"{S}/user/last", "PUT", {"value": "Uma's"}, cookie=user)
 req(f"{S}/user/last", "PUT", {"value": "Leo's"}, cookie=listener)
 check("…everyone has their own values", req(f"{S}/user/last", cookie=user)[1]["value"] == "Uma's" and req(f"{S}/user/last", cookie=listener)[1]["value"] == "Leo's" and req(f"{S}/user/last", cookie=admin)[1]["value"] is None)
@@ -162,7 +173,7 @@ check("…guests can't keep their own", req(f"{S}/user/last")[0] in (401, 403))
 code, r = req("/api/plugins/hello?keep_data=true", "DELETE", cookie=admin)
 check("removed, keeping its data", code == 200 and not os.path.exists(os.path.join(PDIR, "hello")) and plugin("hello", admin) is None, (code, r))
 code, r = req("/api/plugins/links", "DELETE", cookie=admin)
-check("removed with its data", code == 200 and plugin("links", admin) is None and req("/api/plugins/active", cookie=user)[1]["plugins"] == [])
+check("removed with its data", code == 200 and plugin("links", admin) is None and "links" not in active(user))
 check("…its files are gone", raw("/plugins/links/web/main.js")[0] == 404)
 check("removing it again: not found", req("/api/plugins/links", "DELETE", cookie=admin)[0] == 404)
 
