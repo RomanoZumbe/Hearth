@@ -480,6 +480,20 @@ suite_wasmhooks() {
     unset HEARTH_TEST_DRAFTS HEARTH_PLAYS_SCALE
     run python3 tests/api/wasmhooks.py "$WORK/music/$lib" "$data"
 }
+suite_mcp() {
+    if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/mcp > "$WORK/logs/mcp-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/mcp-build.log"; return
+    fi
+    d="$WORK/plugins-mcp-$$"; mkdir -p "$d/mcp"; cp -r "$ROOT/plugins/mcp/plugin.toml" "$ROOT/plugins/mcp/plugin.wasm" "$ROOT/plugins/mcp/web" "$d/mcp/"
+    lib="mcp-$$"; cp -r "$WORK/music/basic" "$WORK/music/$lib"; data="$WORK/mcp-data-$$"; mkdir -p "$data"
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    run python3 tests/api/mcp.py "$BIN"
+}
+suite_suggestions() {
+    lib="sug-$$"; cp -r "$WORK/music/basic" "$WORK/music/$lib"
+    server "$lib" "null_outputs = 1" "rescan_minutes = 0"
+    run python3 tests/api/suggestions.py
+}
 suite_vujs()     { run node tests/ui/vujs.mjs; }
 suite_zonectlgui() { server basic "null_outputs = 3"; run node tests/ui/zonectl.mjs web; }
 suite_metaedit() {
@@ -812,11 +826,11 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
-DOCKER_SUITES="layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"
+DOCKER_SUITES="layoutshots wasmplugins wasmhooks mcp knob knobnavgui roomcorrection roomcorrectiongui"
 case "${HEARTH_DOCKER:-auto}" in
     0) ;;
     only) ALL="$DOCKER_SUITES" ;;
