@@ -46,7 +46,9 @@ pub fn watch(dev: &str, keep: impl Fn() -> bool, mut report: impl FnMut(crate::p
             }
             None => InputMeta { dev: dev.into(), ..Default::default() },
         };
-        let same = |a: &InputMeta, b: &InputMeta| a.title == b.title && a.artist == b.artist && a.album == b.album && a.playing == b.playing && a.art_url == b.art_url && a.art.is_some() == b.art.is_some() && a.player == b.player;
+        let same = |a: &InputMeta, b: &InputMeta| {
+            a.title == b.title && a.artist == b.artist && a.album == b.album && a.playing == b.playing && a.art_url == b.art_url && a.art.is_some() == b.art.is_some() && a.player == b.player
+        };
         // a jump in position (seeking) is a change too
         let jumped = last.as_ref().is_some_and(|l| {
             let expected = l.position_ms.map(|p| p + if l.playing { sent_at.elapsed().as_millis() as u64 } else { 0 });
@@ -195,7 +197,10 @@ pub fn now_playing() -> Option<Track> {
         // say once why nothing is reported (no desktop session, or its bus can't be reached)
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            tracing::info!("can't reach the desktop's session bus (busctl --user; DBUS_SESSION_BUS_ADDRESS {}): what plays here isn't reported", if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() { "set" } else { "not set" });
+            tracing::info!(
+                "can't reach the desktop's session bus (busctl --user; DBUS_SESSION_BUS_ADDRESS {}): what plays here isn't reported",
+                if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() { "set" } else { "not set" }
+            );
         }
         return None;
     };
@@ -260,9 +265,12 @@ mod tests {
     #[test]
     fn player() {
         let out = concat!(
-            r#"{"type":"s","data":"Playing"}"#, "\n",
-            r#"{"type":"a{sv}","data":{"mpris:trackid":{"type":"o","data":"/com/spotify/track/1"},"mpris:length":{"type":"t","data":215000000},"mpris:artUrl":{"type":"s","data":"https://i.scdn.co/image/abc"},"xesam:album":{"type":"s","data":"Album Name"},"xesam:artist":{"type":"as","data":["Artist One","Artist Two"]},"xesam:title":{"type":"s","data":"Song Title"}}}"#, "\n",
-            r#"{"type":"x","data":42500000}"#, "\n"
+            r#"{"type":"s","data":"Playing"}"#,
+            "\n",
+            r#"{"type":"a{sv}","data":{"mpris:trackid":{"type":"o","data":"/com/spotify/track/1"},"mpris:length":{"type":"t","data":215000000},"mpris:artUrl":{"type":"s","data":"https://i.scdn.co/image/abc"},"xesam:album":{"type":"s","data":"Album Name"},"xesam:artist":{"type":"as","data":["Artist One","Artist Two"]},"xesam:title":{"type":"s","data":"Song Title"}}}"#,
+            "\n",
+            r#"{"type":"x","data":42500000}"#,
+            "\n"
         );
         let t = parse_player("org.mpris.MediaPlayer2.spotify", out).unwrap();
         assert_eq!(t.title, "Song Title");

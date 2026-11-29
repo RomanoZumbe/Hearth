@@ -334,19 +334,12 @@ fn load(settings: &Settings) -> Vec<Profile> {
     settings
         .appearance_profiles()
         .into_iter()
-        .map(|(id, name, data, updated_at)| Profile {
-            id,
-            name,
-            data: serde_json::from_str::<Value>(&data).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(),
-            updated_at,
-        })
+        .map(|(id, name, data, updated_at)| Profile { id, name, data: serde_json::from_str::<Value>(&data).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(), updated_at })
         .collect()
 }
 
 fn save(settings: &Settings, p: &Profile) -> Result<(), Error> {
-    settings
-        .put_appearance_profile(&p.id, &p.name, &Value::Object(p.data.clone()).to_string(), p.updated_at)
-        .map_err(|e| Error::Bad(format!("saving: {e}")))
+    settings.put_appearance_profile(&p.id, &p.name, &Value::Object(p.data.clone()).to_string(), p.updated_at).map_err(|e| Error::Bad(format!("saving: {e}")))
 }
 
 /// All profiles, "default" first (created on first use).
@@ -486,21 +479,30 @@ mod tests {
             "start": "queue", "preset": "minimal", "future": 1
         });
         let p = update(&s, "default", None, Some(&obj(json!({ "layout": l })))).unwrap();
-        assert_eq!(p.data["layout"], json!({
-            "nav": { "order": ["queue", "albums"], "hidden": ["eq"] },
-            "nav.mobile": ["albums", "search", "queue", "zones", "settings"],
-            "player": ["cover", "zone"], "card": [], "tracks": ["num", "dur"], "now": ["glow"],
-            "start": "queue", "preset": "minimal"
-        }), "unknown and duplicate ids dropped, Settings can't be hidden");
+        assert_eq!(
+            p.data["layout"],
+            json!({
+                "nav": { "order": ["queue", "albums"], "hidden": ["eq"] },
+                "nav.mobile": ["albums", "search", "queue", "zones", "settings"],
+                "player": ["cover", "zone"], "card": [], "tracks": ["num", "dur"], "now": ["glow"],
+                "start": "queue", "preset": "minimal"
+            }),
+            "unknown and duplicate ids dropped, Settings can't be hidden"
+        );
         for bad_layout in [
-            json!("classic"), json!({ "nav": [] }), json!({ "player": "cover" }), json!({ "card": [1] }),
+            json!("classic"),
+            json!({ "nav": [] }),
+            json!({ "player": "cover" }),
+            json!({ "card": [1] }),
             json!({ "nav.mobile": ["albums", "artists", "search", "radio", "queue", "zones"] }),
-            json!({ "start": "eq" }), json!({ "preset": "fancy" }),
+            json!({ "start": "eq" }),
+            json!({ "preset": "fancy" }),
         ] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_layout.clone() })))).is_err(), "{bad_layout}");
         }
         // the VU meter
-        let p = update(&s, "default", None, Some(&obj(json!({ "np_display": "vu", "vu": { "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim", "x": 1 } })))).unwrap();
+        let p = update(&s, "default", None, Some(&obj(json!({ "np_display": "vu", "vu": { "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim", "x": 1 } }))))
+            .unwrap();
         assert_eq!(p.data["np_display"], "vu");
         assert!(plugin_view("milkdrop:main") && !plugin_view("milkdrop") && !plugin_view("Bad:x") && !plugin_view("a:") && !plugin_view("-a:b"));
         assert_eq!(p.data["vu"], json!({ "style": "neon", "channels": "combined", "ref_db": -20, "peak_hold": false, "light": "dim" }));
@@ -521,14 +523,35 @@ mod tests {
             assert!(update(&s, "default", None, Some(&obj(json!({ "np_next": n.clone() })))).is_err(), "{n}");
         }
         // the zone control
-        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zone": ["icon", "track", "nope", "icon"], "zone.style": "chips", "zone.mobile": "compact", "zone.width": "wide", "zone.playing_only": true } })))).unwrap();
+        let p = update(
+            &s,
+            "default",
+            None,
+            Some(&obj(json!({ "layout": { "zone": ["icon", "track", "nope", "icon"], "zone.style": "chips", "zone.mobile": "compact", "zone.width": "wide", "zone.playing_only": true } }))),
+        )
+        .unwrap();
         assert_eq!(p.data["layout"], json!({ "zone": ["icon", "track"], "zone.style": "chips", "zone.mobile": "compact", "zone.width": "wide", "zone.playing_only": true }));
         let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel.actions": ["sleep", "eq", "fly"] } })))).unwrap();
         assert_eq!(p.data["layout"], json!({ "zonepanel.actions": ["sleep", "eq"] }));
-        let p = update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel": ["cover", "volume", "x"], "zonepanel.style": "tiles", "zonepanel.sort": "playing", "zonepanel.width": "wide", "zonepanel.expand": true } })))).unwrap();
+        let p = update(
+            &s,
+            "default",
+            None,
+            Some(&obj(json!({ "layout": { "zonepanel": ["cover", "volume", "x"], "zonepanel.style": "tiles", "zonepanel.sort": "playing", "zonepanel.width": "wide", "zonepanel.expand": true } }))),
+        )
+        .unwrap();
         assert_eq!(p.data["layout"], json!({ "zonepanel": ["cover", "volume"], "zonepanel.style": "tiles", "zonepanel.sort": "playing", "zonepanel.width": "wide", "zonepanel.expand": true }));
         assert!(update(&s, "default", None, Some(&obj(json!({ "layout": { "zonepanel.labels": "icons" } })))).is_ok());
-        for bad_l in [json!({ "zonepanel.labels": "emoji" }), json!({ "zonepanel.style": "grid" }), json!({ "zonepanel.sort": "size" }), json!({ "zonepanel.expand": 1 }), json!({ "zone.style": "list" }), json!({ "zone.width": 3 }), json!({ "zone.playing_only": "yes" }), json!({ "zone": "icon" })] {
+        for bad_l in [
+            json!({ "zonepanel.labels": "emoji" }),
+            json!({ "zonepanel.style": "grid" }),
+            json!({ "zonepanel.sort": "size" }),
+            json!({ "zonepanel.expand": 1 }),
+            json!({ "zone.style": "list" }),
+            json!({ "zone.width": 3 }),
+            json!({ "zone.playing_only": "yes" }),
+            json!({ "zone": "icon" }),
+        ] {
             assert!(update(&s, "default", None, Some(&obj(json!({ "layout": bad_l.clone() })))).is_err(), "{bad_l}");
         }
         // Now Playing colours

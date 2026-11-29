@@ -10,18 +10,18 @@ use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use hearth_core::devices::{self, InputDevice};
 use hearth_core::format::Format;
+use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::playback::{self, LocalSink};
 use hearth_core::proto::{self, Hello, Msg, SampleFormat};
 use hearth_core::sink::Sink;
 use hearth_core::timesync::TimeSync;
-use hearth_core::mixer::{self, Level, Mixer};
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
@@ -90,10 +90,7 @@ fn state_path(opts: &Options) -> PathBuf {
     if let Some(p) = &opts.state {
         return p.clone();
     }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-        .unwrap_or_else(|| PathBuf::from("."));
+    let base = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state"))).unwrap_or_else(|| PathBuf::from("."));
     base.join("hearth-bridge").join("state.json")
 }
 
@@ -236,14 +233,7 @@ fn listing(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> (proto::Devices
     let mut inputs = Vec::new();
     let mut details = HashMap::new();
     if opts.system_sound && system_sound::available() && (opts.single.is_some() || sh.allowed("system")) {
-        inputs.push(proto::InputDevice {
-            dev: "system".into(),
-            name: "System sound".into(),
-            kind: "system".into(),
-            rate: system_sound::RATE,
-            channels: system_sound::CHANNELS,
-            bits: Some(16),
-        });
+        inputs.push(proto::InputDevice { dev: "system".into(), name: "System sound".into(), kind: "system".into(), rate: system_sound::RATE, channels: system_sound::CHANNELS, bits: Some(16) });
     }
     if opts.inputs && opts.single.is_none() {
         for d in devices::inputs(opts.all_devices).into_iter().filter(|d| sh.allowed(&d.id)) {
@@ -365,11 +355,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
     let writer = stream.try_clone()?;
     let sh = Arc::new_cyclic(|me: &std::sync::Weak<Shared>| {
         let (w1, w2) = (me.clone(), me.clone());
-        let serial = serial::Serial::new(
-            Arc::new(move |m| w1.upgrade().is_some_and(|s| s.send(m).is_ok())),
-            Arc::new(move || w2.upgrade().is_some_and(|s| s.running.load(Ordering::Relaxed))),
-            addr,
-        );
+        let serial = serial::Serial::new(Arc::new(move |m| w1.upgrade().is_some_and(|s| s.send(m).is_ok())), Arc::new(move || w2.upgrade().is_some_and(|s| s.running.load(Ordering::Relaxed))), addr);
         Shared {
             addr,
             opts: opts.clone(),
@@ -416,11 +402,8 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                 Msg::Welcome { server } => {
                     tracing::info!("connected to \"{server}\"");
                     if let Some(failed) = sh.opts.update_dir.as_deref().and_then(update::confirm) {
-                        let _ = sh.send(&Msg::UpdateStatus(proto::UpdateStatus {
-                            version: failed,
-                            state: "failed".into(),
-                            message: format!("the new build didn't start; back to {}", update::version()),
-                        }));
+                        let _ =
+                            sh.send(&Msg::UpdateStatus(proto::UpdateStatus { version: failed, state: "failed".into(), message: format!("the new build didn't start; back to {}", update::version()) }));
                     }
                     send_devices(&sh, &mut max_rates, true)?;
                     spawn_device_watch(sh.clone(), max_rates.clone());
@@ -748,9 +731,13 @@ fn watch_media(sh: &Arc<Shared>) {
     }
     let sh = sh.clone();
     let _ = std::thread::Builder::new().name("media-info".into()).spawn(move || {
-        mpris::watch("system", || sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system"), |m| {
-            let _ = sh.send(&Msg::InputMeta(m));
-        });
+        mpris::watch(
+            "system",
+            || sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system"),
+            |m| {
+                let _ = sh.send(&Msg::InputMeta(m));
+            },
+        );
         sh.meta_watch.store(false, Ordering::SeqCst);
     });
 }

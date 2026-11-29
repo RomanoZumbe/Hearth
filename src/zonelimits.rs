@@ -332,7 +332,13 @@ mod tests {
         let s = Settings::in_memory();
         reset();
         let rules = vec![
-            Rule { who: "role:listener".into(), output: "a".into(), control: true, max_volume: Some(50), quiet: Some(Quiet { from: "20:00".into(), to: "07:00".into(), max_volume: Some(20), no_play: true }) },
+            Rule {
+                who: "role:listener".into(),
+                output: "a".into(),
+                control: true,
+                max_volume: Some(50),
+                quiet: Some(Quiet { from: "20:00".into(), to: "07:00".into(), max_volume: Some(20), no_play: true }),
+            },
             Rule { who: "role:listener".into(), output: "b".into(), control: false, max_volume: None, quiet: None },
             Rule { who: "user:7".into(), output: "a".into(), control: true, max_volume: Some(80), quiet: None },
         ];

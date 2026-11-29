@@ -1,8 +1,8 @@
 //! Drafts (ripping and recording plan, phase 1): albums-to-be waiting for review, kept in the
 //! library database. Their audio is FLAC files in the staging folder (see `crate::drafts`).
 
-use anyhow::{bail, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use anyhow::{Result, bail};
+use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -229,7 +229,25 @@ impl Library {
         c.execute(
             "INSERT INTO draft_tracks(draft_id, pos, number, disc_no, title, artist, file, rate, channels, bits, samples, incomplete, note, mb_recording, start_sample, end_sample, keep)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
-            params![draft, pos, t.number, t.disc_no, t.title, t.artist, t.file, t.rate, t.channels, t.bits, t.samples, t.incomplete, t.note, t.mb_recording, t.start_sample, t.end_sample, t.keep.unwrap_or(true)],
+            params![
+                draft,
+                pos,
+                t.number,
+                t.disc_no,
+                t.title,
+                t.artist,
+                t.file,
+                t.rate,
+                t.channels,
+                t.bits,
+                t.samples,
+                t.incomplete,
+                t.note,
+                t.mb_recording,
+                t.start_sample,
+                t.end_sample,
+                t.keep.unwrap_or(true)
+            ],
         )?;
         Ok(c.last_insert_rowid())
     }
@@ -406,7 +424,21 @@ impl Library {
                     tx.execute(
                         "INSERT INTO draft_tracks(draft_id, pos, number, title, artist, file, rate, channels, bits, samples, keep, start_sample, end_sample)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                        params![draft, i as i64, i as i64 + 1, clean(r.title.as_deref().unwrap_or(""), 500), clean(r.artist.as_deref().unwrap_or(""), 500), r.file, r.rate, r.channels, r.bits, r.samples, r.keep.unwrap_or(true), r.start, r.end],
+                        params![
+                            draft,
+                            i as i64,
+                            i as i64 + 1,
+                            clean(r.title.as_deref().unwrap_or(""), 500),
+                            clean(r.artist.as_deref().unwrap_or(""), 500),
+                            r.file,
+                            r.rate,
+                            r.channels,
+                            r.bits,
+                            r.samples,
+                            r.keep.unwrap_or(true),
+                            r.start,
+                            r.end
+                        ],
                     )?;
                 }
             }

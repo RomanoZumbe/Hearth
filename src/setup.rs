@@ -20,7 +20,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::auth::Who;
@@ -52,9 +52,7 @@ pub fn set_configured(yes: bool) {
 /// Whether first-run setup is over: finished or skipped in the wizard, a config file with music
 /// folders, or a library with music.
 pub fn done(s: &AppState) -> bool {
-    CONFIGURED.get().copied().unwrap_or(false)
-        || s.zones.settings().kv(DONE_KEY).as_deref() == Some("1")
-        || s.lib.stats().map(|st| st.tracks > 0).unwrap_or(false)
+    CONFIGURED.get().copied().unwrap_or(false) || s.zones.settings().kv(DONE_KEY).as_deref() == Some("1") || s.lib.stats().map(|st| st.tracks > 0).unwrap_or(false)
 }
 
 /// Scan now, or right after the scan that's running (it may have started before the change).

@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Correction, Stage, SPEED_OF_SOUND};
+use super::{Correction, SPEED_OF_SOUND, Stage};
 
 /// What the output drives.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,10 +371,12 @@ mod tests {
         let mut chain = Chain::new();
         chain.update(1, Some(&c), 48_000, 2);
         // a 1 kHz tone only on the left, a 40 Hz tone only on the right
-        let mut buf: Vec<f32> = (0..48_000).flat_map(|i| {
-            let t = i as f32 / 48_000.0;
-            [(t * 2.0 * std::f32::consts::PI * 1000.0).sin() * 0.5, (t * 2.0 * std::f32::consts::PI * 40.0).sin() * 0.5]
-        }).collect();
+        let mut buf: Vec<f32> = (0..48_000)
+            .flat_map(|i| {
+                let t = i as f32 / 48_000.0;
+                [(t * 2.0 * std::f32::consts::PI * 1000.0).sin() * 0.5, (t * 2.0 * std::f32::consts::PI * 40.0).sin() * 0.5]
+            })
+            .collect();
         chain.process(&mut buf);
         let tail = &buf[48_000..];
         assert!(tail.chunks(2).all(|f| (f[0] - f[1]).abs() < 1e-6), "both channels carry the same mono signal");
@@ -394,7 +396,12 @@ mod tests {
             chain.update(1, Some(&cfg(s.clone())), 48_000, 2);
             // a slow sine: the right channel equals the left delayed by `frames`
             let f = 200.0f64;
-            let mut buf: Vec<f32> = (0..4800).flat_map(|i| { let v = (i as f64 * 2.0 * std::f64::consts::PI * f / 48_000.0).sin() as f32 * 0.5; [v, v] }).collect();
+            let mut buf: Vec<f32> = (0..4800)
+                .flat_map(|i| {
+                    let v = (i as f64 * 2.0 * std::f64::consts::PI * f / 48_000.0).sin() as f32 * 0.5;
+                    [v, v]
+                })
+                .collect();
             chain.process(&mut buf);
             for i in 200..4800 {
                 let want = ((i as f64 - frames) * 2.0 * std::f64::consts::PI * f / 48_000.0).sin() * 0.5;

@@ -78,9 +78,7 @@ impl EqSettings {
 
     /// Does this setting change the sound at all?
     pub fn is_active(&self) -> bool {
-        self.enabled
-            && (self.preamp_db != 0.0
-                || self.bands.iter().any(|b| b.enabled && (b.gain_db != 0.0 || matches!(b.kind, BandKind::LowPass | BandKind::HighPass))))
+        self.enabled && (self.preamp_db != 0.0 || self.bands.iter().any(|b| b.enabled && (b.gain_db != 0.0 || matches!(b.kind, BandKind::LowPass | BandKind::HighPass))))
     }
 
     /// Combined response of all bands at `freq` (dB), excluding the preamp.

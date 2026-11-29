@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde_json::Value;
 
 use crate::events::{Event, EventTx};
@@ -87,10 +87,7 @@ pub(crate) fn norm(s: &str) -> String {
 
 /// Joined artist credit of a MusicBrainz entity ("A feat. B" → "A feat. B").
 fn credit(v: &Value) -> String {
-    v["artist-credit"]
-        .as_array()
-        .map(|a| a.iter().map(|c| format!("{}{}", c["name"].as_str().unwrap_or(""), c["joinphrase"].as_str().unwrap_or(""))).collect())
-        .unwrap_or_default()
+    v["artist-credit"].as_array().map(|a| a.iter().map(|c| format!("{}{}", c["name"].as_str().unwrap_or(""), c["joinphrase"].as_str().unwrap_or(""))).collect()).unwrap_or_default()
 }
 
 impl Client {
@@ -101,11 +98,7 @@ impl Client {
         };
         // One shared agent: connections (and TLS sessions) are reused across lookups.
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
-        let agent = AGENT
-            .get_or_init(|| {
-                ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()
-            })
-            .clone();
+        let agent = AGENT.get_or_init(|| ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).http_status_as_error(false).build().into()).clone();
         Self { agent, user_agent }
     }
 
@@ -161,16 +154,7 @@ impl Client {
             404 => return Ok(None),
             s => bail!("HTTP {s} for {url}"),
         }
-        let mime = res
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("image/jpeg")
-            .split(';')
-            .next()
-            .unwrap_or("image/jpeg")
-            .trim()
-            .to_string();
+        let mime = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("image/jpeg").split(';').next().unwrap_or("image/jpeg").trim().to_string();
         if !mime.starts_with("image/") {
             return Ok(None);
         }
@@ -244,10 +228,7 @@ impl Client {
         else {
             return Ok(None);
         };
-        let wd = self.json(&format!(
-            "https://www.wikidata.org/w/api.php?action=wbgetentities&ids={}&props=claims&format=json",
-            enc(&qid)
-        ))?;
+        let wd = self.json(&format!("https://www.wikidata.org/w/api.php?action=wbgetentities&ids={}&props=claims&format=json", enc(&qid)))?;
         let Some(file) = wd["entities"][&qid]["claims"]["P18"][0]["mainsnak"]["datavalue"]["value"].as_str() else {
             return Ok(None);
         };
@@ -256,18 +237,8 @@ impl Client {
     }
 }
 
-fn process(
-    client: &mut Client,
-    lib: &Library,
-    events: &EventTx,
-    kind: &str,
-    task: &ArtTask,
-) {
-    let result = if kind == "album" {
-        client.album_cover(&task.artist, &task.title)
-    } else {
-        client.artist_picture(&task.artist)
-    };
+fn process(client: &mut Client, lib: &Library, events: &EventTx, kind: &str, task: &ArtTask) {
+    let result = if kind == "album" { client.album_cover(&task.artist, &task.title) } else { client.artist_picture(&task.artist) };
     let what = if kind == "album" { format!("{} – {}", task.artist, task.title) } else { task.artist.clone() };
     let stored = match result {
         Ok(Some((data, mime, source))) => {

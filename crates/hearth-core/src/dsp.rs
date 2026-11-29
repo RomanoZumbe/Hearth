@@ -119,9 +119,7 @@ mod resampler_tests {
         // 1 kHz at 44.1 → 48 kHz: compare with an ideal 48 kHz sine (allowing for the 16-frame delay).
         let out = run(&sine(1000.0, 44_100, 1.0), 44_100, 48_000);
         let delay = 0.0; // output n is input position n·step
-        let ideal: Vec<f32> = (0..out.len())
-            .map(|n| (0.5 * (2.0 * std::f64::consts::PI * 1000.0 * (n as f64 * 44_100.0 / 48_000.0 - delay) / 44_100.0).sin()) as f32)
-            .collect();
+        let ideal: Vec<f32> = (0..out.len()).map(|n| (0.5 * (2.0 * std::f64::consts::PI * 1000.0 * (n as f64 * 44_100.0 / 48_000.0 - delay) / 44_100.0).sin()) as f32).collect();
         let (a, b) = (&out[2000..40_000], &ideal[2000..40_000]);
         let err: Vec<f32> = a.iter().zip(b).map(|(x, y)| x - y).collect();
         let snr = 20.0 * (rms(b) / rms(&err)).log10();

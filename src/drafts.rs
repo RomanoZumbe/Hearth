@@ -16,11 +16,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::library::drafts::{Draft, NewDraft, NewTrack};
 use crate::library::Library;
+use crate::library::drafts::{Draft, NewDraft, NewTrack};
 use crate::settings::Settings;
 
 /// Space left free on a disk after writing (staging and importing).
@@ -78,8 +78,8 @@ pub fn check_space(path: &Path, need: u64) -> Result<()> {
 /// (and the length). Returns the samples per channel.
 pub fn verify(path: &Path) -> Result<u64> {
     use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::formats::probe::Hint;
     use symphonia::core::formats::FormatOptions;
+    use symphonia::core::formats::probe::Hint;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
     let (_, channels, bits, samples, md5) = hearth_core::flacfile::read_streaminfo(path)?;
@@ -117,8 +117,8 @@ pub fn verify(path: &Path) -> Result<u64> {
 /// Decode a FLAC file in pieces, as interleaved integers at its own bit depth.
 pub fn decode_each(path: &Path, mut f: impl FnMut(&[i32]) -> Result<()>) -> Result<(u32, usize, u32)> {
     use symphonia::core::codecs::audio::AudioDecoderOptions;
-    use symphonia::core::formats::probe::Hint;
     use symphonia::core::formats::FormatOptions;
+    use symphonia::core::formats::probe::Hint;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
     let (rate, channels, bits, _, _) = hearth_core::flacfile::read_streaminfo(path)?;
@@ -289,11 +289,7 @@ pub fn apply_release(lib: &Library, id: i64, release: &str, disc: Option<i64>) -
     )?;
     // the genre (and the year if the release has none) from its release group
     if let Ok(Some((year, genres))) = crate::genres::album_facts(Some(&rel.id), &rel.artist, &rel.title) {
-        let edit = crate::library::drafts::DraftEdit {
-            year: if rel.year.is_none() { year.map(Some) } else { None },
-            genre: (!genres.is_empty()).then(|| genres.join("; ")),
-            ..Default::default()
-        };
+        let edit = crate::library::drafts::DraftEdit { year: if rel.year.is_none() { year.map(Some) } else { None }, genre: (!genres.is_empty()).then(|| genres.join("; ")), ..Default::default() };
         let _ = lib.edit_draft(id, &edit);
     }
     if !d.cover {
@@ -385,11 +381,7 @@ pub fn safe_name(s: &str) -> String {
         out.truncate(end);
         out = out.trim_end().to_string();
     }
-    if out.is_empty() {
-        "_".into()
-    } else {
-        out
-    }
+    if out.is_empty() { "_".into() } else { out }
 }
 
 /// Where a draft's kept tracks would go: (album folder, file paths by track id).
@@ -964,22 +956,17 @@ pub struct TestDraft {
 pub fn tone(seconds: f64, freq: f64, rate: u32, channels: usize, bits: u32) -> Vec<i32> {
     let n = (seconds * rate as f64).round() as usize;
     let amp = (1i64 << (bits - 1)) as f64 * 0.25;
-    (0..n).flat_map(|i| {
-        let v = ((i as f64 * freq * std::f64::consts::TAU / rate as f64).sin() * amp) as i32;
-        (0..channels).map(move |c| if c % 2 == 0 { v } else { -v })
-    }).collect()
+    (0..n)
+        .flat_map(|i| {
+            let v = ((i as f64 * freq * std::f64::consts::TAU / rate as f64).sin() * amp) as i32;
+            (0..channels).map(move |c| if c % 2 == 0 { v } else { -v })
+        })
+        .collect()
 }
 
 pub fn make_test_draft(lib: &Library, t: TestDraft) -> Result<i64> {
     ensure!(t.tracks.len() <= 50 && t.tracks.iter().all(|x| x.seconds > 0.0 && x.seconds <= 600.0), "at most 50 tracks of up to 10 minutes");
-    let id = lib.create_draft(&NewDraft {
-        kind: t.kind.unwrap_or_else(|| "test".into()),
-        source: t.source,
-        album: t.album,
-        album_artist: t.album_artist,
-        year: t.year,
-        ..Default::default()
-    })?;
+    let id = lib.create_draft(&NewDraft { kind: t.kind.unwrap_or_else(|| "test".into()), source: t.source, album: t.album, album_artist: t.album_artist, year: t.year, ..Default::default() })?;
     if t.session {
         let dir = draft_dir(id);
         std::fs::create_dir_all(&dir)?;
@@ -999,27 +986,38 @@ pub fn make_test_draft(lib: &Library, t: TestDraft) -> Result<i64> {
         let names: Vec<String> = (1..=ranges.len()).map(|i| format!("{i:03}.flac")).collect();
         let samples = cut(&dir.join("session.flac"), &ranges, &dir, &names)?;
         for (i, tr) in t.tracks.iter().enumerate() {
-            lib.add_draft_track(id, &NewTrack {
-                start_sample: Some(ranges[i].0 as i64),
-                end_sample: Some(ranges[i].1 as i64),
-                number: Some(i as i64 + 1),
-                title: tr.title.clone(),
-                artist: tr.artist.clone(),
-                incomplete: tr.incomplete,
-                file: names[i].clone(),
-                rate: t.rate as i64,
-                channels: t.channels as i64,
-                bits: t.bits as i64,
-                samples: samples[i] as i64,
-                ..Default::default()
-            })?;
+            lib.add_draft_track(
+                id,
+                &NewTrack {
+                    start_sample: Some(ranges[i].0 as i64),
+                    end_sample: Some(ranges[i].1 as i64),
+                    number: Some(i as i64 + 1),
+                    title: tr.title.clone(),
+                    artist: tr.artist.clone(),
+                    incomplete: tr.incomplete,
+                    file: names[i].clone(),
+                    rate: t.rate as i64,
+                    channels: t.channels as i64,
+                    bits: t.bits as i64,
+                    samples: samples[i] as i64,
+                    ..Default::default()
+                },
+            )?;
         }
         lib.set_draft_extra(id, &serde_json::json!({ "session": "session.flac" }))?;
         return Ok(id);
     }
     for (i, tr) in t.tracks.iter().enumerate() {
         let samples = tone(tr.seconds, tr.freq, t.rate, t.channels, t.bits);
-        write_track(lib, id, NewTrack { number: Some(i as i64 + 1), title: tr.title.clone(), artist: tr.artist.clone(), incomplete: tr.incomplete, ..Default::default() }, t.rate, t.channels, t.bits, &samples)?;
+        write_track(
+            lib,
+            id,
+            NewTrack { number: Some(i as i64 + 1), title: tr.title.clone(), artist: tr.artist.clone(), incomplete: tr.incomplete, ..Default::default() },
+            t.rate,
+            t.channels,
+            t.bits,
+            &samples,
+        )?;
     }
     Ok(id)
 }

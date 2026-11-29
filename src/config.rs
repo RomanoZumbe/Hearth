@@ -255,12 +255,54 @@ pub struct Loaded {
 /// Every key of the config file: each can also be set as `HEARTH_<KEY>` (a unit test keeps
 /// this list in step with [`Config`]).
 pub const KEYS: &[&str] = &[
-    "listen", "https_listen", "tls_cert", "tls_key", "music_dirs", "database", "staging_dir", "web_root", "local_outputs",
-    "all_alsa_devices", "name", "endpoint_port", "network_buffer_ms", "browser_buffer_ms", "lead_ms", "upnp", "capture", "inputs",
-    "upnp_allow", "upnp_devices", "cast", "cast_devices", "mpd", "mpd_hosts", "snapcast", "snapcast_port", "snapcast_announce",
-    "mdns_announce", "announce_max_volume", "announce_allow_public", "online_artwork", "audio_analysis", "online_genres", "access_key",
-    "guest_networks", "rescan_minutes", "app_dir", "bridge_builds", "online_info", "artist_news", "metadata_contact", "themes_dir",
-    "plugins_dir", "null_outputs", "spotify_browser", "spotify_audio", "spotify_capture", "spotify_pactl",
+    "listen",
+    "https_listen",
+    "tls_cert",
+    "tls_key",
+    "music_dirs",
+    "database",
+    "staging_dir",
+    "web_root",
+    "local_outputs",
+    "all_alsa_devices",
+    "name",
+    "endpoint_port",
+    "network_buffer_ms",
+    "browser_buffer_ms",
+    "lead_ms",
+    "upnp",
+    "capture",
+    "inputs",
+    "upnp_allow",
+    "upnp_devices",
+    "cast",
+    "cast_devices",
+    "mpd",
+    "mpd_hosts",
+    "snapcast",
+    "snapcast_port",
+    "snapcast_announce",
+    "mdns_announce",
+    "announce_max_volume",
+    "announce_allow_public",
+    "online_artwork",
+    "audio_analysis",
+    "online_genres",
+    "access_key",
+    "guest_networks",
+    "rescan_minutes",
+    "app_dir",
+    "bridge_builds",
+    "online_info",
+    "artist_news",
+    "metadata_contact",
+    "themes_dir",
+    "plugins_dir",
+    "null_outputs",
+    "spotify_browser",
+    "spotify_audio",
+    "spotify_capture",
+    "spotify_pactl",
 ];
 
 /// The data folder when there is no config file and no `HEARTH_DATA`.
@@ -278,8 +320,7 @@ pub const ENV_VARS: &[(&str, &str)] = &[
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading config {}", path.display()))?;
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading config {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))
     }
 
@@ -306,10 +347,7 @@ impl Config {
         let config_env = env("HEARTH_CONFIG").map(PathBuf::from);
         let file = match explicit.map(Path::to_path_buf).or_else(|| config_env.clone()) {
             Some(p) => Some(p),
-            None => [Some(dir.join("hearth.toml")), data_env.as_ref().map(|d| d.join("hearth.toml"))]
-                .into_iter()
-                .flatten()
-                .find(|p| p.is_file()),
+            None => [Some(dir.join("hearth.toml")), data_env.as_ref().map(|d| d.join("hearth.toml"))].into_iter().flatten().find(|p| p.is_file()),
         };
         let mut table: toml::Table = match &file {
             Some(p) => {
@@ -325,10 +363,7 @@ impl Config {
         for key in KEYS {
             let var = format!("HEARTH_{}", key.to_uppercase());
             if let Some(raw) = env(&var) {
-                let value = toml::from_str::<toml::Table>(&format!("v = {raw}"))
-                    .ok()
-                    .and_then(|mut t| t.remove("v"))
-                    .unwrap_or_else(|| toml::Value::String(raw.clone()));
+                let value = toml::from_str::<toml::Table>(&format!("v = {raw}")).ok().and_then(|mut t| t.remove("v")).unwrap_or_else(|| toml::Value::String(raw.clone()));
                 table.insert((*key).to_string(), value);
                 used.push(var);
             }
@@ -425,7 +460,8 @@ mod tests {
         let body = &body[..body.find("\n}\n").unwrap()];
         let fields: Vec<&str> = body.lines().filter_map(|l| l.strip_prefix("    pub ")).filter_map(|l| l.split(':').next()).collect();
         assert_eq!(fields, KEYS);
-        let l = resolve_env(&env(&[("HEARTH_LOCAL_OUTPUTS", "false"), ("HEARTH_UPNP_DEVICES", "[\"http://a/d.xml\"]"), ("HEARTH_METADATA_CONTACT", "me@example.org"), ("HEARTH_NULL_OUTPUTS", "2")])).unwrap();
+        let l = resolve_env(&env(&[("HEARTH_LOCAL_OUTPUTS", "false"), ("HEARTH_UPNP_DEVICES", "[\"http://a/d.xml\"]"), ("HEARTH_METADATA_CONTACT", "me@example.org"), ("HEARTH_NULL_OUTPUTS", "2")]))
+            .unwrap();
         assert!(!l.cfg.local_outputs);
         assert_eq!(l.cfg.upnp_devices, vec!["http://a/d.xml".to_string()]);
         assert_eq!(l.cfg.metadata_contact.as_deref(), Some("me@example.org"));

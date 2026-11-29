@@ -30,10 +30,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
-use crossbeam_channel::{bounded, Receiver, Sender};
+use anyhow::{Result, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::audio::Format;
 use crate::clock::{self, RefClock};
@@ -111,14 +111,7 @@ impl Header {
     }
     pub fn decode(b: &[u8; HEADER_LEN]) -> Self {
         let u16_at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
-        Header {
-            typ: u16_at(0),
-            id: u16_at(2),
-            refers_to: u16_at(4),
-            sent: Tv::get(&b[6..14]),
-            received: Tv::get(&b[14..22]),
-            size: u32::from_le_bytes(b[22..26].try_into().unwrap()),
-        }
+        Header { typ: u16_at(0), id: u16_at(2), refers_to: u16_at(4), sent: Tv::get(&b[6..14]), received: Tv::get(&b[14..22]), size: u32::from_le_bytes(b[22..26].try_into().unwrap()) }
     }
 }
 
@@ -253,21 +246,13 @@ impl Hello {
     pub fn output_id(&self) -> String {
         let base = if self.id.is_empty() { &self.mac } else { &self.id };
         let base = crate::endpoint::url_safe(base);
-        if self.instance > 1 {
-            format!("snap:{base}-{}", self.instance)
-        } else {
-            format!("snap:{base}")
-        }
+        if self.instance > 1 { format!("snap:{base}-{}", self.instance) } else { format!("snap:{base}") }
     }
 
     pub fn display_name(&self) -> String {
         let host = self.host_name.trim();
         let name = if host.is_empty() { "Snapcast client" } else { host };
-        if self.instance > 1 {
-            format!("{name} ({})", self.instance)
-        } else {
-            name.to_string()
-        }
+        if self.instance > 1 { format!("{name} ({})", self.instance) } else { name.to_string() }
     }
 }
 
@@ -289,9 +274,7 @@ impl Client {
         if !self.alive.load(Ordering::Relaxed) {
             bail!("Snapcast client {} disconnected", self.hello.display_name());
         }
-        self.tx
-            .send_timeout(Out { typ, refers_to: 0, received: Tv::default(), payload }, Duration::from_secs(3))
-            .map_err(|_| anyhow!("Snapcast client {} is not reading", self.hello.display_name()))
+        self.tx.send_timeout(Out { typ, refers_to: 0, received: Tv::default(), payload }, Duration::from_secs(3)).map_err(|_| anyhow!("Snapcast client {} is not reading", self.hello.display_name()))
     }
 
     /// Send a message that answers `request` (its id in `refersTo`).
@@ -561,16 +544,7 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
     stream.set_read_timeout(Some(Duration::from_secs(15)))?;
 
     let (tx, rx) = bounded::<Out>(512);
-    let client = Arc::new(Client {
-        output_id: hello.output_id(),
-        hello,
-        peer,
-        connected_at: chrono_ms(),
-        buffer_ms,
-        tx,
-        alive: AtomicBool::new(true),
-        socket: stream.try_clone()?,
-    });
+    let client = Arc::new(Client { output_id: hello.output_id(), hello, peer, connected_at: chrono_ms(), buffer_ms, tx, alive: AtomicBool::new(true), socket: stream.try_clone()? });
     let writer = {
         let w = stream.try_clone()?;
         let c = client.clone();
@@ -597,12 +571,7 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
     client.send(CODEC_HEADER, codec().header(48_000))?;
 
     let sink_client = client.clone();
-    let output = Output::new(
-        client.output_id.clone(),
-        client.hello.display_name(),
-        OutputKind::Snapcast,
-        Box::new(move || Ok(Box::new(SnapSink::new(sink_client.clone())) as Box<dyn Sink>)),
-    );
+    let output = Output::new(client.output_id.clone(), client.hello.display_name(), OutputKind::Snapcast, Box::new(move || Ok(Box::new(SnapSink::new(sink_client.clone())) as Box<dyn Sink>)));
     // The client sets its own volume (its mixer, or its software volume) from Server Settings.
     let vol_client = client.clone();
     output.attach_volume(
@@ -680,7 +649,13 @@ fn connection(stream: TcpStream, peer: SocketAddr, generation: u64, zones: Arc<Z
     zones.remove_output_if(&output);
     let _ = client.tx.try_send(Out { typ: 0, refers_to: 0, received: Tv::default(), payload: Vec::new() });
     let _ = writer.join();
-    let why = if replaced { " (replaced)" } else if stopped { " (server switched off or moved)" } else { "" };
+    let why = if replaced {
+        " (replaced)"
+    } else if stopped {
+        " (server switched off or moved)"
+    } else {
+        ""
+    };
     tracing::info!("Snapcast client disconnected: {}{why}", client.hello.display_name());
     result
 }
@@ -694,14 +669,7 @@ fn writer_loop(stream: TcpStream, rx: Receiver<Out>, client: &Client) {
                 break;
             }
             id = id.wrapping_add(1);
-            let h = Header {
-                typ: m.typ,
-                id,
-                refers_to: m.refers_to,
-                sent: Tv::from_ns(clock::now_ns()),
-                received: m.received,
-                size: m.payload.len() as u32,
-            };
+            let h = Header { typ: m.typ, id, refers_to: m.refers_to, sent: Tv::from_ns(clock::now_ns()), received: m.received, size: m.payload.len() as u32 };
             if m.typ != WIRE_CHUNK {
                 tracing::debug!("Snapcast {} ← type {} id {} refersTo {} size {}", client.hello.display_name(), h.typ, h.id, h.refers_to, h.size);
             }
@@ -852,7 +820,7 @@ impl Sink for SnapSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
-        use crate::signalpath::{channels_step, Step};
+        use crate::signalpath::{Step, channels_step};
         let mut v = Vec::new();
         if let Some(f) = self.fmt {
             if f.channels != OUT_CHANNELS {

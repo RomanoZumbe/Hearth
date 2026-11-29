@@ -19,11 +19,11 @@
 //! - **Latency** ([`Correction::latency_ns`]) is known from the config alone (DSP latency plus
 //!   the acoustic delay of the farthest speaker), so group sync can count it before playback.
 
-pub mod peq;
-pub mod speakers;
 pub mod fir;
-pub mod testtone;
+pub mod peq;
 pub mod record;
+pub mod speakers;
+pub mod testtone;
 
 use serde::{Deserialize, Serialize};
 
@@ -169,17 +169,7 @@ pub struct Correction {
 
 impl Default for Correction {
     fn default() -> Self {
-        Self {
-            version: 1,
-            enabled: true,
-            headroom: Headroom::default(),
-            peq: Vec::new(),
-            speakers: Default::default(),
-            fir: None,
-            source: Source::Manual,
-            target: None,
-            measurement_id: None,
-        }
+        Self { version: 1, enabled: true, headroom: Headroom::default(), peq: Vec::new(), speakers: Default::default(), fir: None, source: Source::Manual, target: None, measurement_id: None }
     }
 }
 
@@ -224,11 +214,7 @@ impl Correction {
 
     /// The headroom applied before the stages (dB, ≤ 0).
     pub fn headroom_db(&self, rate: f64) -> f64 {
-        if self.headroom.auto {
-            -STAGES.iter().map(|d| (d.max_boost_db)(self, rate)).sum::<f64>().max(0.0)
-        } else {
-            self.headroom.db
-        }
+        if self.headroom.auto { -STAGES.iter().map(|d| (d.max_boost_db)(self, rate)).sum::<f64>().max(0.0) } else { self.headroom.db }
     }
 
     /// Latency (ns) of the whole chain, known from the config: DSP latency plus the acoustic
@@ -433,7 +419,12 @@ mod tests {
         let on = Correction { peq: vec![peak(1000.0, -12.0, Channel::Both)], headroom: Headroom { auto: false, db: 0.0 }, ..Default::default() };
         let mut c = Chain::new();
         c.update(1, Some(&on), 48_000, 2);
-        let tone: Vec<f32> = (0..9600).flat_map(|i| { let v = (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / 48_000.0).sin() * 0.5; [v, v] }).collect();
+        let tone: Vec<f32> = (0..9600)
+            .flat_map(|i| {
+                let v = (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / 48_000.0).sin() * 0.5;
+                [v, v]
+            })
+            .collect();
         let mut warm = tone.clone();
         c.process(&mut warm);
         // switch it off (A/B): the next block starts where the filtered signal was
@@ -453,7 +444,11 @@ mod tests {
     fn config_checks() {
         let mut too_many = Correction { peq: (0..21).map(|i| peak(100.0 + i as f64, -1.0, Channel::Left)).collect(), ..Default::default() };
         assert!(too_many.validate().is_err());
-        let mut ok = Correction { peq: (0..20).map(|i| peak(100.0 + i as f64, -1.0, Channel::Left)).chain((0..20).map(|_| peak(80.0, -1.0, Channel::Right))).collect(), headroom: Headroom { auto: false, db: 5.0 }, ..Default::default() };
+        let mut ok = Correction {
+            peq: (0..20).map(|i| peak(100.0 + i as f64, -1.0, Channel::Left)).chain((0..20).map(|_| peak(80.0, -1.0, Channel::Right))).collect(),
+            headroom: Headroom { auto: false, db: 5.0 },
+            ..Default::default()
+        };
         ok.validate().unwrap();
         assert_eq!(ok.headroom.db, 0.0, "headroom can't add gain");
         let json = serde_json::to_value(&Correction::default()).unwrap();

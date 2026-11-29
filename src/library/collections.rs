@@ -1,10 +1,10 @@
 //! Playlists, favourites and "appears on" (albums an artist is credited on as a track artist).
 
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, OptionalExtension};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use super::{art_key, now_secs, row_album, row_track, Album, Library, Track, ALBUM_SELECT, TRACK_SELECT};
+use super::{ALBUM_SELECT, Album, Library, TRACK_SELECT, Track, art_key, now_secs, row_album, row_track};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Playlist {
@@ -62,9 +62,8 @@ impl Library {
              LEFT JOIN tracks t ON t.id = pt.track_id OR (pt.track_id IS NULL AND t.path = pt.path)
              GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
         )?;
-        let rows = st.query_map([], |r| {
-            Ok(Playlist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, duration_ms: r.get(3)?, updated_at: r.get(4)?, owner: r.get(5)?, visibility: r.get(6)? })
-        })?;
+        let rows =
+            st.query_map([], |r| Ok(Playlist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)?, duration_ms: r.get(3)?, updated_at: r.get(4)?, owner: r.get(5)?, visibility: r.get(6)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -269,11 +268,9 @@ impl Library {
         let key: Option<String> = match kind {
             "track" => c.query_row("SELECT path FROM tracks WHERE id = ?1", [id], |r| r.get(0)).optional()?,
             "album" => c
-                .query_row(
-                    "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-                    [id],
-                    |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-                )
+                .query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [id], |r| {
+                    Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?]))
+                })
                 .optional()?,
             "artist" => c.query_row("SELECT name FROM artists WHERE id = ?1", [id], |r| Ok(art_key(&[&r.get::<_, String>(0)?]))).optional()?,
             _ => bail!("kind must be track, album or artist"),

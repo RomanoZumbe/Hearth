@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -224,13 +224,7 @@ impl Account {
         }
         let code = code.ok_or_else(|| anyhow!("Spotify sent no code"))?;
         let client_id = self.client_id();
-        let v = token_request(&form(&[
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", &p.redirect_uri),
-            ("client_id", &client_id),
-            ("code_verifier", &p.verifier),
-        ]))?;
+        let v = token_request(&form(&[("grant_type", "authorization_code"), ("code", code), ("redirect_uri", &p.redirect_uri), ("client_id", &client_id), ("code_verifier", &p.verifier)]))?;
         let access = v["access_token"].as_str().ok_or_else(|| anyhow!("Spotify sent no access token"))?.to_string();
         let refresh = v["refresh_token"].as_str().ok_or_else(|| anyhow!("Spotify sent no refresh token"))?.to_string();
         let ttl = v["expires_in"].as_u64().unwrap_or(3600);
@@ -289,11 +283,7 @@ impl Account {
 
 /// POST to Spotify's token endpoint (no client secret: PKCE).
 fn token_request(body: &str) -> Result<Value> {
-    let mut res = http()
-        .post(format!("{}/api/token", accounts_url()))
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("User-Agent", user_agent())
-        .send(body)?;
+    let mut res = http().post(format!("{}/api/token", accounts_url())).header("Content-Type", "application/x-www-form-urlencoded").header("User-Agent", user_agent()).send(body)?;
     let status = res.status();
     let text = res.body_mut().read_to_string().unwrap_or_default();
     let v: Value = serde_json::from_str(&text).unwrap_or_default();
@@ -345,9 +335,7 @@ pub fn redirect_for(origin: &str, host: &str) -> Result<String> {
     match scheme {
         "https" => {}
         "http" if loopback => {}
-        "http" => bail!(
-            "Spotify only sends logins back to https addresses (or http://127.0.0.1). Open Hearth over https (https_listen in hearth.toml) and connect from there"
-        ),
+        "http" => bail!("Spotify only sends logins back to https addresses (or http://127.0.0.1). Open Hearth over https (https_listen in hearth.toml) and connect from there"),
         _ => bail!("bad origin"),
     }
     Ok(format!("{scheme}://{rest}/api/spotify/callback"))

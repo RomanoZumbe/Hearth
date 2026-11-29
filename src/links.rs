@@ -16,9 +16,9 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use parking_lot::Mutex;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::api::{not_found, ApiError, ApiResult, AppState};
+use crate::api::{ApiError, ApiResult, AppState, not_found};
 use crate::auth::{ConnectInfoOpt, Who};
 use crate::events::Event;
 
@@ -94,7 +94,16 @@ pub async fn ask(State(s): State<AppState>, ConnectInfoOpt(peer): ConnectInfoOpt
         if pending >= MAX_PENDING || from_here >= MAX_PER_ADDRESS {
             return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many link requests waiting; try again later".into()));
         }
-        list.push(Request { id: id.clone(), poll: crate::users::token_hash(&secret), app: app.clone(), name: name.clone(), code: code.clone(), from: peer, created: Instant::now(), state: State_::Pending });
+        list.push(Request {
+            id: id.clone(),
+            poll: crate::users::token_hash(&secret),
+            app: app.clone(),
+            name: name.clone(),
+            code: code.clone(),
+            from: peer,
+            created: Instant::now(),
+            state: State_::Pending,
+        });
     }
     let _ = s.events.send(Event::LinksChanged);
     tracing::info!("link request from {app} ({name})");

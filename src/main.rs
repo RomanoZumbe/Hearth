@@ -1,6 +1,6 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
 use clap::Parser;
@@ -9,8 +9,8 @@ use tracing_subscriber::EnvFilter;
 
 use hearth::api::{self, AppState};
 use hearth::library::Library;
-use hearth::zone::ZoneManager;
 use hearth::stream::StreamHub;
+use hearth::zone::ZoneManager;
 use hearth::{config, endpoint, output, upnp};
 
 #[derive(Parser)]
@@ -31,9 +31,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))).init();
     let args = Args::parse();
     tracing::info!("Hearth {}", hearth::version::full());
     let loaded = config::Config::resolve(args.config.as_deref())?;
@@ -190,10 +188,19 @@ async fn main() -> Result<()> {
                     let zone_names = zones.zones_playing_input(&input_id).join(", ");
                     let _ = lib.prune_history();
                     lib.heard_start(&hearth::library::history::Started {
-                        input_id: &input_id, input_name: &name, zones: &zone_names, title: &title, artist: &artist, album: &album,
-                        source: &source, player: player.as_deref(), mbid: mbid.as_deref(), at,
+                        input_id: &input_id,
+                        input_name: &name,
+                        zones: &zone_names,
+                        title: &title,
+                        artist: &artist,
+                        album: &album,
+                        source: &source,
+                        player: player.as_deref(),
+                        mbid: mbid.as_deref(),
+                        at,
                         medium: hearth::media::current(&input_id).map(|m| m.id).as_deref(),
-                    }).map(|_| ())
+                    })
+                    .map(|_| ())
                 }
                 H::Art { input_id, hash, mime, data } => lib.heard_art(&input_id, hash, mime, &data),
                 H::Ended { input_id, at } => lib.heard_end(&input_id, at),
@@ -262,26 +269,44 @@ async fn main() -> Result<()> {
     if cfg.mdns_announce {
         hearth::announce::start(zones.settings(), &cfg.name, http_port, https_port);
     }
-    let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, spotify, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port, plugins };
+    let state = AppState {
+        lib,
+        themes_dir: cfg.themes_dir.clone(),
+        services,
+        spotify,
+        hub,
+        upnp,
+        zones: zones.clone(),
+        events,
+        scanning: Arc::new(AtomicBool::new(false)),
+        online_info: cfg.online_info,
+        artist_news: cfg.artist_news,
+        access_key: access_key.clone(),
+        app_dir: cfg.app_dir.clone(),
+        server_name: cfg.name.clone(),
+        https_port,
+        plugins,
+    };
     api::start_scan(&state);
     if on("core.recording") {
         // the rip runs on its own thread: the scan is started inside the runtime
         let (st, rt) = (state.clone(), tokio::runtime::Handle::current());
-        hearth::ripper::start(state.lib.clone(), zones.settings().clone(), state.events.clone(), Box::new(move || {
-            let _guard = rt.enter();
-            api::start_scan(&st);
-        }));
+        hearth::ripper::start(
+            state.lib.clone(),
+            zones.settings().clone(),
+            state.events.clone(),
+            Box::new(move || {
+                let _guard = rt.enter();
+                api::start_scan(&st);
+            }),
+        );
     }
     hearth::alarms::start(state.clone());
     hearth::watch::start(state.clone(), state.lib.music_dirs(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 
     // Web files are revalidated on every load (cheap: ETag → 304), so an updated web app shows up
     // without a forced reload; API responses set their own caching.
-    let web = tower_http::set_header::SetResponseHeader::if_not_present(
-        ServeDir::new(&cfg.web_root),
-        axum::http::header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("no-cache"),
-    );
+    let web = tower_http::set_header::SetResponseHeader::if_not_present(ServeDir::new(&cfg.web_root), axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
     let fresh_setup = !hearth::setup::done(&state);
     let app = api::router(state).fallback_service(web);
     if let Some((listen, tc, source, _)) = tls {

@@ -242,12 +242,7 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
         // the album/track EQ changed (a new track, or an assignment): fade the old filters out
         if s.eq_key.0 != u64::MAX && (key.1 != s.eq_key.1 || key.2 != s.eq_key.2) && (s.eq.active() || s.item_eq.active()) {
             let total = (fmt.rate as usize / 100).max(1);
-            s.xfade = Some(Box::new(EqFade {
-                speaker: s.eq.active().then(|| s.eq.clone()),
-                item: s.item_eq.active().then(|| s.item_eq.clone()),
-                left: total,
-                total,
-            }));
+            s.xfade = Some(Box::new(EqFade { speaker: s.eq.active().then(|| s.eq.clone()), item: s.item_eq.active().then(|| s.item_eq.clone()), left: total, total }));
         }
         s.eq_key = key;
     }
@@ -429,13 +424,7 @@ const PRIME_TIMEOUT_NS: i64 = 10_000_000_000;
 const PRIME_CHUNKS_PER_S: u32 = 20;
 
 impl Player {
-    pub(super) fn new(
-        zone_id: String,
-        state: Arc<Mutex<ZoneState>>,
-        rx: Receiver<Cmd>,
-        events: EventTx,
-        lead_ns: i64,
-    ) -> Self {
+    pub(super) fn new(zone_id: String, state: Arc<Mutex<ZoneState>>, rx: Receiver<Cmd>, events: EventTx, lead_ns: i64) -> Self {
         Self {
             analyzer: crate::analyzer::for_zone(&zone_id),
             zone_id,
@@ -560,7 +549,21 @@ impl Player {
         self.format = None;
         for (output, sink) in crate::output::open_zone_sinks(&outputs) {
             match sink {
-                Ok(sink) => self.sinks.push(OpenSink { output, sink, failed: false, eq: Default::default(), item_eq: Default::default(), eq_key: (u64::MAX, false, 0), xfade: None, chain: crate::correction::Chain::new(), health: Default::default(), held: VecDeque::new(), base_delay: None, slip: 0, ann: None }),
+                Ok(sink) => self.sinks.push(OpenSink {
+                    output,
+                    sink,
+                    failed: false,
+                    eq: Default::default(),
+                    item_eq: Default::default(),
+                    eq_key: (u64::MAX, false, 0),
+                    xfade: None,
+                    chain: crate::correction::Chain::new(),
+                    health: Default::default(),
+                    held: VecDeque::new(),
+                    base_delay: None,
+                    slip: 0,
+                    ann: None,
+                }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
             }
         }
@@ -1031,8 +1034,11 @@ impl Player {
                         source,
                         stream_url: None,
                         replaygain: None,
-            rg_measured: false,
-            uid: super::new_uid(), added_by: None, added_by_name: None, added_at: None,
+                        rg_measured: false,
+                        uid: super::new_uid(),
+                        added_by: None,
+                        added_by_name: None,
+                        added_at: None,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));
@@ -1142,7 +1148,7 @@ impl Player {
 
     /// Steps from the source being heard to each output.
     fn build_signal_path(&self) -> Option<crate::signalpath::ZonePath> {
-        use crate::signalpath::{channels_label, codec_label, is_lossless_codec, rate_label, Quality, Step, ZonePath};
+        use crate::signalpath::{Quality, Step, ZonePath, channels_label, codec_label, is_lossless_codec, rate_label};
         let seg = self.segments.front()?;
         let fmt = self.format?;
         let info = &seg.info;
@@ -1164,8 +1170,7 @@ impl Player {
                 d.push(channels_label(fmt.channels));
                 Step::new("source", Some(Quality::Lossless), "Audio input").detail(d.join(" · "))
             }
-            Some(s) if s.capture => Step::new("source", Some(Quality::High), "Live input")
-                .detail(format!("system audio captured from a device · {} · 16-bit", rate_label(fmt.rate))),
+            Some(s) if s.capture => Step::new("source", Some(Quality::High), "Live input").detail(format!("system audio captured from a device · {} · 16-bit", rate_label(fmt.rate))),
             Some(s) => {
                 let label = if s.radio { format!("Internet radio · {}", codec_label(&s.codec)) } else { codec_label(&s.codec) };
                 let q = if lossless_src { Quality::Lossless } else { Quality::Low };
@@ -1233,7 +1238,13 @@ impl Player {
                 }
             }
             if let Some(e) = heard_eq.filter(|e| e.eq.is_active()) {
-                let how = if e.replace { "instead of the speaker's EQ" } else if o.eq().is_some_and(|x| x.is_active()) { "added to the speaker's EQ" } else { "the speaker has no EQ of its own" };
+                let how = if e.replace {
+                    "instead of the speaker's EQ"
+                } else if o.eq().is_some_and(|x| x.is_active()) {
+                    "added to the speaker's EQ"
+                } else {
+                    "the speaker has no EQ of its own"
+                };
                 let whose = e.owner_name.as_ref().map(|n| format!("{n}'s ")).unwrap_or_default();
                 steps.push(Step::new("eq", Some(Quality::Enhanced), format!("EQ · {} · {whose}{}", e.scope, e.label)).detail(how.to_string()));
             }
@@ -1261,7 +1272,17 @@ impl Player {
                         steps.push(st);
                     }
                     if !spk.is_empty() {
-                        let names: Vec<&str> = spk.iter().map(|i| match *i { "crossover" => "crossover", "routing" => "routing", "level" => "levels", "delay" => "distances", _ => "" }).filter(|n| !n.is_empty()).collect();
+                        let names: Vec<&str> = spk
+                            .iter()
+                            .map(|i| match *i {
+                                "crossover" => "crossover",
+                                "routing" => "routing",
+                                "level" => "levels",
+                                "delay" => "distances",
+                                _ => "",
+                            })
+                            .filter(|n| !n.is_empty())
+                            .collect();
                         steps.push(Step::new("speakers", Some(Quality::Enhanced), "Speaker setup").detail(names.join(", ")));
                     }
                 }
@@ -1381,11 +1402,12 @@ impl Player {
                 let replaygain = (self.rg_gain != 1.0).then(|| {
                     use crate::replaygain::Mode;
                     let has_album = item.replaygain.is_some_and(|r| r[2].is_some());
-                    let album_used = has_album && match crate::replaygain::config().mode {
-                        Mode::Album => true,
-                        Mode::Auto => album,
-                        _ => false,
-                    };
+                    let album_used = has_album
+                        && match crate::replaygain::config().mode {
+                            Mode::Album => true,
+                            Mode::Auto => album,
+                            _ => false,
+                        };
                     (20.0 * (self.rg_gain as f64).log10(), if album_used { "album" } else { "track" }, item.rg_measured)
                 });
                 let path = item.path.to_string_lossy().into_owned();
@@ -1419,7 +1441,12 @@ impl Player {
     /// Assignments or presets changed (or outputs joined): work out the decoded track's EQ again.
     fn refresh_item_eq(&mut self) {
         let generation = crate::eqassign::generation();
-        let stale = self.decode_info.eq_gen != generation || self.sinks.iter().any(|s| !self.decode_info.path.is_empty() && !self.decode_info.item_eq.contains_key(&s.output.id) && crate::eqassign::resolve(&self.decode_info.path, self.decode_info.album_id, &s.output.id, self.eq_owner(self.decode_info.user)).is_some());
+        let stale = self.decode_info.eq_gen != generation
+            || self.sinks.iter().any(|s| {
+                !self.decode_info.path.is_empty()
+                    && !self.decode_info.item_eq.contains_key(&s.output.id)
+                    && crate::eqassign::resolve(&self.decode_info.path, self.decode_info.album_id, &s.output.id, self.eq_owner(self.decode_info.user)).is_some()
+            });
         if !stale || self.decode_info.path.is_empty() {
             return;
         }
@@ -1512,12 +1539,7 @@ impl Player {
             })
             .collect();
         let target = self.target_now().unwrap_or(0);
-        self.state.lock().measured_sync = Some(crate::zone::MeasuredSync {
-            starting: false,
-            target_ms: (target as f64 / 1e5).round() / 10.0,
-            reference: self.sync_ref.clone(),
-            outputs,
-        });
+        self.state.lock().measured_sync = Some(crate::zone::MeasuredSync { starting: false, target_ms: (target as f64 / 1e5).round() / 10.0, reference: self.sync_ref.clone(), outputs });
     }
 
     /// Whether this stream should start on silence: a self-buffering device that can be
@@ -1533,13 +1555,8 @@ impl Player {
     fn check_priming(&mut self) {
         let Some(p) = &self.priming else { return };
         let now = clock::now_ns();
-        let devices: Vec<(usize, Arc<crate::devsync::DevSync>)> = self
-            .sinks
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.failed && !s.output.synced)
-            .filter_map(|(i, s)| crate::devsync::get(&s.output.id).filter(|d| d.active()).map(|d| (i, d)))
-            .collect();
+        let devices: Vec<(usize, Arc<crate::devsync::DevSync>)> =
+            self.sinks.iter().enumerate().filter(|(_, s)| !s.failed && !s.output.synced).filter_map(|(i, s)| crate::devsync::get(&s.output.id).filter(|d| d.active()).map(|d| (i, d))).collect();
         let has_synced = self.sinks.iter().any(|s| !s.failed && s.output.synced);
         if devices.is_empty() || (!has_synced && devices.len() < 2) {
             // nothing to measure after all (e.g. only Sonos followers): start as before
@@ -1568,7 +1585,18 @@ impl Player {
             if measured && pad > 1_000_000 {
                 self.sinks[i].sink.insert_silence(pad);
             }
-            report.push(format!("{} {:.0} ms{}", self.sinks[i].output.name(), d as f64 / 1e6, if measured && pad > 1_000_000 { format!(" (+{:.0} ms silence)", pad as f64 / 1e6) } else if measured { String::new() } else { " (calibrated)".into() }));
+            report.push(format!(
+                "{} {:.0} ms{}",
+                self.sinks[i].output.name(),
+                d as f64 / 1e6,
+                if measured && pad > 1_000_000 {
+                    format!(" (+{:.0} ms silence)", pad as f64 / 1e6)
+                } else if measured {
+                    String::new()
+                } else {
+                    " (calibrated)".into()
+                }
+            ));
         }
         let waited = now - (p.deadline - PRIME_TIMEOUT_NS);
         tracing::info!("zone {}: group starts together after {:.1} s: {} → everyone at {:.0} ms", self.zone_id, waited as f64 / 1e9, report.join(", "), target as f64 / 1e6);
@@ -1611,15 +1639,13 @@ impl Player {
                     let (chunk, eff) = follow_delay(s, delay, pcm, fmt);
                     write_to(s, play_at, eff, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
                 }
-                Some(t) if Some(&s.output.id) != self.sync_ref.as_ref() => {
-                    match crate::devsync::get(&s.output.id).filter(|d| d.active()) {
-                        Some(sync) => {
-                            let chunk = follow_device(s, t, &sync, pcm, fmt);
-                            write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
-                        }
-                        None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info, ann.as_deref()),
+                Some(t) if Some(&s.output.id) != self.sync_ref.as_ref() => match crate::devsync::get(&s.output.id).filter(|d| d.active()) {
+                    Some(sync) => {
+                        let chunk = follow_device(s, t, &sync, pcm, fmt);
+                        write_to(s, play_at, delay, &chunk, fmt, &mut self.scaled, &info, ann.as_deref())
                     }
-                }
+                    None => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info, ann.as_deref()),
+                },
                 _ => write_to(s, play_at, delay, pcm, fmt, &mut self.scaled, &info, ann.as_deref()),
             };
             clipped |= c;
@@ -1890,14 +1916,7 @@ impl Player {
 
     /// Extra time (ns) until audio with a given play time is heard: the slowest output's delay.
     fn output_delay_ns(&self) -> i64 {
-        let planned = self
-            .sinks
-            .iter()
-            .filter(|s| !s.failed)
-            .map(|s| if s.output.synced { s.output.latency_ms().max(0) } else { s.output.latency_ms().max(2000) })
-            .max()
-            .unwrap_or(0)
-            * 1_000_000;
+        let planned = self.sinks.iter().filter(|s| !s.failed).map(|s| if s.output.synced { s.output.latency_ms().max(0) } else { s.output.latency_ms().max(2000) }).max().unwrap_or(0) * 1_000_000;
         planned.max(self.sync_lock.unwrap_or(0))
     }
 
@@ -2030,8 +2049,7 @@ impl Player {
             }
             self.segments.clear();
             let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
-            self.state.lock().stream =
-                Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
+            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
             self.emit_zone();
         } else if self.state.lock().stream.is_none() {
             // Playing again after a stop in the same format: the outputs are still set up, but
@@ -2180,11 +2198,7 @@ fn moved_index(i: usize, from: usize, to: usize) -> usize {
 }
 
 fn shuffle(items: &mut [QueueItem]) {
-    let mut x = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9e3779b97f4a7c15)
-        | 1;
+    let mut x = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9e3779b97f4a7c15) | 1;
     for i in (1..items.len()).rev() {
         x ^= x << 13;
         x ^= x >> 7;

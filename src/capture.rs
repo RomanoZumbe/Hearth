@@ -14,15 +14,15 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use anyhow::{anyhow, bail, Result};
-use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use anyhow::{Result, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::audio::Format;
-/// Capture process and format, shared with `hearth-bridge`.
-pub use hearth_core::system_sound::{self, read_chunks, spawn_system_capture, CHANNELS, CHUNK_SAMPLES, RATE};
 use crate::output::{Output, OutputKind};
+/// Capture process and format, shared with `hearth-bridge`.
+pub use hearth_core::system_sound::{self, CHANNELS, CHUNK_SAMPLES, RATE, read_chunks, spawn_system_capture};
 
 /// Per-listener backlog in chunks (~0.5 s). If a zone falls behind the capture clock, audio is
 /// dropped instead of letting latency grow.
@@ -123,16 +123,7 @@ impl Source {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn with_format(
-        id: String,
-        name: String,
-        device: String,
-        kind: SourceKind,
-        format: Format,
-        bits: Option<u16>,
-        loop_rule: LoopRule,
-        backend: Box<dyn Backend>,
-    ) -> Arc<Self> {
+    pub fn with_format(id: String, name: String, device: String, kind: SourceKind, format: Format, bits: Option<u16>, loop_rule: LoopRule, backend: Box<dyn Backend>) -> Arc<Self> {
         Arc::new(Self { id, name, device, kind, format, bits, loop_rule, protected: false, backend, subs: Mutex::new(Vec::new()), taps: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
     }
 
@@ -493,17 +484,9 @@ pub fn register_local(server_name: &str) {
         tracing::info!("system audio capture unavailable (needs pw-record or parec)");
         return;
     }
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().split('.').next().unwrap_or("").to_string())
-        .unwrap_or_default();
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().split('.').next().unwrap_or("").to_string()).unwrap_or_default();
     let device = if host.is_empty() { server_name.to_string() } else { host };
-    register(Source::new(
-        "local".into(),
-        format!("{device} system audio"),
-        device,
-        LoopRule::LocalOutputs,
-        Box::new(LocalBackend::new()),
-    ));
+    register(Source::new("local".into(), format!("{device} system audio"), device, LoopRule::LocalOutputs, Box::new(LocalBackend::new())));
 }
 
 /// Refuse outputs that would feed the source's audio back into its own device.

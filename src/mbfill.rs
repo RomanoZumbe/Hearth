@@ -50,10 +50,7 @@ fn s(v: &Value) -> String {
 }
 
 fn credit(v: &Value) -> String {
-    v["artist-credit"]
-        .as_array()
-        .map(|a| a.iter().map(|c| format!("{}{}", s(&c["name"]), s(&c["joinphrase"]))).collect())
-        .unwrap_or_default()
+    v["artist-credit"].as_array().map(|a| a.iter().map(|c| format!("{}{}", s(&c["name"]), s(&c["joinphrase"]))).collect()).unwrap_or_default()
 }
 
 /// Releases matching artist and album (best first, at most 15).

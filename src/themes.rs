@@ -20,8 +20,25 @@ use toml::Value;
 
 /// Colour tokens a theme may set (CSS custom properties `--<name>` in the web client).
 pub const TOKENS: &[&str] = &[
-    "bg", "bg-raised", "bg-sunk", "bg-hover", "line", "text", "text-2", "text-3", "accent", "accent-2",
-    "accent-ink", "accent-soft", "danger", "ok", "shadow", "sp-lossless", "sp-enhanced", "sp-high", "sp-low",
+    "bg",
+    "bg-raised",
+    "bg-sunk",
+    "bg-hover",
+    "line",
+    "text",
+    "text-2",
+    "text-3",
+    "accent",
+    "accent-2",
+    "accent-ink",
+    "accent-soft",
+    "danger",
+    "ok",
+    "shadow",
+    "sp-lossless",
+    "sp-enhanced",
+    "sp-high",
+    "sp-low",
 ];
 /// Tokens a theme must define; the rest have sensible derivations in the client.
 const REQUIRED: &[&str] = &["bg", "bg-raised", "text", "accent"];
@@ -255,17 +272,14 @@ fn icon_attr_ok(k: &str, v: &str) -> Option<bool> {
     let chars = |extra: &str| v.len() <= 8192 && v.chars().all(|c| c.is_ascii_digit() || " .,-+eE".contains(c) || extra.contains(c));
     Some(match k {
         "d" => v.len() <= 8192 && v.chars().all(|c| c.is_ascii_digit() || " .,-+eEMmLlHhVvCcSsQqTtAaZz\n\t".contains(c)),
-        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" | "x1" | "y1" | "x2" | "y2" | "width" | "height" | "stroke-width" | "opacity"
-        | "fill-opacity" | "stroke-opacity" | "stroke-dashoffset" | "points" | "stroke-dasharray" => chars("%"),
+        "cx" | "cy" | "r" | "rx" | "ry" | "x" | "y" | "x1" | "y1" | "x2" | "y2" | "width" | "height" | "stroke-width" | "opacity" | "fill-opacity" | "stroke-opacity" | "stroke-dashoffset"
+        | "points" | "stroke-dasharray" => chars("%"),
         "viewBox" => chars(""),
         "transform" => {
             chars("()abcdefghijklmnopqrstuvwxyzXY")
                 && v.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty() && *w != "e" && *w != "E").all(|w| ["matrix", "translate", "scale", "rotate", "skewX", "skewY"].contains(&w))
         }
-        "fill" | "stroke" => {
-            ["none", "currentColor", "transparent"].contains(&v)
-                || (v.starts_with('#') && (4..=9).contains(&v.len()) && v[1..].chars().all(|c| c.is_ascii_hexdigit()))
-        }
+        "fill" | "stroke" => ["none", "currentColor", "transparent"].contains(&v) || (v.starts_with('#') && (4..=9).contains(&v.len()) && v[1..].chars().all(|c| c.is_ascii_hexdigit())),
         "stroke-linecap" => ["butt", "round", "square"].contains(&v),
         "stroke-linejoin" => ["miter", "round", "bevel"].contains(&v),
         "fill-rule" | "clip-rule" => ["nonzero", "evenodd"].contains(&v),
@@ -732,7 +746,13 @@ mod tests {
 
     #[test]
     fn wave_table_suggests_and_colours() {
-        let t = parse("w", &format!("{BASE}[wave]\ntheme = \"neon-glow\"\nplayed = \"#ff3cac\"\nrest = \"text-2\"\nrest-opacity = 0.4\n[variants.a]\nname = \"A\"\nwave = {{ theme = \"led:amber\", glow = \"#00e5ff\" }}\n")).unwrap();
+        let t = parse(
+            "w",
+            &format!(
+                "{BASE}[wave]\ntheme = \"neon-glow\"\nplayed = \"#ff3cac\"\nrest = \"text-2\"\nrest-opacity = 0.4\n[variants.a]\nname = \"A\"\nwave = {{ theme = \"led:amber\", glow = \"#00e5ff\" }}\n"
+            ),
+        )
+        .unwrap();
         assert_eq!(t.wave["theme"], "neon-glow");
         assert_eq!(t.wave["played"], "#ff3cac");
         let v = &t.variants[0].wave;
@@ -817,7 +837,7 @@ mod tests {
         assert_eq!((c.layout_preset.as_deref(), p.layout_preset.as_deref()), (None, Some("cover-wall")), "layout suggestion per variant");
 
         for bad in [
-            "[variants.x]\nshape = { radius = 4 }",               // no name
+            "[variants.x]\nshape = { radius = 4 }",                // no name
             "[variants.X]\nname = \"Upper\"",                      // bad id
             "[variants.\"a:b\"]\nname = \"Colon\"",                // bad id
             "[variants.x]\nname = \"X\"\nshape = { radius = 99 }", // validated like the base
@@ -845,15 +865,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("neon")).unwrap();
         std::fs::write(dir.join("nord.toml"), BASE).unwrap();
-        std::fs::write(dir.join("neon/theme.toml"), format!("{BASE}[variants.night]\nname = \"Night\"\nbackground = {{ style = \"image\", image = \"wallpaper.png\" }}\nshape = {{ heading-font = \"file\" }}\n")).unwrap();
+        std::fs::write(
+            dir.join("neon/theme.toml"),
+            format!("{BASE}[variants.night]\nname = \"Night\"\nbackground = {{ style = \"image\", image = \"wallpaper.png\" }}\nshape = {{ heading-font = \"file\" }}\n"),
+        )
+        .unwrap();
         std::fs::write(dir.join("neon/wallpaper.png"), b"\x89PNG\r\n\x1a\n....").unwrap();
         std::fs::write(dir.join("neon/font.woff2"), b"wOF2....").unwrap();
         std::fs::write(dir.join("neon/LICENSE-font.txt"), b"OFL").unwrap();
-        let colors: BTreeMap<String, String> = [("bg", "#101010"), ("bg-raised", "#202020"), ("text", "#eeeeee"), ("accent", "#ff3cac"), ("bogus", "#000")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
+        let colors: BTreeMap<String, String> =
+            [("bg", "#101010"), ("bg-raised", "#202020"), ("text", "#eeeeee"), ("accent", "#ff3cac"), ("bogus", "#000")].into_iter().map(|(a, b)| (a.into(), b.into())).collect();
         let look = |v: serde_json::Value| serde_json::from_value::<BTreeMap<String, serde_json::Map<String, Json>>>(v).unwrap();
 
         // new theme
-        let req = SaveRequest { name: "My Look!".into(), colors: colors.clone(), look: look(serde_json::json!({ "shape": { "radius": 12, "font-scale": 1.05 }, "cards": { "style": "vinyl" }, "nope": { "x": 1 } })), ..Default::default() };
+        let req = SaveRequest {
+            name: "My Look!".into(),
+            colors: colors.clone(),
+            look: look(serde_json::json!({ "shape": { "radius": 12, "font-scale": 1.05 }, "cards": { "style": "vinyl" }, "nope": { "x": 1 } })),
+            ..Default::default()
+        };
         let t = save(&dir, &req).unwrap();
         assert_eq!((t.id.as_str(), t.custom, t.author.as_deref()), ("custom-my-look", true, Some("Made in Hearth")));
         assert_eq!(t.look["shape"]["radius"], serde_json::json!(12.0));
@@ -868,7 +898,10 @@ mod tests {
         let mut evil = colors.clone();
         evil.insert("bg".into(), "url(//evil.example/x)".into());
         assert!(matches!(save(&dir, &SaveRequest { name: "E".into(), colors: evil, ..Default::default() }), Err(EditError::Bad(_))));
-        assert!(matches!(save(&dir, &SaveRequest { name: "E".into(), colors: colors.clone(), look: look(serde_json::json!({ "shape": { "radius": 99 } })), ..Default::default() }), Err(EditError::Bad(_))));
+        assert!(matches!(
+            save(&dir, &SaveRequest { name: "E".into(), colors: colors.clone(), look: look(serde_json::json!({ "shape": { "radius": 99 } })), ..Default::default() }),
+            Err(EditError::Bad(_))
+        ));
         assert!(matches!(save(&dir, &SaveRequest { name: " ".into(), colors: colors.clone(), ..Default::default() }), Err(EditError::Bad(_))));
         assert!(!dir.join("custom-e.toml").exists(), "nothing written for refused themes");
 
@@ -876,9 +909,11 @@ mod tests {
         let neon = list(&dir).into_iter().find(|t| t.id == "neon").unwrap();
         let night = &neon.variants[0];
         let req = SaveRequest {
-            name: "Night copy".into(), colors: night.colors.clone(),
+            name: "Night copy".into(),
+            colors: night.colors.clone(),
             look: night.look.iter().map(|(k, v)| (k.clone(), v.clone().into_iter().collect())).collect(),
-            from: Some(night.id.clone()), ..Default::default()
+            from: Some(night.id.clone()),
+            ..Default::default()
         };
         let c = save(&dir, &req).unwrap();
         assert_eq!(c.id, "custom-night-copy");
@@ -937,8 +972,15 @@ mod tests {
         for bad in ["script", "style", "onload", "onclick", "alert", "url(", "javascript", "href", "image", "foreignObject", "<a", "<use", "evil", "div", "text", "rotate(45 12 12)\" class"] {
             assert!(!out.contains(bad), "{bad} left in: {out}");
         }
-        for good in ["<symbol id=\"i-play\" viewBox=\"0 0 24 24\" fill=\"none\"", "d=\"M5 5l14 7-14 7z\" class=\"f1 soft\"", "transform=\"rotate(45 12 12)\"",
-                     "<g opacity=\".5\"><line", "stroke=\"#ff3cac\"", "<symbol id=\"z-home\"", "points=\"3 12 12 3 21 12\""] {
+        for good in [
+            "<symbol id=\"i-play\" viewBox=\"0 0 24 24\" fill=\"none\"",
+            "d=\"M5 5l14 7-14 7z\" class=\"f1 soft\"",
+            "transform=\"rotate(45 12 12)\"",
+            "<g opacity=\".5\"><line",
+            "stroke=\"#ff3cac\"",
+            "<symbol id=\"z-home\"",
+            "points=\"3 12 12 3 21 12\"",
+        ] {
             assert!(out.contains(good), "{good} missing in: {out}");
         }
         assert!(out.contains("<circle cx=\"12\" cy=\"12\" r=\"3\" transform"), "a class list with an unknown class is dropped, the shape kept: {out}");
@@ -976,8 +1018,16 @@ mod tests {
         assert_eq!((ctype, data.len()), ("image/png", 12));
         assert!(etag.starts_with('"'));
         assert_eq!(asset(&dir, "folder", "font.woff2").unwrap().1, "font/woff2");
-        for (id, name) in [("folder", "font-bold.woff2"), ("folder", "notes.txt"), ("folder", "theme.toml"), ("folder", "../single.toml"),
-                           ("..", "folder/wallpaper.png"), ("missing", "wallpaper.jpg"), ("single", "wallpaper.png"), ("nope", "font.woff2")] {
+        for (id, name) in [
+            ("folder", "font-bold.woff2"),
+            ("folder", "notes.txt"),
+            ("folder", "theme.toml"),
+            ("folder", "../single.toml"),
+            ("..", "folder/wallpaper.png"),
+            ("missing", "wallpaper.jpg"),
+            ("single", "wallpaper.png"),
+            ("nope", "font.woff2"),
+        ] {
             assert!(asset(&dir, id, name).is_none(), "{id}/{name}");
         }
         // size limit

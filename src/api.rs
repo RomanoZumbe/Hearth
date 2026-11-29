@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::events::{Event, EventTx};
@@ -61,12 +61,7 @@ pub fn start_scan(s: &AppState) -> bool {
                 tracing::info!("scan finished: added {}, updated {}, removed {}, total {}, unavailable {:?}", st.added, st.updated, st.removed, st.total, st.unavailable);
                 s.lib.note_library_born(); // albums of the first scan aren't "new" (For you)
                 scan_track_hooks(&s, &st.changed);
-                let _ = s.events.send(Event::ScanFinished {
-                    added: st.added,
-                    updated: st.updated,
-                    removed: st.removed,
-                    total: st.total,
-                });
+                let _ = s.events.send(Event::ScanFinished { added: st.added, updated: st.updated, removed: st.removed, total: st.total });
             }
             Err(e) => {
                 tracing::error!("scan failed: {e:#}");
@@ -360,7 +355,9 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
     let users = crate::users::any(s.zones.settings());
     // Without the key or a login: just enough for clients to recognise the server and log in.
     if matches!(who, crate::auth::Who::Nobody) {
-        return Ok(Json(json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
+        return Ok(Json(
+            json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port }),
+        ));
     }
     Ok(Json(json!({
         "auth": s.access_key.is_some() || users,
@@ -385,11 +382,7 @@ async fn lib_stats(State(s): State<AppState>) -> ApiResult<Value> {
 }
 
 async fn lib_scan(State(s): State<AppState>) -> Result<StatusCode, ApiError> {
-    if start_scan(&s) {
-        Ok(StatusCode::ACCEPTED)
-    } else {
-        Err(ApiError(StatusCode::CONFLICT, "scan already running".into()))
-    }
+    if start_scan(&s) { Ok(StatusCode::ACCEPTED) } else { Err(ApiError(StatusCode::CONFLICT, "scan already running".into())) }
 }
 
 #[derive(Deserialize)]
@@ -422,9 +415,7 @@ async fn album(State(s): State<AppState>, Path(id): Path<i64>, axum::Extension(w
 
 async fn album_art(State(s): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
     let lib = s.lib.clone();
-    let art = tokio::task::spawn_blocking(move || lib.album_art(id))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let art = tokio::task::spawn_blocking(move || lib.album_art(id)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let (data, mime) = art.ok_or_else(|| not_found("artwork"))?;
     Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "max-age=86400".into())], data).into_response())
 }
@@ -507,9 +498,7 @@ async fn tracks_write_plan(State(s): State<AppState>, Json(b): Json<WriteBody>) 
 async fn tracks_write(State(s): State<AppState>, Json(b): Json<WriteBody>) -> ApiResult<Value> {
     let lib = s.lib.clone();
     let ids = b.ids.clone();
-    let album_of = |lib: Arc<Library>, ids: Vec<i64>| async move {
-        blocking(move || Ok(ids.iter().filter_map(|&i| lib.track(i).ok().flatten().map(|t| (i, t.album_id))).collect::<Vec<_>>())).await
-    };
+    let album_of = |lib: Arc<Library>, ids: Vec<i64>| async move { blocking(move || Ok(ids.iter().filter_map(|&i| lib.track(i).ok().flatten().map(|t| (i, t.album_id))).collect::<Vec<_>>())).await };
     let before = album_of(s.lib.clone(), ids.clone()).await?;
     let album = b.album_id;
     let report = blocking(move || lib.write_to_files(&b.ids, b.album_id, b.cover, b.replace_cover)).await?;
@@ -544,8 +533,7 @@ async fn mb_releases(Query(q): Query<MbSearch>) -> ApiResult<Value> {
     if album.trim().is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "search for an album".into()));
     }
-    let r = blocking(move || crate::mbfill::search(artist.trim(), album.trim())).await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("MusicBrainz: {}", e.1)))?;
+    let r = blocking(move || crate::mbfill::search(artist.trim(), album.trim())).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("MusicBrainz: {}", e.1)))?;
     Ok(Json(json!(r)))
 }
 
@@ -657,11 +645,20 @@ fn whose(s: &AppState, who: &crate::auth::Who, asked: Option<&str>) -> Result<Op
     match who {
         Who::User { user, .. } => match asked {
             None | Some("me") => Ok(Some(user.id)),
-            Some(a) if who.is_admin() => if a == "all" { Ok(None) } else { id(a).map(Some) },
+            Some(a) if who.is_admin() => {
+                if a == "all" {
+                    Ok(None)
+                } else {
+                    id(a).map(Some)
+                }
+            }
             Some(a) if a != "all" && id(a)? == user.id => Ok(Some(user.id)),
             Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "you may only see your own listening".into())),
         },
-        Who::Open | Who::Key => match asked { None | Some("all") | Some("me") => Ok(None), Some(a) => id(a).map(Some) },
+        Who::Open | Who::Key => match asked {
+            None | Some("all") | Some("me") => Ok(None),
+            Some(a) => id(a).map(Some),
+        },
         _ => match asked {
             None | Some("all") | Some("me") => Ok(None),
             Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "you may only see the household's listening".into())),
@@ -697,12 +694,27 @@ async fn report(State(s): State<AppState>, Path(kind): Path<String>, axum::Exten
     let out = blocking(move || {
         Ok(match kind.as_str() {
             "top" => json!({ "rows": lib.report_top(&scope, by.as_deref().unwrap_or("artist"), &measure, limit)?, "from": from, "to": to }),
-            "time" => { let mut v = lib.report_time(&scope, by.as_deref().unwrap_or("hour_weekday"))?; v["from"] = json!(from); v["to"] = json!(to); v }
+            "time" => {
+                let mut v = lib.report_time(&scope, by.as_deref().unwrap_or("hour_weekday"))?;
+                v["from"] = json!(from);
+                v["to"] = json!(to);
+                v
+            }
             "places" => json!({ "rows": lib.report_places(&scope, by.as_deref().unwrap_or("zone"), &measure)?, "from": from, "to": to }),
-            "summary" => { let mut v = lib.report_summary(&scope)?; v["from"] = json!(from); v["to"] = json!(to); v }
+            "summary" => {
+                let mut v = lib.report_summary(&scope)?;
+                v["from"] = json!(from);
+                v["to"] = json!(to);
+                v
+            }
             "year" => lib.report_year(&scope, year)?,
             "years" => json!({ "years": lib.report_years(user)? }),
-            "people" => { let mut v = lib.report_people(&scope, a, b)?; v["from"] = json!(from); v["to"] = json!(to); v }
+            "people" => {
+                let mut v = lib.report_people(&scope, a, b)?;
+                v["from"] = json!(from);
+                v["to"] = json!(to);
+                v
+            }
             _ => anyhow::bail!("reports: top, time, places, summary, year, years or people"),
         })
     })
@@ -928,12 +940,17 @@ async fn album_cover_search(State(s): State<AppState>, Path(id): Path<i64>, Quer
         Ok(crate::covers::search(artist.trim(), album.trim(), &sources, token.as_deref()))
     })
     .await?;
-    let results: Vec<Value> = res.results.iter().enumerate().map(|(n, c)| {
-        let mut v = json!(c);
-        v["n"] = json!(n);
-        v["thumb"] = json!(format!("/api/covers/search/{}/{n}/thumb", res.token));
-        v
-    }).collect();
+    let results: Vec<Value> = res
+        .results
+        .iter()
+        .enumerate()
+        .map(|(n, c)| {
+            let mut v = json!(c);
+            v["n"] = json!(n);
+            v["thumb"] = json!(format!("/api/covers/search/{}/{n}/thumb", res.token));
+            v
+        })
+        .collect();
     Ok(Json(json!({ "token": res.token, "results": results, "errors": res.errors })))
 }
 
@@ -948,8 +965,7 @@ async fn album_cover_pick(State(s): State<AppState>, Path(id): Path<i64>, Json(b
     let lib = s.lib.clone();
     let v = blocking(move || {
         let c = crate::covers::candidate(&b.token, b.n).ok_or_else(|| anyhow::anyhow!("that search result has expired; search again"))?;
-        let (data, _) = crate::covers::fetch_image(&c.full, crate::library::covers::MAX_COVER)
-            .map_err(|e| anyhow::anyhow!("couldn't download the cover from {}: {e:#}", c.source))?;
+        let (data, _) = crate::covers::fetch_image(&c.full, crate::library::covers::MAX_COVER).map_err(|e| anyhow::anyhow!("couldn't download the cover from {}: {e:#}", c.source))?;
         lib.set_album_cover(id, &data, c.source)
     })
     .await?;
@@ -987,7 +1003,10 @@ async fn discogs_token_put(State(s): State<AppState>, Json(b): Json<DiscogsToken
 /// removed picture shows at once.
 async fn artist_image(State(s): State<AppState>, Path(id): Path<i64>, headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
     let lib = s.lib.clone();
-    let version = { let lib = lib.clone(); blocking(move || lib.artist_image_version(id)).await? };
+    let version = {
+        let lib = lib.clone();
+        blocking(move || lib.artist_image_version(id)).await?
+    };
     let etag = version.map(|v| format!("\"a{id}-{v}\""));
     if let Some(e) = &etag {
         if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(e.as_str()) {
@@ -1013,20 +1032,12 @@ async fn artist_image_put(State(s): State<AppState>, Path(id): Path<i64>, body: 
 
 async fn album_art_reject(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
     let lib = s.lib.clone();
-    if blocking(move || lib.reject_album_art(id)).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found("downloaded artwork for this album"))
-    }
+    if blocking(move || lib.reject_album_art(id)).await? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("downloaded artwork for this album")) }
 }
 
 async fn artist_image_reject(State(s): State<AppState>, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
     let lib = s.lib.clone();
-    if blocking(move || lib.reject_artist_image(id)).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found("downloaded image for this artist"))
-    }
+    if blocking(move || lib.reject_artist_image(id)).await? { Ok(StatusCode::NO_CONTENT) } else { Err(not_found("downloaded image for this artist")) }
 }
 
 async fn themes(State(s): State<AppState>) -> ApiResult<Value> {
@@ -1073,14 +1084,7 @@ async fn theme_export(State(s): State<AppState>, Path(id): Path<String>) -> Resu
     let dir = s.themes_dir.clone();
     let name = id.clone();
     let text = blocking(move || Ok(crate::themes::export(&dir, &id))).await?.ok_or_else(|| not_found("theme"))?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\"")),
-        ],
-        text,
-    )
-        .into_response())
+    Ok(([(header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\""))], text).into_response())
 }
 
 async fn theme_wallpaper(State(s): State<AppState>, Path(id): Path<String>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> ApiResult<Value> {
@@ -1131,14 +1135,7 @@ async fn wave_export(State(s): State<AppState>, Path(id): Path<String>) -> Resul
     let dir = s.themes_dir.clone();
     let name = id.clone();
     let text = blocking(move || Ok(crate::waves::export(&dir, &id))).await?.ok_or_else(|| not_found("wave theme"))?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()),
-            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\"")),
-        ],
-        text,
-    )
-        .into_response())
+    Ok(([(header::CONTENT_TYPE, "application/toml; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.toml\""))], text).into_response())
 }
 
 /// A folder wave theme's particle sprite (fixed name, checked type and size).
@@ -1148,15 +1145,7 @@ async fn wave_asset(State(s): State<AppState>, Path((id, name)): Path<(String, S
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         return Ok(StatusCode::NOT_MODIFIED.into_response());
     }
-    Ok((
-        [
-            (header::CONTENT_TYPE, ctype.to_string()),
-            (header::ETAG, etag),
-            (header::CACHE_CONTROL, "no-cache".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
-        data,
-    )
+    Ok(([(header::CONTENT_TYPE, ctype.to_string()), (header::ETAG, etag), (header::CACHE_CONTROL, "no-cache".to_string()), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string())], data)
         .into_response())
 }
 
@@ -1221,15 +1210,7 @@ async fn theme_asset(State(s): State<AppState>, Path((id, name)): Path<(String, 
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         return Ok(StatusCode::NOT_MODIFIED.into_response());
     }
-    Ok((
-        [
-            (header::CONTENT_TYPE, ctype.to_string()),
-            (header::ETAG, etag),
-            (header::CACHE_CONTROL, "no-cache".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
-        data,
-    )
+    Ok(([(header::CONTENT_TYPE, ctype.to_string()), (header::ETAG, etag), (header::CACHE_CONTROL, "no-cache".to_string()), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string())], data)
         .into_response())
 }
 
@@ -1307,11 +1288,7 @@ async fn app_apk(State(s): State<AppState>) -> Result<Response, ApiError> {
     let (_, name, apk) = app_build(&s.app_dir).ok_or_else(|| not_found("app build"))?;
     let data = tokio::fs::read(&apk).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let disposition = format!("attachment; filename=\"hearth-{name}.apk\"");
-    Ok((
-        [(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition)],
-        data,
-    )
-        .into_response())
+    Ok(([(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition)], data).into_response())
 }
 
 // ---------- speaker calibration ----------
@@ -1660,7 +1637,13 @@ async fn playlist_entry_move(State(s): State<AppState>, axum::Extension(who): ax
 
 /// For the activity feed: an entry's track ("\"Sunrise\" by Test Band"), a playlist's name.
 fn playlist_entry_title(s: &AppState, id: i64, uid: i64) -> String {
-    s.lib.playlist_entries(id).ok().flatten().and_then(|(_, es)| es.into_iter().find(|e| e.entry == uid)).map(|e| format!("\"{}\" by {}", e.track.title, e.track.artist)).unwrap_or_else(|| "a track".into())
+    s.lib
+        .playlist_entries(id)
+        .ok()
+        .flatten()
+        .and_then(|(_, es)| es.into_iter().find(|e| e.entry == uid))
+        .map(|e| format!("\"{}\" by {}", e.track.title, e.track.artist))
+        .unwrap_or_else(|| "a track".into())
 }
 
 fn playlist_name(s: &AppState, id: i64) -> String {
@@ -1856,11 +1839,7 @@ async fn track_waveform(State(s): State<AppState>, Path(id): Path<i64>, headers:
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         return Ok(StatusCode::NOT_MODIFIED.into_response());
     }
-    Ok((
-        [(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::ETAG, etag), (header::CACHE_CONTROL, "private, max-age=86400".to_string())],
-        data,
-    )
-        .into_response())
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::ETAG, etag), (header::CACHE_CONTROL, "private, max-age=86400".to_string())], data).into_response())
 }
 
 #[derive(Deserialize)]
@@ -1976,16 +1955,10 @@ struct EnabledBody {
     enabled: bool,
 }
 
-async fn output_enabled(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    Json(b): Json<EnabledBody>,
-) -> ApiResult<Value> {
+async fn output_enabled(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<EnabledBody>) -> ApiResult<Value> {
     let zones = s.zones.clone();
     let id2 = id.clone();
-    tokio::task::spawn_blocking(move || zones.set_enabled(&id2, b.enabled))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    tokio::task::spawn_blocking(move || zones.set_enabled(&id2, b.enabled)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     let entry = s.zones.output_entries().into_iter().find(|e| e.info.id == id).ok_or_else(|| not_found("output"))?;
     Ok(Json(json!(entry)))
 }
@@ -2032,7 +2005,7 @@ struct AssignQuery {
 /// those who may change settings) or "me" (your own; for people who may set their own EQ).
 /// Without a choice: the household's for those who may change settings, else your own.
 fn eq_owner(s: &AppState, who: &crate::auth::Who, choice: Option<&str>) -> Result<Option<i64>, ApiError> {
-    use crate::permissions::{allowed, require, Cap};
+    use crate::permissions::{Cap, allowed, require};
     let settings = s.zones.settings();
     let me = who.user().map(|u| u.id);
     let everyone = match choice {
@@ -2078,10 +2051,7 @@ struct SetAssign {
 async fn eq_assignment_set(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<SetAssign>) -> ApiResult<Value> {
     let owner = eq_owner(&s, &who, b.for_whom.as_deref())?;
     let b = b.body;
-    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b, owner))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(assign_err)?;
+    let a = tokio::task::spawn_blocking(move || crate::eqassign::set(b, owner)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(assign_err)?;
     let _ = s.events.send(Event::EqAssignmentsChanged);
     Ok(Json(json!(a)))
 }
@@ -2104,11 +2074,16 @@ async fn eq_assignment_delete(State(s): State<AppState>, axum::Extension(who): a
 /// household's; the track's own EQ, else its album's).
 async fn eq_for_track(Path(id): Path<i64>, Query(q): Query<AssignQuery>) -> ApiResult<Value> {
     let user = q.user;
-    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id, user))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(assign_err)?;
-    Ok(Json(json!(list.into_iter().map(|(o, e)| { let mut v = json!(e); v["output_id"] = json!(o); v }).collect::<Vec<_>>())))
+    let list = tokio::task::spawn_blocking(move || crate::eqassign::for_track(id, user)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(assign_err)?;
+    Ok(Json(json!(
+        list.into_iter()
+            .map(|(o, e)| {
+                let mut v = json!(e);
+                v["output_id"] = json!(o);
+                v
+            })
+            .collect::<Vec<_>>()
+    )))
 }
 
 async fn eq_preset_create(State(s): State<AppState>, Json(b): Json<PresetBody>) -> ApiResult<Value> {
@@ -2204,9 +2179,9 @@ async fn output_fir_put(State(s): State<AppState>, Path(id): Path<String>, heade
     let zones = s.zones.clone();
     let id2 = id.clone();
     tokio::task::spawn_blocking(move || crate::correction::fir::install(&zones, &id2, &name, &body))
-    .await
-    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     output_correction_get(State(s), Path(id)).await
 }
 
@@ -2270,9 +2245,7 @@ async fn browser_endpoint_session(s: AppState, mut socket: WebSocket) {
     let (zones, name) = (s.zones.clone(), s.server_name.clone());
     let core_conn = conn.clone();
     let _ = std::thread::Builder::new().name(format!("ep-ws-{}", hello.id)).spawn(move || {
-        let _ = crate::endpoint::serve(hello, core_conn, &zones, &name, "browser", || {
-            in_rx.recv_timeout(Duration::from_secs(15)).map_err(|_| anyhow::anyhow!("browser endpoint went quiet"))
-        });
+        let _ = crate::endpoint::serve(hello, core_conn, &zones, &name, "browser", || in_rx.recv_timeout(Duration::from_secs(15)).map_err(|_| anyhow::anyhow!("browser endpoint went quiet")));
     });
     // Outgoing queue → async: a small thread blocks on the crossbeam queue.
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Msg>(64);
@@ -2397,12 +2370,7 @@ struct VolumeBody {
     muted: Option<bool>,
 }
 
-async fn output_volume(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    axum::Extension(who): axum::Extension<crate::auth::Who>,
-    Json(b): Json<VolumeBody>,
-) -> ApiResult<Value> {
+async fn output_volume(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<VolumeBody>) -> ApiResult<Value> {
     let out = s.zones.output(&id).ok_or_else(|| not_found("output"))?;
     // zone limits (multi-user phase 7): the highest volume this person may set here
     let target = b.volume.or_else(|| b.delta.map(|d| (out.volume() as i32 + d).clamp(0, 100) as u32));
@@ -2478,11 +2446,7 @@ async fn services_status(State(s): State<AppState>) -> ApiResult<Value> {
     Ok(Json(json!(s.services.status())))
 }
 
-async fn service_configure(
-    State(s): State<AppState>,
-    Path(svc): Path<String>,
-    Json(creds): Json<crate::services::Credentials>,
-) -> ApiResult<Value> {
+async fn service_configure(State(s): State<AppState>, Path(svc): Path<String>, Json(creds): Json<crate::services::Credentials>) -> ApiResult<Value> {
     let service = service_of(&svc)?;
     let services = s.services.clone();
     blocking(move || services.configure(service, creds)).await?;
@@ -2517,8 +2481,7 @@ async fn service_artist(State(s): State<AppState>, Path((svc, id)): Path<(String
     let id2 = id.clone();
     let (artist, albums) = blocking(move || provider.artist(&id2)).await?;
     let linked = s.lib.is_artist_linked(&svc, &id)?;
-    let linked_albums: Vec<String> =
-        s.lib.linked_albums()?.into_iter().filter(|a| a.service == svc).map(|a| a.id).collect();
+    let linked_albums: Vec<String> = s.lib.linked_albums()?.into_iter().filter(|a| a.service == svc).map(|a| a.id).collect();
     Ok(Json(json!({ "artist": artist, "albums": albums, "linked": linked, "linked_albums": linked_albums })))
 }
 
@@ -2605,8 +2568,11 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         source: Some(service.to_string()),
         stream_url: None,
         replaygain: None,
-            rg_measured: false,
-            uid: 0, added_by: None, added_by_name: None, added_at: None,
+        rg_measured: false,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
     }
 }
 
@@ -2641,7 +2607,19 @@ async fn zone_radio(
 ) -> Result<StatusCode, ApiError> {
     may_play(&s, &who, &zone, true)?;
     let item = radio_item(&st).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
-    s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
+    s.zones.send(
+        &zone,
+        Cmd::SetQueue {
+            items: {
+                let mut v = vec![item];
+                added_by(&mut v, &who);
+                v
+            },
+            start: 0,
+            position_ms: 0,
+            play: true,
+        },
+    )?;
     crate::sessions::auto_join(&s, &who, &zone);
     Ok(StatusCode::ACCEPTED)
 }
@@ -2766,7 +2744,10 @@ pub fn url_item(url: &str, title: Option<&str>, artist: Option<&str>, art_url: O
         stream_url: Some(url.to_string()),
         replaygain: None,
         rg_measured: false,
-        uid: 0, added_by: None, added_by_name: None, added_at: None,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
     })
 }
 
@@ -2810,7 +2791,8 @@ fn saved() -> &'static parking_lot::Mutex<std::collections::HashMap<String, Save
 async fn zone_snapshot_save(State(s): State<AppState>, Path(zone): Path<String>) -> ApiResult<Value> {
     let z = s.zones.snapshot(&zone).ok_or_else(|| not_found("zone"))?;
     let volumes = z.outputs.iter().map(|o| (o.id.clone(), o.volume, o.muted)).collect();
-    let st = Saved { items: z.queue.clone(), index: z.index.unwrap_or(0), position_ms: z.position_ms, playing: z.state == crate::zone::PlayState::Playing, repeat: z.repeat, shuffle: z.shuffle, volumes };
+    let st =
+        Saved { items: z.queue.clone(), index: z.index.unwrap_or(0), position_ms: z.position_ms, playing: z.state == crate::zone::PlayState::Playing, repeat: z.repeat, shuffle: z.shuffle, volumes };
     saved().lock().insert(z.home.clone(), st);
     Ok(Json(json!({ "saved": z.home, "items": z.queue.len() })))
 }
@@ -2845,11 +2827,7 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
     if !(st.url.starts_with("http://") || st.url.starts_with("https://")) {
         anyhow::bail!("invalid stream URL");
     }
-    let detail = [st.country.clone(), st.codec.clone(), st.bitrate.map(|b| format!("{b} kbps"))]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let detail = [st.country.clone(), st.codec.clone(), st.bitrate.map(|b| format!("{b} kbps"))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     Ok(QueueItem {
         track_id: 0,
         title: st.name.clone(),
@@ -2862,8 +2840,11 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
         source: Some("radio".into()),
         stream_url: Some(st.url.clone()),
         replaygain: None,
-            rg_measured: false,
-            uid: 0, added_by: None, added_by_name: None, added_at: None,
+        rg_measured: false,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
     })
 }
 
@@ -2881,8 +2862,11 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         source: Some("capture".into()),
         stream_url: Some(format!("capture:{}", src.id)),
         replaygain: None,
-            rg_measured: false,
-            uid: 0, added_by: None, added_by_name: None, added_at: None,
+        rg_measured: false,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
     }
 }
 
@@ -2977,21 +2961,13 @@ struct InputsQuery {
 /// (`enabled: false`), for the settings page.
 async fn inputs(State(s): State<AppState>, Query(q): Query<InputsQuery>) -> ApiResult<Value> {
     let zones = s.zones.snapshots();
-    let own: std::collections::HashMap<String, crate::inputs::InputEntry> =
-        crate::inputs::entries().into_iter().map(|e| (e.id.clone(), e)).collect();
+    let own: std::collections::HashMap<String, crate::inputs::InputEntry> = crate::inputs::entries().into_iter().map(|e| (e.id.clone(), e)).collect();
     let mut list: Vec<Value> = crate::capture::list()
         .into_iter()
         .map(|i| {
             let src = crate::capture::get(&i.id);
-            let blocked: Vec<String> = zones
-                .iter()
-                .filter(|z| {
-                    src.as_ref().is_some_and(|src| {
-                        z.outputs.iter().filter_map(|o| s.zones.output(&o.id)).any(|o| src.loop_rule.loops_into(&o))
-                    })
-                })
-                .map(|z| z.id.clone())
-                .collect();
+            let blocked: Vec<String> =
+                zones.iter().filter(|z| src.as_ref().is_some_and(|src| z.outputs.iter().filter_map(|o| s.zones.output(&o.id)).any(|o| src.loop_rule.loops_into(&o)))).map(|z| z.id.clone()).collect();
             let device_name = own.get(&i.id).map(|e| e.device_name.clone());
             json!({
                 "id": i.id, "name": i.name, "device": i.device, "kind": i.kind,
@@ -3051,7 +3027,19 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, axum::E
     crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
     crate::media::set_current(&src.id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     let item = input_item(&src);
-    s.zones.send(&zone, Cmd::SetQueue { items: { let mut v = vec![item]; added_by(&mut v, &who); v }, start: 0, position_ms: 0, play: true })?;
+    s.zones.send(
+        &zone,
+        Cmd::SetQueue {
+            items: {
+                let mut v = vec![item];
+                added_by(&mut v, &who);
+                v
+            },
+            start: 0,
+            position_ms: 0,
+            play: true,
+        },
+    )?;
     crate::sessions::auto_join(&s, &who, &zone);
     Ok(StatusCode::ACCEPTED)
 }
@@ -3187,13 +3175,25 @@ fn queue_item_title(s: &AppState, zone: &str, uid: u64) -> String {
 pub(crate) fn may_play(s: &AppState, who: &crate::auth::Who, zone: &str, replace: bool) -> Result<(), ApiError> {
     use crate::permissions::Cap;
     let idle = s.zones.snapshot(zone).map(|z| z.state == crate::zone::PlayState::Stopped || z.queue.is_empty()).unwrap_or(true);
-    let cap = if !replace { Cap::Add } else if idle { Cap::Play } else { Cap::Replace };
+    let cap = if !replace {
+        Cap::Add
+    } else if idle {
+        Cap::Play
+    } else {
+        Cap::Replace
+    };
     crate::permissions::require(s.zones.settings(), who, cap)?;
     // zone limits: quiet hours without playing (multi-user phase 7)
     crate::zonelimits::require_play(s, who, zone)
 }
 
-async fn zone_queue(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, crate::auth::ConnectInfoOpt(peer): crate::auth::ConnectInfoOpt, Json(b): Json<QueueBody>) -> ApiResult<Value> {
+async fn zone_queue(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    axum::Extension(who): axum::Extension<crate::auth::Who>,
+    crate::auth::ConnectInfoOpt(peer): crate::auth::ConnectInfoOpt,
+    Json(b): Json<QueueBody>,
+) -> ApiResult<Value> {
     // party mode: what listeners (and users, if chosen) add becomes a request
     let party = crate::party::requests_from(&id, &who);
     if party {
@@ -3286,10 +3286,7 @@ async fn zone_clear(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn zone_remove(
-    State(s): State<AppState>,
-    Path((id, index)): Path<(String, usize)>,
-) -> Result<StatusCode, ApiError> {
+async fn zone_remove(State(s): State<AppState>, Path((id, index)): Path<(String, usize)>) -> Result<StatusCode, ApiError> {
     s.zones.send(&id, Cmd::Remove(index))?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3322,12 +3319,22 @@ enum Control {
     Stop,
     Next,
     Previous,
-    Jump { index: usize },
-    Seek { position_ms: u64 },
-    Repeat { mode: Repeat },
-    Shuffle { enabled: bool },
+    Jump {
+        index: usize,
+    },
+    Seek {
+        position_ms: u64,
+    },
+    Repeat {
+        mode: Repeat,
+    },
+    Shuffle {
+        enabled: bool,
+    },
     /// Set every output in the zone to the same volume.
-    Volume { volume: u32 },
+    Volume {
+        volume: u32,
+    },
 }
 
 async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(c): Json<Control>) -> Result<StatusCode, ApiError> {
@@ -3354,7 +3361,9 @@ async fn zone_control(State(s): State<AppState>, Path(id): Path<String>, axum::E
     let logged = match &c {
         Control::Next => Some(("skip", format!("skipped {}", current.clone().unwrap_or_else(|| "a track".into())))),
         Control::Previous => Some(("skip", "went back a track".to_string())),
-        Control::Jump { index } => Some(("skip", format!("jumped to {}", snap.as_ref().and_then(|z| z.queue.get(*index).cloned()).map(|q| crate::activity::what(&[q])).unwrap_or_else(|| "a track".into())))),
+        Control::Jump { index } => {
+            Some(("skip", format!("jumped to {}", snap.as_ref().and_then(|z| z.queue.get(*index).cloned()).map(|q| crate::activity::what(&[q])).unwrap_or_else(|| "a track".into()))))
+        }
         Control::Stop => Some(("stop", "stopped playing".to_string())),
         _ => None,
     };
@@ -3453,17 +3462,13 @@ async fn zone_group(State(s): State<AppState>, Path(id): Path<String>, axum::Ext
         crate::zonelimits::require_control(&s, &who, z)?;
     }
     let zones = s.zones.clone();
-    let snap = tokio::task::spawn_blocking(move || zones.group(&id, &others))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let snap = tokio::task::spawn_blocking(move || zones.group(&id, &others)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     Ok(Json(json!(snap)))
 }
 
 async fn zone_ungroup(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     let zones = s.zones.clone();
-    let new = tokio::task::spawn_blocking(move || zones.ungroup(&id))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    let new = tokio::task::spawn_blocking(move || zones.ungroup(&id)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
     Ok(Json(json!({ "new_zones": new })))
 }
 
@@ -3508,12 +3513,7 @@ struct TransferBody {
     to: String,
 }
 
-async fn zone_transfer(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    axum::Extension(who): axum::Extension<crate::auth::Who>,
-    Json(b): Json<TransferBody>,
-) -> Result<StatusCode, ApiError> {
+async fn zone_transfer(State(s): State<AppState>, Path(id): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<TransferBody>) -> Result<StatusCode, ApiError> {
     // playing on in the other zone: that zone's limits too
     crate::zonelimits::require_play(&s, &who, &b.to)?;
     s.zones.transfer(&id, &b.to)?;

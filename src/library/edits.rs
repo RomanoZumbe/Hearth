@@ -7,13 +7,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::scan::Meta;
-use super::{art_key, Library};
+use super::{Library, art_key};
 
 /// The fields that can be edited.
 pub const FIELDS: [&str; 8] = ["title", "artist", "album", "album_artist", "track_no", "disc_no", "year", "genre"];
@@ -190,11 +190,7 @@ fn rekey_album(tx: &Transaction<'_>, old: &str, new: &str) -> Result<()> {
 
 fn album_key(tx: &Connection, album_id: i64) -> Result<Option<String>> {
     Ok(tx
-        .query_row(
-            "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-            [album_id],
-            |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-        )
+        .query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])))
         .optional()?)
 }
 
@@ -204,9 +200,7 @@ impl Library {
         let (path, album_id, fields): (String, i64, Option<String>) = {
             let c = self.conn.lock();
             let Some(row) = c
-                .query_row("SELECT t.path, t.album_id, e.fields FROM tracks t LEFT JOIN track_edits e ON e.path = t.path WHERE t.id = ?1", [id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })
+                .query_row("SELECT t.path, t.album_id, e.fields FROM tracks t LEFT JOIN track_edits e ON e.path = t.path WHERE t.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?
             else {
                 return Ok(None);
@@ -252,21 +246,16 @@ impl Library {
         let mut before: HashMap<i64, Vec<i64>> = HashMap::new(); // old album → its edited tracks
         let mut old_keys: HashMap<i64, String> = HashMap::new();
         for (id, set, reset) in &checked {
-            let (path, album_id): (String, i64) = tx
-                .query_row("SELECT path, album_id FROM tracks WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?
-                .ok_or_else(|| anyhow!("no such track ({id})"))?;
+            let (path, album_id): (String, i64) =
+                tx.query_row("SELECT path, album_id FROM tracks WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(|| anyhow!("no such track ({id})"))?;
             before.entry(album_id).or_default().push(*id);
             if let std::collections::hash_map::Entry::Vacant(e) = old_keys.entry(album_id) {
                 if let Some(k) = album_key(&tx, album_id)? {
                     e.insert(k);
                 }
             }
-            let mut fields: Map<String, Value> = tx
-                .query_row("SELECT fields FROM track_edits WHERE path = ?1", [&path], |r| r.get::<_, String>(0))
-                .optional()?
-                .and_then(|f| serde_json::from_str(&f).ok())
-                .unwrap_or_default();
+            let mut fields: Map<String, Value> =
+                tx.query_row("SELECT fields FROM track_edits WHERE path = ?1", [&path], |r| r.get::<_, String>(0)).optional()?.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
             for r in reset {
                 fields.remove(r);
             }
@@ -276,10 +265,7 @@ impl Library {
             if fields.is_empty() {
                 tx.execute("DELETE FROM track_edits WHERE path = ?1", [&path])?;
             } else {
-                tx.execute(
-                    "INSERT OR REPLACE INTO track_edits(path, fields, updated_at) VALUES (?1, ?2, ?3)",
-                    params![path, Value::Object(fields).to_string(), now],
-                )?;
+                tx.execute("INSERT OR REPLACE INTO track_edits(path, fields, updated_at) VALUES (?1, ?2, ?3)", params![path, Value::Object(fields).to_string(), now])?;
             }
             paths.push(path);
         }
@@ -392,11 +378,8 @@ impl Library {
                     v.insert("disc_no".into(), r.get::<_, Option<i64>>(7)?.map(Value::from).unwrap_or(Value::Null));
                     v.insert("year".into(), r.get::<_, Option<i64>>(8)?.map(Value::from).unwrap_or(Value::Null));
                     v.insert("genre".into(), r.get::<_, Option<String>>(9)?.map(Value::from).unwrap_or(Value::Null));
-                    let edited: Vec<String> = r
-                        .get::<_, Option<String>>(11)?
-                        .and_then(|f| serde_json::from_str::<Map<String, Value>>(&f).ok())
-                        .map(|m| m.keys().cloned().collect())
-                        .unwrap_or_default();
+                    let edited: Vec<String> =
+                        r.get::<_, Option<String>>(11)?.and_then(|f| serde_json::from_str::<Map<String, Value>>(&f).ok()).map(|m| m.keys().cloned().collect()).unwrap_or_default();
                     let file = Path::new(&path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     Ok(TrackBrief { id: *id, file, values: v, edited, duration_ms: r.get(10)? })
                 })

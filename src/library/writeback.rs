@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::*;
@@ -164,9 +164,8 @@ impl Library {
         let c = self.conn.lock();
         let mut out = Vec::new();
         for id in ids {
-            let row: Option<(String, Option<String>)> = c
-                .query_row("SELECT t.path, e.fields FROM tracks t LEFT JOIN track_edits e ON e.path = t.path WHERE t.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .optional()?;
+            let row: Option<(String, Option<String>)> =
+                c.query_row("SELECT t.path, e.fields FROM tracks t LEFT JOIN track_edits e ON e.path = t.path WHERE t.id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
             let Some((path, fields)) = row else { continue };
             let fields: Map<String, Value> = fields.and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default();
             out.push((*id, path, fields));

@@ -6,4 +6,4 @@
 //! ([`hearth_core::proto::VERSION`]), the plugin API version ([`crate::plugins::API_VERSION`])
 //! and the database schema (its migrations).
 
-pub use hearth_core::version::{full, is_release, offer_update, Version, BASE};
+pub use hearth_core::version::{BASE, Version, full, is_release, offer_update};

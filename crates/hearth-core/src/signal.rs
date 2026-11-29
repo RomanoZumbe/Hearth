@@ -81,11 +81,7 @@ pub fn codec_label(short_name: &str) -> String {
 }
 
 pub fn rate_label(rate: u32) -> String {
-    if rate % 1000 == 0 {
-        format!("{} kHz", rate / 1000)
-    } else {
-        format!("{:.1} kHz", rate as f64 / 1000.0)
-    }
+    if rate % 1000 == 0 { format!("{} kHz", rate / 1000) } else { format!("{:.1} kHz", rate as f64 / 1000.0) }
 }
 
 pub fn channels_label(ch: u16) -> String {
@@ -98,8 +94,7 @@ pub fn channels_label(ch: u16) -> String {
 
 /// Step for resampling done because a device can't take the source rate.
 pub fn resample_step(from: u32, to: u32) -> Step {
-    Step::new("resample", Some(Quality::High), format!("Resample {} → {}", rate_label(from), rate_label(to)))
-        .detail("windowed-sinc resampler; the device doesn't accept the source rate")
+    Step::new("resample", Some(Quality::High), format!("Resample {} → {}", rate_label(from), rate_label(to))).detail("windowed-sinc resampler; the device doesn't accept the source rate")
 }
 
 /// Step for changing the channel count.

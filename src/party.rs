@@ -22,11 +22,11 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::api::{not_found, ApiError, ApiResult, AppState};
+use crate::api::{ApiError, ApiResult, AppState, not_found};
 use crate::auth::{ConnectInfoOpt, Who};
-use crate::permissions::{require, Cap};
+use crate::permissions::{Cap, require};
 use crate::users::Role;
 use crate::zone::{Cmd, QueueItem, ZoneManager, ZoneSnapshot};
 
@@ -114,7 +114,11 @@ fn info_of(r: &Request) -> RequestInfo {
     let first = r.items.first();
     RequestInfo {
         id: r.id,
-        title: if r.items.len() > 1 { first.map(|q| q.album.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| first.map(|q| q.title.clone()).unwrap_or_default()) } else { first.map(|q| q.title.clone()).unwrap_or_default() },
+        title: if r.items.len() > 1 {
+            first.map(|q| q.album.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| first.map(|q| q.title.clone()).unwrap_or_default())
+        } else {
+            first.map(|q| q.title.clone()).unwrap_or_default()
+        },
         artist: first.map(|q| q.artist.clone()).unwrap_or_default(),
         album: first.map(|q| q.album.clone()).unwrap_or_default(),
         album_id: first.map(|q| q.album_id).unwrap_or(0),

@@ -21,11 +21,11 @@ use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use anyhow::{Context, Result, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::events::{Event, EventTx};
 use crate::output::{Output, OutputKind, Sink};
@@ -187,10 +187,8 @@ fn open_ws(ws_url: &str) -> Result<tungstenite::WebSocket<Box<dyn Io>>> {
     tcp.set_nodelay(true)?;
     let stream: Box<dyn Io> = if tls {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let config =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions()?.with_root_certificates(roots).with_no_client_auth();
         let name = rustls_pki_types::ServerName::try_from(host.clone())?;
         let conn = rustls::ClientConnection::new(Arc::new(config), name)?;
         Box::new(rustls::StreamOwned::new(conn, tcp))
@@ -682,7 +680,7 @@ pub mod api {
     use axum::http::StatusCode;
     use axum::{Extension, Json};
     use serde::Deserialize;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     use crate::api::{ApiError, ApiResult, AppState};
     use crate::auth::Who;
@@ -758,7 +756,10 @@ mod tests {
     #[test]
     fn entity_diffs() {
         let mut e = Entity::default();
-        merge(&mut e, &json!({ "s": "playing", "a": { "friendly_name": "Kitchen", "volume_level": 0.42, "is_volume_muted": false, "media_content_id": "http://x/stream/1.wav", "media_position": 3.5, "media_position_updated_at": "2026-11-28T20:00:00+00:00" } }));
+        merge(
+            &mut e,
+            &json!({ "s": "playing", "a": { "friendly_name": "Kitchen", "volume_level": 0.42, "is_volume_muted": false, "media_content_id": "http://x/stream/1.wav", "media_position": 3.5, "media_position_updated_at": "2026-11-28T20:00:00+00:00" } }),
+        );
         assert_eq!((e.state.as_str(), e.name.as_str(), e.volume, e.muted, e.content_id.as_deref()), ("playing", "Kitchen", Some(0.42), Some(false), Some("http://x/stream/1.wav")));
         assert!(e.position.is_some());
         merge(&mut e, &json!({ "s": "idle" }));

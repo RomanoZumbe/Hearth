@@ -1,26 +1,26 @@
 //! Local music library: SQLite storage, filesystem scanner, artwork.
 
+pub mod analysis;
 pub mod collections;
 pub mod covers;
-pub mod drafts;
-pub mod origins;
-pub mod foryou;
-pub mod edits;
-pub mod writeback;
-pub mod history;
-pub mod plays;
-pub mod reports;
-pub mod tags;
-pub mod analysis;
-pub mod query;
 mod details;
+pub mod drafts;
+pub mod edits;
+pub mod foryou;
+pub mod history;
+pub mod origins;
+pub mod plays;
+pub mod query;
+pub mod reports;
 mod scan;
+pub mod tags;
+pub mod writeback;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 pub use scan::ScanStats;
@@ -242,15 +242,7 @@ fn row_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
 }
 
 fn row_album(r: &rusqlite::Row<'_>) -> rusqlite::Result<Album> {
-    Ok(Album {
-        id: r.get(0)?,
-        title: r.get(1)?,
-        artist_id: r.get(2)?,
-        artist: r.get(3)?,
-        year: r.get(4)?,
-        track_count: r.get(5)?,
-        duration_ms: r.get(6)?,
-    })
+    Ok(Album { id: r.get(0)?, title: r.get(1)?, artist_id: r.get(2)?, artist: r.get(3)?, year: r.get(4)?, track_count: r.get(5)?, duration_ms: r.get(6)? })
 }
 
 /// Normalized lookup key for downloaded artwork.
@@ -329,11 +321,7 @@ impl Library {
         // when an album came into the library ("new from artists you like"); NULL: before this
         let _ = conn.execute("ALTER TABLE albums ADD COLUMN added_at INTEGER", []);
         // Schema v2 reads ReplayGain and multiple artists: re-read every file once.
-        let version: i64 = conn
-            .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get::<_, String>(0))
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(1);
+        let version: i64 = conn.query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get::<_, String>(0)).ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         if version < 2 {
             conn.execute("UPDATE tracks SET mtime = 0", [])?;
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '2')", [])?;
@@ -396,9 +384,7 @@ impl Library {
                     OR EXISTS (SELECT 1 FROM track_artists ta WHERE ta.artist_id = ar.id))
              ORDER BY ar.name COLLATE NOCASE",
         )?;
-        let rows = st.query_map(params![q.map(like_pattern)], |r| {
-            Ok(Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? })
-        })?;
+        let rows = st.query_map(params![q.map(like_pattern)], |r| Ok(Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -462,17 +448,9 @@ impl Library {
         }
         let (art_path, embedded): (Option<String>, Option<String>) = {
             let c = self.conn.lock();
-            let art: Option<Option<String>> = c
-                .query_row("SELECT art_path FROM albums WHERE id = ?1", [album_id], |r| r.get(0))
-                .optional()?;
+            let art: Option<Option<String>> = c.query_row("SELECT art_path FROM albums WHERE id = ?1", [album_id], |r| r.get(0)).optional()?;
             let Some(art) = art else { return Ok(None) };
-            let emb = c
-                .query_row(
-                    "SELECT path FROM tracks WHERE album_id = ?1 AND embedded_art = 1 LIMIT 1",
-                    [album_id],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let emb = c.query_row("SELECT path FROM tracks WHERE album_id = ?1 AND embedded_art = 1 LIMIT 1", [album_id], |r| r.get(0)).optional()?;
             (art, emb)
         };
         if let Some(p) = art_path {
@@ -489,11 +467,9 @@ impl Library {
         // Finally, artwork downloaded by the online fetcher.
         let key = {
             let c = self.conn.lock();
-            c.query_row(
-                "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-                [album_id],
-                |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-            )
+            c.query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| {
+                Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?]))
+            })
             .optional()?
         };
         match key {
@@ -507,11 +483,9 @@ impl Library {
     pub fn reject_album_art(&self, album_id: i64) -> Result<bool> {
         let key = {
             let c = self.conn.lock();
-            c.query_row(
-                "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-                [album_id],
-                |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-            )
+            c.query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| {
+                Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?]))
+            })
             .optional()?
         };
         let Some(key) = key else { return Ok(false) };
@@ -605,9 +579,7 @@ impl Library {
 
     pub fn is_album_linked(&self, service: &str, id: &str) -> Result<bool> {
         let c = self.conn.lock();
-        Ok(c.query_row("SELECT 1 FROM linked_albums WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(()))
-            .optional()?
-            .is_some())
+        Ok(c.query_row("SELECT 1 FROM linked_albums WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(())).optional()?.is_some())
     }
 
     pub fn link_artist(&self, a: &crate::services::SArtist) -> Result<()> {
@@ -632,9 +604,7 @@ impl Library {
 
     pub fn is_artist_linked(&self, service: &str, id: &str) -> Result<bool> {
         let c = self.conn.lock();
-        Ok(c.query_row("SELECT 1 FROM linked_artists WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(()))
-            .optional()?
-            .is_some())
+        Ok(c.query_row("SELECT 1 FROM linked_artists WHERE service = ?1 AND service_id = ?2", params![service, id], |_| Ok(())).optional()?.is_some())
     }
 
     pub fn save_station(&self, s: &crate::services::radio::Station) -> Result<()> {
@@ -671,11 +641,9 @@ impl Library {
 
     fn remote_art(&self, kind: &str, key: &str) -> Result<Option<(Vec<u8>, String)>> {
         let c = self.conn.lock();
-        Ok(c.query_row(
-            "SELECT data, mime FROM remote_art WHERE kind = ?1 AND key = ?2 AND status = 'ok' AND data IS NOT NULL",
-            params![kind, key],
-            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_else(|| "image/jpeg".into()))),
-        )
+        Ok(c.query_row("SELECT data, mime FROM remote_art WHERE kind = ?1 AND key = ?2 AND status = 'ok' AND data IS NOT NULL", params![kind, key], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_else(|| "image/jpeg".into())))
+        })
         .optional()?)
     }
 
@@ -689,8 +657,7 @@ impl Library {
                AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.embedded_art = 1)
              ORDER BY al.id",
         )?;
-        let rows: Vec<(i64, String, String)> =
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(|r| r.ok()).collect();
+        let rows: Vec<(i64, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.filter_map(|r| r.ok()).collect();
         let mut out = Vec::new();
         for (id, artist, title) in rows {
             let key = art_key(&[&artist, &title]);
@@ -707,9 +674,7 @@ impl Library {
     /// Artists without a downloaded picture that are due for a lookup.
     pub fn artists_needing_image(&self, limit: u32) -> Result<Vec<ArtTask>> {
         let c = self.conn.lock();
-        let mut st = c.prepare(
-            "SELECT DISTINCT ar.id, ar.name FROM artists ar JOIN albums al ON al.artist_id = ar.id ORDER BY ar.id",
-        )?;
+        let mut st = c.prepare("SELECT DISTINCT ar.id, ar.name FROM artists ar JOIN albums al ON al.artist_id = ar.id ORDER BY ar.id")?;
         let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|r| r.ok()).collect();
         let mut out = Vec::new();
         for (id, name) in rows {
@@ -728,11 +693,7 @@ impl Library {
     }
 
     fn lookup_due(&self, c: &Connection, kind: &str, key: &str) -> Result<bool> {
-        let row: Option<(String, i64)> = c
-            .query_row("SELECT status, fetched_at FROM remote_art WHERE kind = ?1 AND key = ?2", params![kind, key], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()?;
+        let row: Option<(String, i64)> = c.query_row("SELECT status, fetched_at FROM remote_art WHERE kind = ?1 AND key = ?2", params![kind, key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let age = |t: i64| now_secs() - t;
         Ok(match row {
             None => true,
@@ -743,14 +704,7 @@ impl Library {
         })
     }
 
-    pub fn store_remote_art(
-        &self,
-        kind: &str,
-        key: &str,
-        status: &str,
-        image: Option<(&[u8], &str)>,
-        source: Option<&str>,
-    ) -> Result<()> {
+    pub fn store_remote_art(&self, kind: &str, key: &str, status: &str, image: Option<(&[u8], &str)>, source: Option<&str>) -> Result<()> {
         self.conn.lock().execute(
             "INSERT INTO remote_art(kind, key, status, mime, data, source, fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(kind, key) DO UPDATE SET status=excluded.status, mime=excluded.mime, data=excluded.data,

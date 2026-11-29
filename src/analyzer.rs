@@ -286,17 +286,7 @@ impl ZoneAnalyzer {
             })
             .collect();
         let db = |x: f64| (20.0 * x.max(1e-9).log10()).max(FLOOR_DB) as f32;
-        Frame {
-            seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1,
-            rate,
-            bands,
-            peak_db: db(peak as f64),
-            rms_db: db((sum2 / FFT_SIZE as f64).sqrt()),
-            ch_peak_db,
-            ch_rms_db,
-            wave,
-            pcm,
-        }
+        Frame { seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1, rate, bands, peak_db: db(peak as f64), rms_db: db((sum2 / FFT_SIZE as f64).sqrt()), ch_peak_db, ch_rms_db, wave, pcm }
     }
 
     /// The newest frame whose audio is being heard now.
@@ -372,9 +362,7 @@ mod tests {
         let a = Arc::new(ZoneAnalyzer::new());
         let rate = 48_000u32;
         // left: a 1 kHz sine at half scale; right: silent
-        let samples: Vec<f32> = (0..rate as usize / 2)
-            .flat_map(|i| [(0.5 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32, 0.0])
-            .collect();
+        let samples: Vec<f32> = (0..rate as usize / 2).flat_map(|i| [(0.5 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32, 0.0]).collect();
         let past = clock::now_ns() - 10_000_000_000;
         a.feed(&samples, 2, rate, past);
         assert!(a.current().expect("frame").pcm.is_empty(), "no pcm without a pcm listener");
@@ -409,10 +397,12 @@ mod tests {
         let a = ZoneAnalyzer::new();
         let rate = 48_000u32;
         let f0 = 1000.0;
-        let samples: Vec<f32> = (0..rate as usize).flat_map(|i| {
-            let v = (0.5 * (2.0 * std::f64::consts::PI * f0 * i as f64 / rate as f64).sin()) as f32;
-            [v, v]
-        }).collect();
+        let samples: Vec<f32> = (0..rate as usize)
+            .flat_map(|i| {
+                let v = (0.5 * (2.0 * std::f64::consts::PI * f0 * i as f64 / rate as f64).sin()) as f32;
+                [v, v]
+            })
+            .collect();
         a.feed(&samples, 2, rate, clock::now_ns() - 10_000_000_000); // already heard
         let fr = a.current().expect("frame due");
         let edges = band_edges(rate);
@@ -434,10 +424,12 @@ mod tests {
         // a tone on the left only, at half scale: the left meter reads it, the right is silent
         let a = ZoneAnalyzer::new();
         let rate = 48_000u32;
-        let samples: Vec<f32> = (0..rate as usize).flat_map(|i| {
-            let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin()) as f32;
-            [v, 0.0]
-        }).collect();
+        let samples: Vec<f32> = (0..rate as usize)
+            .flat_map(|i| {
+                let v = (0.5 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin()) as f32;
+                [v, 0.0]
+            })
+            .collect();
         a.feed(&samples, 2, rate, clock::now_ns() - 10_000_000_000);
         let fr = a.current().expect("frame due");
         assert_eq!((fr.ch_peak_db.len(), fr.ch_rms_db.len()), (2, 2));

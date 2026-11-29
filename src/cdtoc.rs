@@ -7,7 +7,7 @@
 //! - **AccurateRip:** the disc IDs naming its database file, the CRCs (v1 and v2) of a track's
 //!   audio, and the database file's entries.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 
 /// Sectors before LSN 0 (the two-second pregap of track 1).
@@ -102,11 +102,7 @@ pub fn parse_cd_info(out: &str) -> Result<Toc> {
             }
         }
         if let Some(rest) = l.strip_prefix("CD-TEXT for ") {
-            text_target = if rest.starts_with("Disc") {
-                Some(None)
-            } else {
-                rest.trim_start_matches("Track").trim().trim_end_matches(':').trim().parse().ok().map(Some)
-            };
+            text_target = if rest.starts_with("Disc") { Some(None) } else { rest.trim_start_matches("Track").trim().trim_end_matches(':').trim().parse().ok().map(Some) };
             continue;
         }
         if let Some(target) = text_target {

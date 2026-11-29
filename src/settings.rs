@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 
 /// One of the user's own EQ presets.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -128,27 +128,20 @@ impl Settings {
     pub fn disabled_outputs(&self) -> HashSet<String> {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT id FROM output_settings WHERE enabled = 0") else { return HashSet::new() };
-        st.query_map([], |r| r.get::<_, String>(0))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     pub fn zone_names(&self) -> std::collections::HashMap<String, String> {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT key, name FROM zone_names") else { return Default::default() };
-        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     /// Set (or with `None`, clear) the custom name for a set of outputs.
     pub fn set_zone_name(&self, key: &str, name: Option<&str>) -> Result<()> {
         let c = self.conn.lock();
         match name {
-            Some(n) => c.execute(
-                "INSERT INTO zone_names(key, name) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET name = excluded.name",
-                params![key, n],
-            )?,
+            Some(n) => c.execute("INSERT INTO zone_names(key, name) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET name = excluded.name", params![key, n])?,
             None => c.execute("DELETE FROM zone_names WHERE key = ?1", [key])?,
         };
         Ok(())
@@ -158,9 +151,7 @@ impl Settings {
     pub fn appearance_profiles(&self) -> Vec<(String, String, String, i64)> {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT id, name, data, updated_at FROM appearance_profiles ORDER BY rowid") else { return Vec::new() };
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     pub fn put_appearance_profile(&self, id: &str, name: &str, data: &str, updated_at: i64) -> Result<()> {
@@ -180,16 +171,11 @@ impl Settings {
     pub fn bridges(&self) -> Vec<(String, String)> {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT id, data FROM bridges ORDER BY rowid") else { return Vec::new() };
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     pub fn put_bridge(&self, id: &str, data: &str) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO bridges(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-            params![id, data],
-        )?;
+        self.conn.lock().execute("INSERT INTO bridges(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data", params![id, data])?;
         Ok(())
     }
 
@@ -203,29 +189,21 @@ impl Settings {
     }
 
     pub fn set_kv(&self, key: &str, value: &str) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO kv(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
+        self.conn.lock().execute("INSERT INTO kv(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
         Ok(())
     }
 
     pub fn zone_icons(&self) -> std::collections::HashMap<String, String> {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT key, icon FROM zone_icons") else { return Default::default() };
-        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     /// Set (or with `None`, clear) the icon for a set of outputs.
     pub fn set_zone_icon(&self, key: &str, icon: Option<&str>) -> Result<()> {
         let c = self.conn.lock();
         match icon {
-            Some(i) => c.execute(
-                "INSERT INTO zone_icons(key, icon) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET icon = excluded.icon",
-                params![key, i],
-            )?,
+            Some(i) => c.execute("INSERT INTO zone_icons(key, icon) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET icon = excluded.icon", params![key, i])?,
             None => c.execute("DELETE FROM zone_icons WHERE key = ?1", [key])?,
         };
         Ok(())
@@ -233,8 +211,7 @@ impl Settings {
 
     pub fn service_credentials(&self, service: &str) -> Option<crate::services::Credentials> {
         let c = self.conn.lock();
-        let data: Option<String> =
-            c.query_row("SELECT data FROM service_config WHERE service = ?1", [service], |r| r.get(0)).ok();
+        let data: Option<String> = c.query_row("SELECT data FROM service_config WHERE service = ?1", [service], |r| r.get(0)).ok();
         data.and_then(|d| serde_json::from_str(&d).ok())
     }
 
@@ -260,10 +237,7 @@ impl Settings {
     pub fn set_output_eq(&self, id: &str, eq: Option<&crate::eq::EqSettings>) -> Result<()> {
         let c = self.conn.lock();
         match eq {
-            Some(e) => c.execute(
-                "INSERT INTO output_eq(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-                params![id, serde_json::to_string(e)?],
-            )?,
+            Some(e) => c.execute("INSERT INTO output_eq(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data", params![id, serde_json::to_string(e)?])?,
             None => c.execute("DELETE FROM output_eq WHERE id = ?1", [id])?,
         };
         Ok(())
@@ -292,10 +266,7 @@ impl Settings {
         let c = self.conn.lock();
         match cfg {
             Some(e) => {
-                c.execute(
-                    "INSERT INTO output_correction(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-                    params![id, serde_json::to_string(e)?],
-                )?;
+                c.execute("INSERT INTO output_correction(id, data) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET data = excluded.data", params![id, serde_json::to_string(e)?])?;
                 match e.fir.as_ref().and_then(|f| f.data.as_ref()) {
                     Some(d) => {
                         let blob: Vec<u8> = d.channels.iter().flatten().flat_map(|x| (*x as f32).to_le_bytes()).collect();
@@ -319,11 +290,7 @@ impl Settings {
         let c = self.conn.lock();
         let Ok(mut st) = c.prepare("SELECT id, name, data, updated_at FROM eq_presets ORDER BY name COLLATE NOCASE") else { return Vec::new() };
         st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))
-            .map(|rows| {
-                rows.filter_map(|r| r.ok())
-                    .filter_map(|(id, name, data, updated_at)| serde_json::from_str(&data).ok().map(|eq| EqPreset { id, name, eq, updated_at }))
-                    .collect()
-            })
+            .map(|rows| rows.filter_map(|r| r.ok()).filter_map(|(id, name, data, updated_at)| serde_json::from_str(&data).ok().map(|eq| EqPreset { id, name, eq, updated_at })).collect())
             .unwrap_or_default()
     }
 
@@ -339,9 +306,7 @@ impl Settings {
         if crate::eq::BUILTIN_PRESETS.iter().any(|b| b.eq_ignore_ascii_case(n)) {
             anyhow::bail!("“{n}” is a built-in preset; choose another name");
         }
-        let taken: bool = c
-            .query_row("SELECT 1 FROM eq_presets WHERE name = ?1 AND id != ?2", params![n, except], |_| Ok(true))
-            .unwrap_or(false);
+        let taken: bool = c.query_row("SELECT 1 FROM eq_presets WHERE name = ?1 AND id != ?2", params![n, except], |_| Ok(true)).unwrap_or(false);
         if taken {
             anyhow::bail!("there's already a preset called “{n}”");
         }
@@ -389,7 +354,17 @@ impl Settings {
             return Vec::new();
         };
         st.query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, i64>(7)?, r.get::<_, Option<i64>>(8)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, Option<i64>>(8)?,
+            ))
         })
         .map(|rows| {
             rows.filter_map(|r| r.ok())
@@ -449,10 +424,7 @@ impl Settings {
     }
 
     pub fn set_output_sync_offset(&self, id: &str, ms: Option<i64>) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO output_settings(id, sync_offset_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET sync_offset_ms = excluded.sync_offset_ms",
-            params![id, ms],
-        )?;
+        self.conn.lock().execute("INSERT INTO output_settings(id, sync_offset_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET sync_offset_ms = excluded.sync_offset_ms", params![id, ms])?;
         Ok(())
     }
 
@@ -463,31 +435,22 @@ impl Settings {
     }
 
     pub fn set_output_device_volume(&self, id: &str, on: bool) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO output_settings(id, device_volume) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET device_volume = excluded.device_volume",
-            params![id, on],
-        )?;
+        self.conn.lock().execute("INSERT INTO output_settings(id, device_volume) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET device_volume = excluded.device_volume", params![id, on])?;
         Ok(())
     }
 
     pub fn set_output_latency(&self, id: &str, ms: Option<i64>) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO output_settings(id, latency_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET latency_ms = excluded.latency_ms",
-            params![id, ms],
-        )?;
+        self.conn.lock().execute("INSERT INTO output_settings(id, latency_ms) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET latency_ms = excluded.latency_ms", params![id, ms])?;
         Ok(())
     }
 
     /// Volume ranges set for outputs: id → (min, max).
     pub fn volume_ranges(&self) -> std::collections::HashMap<String, (u32, u32)> {
         let c = self.conn.lock();
-        let Ok(mut st) = c.prepare("SELECT id, vol_min, vol_max FROM output_settings WHERE vol_min IS NOT NULL AND vol_max IS NOT NULL")
-        else {
+        let Ok(mut st) = c.prepare("SELECT id, vol_min, vol_max FROM output_settings WHERE vol_min IS NOT NULL AND vol_max IS NOT NULL") else {
             return Default::default();
         };
-        st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, u32>(1)?, r.get::<_, u32>(2)?))))
-            .map(|rows| rows.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default()
+        st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, u32>(1)?, r.get::<_, u32>(2)?)))).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
     }
 
     /// Set (or with `None`, clear) an output's volume range.

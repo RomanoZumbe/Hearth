@@ -37,11 +37,7 @@ pub struct SavedZone {
 impl ZoneManager {
     /// Load the saved layout; restore what is already possible.
     pub(super) fn load_saved(self: &Arc<Self>) {
-        let saved: Vec<SavedZone> = self
-            .settings
-            .kv(KEY)
-            .and_then(|s| serde_json::from_str(&s).map_err(|e| tracing::warn!("saved zones unreadable: {e}")).ok())
-            .unwrap_or_default();
+        let saved: Vec<SavedZone> = self.settings.kv(KEY).and_then(|s| serde_json::from_str(&s).map_err(|e| tracing::warn!("saved zones unreadable: {e}")).ok()).unwrap_or_default();
         if !saved.is_empty() {
             tracing::info!("restoring {} saved zone(s) as their outputs appear", saved.len());
         }
@@ -83,11 +79,7 @@ impl ZoneManager {
                 }
                 Some(SavedZone {
                     outputs,
-                    queue: st
-                        .queue
-                        .iter()
-                        .map(|q| SavedItem { item: q.clone(), path: q.path.clone(), stream_url: q.stream_url.clone() })
-                        .collect(),
+                    queue: st.queue.iter().map(|q| SavedItem { item: q.clone(), path: q.path.clone(), stream_url: q.stream_url.clone() }).collect(),
                     index: st.index,
                     position_ms: st.position_ms,
                     repeat: st.repeat,

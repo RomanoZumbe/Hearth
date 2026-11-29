@@ -197,7 +197,15 @@ fn analyse(id: i64, req: &Request) -> Result<String, Error> {
         Ok(r) => {
             db::exec(
                 "UPDATE measurements SET state = 'done', freqs = ?2, db = ?3, delay_ms = ?4, snr_db = ?5, peak_db = ?6, calibrated = ?7, error = NULL WHERE id = ?1",
-                &[json!(id), json!(json!(clean(&r.freqs)).to_string()), json!(json!(clean(&r.db)).to_string()), json!(r.delay_ms), json!(r.snr_db), json!(r.recording_peak_db), json!(cal.is_some() as i64)],
+                &[
+                    json!(id),
+                    json!(json!(clean(&r.freqs)).to_string()),
+                    json!(json!(clean(&r.db)).to_string()),
+                    json!(r.delay_ms),
+                    json!(r.snr_db),
+                    json!(r.recording_peak_db),
+                    json!(cal.is_some() as i64),
+                ],
             )?;
             db::exec("DELETE FROM parts WHERE measurement = ?1", &[json!(id)])?;
             let m = measurement(id)?.unwrap_or_default();
@@ -229,16 +237,14 @@ fn unescape(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() => {
-                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    Ok(v) => {
-                        out.push(v);
-                        i += 3;
-                        continue;
-                    }
-                    Err(_) => out.push(b'%'),
+            b'%' if i + 2 < b.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                Ok(v) => {
+                    out.push(v);
+                    i += 3;
+                    continue;
                 }
-            }
+                Err(_) => out.push(b'%'),
+            },
             b'+' => out.push(b' '),
             c => out.push(c),
         }
@@ -300,11 +306,14 @@ fn fit_route(req: &Request) -> Result<String, Error> {
     let t = target.curve(&freqs, &extras);
     let f = fit::fit(&freqs, &mean, &t, &opts);
     let measured_shifted: Vec<f64> = mean.iter().map(|m| m + f.offset_db).collect();
-    Ok(respond(200, &json!({
-        "freqs": clean(&freqs), "measured": clean(&measured_shifted), "spread": clean(&spread), "target": clean(&t),
-        "predicted": clean(&f.predicted), "bands": f.bands, "offset_db": f.offset_db,
-        "error_before_db": f.error_before_db, "error_after_db": f.error_after_db, "options": opts,
-    })))
+    Ok(respond(
+        200,
+        &json!({
+            "freqs": clean(&freqs), "measured": clean(&measured_shifted), "spread": clean(&spread), "target": clean(&t),
+            "predicted": clean(&f.predicted), "bands": f.bands, "offset_db": f.offset_db,
+            "error_before_db": f.error_before_db, "error_after_db": f.error_after_db, "options": opts,
+        }),
+    ))
 }
 
 fn apply(req: &Request) -> Result<String, Error> {
@@ -421,12 +430,15 @@ pub fn http(input: String) -> FnResult<String> {
     let answer = match (m, p) {
         ("GET", "/info") => {
             let s = sweep();
-            respond(200, &json!({
-                "sweep": { "seconds": s.seconds, "f1": s.f1, "f2": s.f2, "rate": s.rate },
-                "record_seconds": s.seconds + 4.0, "level_db": num_setting("level_db", -30.0), "max_level_db": -20.0,
-                "smoothing": smoothing(), "targets": targets(), "fit": Options::default(),
-                "calibration": calibration().map(|c| json!({ "points": c.points.len(), "sensitivity": c.sensitivity })),
-            }))
+            respond(
+                200,
+                &json!({
+                    "sweep": { "seconds": s.seconds, "f1": s.f1, "f2": s.f2, "rate": s.rate },
+                    "record_seconds": s.seconds + 4.0, "level_db": num_setting("level_db", -30.0), "max_level_db": -20.0,
+                    "smoothing": smoothing(), "targets": targets(), "fit": Options::default(),
+                    "calibration": calibration().map(|c| json!({ "points": c.points.len(), "sensitivity": c.sensitivity })),
+                }),
+            )
         }
         ("GET", "/sweep") => {
             let s = sweep();

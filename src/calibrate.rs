@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::zone::{Cmd, PlayState, QueueItem, ZoneManager};
@@ -131,8 +131,11 @@ pub fn start(zones: &ZoneManager, output_id: &str) -> Result<Signal> {
         art_url: None,
         source: Some("calibration".into()),
         replaygain: None,
-            rg_measured: false,
-            uid: 0, added_by: None, added_by_name: None, added_at: None,
+        rg_measured: false,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
         stream_url: None,
     };
     zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
@@ -153,11 +156,7 @@ pub fn finish(zones: &ZoneManager, output_id: &str, report: &Report) -> Result<O
     // onset/chirp pairing as the latency and keep the one most onsets agree with.
     let rel: Vec<f64> = report.onsets.iter().map(|on| (on - report.starts_at) as f64 / 1e6).collect();
     let expected: Vec<f64> = OFFSETS_MS.iter().map(|o| *o as f64).collect();
-    let fits = |lat: f64| -> Vec<f64> {
-        rel.iter()
-            .filter_map(|r| expected.iter().map(|e| r - e).find(|d| (d - lat).abs() <= 30.0))
-            .collect()
-    };
+    let fits = |lat: f64| -> Vec<f64> { rel.iter().filter_map(|r| expected.iter().map(|e| r - e).find(|d| (d - lat).abs() <= 30.0)).collect() };
     let best = rel
         .iter()
         .flat_map(|r| expected.iter().map(move |e| r - e))
@@ -187,7 +186,9 @@ pub fn finish(zones: &ZoneManager, output_id: &str, report: &Report) -> Result<O
         let _ = zones.send(&z, Cmd::Clear);
     }
     match device_ms {
-        Some(d) => tracing::info!("calibration of {output_id}: heard {median:.0} ms late, the device reported {d:.0} ms: {latency} ms after its position (spread {spread:.1} ms, {} chirps)", diffs.len()),
+        Some(d) => {
+            tracing::info!("calibration of {output_id}: heard {median:.0} ms late, the device reported {d:.0} ms: {latency} ms after its position (spread {spread:.1} ms, {} chirps)", diffs.len())
+        }
         None => tracing::info!("calibration of {output_id}: {latency} ms (spread {spread:.1} ms, {} chirps)", diffs.len()),
     }
     Ok(Outcome { latency_ms: latency, spread_ms: spread, matched: diffs.len(), basis: if after_position { "position" } else { "stream" }, device_delay_ms: device_ms })

@@ -14,12 +14,7 @@ use crate::clock::{self, RefClock};
 pub fn output(n: u32) -> Arc<Output> {
     let id = format!("null-{n}");
     let sink_id = id.clone();
-    Output::new(
-        id,
-        format!("Virtual Output {n}"),
-        OutputKind::Null,
-        Box::new(move || Ok(Box::new(NullSink { id: sink_id.clone(), fmt: None, end_at: 0, clock: clock::local() }) as Box<dyn Sink>)),
-    )
+    Output::new(id, format!("Virtual Output {n}"), OutputKind::Null, Box::new(move || Ok(Box::new(NullSink { id: sink_id.clone(), fmt: None, end_at: 0, clock: clock::local() }) as Box<dyn Sink>)))
 }
 
 struct NullSink {

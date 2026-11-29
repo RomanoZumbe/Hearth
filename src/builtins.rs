@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use parking_lot::RwLock;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub struct Builtin {
     pub id: &'static str,
@@ -91,10 +91,7 @@ pub fn load(db: &Path) {
 
 /// For Settings → Plugins.
 pub fn list() -> Vec<Value> {
-    BUILTINS
-        .iter()
-        .map(|b| json!({ "id": b.id, "name": b.name, "description": b.description, "builtin": true, "enabled": on(b.id), "restart": b.restart }))
-        .collect()
+    BUILTINS.iter().map(|b| json!({ "id": b.id, "name": b.name, "description": b.description, "builtin": true, "enabled": on(b.id), "restart": b.restart })).collect()
 }
 
 /// Which built-in a request path belongs to, when that built-in is off (the guard answers 409).

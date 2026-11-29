@@ -7,8 +7,8 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use anyhow::{Context, Result, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::output::upnp::UpnpSink;
 use crate::output::{Output, OutputKind, Sink};
@@ -58,11 +58,7 @@ impl Renderer {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .http_status_as_error(false)
-        .build()
-        .into()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(5))).http_status_as_error(false).build().into()
 }
 
 // ---------- SSDP ----------
@@ -72,9 +68,7 @@ fn ssdp_search() -> Result<Vec<String>> {
     sock.set_multicast_ttl_v4(2)?;
     sock.set_read_timeout(Some(Duration::from_millis(300)))?;
     for st in SEARCH_TARGETS {
-        let msg = format!(
-            "M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_ADDR}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {st}\r\n\r\n"
-        );
+        let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: {SSDP_ADDR}\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {st}\r\n\r\n");
         for _ in 0..2 {
             sock.send_to(msg.as_bytes(), SSDP_ADDR)?;
         }
@@ -132,38 +126,23 @@ fn host_ip(url: &str) -> Option<IpAddr> {
 pub fn parse_description(location: &str, xml: &str) -> Result<Renderer> {
     let doc = roxmltree::Document::parse(xml).context("bad device description XML")?;
     let root = doc.root_element();
-    let base = child_text(root, "URLBase")
-        .map(str::to_string)
-        .or_else(|| origin(location).map(str::to_string))
-        .ok_or_else(|| anyhow!("no base URL"))?;
+    let base = child_text(root, "URLBase").map(str::to_string).or_else(|| origin(location).map(str::to_string)).ok_or_else(|| anyhow!("no base URL"))?;
     let root_dev = root.children().find(|c| c.has_tag_name("device")).ok_or_else(|| anyhow!("no device"))?;
-    let renderer = root
-        .descendants()
-        .find(|d| d.has_tag_name("device") && child_text(*d, "deviceType").is_some_and(|t| t.contains(":MediaRenderer:")))
-        .ok_or_else(|| anyhow!("not a media renderer"))?;
+    let renderer =
+        root.descendants().find(|d| d.has_tag_name("device") && child_text(*d, "deviceType").is_some_and(|t| t.contains(":MediaRenderer:"))).ok_or_else(|| anyhow!("not a media renderer"))?;
 
     let services: Vec<Service> = renderer
         .children()
         .filter(|c| c.has_tag_name("serviceList"))
         .flat_map(|l| l.children().filter(|s| s.has_tag_name("service")))
-        .filter_map(|s| {
-            Some(Service {
-                service_type: child_text(s, "serviceType")?.to_string(),
-                control_url: join_url(&base, child_text(s, "controlURL")?),
-            })
-        })
+        .filter_map(|s| Some(Service { service_type: child_text(s, "serviceType")?.to_string(), control_url: join_url(&base, child_text(s, "controlURL")?) }))
         .collect();
     let find = |kind: &str| services.iter().find(|s| s.service_type.contains(kind)).cloned();
     let root_services: Vec<Service> = root_dev
         .children()
         .filter(|c| c.has_tag_name("serviceList"))
         .flat_map(|l| l.children().filter(|s| s.has_tag_name("service")))
-        .filter_map(|s| {
-            Some(Service {
-                service_type: child_text(s, "serviceType")?.to_string(),
-                control_url: join_url(&base, child_text(s, "controlURL")?),
-            })
-        })
+        .filter_map(|s| Some(Service { service_type: child_text(s, "serviceType")?.to_string(), control_url: join_url(&base, child_text(s, "controlURL")?) }))
         .collect();
     let topology = root_services.iter().find(|s| s.service_type.contains(":ZoneGroupTopology:")).cloned();
     let device_props = root_services.iter().find(|s| s.service_type.contains(":DeviceProperties:")).cloned();
@@ -176,10 +155,7 @@ pub fn parse_description(location: &str, xml: &str) -> Result<Renderer> {
     let is_sonos = manufacturer.to_lowercase().contains("sonos");
     let friendly = pick("friendlyName");
     // Sonos names its root device "<ip> - <model>"; the room name is what people know.
-    let name = child_text(root_dev, "roomName")
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| friendly.clone());
+    let name = child_text(root_dev, "roomName").filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| friendly.clone());
     let udn = child_text(root_dev, "UDN").unwrap_or("").trim_start_matches("uuid:").to_string();
     if udn.is_empty() {
         bail!("device has no UDN");
@@ -239,12 +215,7 @@ pub fn soap(svc: &Service, action: &str, args: &[(&str, &str)]) -> Result<String
 }
 
 fn response_value(xml: &str, name: &str) -> Option<String> {
-    roxmltree::Document::parse(xml)
-        .ok()?
-        .descendants()
-        .find(|n| n.has_tag_name(name))
-        .and_then(|n| n.text())
-        .map(str::to_string)
+    roxmltree::Document::parse(xml).ok()?.descendants().find(|n| n.has_tag_name(name)).and_then(|n| n.text()).map(str::to_string)
 }
 
 /// One player in a Sonos household, from `GetZoneGroupState`.
@@ -319,10 +290,7 @@ pub fn merged_zone_state(players: &[(String, Service)]) -> Vec<Member> {
 
 /// AVTransport of a Sonos player known only by its description `Location` (Sonos convention).
 fn sonos_av_transport(location: &str) -> Option<Service> {
-    Some(Service {
-        service_type: "urn:schemas-upnp-org:service:AVTransport:1".into(),
-        control_url: format!("{}/MediaRenderer/AVTransport/Control", origin(location)?),
-    })
+    Some(Service { service_type: "urn:schemas-upnp-org:service:AVTransport:1".into(), control_url: format!("{}/MediaRenderer/AVTransport/Control", origin(location)?) })
 }
 
 fn didl(title: &str, url: &str) -> String {
@@ -336,23 +304,42 @@ fn didl(title: &str, url: &str) -> String {
 // ---------- per-device control thread ----------
 
 pub enum Ctl {
-    Play { url: String, title: String },
+    Play {
+        url: String,
+        title: String,
+    },
     /// Sonos: play `url` on this player as group coordinator, join `followers` to it with
     /// `x-rincon:`, and first release any other speakers grouped with it.
-    PlayGroup { url: String, title: String, followers: Vec<Renderer> },
+    PlayGroup {
+        url: String,
+        title: String,
+        followers: Vec<Renderer>,
+    },
     /// Sonos: leave whatever group this player is in.
     Standalone,
     /// Sonos: play a music-service item (TIDAL) from the speaker's own queue, using the
     /// account linked in the Sonos app. `metadata` holds alternatives tried in order.
-    PlayQueue { enqueue_uri: String, metadata: Vec<String>, start_track: u32, followers: Vec<Renderer> },
+    PlayQueue {
+        enqueue_uri: String,
+        metadata: Vec<String>,
+        start_track: u32,
+        followers: Vec<Renderer>,
+    },
     /// Transport action on the speaker's own playback: "Play", "Pause", "Next", "Previous".
     Transport(&'static str),
     /// Seek within the current track of the speaker's own playback.
-    SeekTo { secs: u64 },
+    SeekTo {
+        secs: u64,
+    },
     /// Jump to a track of the speaker's queue (1-based) and play.
-    JumpTo { track: u32 },
+    JumpTo {
+        track: u32,
+    },
     Stop,
-    Volume { volume: u32, muted: bool },
+    Volume {
+        volume: u32,
+        muted: bool,
+    },
 }
 
 /// Serializes SOAP commands to one renderer so they arrive in order without blocking the
@@ -369,10 +356,7 @@ impl Controller {
     pub fn spawn(renderer: Renderer, hub: Arc<StreamHub>, base_url: String) -> Arc<Self> {
         let (tx, rx) = unbounded();
         let r = renderer.clone();
-        std::thread::Builder::new()
-            .name(format!("upnp-{}", renderer.name))
-            .spawn(move || control_loop(r, rx))
-            .expect("spawn upnp control thread");
+        std::thread::Builder::new().name(format!("upnp-{}", renderer.name)).spawn(move || control_loop(r, rx)).expect("spawn upnp control thread");
         Arc::new(Self { renderer, hub, base_url, tx })
     }
 
@@ -408,9 +392,7 @@ fn run(r: &Renderer, cmd: Ctl) {
                 .map(|_| tracing::info!("{}: playing {url}", r.name))
         }
         Ctl::PlayGroup { url, title, followers } => play_group(r, &url, &title, &followers),
-        Ctl::PlayQueue { enqueue_uri, metadata, start_track, followers } => {
-            play_queue(r, &enqueue_uri, &metadata, start_track, &followers)
-        }
+        Ctl::PlayQueue { enqueue_uri, metadata, start_track, followers } => play_queue(r, &enqueue_uri, &metadata, start_track, &followers),
         Ctl::Transport(action) => {
             let args: &[(&str, &str)] = if action == "Play" { &[("InstanceID", "0"), ("Speed", "1")] } else { &[("InstanceID", "0")] };
             soap(&r.av_transport, action, args).map(|_| ())
@@ -422,8 +404,7 @@ fn run(r: &Renderer, cmd: Ctl) {
         Ctl::JumpTo { track } => soap(&r.av_transport, "Seek", &[("InstanceID", "0"), ("Unit", "TRACK_NR"), ("Target", &track.to_string())])
             .and_then(|_| soap(&r.av_transport, "Play", &[("InstanceID", "0"), ("Speed", "1")]))
             .map(|_| ()),
-        Ctl::Standalone => soap(&r.av_transport, "BecomeCoordinatorOfStandaloneGroup", &[("InstanceID", "0")])
-            .map(|_| tracing::info!("{}: now standalone", r.name)),
+        Ctl::Standalone => soap(&r.av_transport, "BecomeCoordinatorOfStandaloneGroup", &[("InstanceID", "0")]).map(|_| tracing::info!("{}: now standalone", r.name)),
         Ctl::Stop => soap(&r.av_transport, "Stop", &[("InstanceID", "0")]).map(|_| ()),
         Ctl::Volume { volume, muted } => match &r.rendering {
             Some(rc) => soap(rc, "SetVolume", &[("InstanceID", "0"), ("Channel", "Master"), ("DesiredVolume", &volume.to_string())])
@@ -449,9 +430,7 @@ fn release_strays(r: &Renderer, followers: &[Renderer]) {
     if let Some(topo) = &r.topology {
         match zone_state(topo) {
             Ok(members) => {
-                for m in members.iter().filter(|m| {
-                    m.coordinator == r.udn && m.uuid != r.udn && !m.invisible && !followers.iter().any(|f| f.udn == m.uuid)
-                }) {
+                for m in members.iter().filter(|m| m.coordinator == r.udn && m.uuid != r.udn && !m.invisible && !followers.iter().any(|f| f.udn == m.uuid)) {
                     if let Some(av) = sonos_av_transport(&m.location) {
                         match soap(&av, "BecomeCoordinatorOfStandaloneGroup", &[("InstanceID", "0")]) {
                             Ok(_) => tracing::info!("{}: released {} from its group", r.name, m.zone_name),
@@ -535,9 +514,7 @@ fn hms_ms(s: &str) -> u64 {
 
 pub fn parse_track_meta(didl: &str, origin_url: &str) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
     let Ok(doc) = roxmltree::Document::parse(didl) else { return (None, None, None, None) };
-    let text = |name: &str| {
-        doc.descendants().find(|n| n.has_tag_name(name)).and_then(|n| n.text()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-    };
+    let text = |name: &str| doc.descendants().find(|n| n.has_tag_name(name)).and_then(|n| n.text()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let art = text("albumArtURI").map(|a| if a.starts_with('/') { format!("{origin_url}{a}") } else { a });
     (text("title"), text("creator"), text("album"), art)
 }
@@ -743,14 +720,8 @@ pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16, allow
 
 /// Re-read the Sonos layout: players that became bonded (stereo pair, surround) are removed,
 /// players that became visible again are probed so they come back.
-fn refresh_sonos(
-    zones: &ZoneManager,
-    known: &mut HashMap<String, Known>,
-    failed: &mut HashMap<String, Instant>,
-    probe: &mut Vec<String>,
-) {
-    let sources: Vec<(String, Service)> =
-        known.iter().filter_map(|(udn, k)| Some((udn.clone(), k.topology.clone()?))).collect();
+fn refresh_sonos(zones: &ZoneManager, known: &mut HashMap<String, Known>, failed: &mut HashMap<String, Instant>, probe: &mut Vec<String>) {
+    let sources: Vec<(String, Service)> = known.iter().filter_map(|(udn, k)| Some((udn.clone(), k.topology.clone()?))).collect();
     let members = merged_zone_state(&sources);
     if members.is_empty() {
         return;
@@ -810,29 +781,18 @@ impl Handle {
     }
 
     fn sonos_controllers(&self) -> Vec<Arc<Controller>> {
-        self.zones
-            .output_entries()
-            .iter()
-            .filter_map(|e| self.zones.output(&e.info.id))
-            .filter_map(|o| o.device.clone()?.downcast::<Controller>().ok())
-            .filter(|c| c.renderer.is_sonos)
-            .collect()
+        self.zones.output_entries().iter().filter_map(|e| self.zones.output(&e.info.id)).filter_map(|o| o.device.clone()?.downcast::<Controller>().ok()).filter(|c| c.renderer.is_sonos).collect()
     }
 
     fn controller_for(&self, output_id: &str) -> Result<Arc<Controller>> {
         let o = self.zones.output(output_id).ok_or_else(|| anyhow!("no such output: {output_id}"))?;
-        o.device
-            .clone()
-            .and_then(|d| d.downcast::<Controller>().ok())
-            .filter(|c| c.renderer.is_sonos)
-            .ok_or_else(|| anyhow!("{} is not a Sonos speaker", o.name()))
+        o.device.clone().and_then(|d| d.downcast::<Controller>().ok()).filter(|c| c.renderer.is_sonos).ok_or_else(|| anyhow!("{} is not a Sonos speaker", o.name()))
     }
 
     /// Current Sonos layout: players and stereo pairs (blocking SOAP).
     pub fn household(&self) -> Result<Household> {
         let ctls = self.sonos_controllers();
-        let sources: Vec<(String, Service)> =
-            ctls.iter().filter_map(|c| Some((c.renderer.udn.clone(), c.renderer.topology.clone()?))).collect();
+        let sources: Vec<(String, Service)> = ctls.iter().filter_map(|c| Some((c.renderer.udn.clone(), c.renderer.topology.clone()?))).collect();
         if sources.is_empty() {
             bail!("no Sonos speakers found");
         }
@@ -854,12 +814,7 @@ impl Handle {
         for m in &members {
             if let Some((left, right)) = m.channel_map.as_deref().and_then(stereo_pair) {
                 if !pairs.iter().any(|p| p.left == left) {
-                    pairs.push(SonosPair {
-                        name: m.zone_name.clone(),
-                        output_id: self.zones.output(&output_id_for(&left)).map(|o| o.id.clone()),
-                        left,
-                        right,
-                    });
+                    pairs.push(SonosPair { name: m.zone_name.clone(), output_id: self.zones.output(&output_id_for(&left)).map(|o| o.id.clone()), left, right });
                 }
             }
         }
@@ -893,11 +848,7 @@ impl Handle {
     pub fn separate_pair(&self, output_id: &str) -> Result<()> {
         let c = self.controller_for(output_id)?;
         let hh = self.household()?;
-        let pair = hh
-            .pairs
-            .iter()
-            .find(|p| p.left == c.renderer.udn || p.right == c.renderer.udn)
-            .ok_or_else(|| anyhow!("{} is not part of a stereo pair", c.renderer.name))?;
+        let pair = hh.pairs.iter().find(|p| p.left == c.renderer.udn || p.right == c.renderer.udn).ok_or_else(|| anyhow!("{} is not part of a stereo pair", c.renderer.name))?;
         let props = c.renderer.device_props.clone().ok_or_else(|| anyhow!("{} has no DeviceProperties service", c.renderer.name))?;
         let map = format!("{}:LF,LF;{}:RF,RF", pair.left, pair.right);
         soap(&props, "SeparateStereoPair", &[("ChannelMapSet", &map)])?;
@@ -909,13 +860,7 @@ impl Handle {
 
 /// Register the renderer at `location`. Returns its UDN, output id, and further player
 /// locations learned from the Sonos topology (players that may have missed our multicast).
-fn register(
-    location: &str,
-    zones: &Arc<ZoneManager>,
-    hub: &Arc<StreamHub>,
-    http_port: u16,
-    allow: &[IpAddr],
-) -> Result<(String, String, Vec<String>, Option<Service>)> {
+fn register(location: &str, zones: &Arc<ZoneManager>, hub: &Arc<StreamHub>, http_port: u16, allow: &[IpAddr]) -> Result<(String, String, Vec<String>, Option<Service>)> {
     if !allow.is_empty() {
         let host = location.split("://").nth(1).and_then(|r| r.split(['/', ':']).next()).unwrap_or("");
         if !host.parse::<IpAddr>().is_ok_and(|ip| allow.contains(&ip)) {
@@ -954,11 +899,7 @@ fn register(
     };
     let volume = get_volume(&r).unwrap_or(30);
     let output_id = output_id_for(&r.udn);
-    let model = Some(if r.model.to_lowercase().starts_with(&r.manufacturer.to_lowercase()) {
-        r.model.clone()
-    } else {
-        format!("{} {}", r.manufacturer, r.model).trim().to_string()
-    });
+    let model = Some(if r.model.to_lowercase().starts_with(&r.manufacturer.to_lowercase()) { r.model.clone() } else { format!("{} {}", r.manufacturer, r.model).trim().to_string() });
     tracing::info!(
         "renderer found: {} ({}) at {}{}",
         r.name,
@@ -1034,10 +975,7 @@ mod tests {
         assert!(!b.swgen2 && b.coordinator == "RINCON_A");
         assert!(m.iter().find(|x| x.uuid == "RINCON_SUB").unwrap().invisible);
         assert!(m.iter().find(|x| x.uuid == "RINCON_R").unwrap().invisible);
-        assert_eq!(
-            sonos_av_transport(&b.location).unwrap().control_url,
-            "http://10.0.0.3:1400/MediaRenderer/AVTransport/Control"
-        );
+        assert_eq!(sonos_av_transport(&b.location).unwrap().control_url, "http://10.0.0.3:1400/MediaRenderer/AVTransport/Control");
     }
 
     #[test]

@@ -13,21 +13,21 @@
 //! The same sink is used by the server (reference = server clock) and by the bridge
 //! (reference = local clock + time-sync offset).
 
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
-use crossbeam_channel::{bounded, Sender};
+use crossbeam_channel::{Sender, bounded};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::clock::{self, RefClock};
+use crate::dsp::{Linear, map_channels};
 use crate::format::Format;
 use crate::sink::{Sink, SinkStats};
-use crate::clock::{self, RefClock};
-use crate::dsp::{map_channels, Linear};
 
 const RING_SECS: f64 = 4.0;
 const HARD_NS: i64 = 20_000_000;
@@ -164,18 +164,12 @@ fn find_device(id: &str) -> Result<cpal::Device> {
     if id.is_empty() || id == "default" {
         return host.default_output_device().ok_or_else(|| anyhow!("no default output device"));
     }
-    host.output_devices()?
-        .find(|d| d.id().map(|i| i.to_string() == id).unwrap_or(false))
-        .ok_or_else(|| anyhow!("sound card {id} not found"))
+    host.output_devices()?.find(|d| d.id().map(|i| i.to_string() == id).unwrap_or(false)).ok_or_else(|| anyhow!("sound card {id} not found"))
 }
 
 /// Highest sample rate the device supports (0 if unknown).
 pub fn max_rate(id: &str) -> u32 {
-    find_device(id)
-        .ok()
-        .and_then(|d| d.supported_output_configs().ok())
-        .and_then(|cs| cs.map(|c| c.max_sample_rate()).max())
-        .unwrap_or(0)
+    find_device(id).ok().and_then(|d| d.supported_output_configs().ok()).and_then(|cs| cs.map(|c| c.max_sample_rate()).max()).unwrap_or(0)
 }
 
 struct Shared {
@@ -620,7 +614,7 @@ impl Sink for LocalSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signal::Step> {
-        use crate::signal::{channels_step, resample_step, Quality, Step};
+        use crate::signal::{Quality, Step, channels_step, resample_step};
         let mut v = Vec::new();
         if let (Some(src), Some(dev)) = (self.src, self.dev) {
             if src.channels != dev.channels {
@@ -635,10 +629,7 @@ impl Sink for LocalSink {
         } else if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
             v.push(Step::new("mixer", None, "Direct hardware access").detail("exclusive: no system mixer in between"));
         } else {
-            v.push(
-                Step::new("mixer", Some(Quality::High), "System mixer")
-                    .detail("shared output (PipeWire, PulseAudio or an ALSA plugin) may resample or mix; Hearth can't guarantee it's unchanged"),
-            );
+            v.push(Step::new("mixer", Some(Quality::High), "System mixer").detail("shared output (PipeWire, PulseAudio or an ALSA plugin) may resample or mix; Hearth can't guarantee it's unchanged"));
         }
         v
     }

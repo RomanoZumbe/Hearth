@@ -302,11 +302,7 @@ pub fn max_boost_db(cfg: &Correction, _: f64) -> f64 {
 
 /// One block at 48 kHz (the same time at every rate).
 pub fn latency_ns(cfg: &Correction) -> i64 {
-    if cfg.fir.as_ref().is_some_and(|f| f.enabled && f.data.is_some()) {
-        (PARTITION_48K as i64 * 1_000_000_000) / 48_000
-    } else {
-        0
-    }
+    if cfg.fir.as_ref().is_some_and(|f| f.enabled && f.data.is_some()) { (PARTITION_48K as i64 * 1_000_000_000) / 48_000 } else { 0 }
 }
 
 /// How much of one CPU core the filter takes on this machine, playing stereo at `rate`: it is
@@ -316,7 +312,14 @@ pub fn load_on_this_machine(f: &FirConfig, rate: u32) -> f64 {
     let mut st = Fir { conv: Convolver::new(&filters, partition(rate)) };
     let frames = rate as usize / 4;
     let mut s = 1u32;
-    let mut buf: Vec<f64> = (0..frames * 2).map(|_| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as f64 / u32::MAX as f64 - 0.5 }).collect();
+    let mut buf: Vec<f64> = (0..frames * 2)
+        .map(|_| {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s as f64 / u32::MAX as f64 - 0.5
+        })
+        .collect();
     let t = std::time::Instant::now();
     st.process(&mut buf, 2);
     t.elapsed().as_secs_f64() / 0.25
@@ -378,7 +381,14 @@ mod tests {
 
     fn noise(n: usize, seed: u32) -> Vec<f64> {
         let mut s = seed.max(1);
-        (0..n).map(|_| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as f64 / u32::MAX as f64 - 0.5 }).collect()
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                s as f64 / u32::MAX as f64 - 0.5
+            })
+            .collect()
     }
 
     #[test]
@@ -418,7 +428,12 @@ mod tests {
     #[test]
     fn resampling_keeps_the_gain() {
         // a low-pass-ish filter made at 96 kHz, used at 48 kHz and 44.1 kHz, and the reverse
-        let h96: Vec<f64> = (0..400).map(|n| { let x = n as f64 - 200.0; if x == 0.0 { 0.1 } else { (std::f64::consts::PI * x * 0.1).sin() / (std::f64::consts::PI * x) } }).collect();
+        let h96: Vec<f64> = (0..400)
+            .map(|n| {
+                let x = n as f64 - 200.0;
+                if x == 0.0 { 0.1 } else { (std::f64::consts::PI * x * 0.1).sin() / (std::f64::consts::PI * x) }
+            })
+            .collect();
         let dc = |h: &[f64]| h.iter().sum::<f64>();
         let g96 = dc(&h96);
         for to in [48_000u32, 44_100, 192_000] {

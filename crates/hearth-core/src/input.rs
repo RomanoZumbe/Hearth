@@ -2,15 +2,15 @@
 //! in 20 ms chunks of interleaved f32. Used by the server for its own inputs and by the
 //! bridge. A device is only opened while a [`Capture`] is alive.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample, StreamConfig};
-use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 
 use crate::devices::{self, InputDevice};
 
@@ -81,12 +81,7 @@ pub fn open(dev: &InputDevice, on_chunk: impl FnMut(&[f32]) -> bool + Send + 'st
 }
 
 /// The pattern generator, paced like a device whose clock runs `drift_ppm` fast.
-fn virtual_capture(
-    dev: InputDevice,
-    stopping: Arc<AtomicBool>,
-    stop_rx: Receiver<()>,
-    mut on_chunk: impl FnMut(&[f32]) -> bool + Send + 'static,
-) -> Result<JoinHandle<()>> {
+fn virtual_capture(dev: InputDevice, stopping: Arc<AtomicBool>, stop_rx: Receiver<()>, mut on_chunk: impl FnMut(&[f32]) -> bool + Send + 'static) -> Result<JoinHandle<()>> {
     Ok(std::thread::Builder::new().name("input-virtual".into()).spawn(move || {
         let len = chunk_samples(&dev);
         let chunk_secs = len as f64 / dev.channels as f64 / dev.rate as f64 / (1.0 + dev.drift_ppm as f64 / 1e6);
@@ -113,10 +108,7 @@ fn virtual_capture(
 
 fn real_capture(dev: &InputDevice, chunk_tx: Sender<Vec<f32>>, stop_rx: Receiver<()>) -> Result<JoinHandle<()>> {
     let host = cpal::default_host();
-    let device = host
-        .input_devices()?
-        .find(|d| d.id().map(|i| i.to_string() == dev.id).unwrap_or(false))
-        .ok_or_else(|| anyhow!("audio input {} not found", dev.id))?;
+    let device = host.input_devices()?.find(|d| d.id().map(|i| i.to_string() == dev.id).unwrap_or(false)).ok_or_else(|| anyhow!("audio input {} not found", dev.id))?;
     let (rate, channels, format) = devices::pick_input_config(&device, &dev.id).ok_or_else(|| anyhow!("{}: no usable input format", dev.id))?;
     if rate != dev.rate || channels != dev.channels {
         // The listing is out of date (device changed); the caller expects the listed format.
@@ -209,7 +201,15 @@ mod tests {
         let ended = Arc::new(AtomicBool::new(false));
         let e = ended.clone();
         let t0 = Instant::now();
-        let cap = open(&dev, move |c| { g.lock().unwrap().extend_from_slice(c); true }, move || e.store(true, Ordering::SeqCst)).unwrap();
+        let cap = open(
+            &dev,
+            move |c| {
+                g.lock().unwrap().extend_from_slice(c);
+                true
+            },
+            move || e.store(true, Ordering::SeqCst),
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_millis(210));
         drop(cap);
         let got = got.lock().unwrap();

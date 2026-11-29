@@ -23,10 +23,10 @@ use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use hearth_core::proto::{self, Msg, SerialCtl, SerialDevice, SerialDevices, SerialEvent, SerialFlash};
 use hearth_core::sha256::Sha256;
 use parking_lot::Mutex;

@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use lofty::prelude::*;
 use lofty::tag::{ItemKey, ItemValue};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{art_key, now_secs, Library};
+use super::{Library, art_key, now_secs};
 
 #[derive(Debug, Serialize)]
 pub struct AlbumDetails {
@@ -108,9 +108,7 @@ impl Library {
                  FROM tracks WHERE album_id = ?1 ORDER BY disc_no, track_no",
             )?;
             let rows = st
-                .query_map([album_id], |r| {
-                    Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?))
-                })?
+                .query_map([album_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             rows
         };
@@ -119,11 +117,7 @@ impl Library {
         }
         let (art_path, artist, title): (Option<String>, String, String) = {
             let c = self.conn.lock();
-            c.query_row(
-                "SELECT al.art_path, ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-                [album_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )?
+            c.query_row("SELECT al.art_path, ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         };
         let paths: Vec<PathBuf> = rows.iter().map(|r| PathBuf::from(&r.0)).collect();
         let total_size: u64 = rows.iter().map(|r| r.1).sum();
@@ -141,22 +135,14 @@ impl Library {
             (Some("embedded".to_string()), Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()))
         } else {
             let c = self.conn.lock();
-            let src: Option<Option<String>> = c
-                .query_row(
-                    "SELECT source FROM remote_art WHERE kind = 'album' AND key = ?1 AND status = 'ok'",
-                    [art_key(&[&artist, &title])],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            let src: Option<Option<String>> =
+                c.query_row("SELECT source FROM remote_art WHERE kind = 'album' AND key = ?1 AND status = 'ok'", [art_key(&[&artist, &title])], |r| r.get(0)).optional()?;
             match src {
                 Some(s) => (Some("online".to_string()), s),
                 None => (None, None),
             }
         };
-        let replaygain = lofty::read_from_path(&paths[0])
-            .ok()
-            .map(|tf| replaygain(tf.primary_tag().or_else(|| tf.first_tag())))
-            .filter(|rg| rg.album_gain.is_some() || rg.track_gain.is_some());
+        let replaygain = lofty::read_from_path(&paths[0]).ok().map(|tf| replaygain(tf.primary_tag().or_else(|| tf.first_tag()))).filter(|rg| rg.album_gain.is_some() || rg.track_gain.is_some());
         Ok(Some(AlbumDetails {
             folder: common_dir(&paths).map(|p| p.to_string_lossy().into_owned()),
             files: rows.len(),
@@ -178,8 +164,7 @@ impl Library {
     pub fn track_details(&self, track_id: i64) -> Result<Option<TrackDetails>> {
         let row: Option<(String, u64, i64)> = {
             let c = self.conn.lock();
-            c.query_row("SELECT path, size, mtime FROM tracks WHERE id = ?1", [track_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?)))
-                .optional()?
+            c.query_row("SELECT path, size, mtime FROM tracks WHERE id = ?1", [track_id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?))).optional()?
         };
         let Some((path, size, mtime)) = row else { return Ok(None) };
         let p = Path::new(&path);
@@ -237,9 +222,7 @@ impl Library {
     /// Cached online info if younger than `max_age_secs`.
     pub fn cached_info(&self, kind: &str, key: &str, max_age_secs: i64) -> Option<Value> {
         let c = self.conn.lock();
-        let (data, at): (String, i64) = c
-            .query_row("SELECT data, fetched_at FROM remote_info WHERE kind = ?1 AND key = ?2", params![kind, key], |r| Ok((r.get(0)?, r.get(1)?)))
-            .ok()?;
+        let (data, at): (String, i64) = c.query_row("SELECT data, fetched_at FROM remote_info WHERE kind = ?1 AND key = ?2", params![kind, key], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
         (now_secs() - at <= max_age_secs).then(|| serde_json::from_str(&data).ok()).flatten()
     }
 

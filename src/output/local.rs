@@ -16,12 +16,7 @@ pub fn output_id(dev_id: &str) -> String {
 /// The output for one sound card.
 pub fn output(d: &DeviceEntry) -> Arc<Output> {
     let dev_id = d.id.clone();
-    Output::new(
-        output_id(&d.id),
-        d.name.clone(),
-        OutputKind::Local,
-        Box::new(move || Ok(Box::new(LocalSink::new(dev_id.clone(), clock::local())) as Box<dyn Sink>)),
-    )
+    Output::new(output_id(&d.id), d.name.clone(), OutputKind::Local, Box::new(move || Ok(Box::new(LocalSink::new(dev_id.clone(), clock::local())) as Box<dyn Sink>)))
 }
 
 /// Sound cards present now (virtual ones with `HEARTH_FAKE_DEVICES`).

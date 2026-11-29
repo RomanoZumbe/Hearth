@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::events::{Event, EventTx};
-use crate::library::plays::PlayStart;
 use crate::library::Library;
+use crate::library::plays::PlayStart;
 use crate::zone::{PlayState, ZoneSnapshot};
 
 /// What is being played in a zone right now.
@@ -54,9 +54,7 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     if z.external.is_some() && z.position_ms == 0 {
         return None;
     }
-    let outputs = serde_json::Value::Array(
-        z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect(),
-    );
+    let outputs = serde_json::Value::Array(z.outputs.iter().map(|o| serde_json::json!({ "id": o.id, "name": o.name, "kind": serde_json::to_value(o.kind).unwrap_or_default() })).collect());
     // whose play it is: who queued or started the item (multi-user)
     let base = PlayStart {
         zone_id: Some(z.id.clone()),
@@ -77,16 +75,19 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
         }
         let medium = z.medium.clone();
         let key = format!("input:{input}:{}", medium.as_ref().map_or("", |m| m.id.as_str()));
-        return Some((key, PlayStart {
-            kind: "input".into(),
-            title: medium.as_ref().map_or_else(|| np.title.clone(), |m| m.name.clone()),
-            album: np.title.clone(),
-            source: Some("session".into()),
-            input_id: Some(input.to_string()),
-            input_name: Some(np.title.clone()),
-            medium: medium.map(|m| m.id),
-            ..base
-        }));
+        return Some((
+            key,
+            PlayStart {
+                kind: "input".into(),
+                title: medium.as_ref().map_or_else(|| np.title.clone(), |m| m.name.clone()),
+                album: np.title.clone(),
+                source: Some("session".into()),
+                input_id: Some(input.to_string()),
+                input_name: Some(np.title.clone()),
+                medium: medium.map(|m| m.id),
+                ..base
+            },
+        ));
     }
     match np.source.as_deref() {
         // previewing a draft in Review isn't listening history
@@ -108,30 +109,36 @@ fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
             // streaming on the speaker itself (TIDAL/Spotify on Sonos): one play per queue position;
             // the speaker's own report of the track arrives with the next poll and updates it
             let key = if z.external.is_some() { format!("stream:{}:{}", z.index.unwrap_or(0), svc) } else { format!("stream:{}:{}:{}", z.index.unwrap_or(0), svc, np.title) };
-            Some((key, PlayStart {
-                kind: "stream".into(),
-                title: np.title.clone(),
-                artist: np.artist.clone(),
-                album: np.album.clone(),
-                duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
-                source: Some(svc.to_string()),
-                art_url: np.art_url.clone(),
-                ..base
-            }))
+            Some((
+                key,
+                PlayStart {
+                    kind: "stream".into(),
+                    title: np.title.clone(),
+                    artist: np.artist.clone(),
+                    album: np.album.clone(),
+                    duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
+                    source: Some(svc.to_string()),
+                    art_url: np.art_url.clone(),
+                    ..base
+                },
+            ))
         }
         None if np.track_id > 0 => {
             let key = format!("lib:{}:{}", z.index.unwrap_or(0), np.track_id);
-            Some((key, PlayStart {
-                kind: "library".into(),
-                track_id: Some(np.track_id),
-                path: Some(np.path.to_string_lossy().into_owned()),
-                title: np.title.clone(),
-                artist: np.artist.clone(),
-                album: np.album.clone(),
-                album_id: (np.album_id > 0).then_some(np.album_id),
-                duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
-                ..base
-            }))
+            Some((
+                key,
+                PlayStart {
+                    kind: "library".into(),
+                    track_id: Some(np.track_id),
+                    path: Some(np.path.to_string_lossy().into_owned()),
+                    title: np.title.clone(),
+                    artist: np.artist.clone(),
+                    album: np.album.clone(),
+                    album_id: (np.album_id > 0).then_some(np.album_id),
+                    duration_ms: (np.duration_ms > 0).then_some(np.duration_ms),
+                    ..base
+                },
+            ))
         }
         None => None,
     }

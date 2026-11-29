@@ -68,11 +68,8 @@ fn k_weighting(rate: u32) -> (Biquad, Biquad) {
     let vh = 10f64.powf(g / 20.0);
     let vb = vh.powf(0.4996667741545416);
     let a0 = 1.0 + k / q + k * k;
-    let shelf = Biquad {
-        b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0],
-        a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
-        ..Default::default()
-    };
+    let shelf =
+        Biquad { b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0], ..Default::default() };
     // Stage 2: high-pass at ~38 Hz.
     let (f0, q) = (38.13547087602444, 0.5003270373238773);
     let k = (std::f64::consts::PI * f0 / fs).tan();
@@ -315,16 +312,7 @@ pub fn analyze_file(path: &Path) -> Result<Analysis> {
         let a = an.get_or_insert_with(|| Analyzer::new(chunk.format.rate, chunk.format.channels as usize));
         a.push(chunk.samples);
     }
-    Ok(an.map(Analyzer::finish).unwrap_or(Analysis {
-        waveform: waveform_bytes(&[], 1),
-        lufs: None,
-        lra: None,
-        peak: 0.0,
-        true_peak: 0.0,
-        silence_start_ms: 0,
-        silence_end_ms: 0,
-        duration_ms: 0,
-    }))
+    Ok(an.map(Analyzer::finish).unwrap_or(Analysis { waveform: waveform_bytes(&[], 1), lufs: None, lra: None, peak: 0.0, true_peak: 0.0, silence_start_ms: 0, silence_end_ms: 0, duration_ms: 0 }))
 }
 
 /// Background worker: analyses tracks without a current analysis, one at a time, paced.
@@ -477,8 +465,15 @@ mod tests {
             let r = analyze_file(std::path::Path::new(p)).unwrap();
             println!(
                 "{:.2}s for {:.0}s audio: {:.1} LUFS, LRA {:.1}, peak {:.3}, true peak {:.3}, silence {}..{} ms | {}",
-                t.elapsed().as_secs_f64(), r.duration_ms as f64 / 1000.0, r.lufs.unwrap_or(f64::NAN), r.lra.unwrap_or(f64::NAN),
-                r.peak, r.true_peak, r.silence_start_ms, r.silence_end_ms, p.rsplit('/').next().unwrap_or(p)
+                t.elapsed().as_secs_f64(),
+                r.duration_ms as f64 / 1000.0,
+                r.lufs.unwrap_or(f64::NAN),
+                r.lra.unwrap_or(f64::NAN),
+                r.peak,
+                r.true_peak,
+                r.silence_start_ms,
+                r.silence_end_ms,
+                p.rsplit('/').next().unwrap_or(p)
             );
         }
     }

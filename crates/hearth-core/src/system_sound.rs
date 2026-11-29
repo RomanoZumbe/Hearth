@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 pub const RATE: u32 = 48_000;
 pub const CHANNELS: u16 = 2;
@@ -14,10 +14,7 @@ pub const CHUNK_SAMPLES: usize = (RATE as usize / 50) * CHANNELS as usize;
 
 /// Whether system sound can be captured here (a capture tool is installed or overridden).
 pub fn available() -> bool {
-    std::env::var_os("HEARTH_CAPTURE_CMD").is_some()
-        || ["pw-record", "parec"]
-            .iter()
-            .any(|t| std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file())))
+    std::env::var_os("HEARTH_CAPTURE_CMD").is_some() || ["pw-record", "parec"].iter().any(|t| std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file())))
 }
 
 pub fn spawn_system_capture() -> Result<Child> {
@@ -84,7 +81,16 @@ mod tests {
     fn s16_conversion() {
         let mut raw = Vec::new();
         for i in 0..CHUNK_SAMPLES {
-            raw.extend((if i == 0 { i16::MIN } else if i == 1 { 16384 } else { 0 }).to_le_bytes());
+            raw.extend(
+                (if i == 0 {
+                    i16::MIN
+                } else if i == 1 {
+                    16384
+                } else {
+                    0
+                })
+                .to_le_bytes(),
+            );
         }
         let mut got = Vec::new();
         read_chunks(&raw[..], |c| {

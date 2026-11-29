@@ -10,7 +10,7 @@ use anyhow::Result;
 use super::Sink;
 use crate::audio::Format;
 use crate::clock::{self, RefClock};
-use crate::dsp::{map_channels, to_s16le, Linear};
+use crate::dsp::{Linear, map_channels, to_s16le};
 use crate::homeassistant::{Cmd, HaPlayer};
 use crate::stream::Session;
 
@@ -37,7 +37,20 @@ pub struct HaSink {
 
 impl HaSink {
     pub fn new(player: Arc<HaPlayer>) -> Self {
-        Self { player, clock: clock::local(), src: None, session: None, out_rate: 0, resampler: None, mapped: Vec::new(), resampled: Vec::new(), bytes: Vec::new(), end_at: 0, restarts_done: 0, pushed_ns: 0 }
+        Self {
+            player,
+            clock: clock::local(),
+            src: None,
+            session: None,
+            out_rate: 0,
+            resampler: None,
+            mapped: Vec::new(),
+            resampled: Vec::new(),
+            bytes: Vec::new(),
+            end_at: 0,
+            restarts_done: 0,
+            pushed_ns: 0,
+        }
     }
 
     fn end_session(&mut self) {
@@ -132,7 +145,7 @@ impl Sink for HaSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
-        use crate::signalpath::{channels_step, resample_step, Step};
+        use crate::signalpath::{Step, channels_step, resample_step};
         let mut v = Vec::new();
         if let Some(src) = self.src {
             if src.channels != OUT_CHANNELS {

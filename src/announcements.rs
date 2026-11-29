@@ -28,8 +28,8 @@
 //! Announcements are never recorded and never count as plays.
 
 use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -88,11 +88,7 @@ const SETTINGS_KEY: &str = "announce_zones";
 
 /// The announcement settings of the zone whose home speaker is `home`.
 pub fn zone_settings(settings: &crate::settings::Settings, home: &str) -> ZoneSettings {
-    settings
-        .kv(SETTINGS_KEY)
-        .and_then(|j| serde_json::from_str::<std::collections::HashMap<String, ZoneSettings>>(&j).ok())
-        .and_then(|m| m.get(home).cloned())
-        .unwrap_or_default()
+    settings.kv(SETTINGS_KEY).and_then(|j| serde_json::from_str::<std::collections::HashMap<String, ZoneSettings>>(&j).ok()).and_then(|m| m.get(home).cloned()).unwrap_or_default()
 }
 
 pub fn set_zone_settings(settings: &crate::settings::Settings, home: &str, z: ZoneSettings) -> anyhow::Result<ZoneSettings> {
@@ -335,11 +331,7 @@ pub fn check_url(url: &str) -> Result<(), FetchError> {
     if ALLOW_PUBLIC.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let addrs: Vec<IpAddr> = (host.as_str(), port)
-        .to_socket_addrs()
-        .map_err(|e| FetchError::Network(format!("can't find {host}: {e}")))?
-        .map(|a| a.ip())
-        .collect();
+    let addrs: Vec<IpAddr> = (host.as_str(), port).to_socket_addrs().map_err(|e| FetchError::Network(format!("can't find {host}: {e}")))?.map(|a| a.ip()).collect();
     if addrs.is_empty() || !addrs.iter().all(|ip| local_ip(*ip)) {
         return Err(FetchError::NotAllowed(format!("{host} isn't on the local network (announcements come from Home Assistant on the LAN; set announce_allow_public to allow others)")));
     }
@@ -358,11 +350,8 @@ pub fn fetch(url: &str) -> Result<Arc<Vec<f32>>, FetchError> {
             return Ok(s.clone());
         }
     }
-    let mut res = crate::audio::Decoder::http_agent()
-        .get(url)
-        .header("User-Agent", crate::services::user_agent())
-        .call()
-        .map_err(|e| FetchError::Network(format!("couldn't fetch the announcement: {e}")))?;
+    let mut res =
+        crate::audio::Decoder::http_agent().get(url).header("User-Agent", crate::services::user_agent()).call().map_err(|e| FetchError::Network(format!("couldn't fetch the announcement: {e}")))?;
     if !res.status().is_success() {
         return Err(FetchError::Network(format!("the announcement's address answered HTTP {}", res.status())));
     }

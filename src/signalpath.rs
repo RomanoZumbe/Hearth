@@ -14,7 +14,6 @@ use serde::Serialize;
 /// Steps, ratings and labels shared with sinks in `hearth-core`.
 pub use hearth_core::signal::*;
 
-
 /// Playback health of one output (not part of the quality rating).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Health {
@@ -109,20 +108,12 @@ impl ZonePath {
             && self.recent_dropouts == o.recent_dropouts
             && self.warning == o.warning
             && self.outputs.len() == o.outputs.len()
-            && self.outputs.iter().zip(&o.outputs).all(|(a, b)| {
-                a.output_id == b.output_id && a.steps == b.steps && a.quality == b.quality && a.health.same_counts(&b.health)
-            })
+            && self.outputs.iter().zip(&o.outputs).all(|(a, b)| a.output_id == b.output_id && a.steps == b.steps && a.quality == b.quality && a.health.same_counts(&b.health))
     }
 }
 
 /// Health from counters: totals since `base`, a 30 s window, rounded measurements, advice.
-pub fn health(
-    kind: crate::output::OutputKind,
-    now: &crate::output::SinkStats,
-    base: &crate::output::SinkStats,
-    recent_dropouts: u64,
-    recent_interruptions: u64,
-) -> Health {
+pub fn health(kind: crate::output::OutputKind, now: &crate::output::SinkStats, base: &crate::output::SinkStats, recent_dropouts: u64, recent_interruptions: u64) -> Health {
     use crate::output::OutputKind;
     let warning = if now.needs_gesture {
         Some("This browser isn't allowed to play yet: click anywhere in its Hearth page (browsers only start audio after a click or key press there).".to_string())
@@ -174,11 +165,8 @@ mod tests {
         assert_eq!(combine(&[s(Some(Enhanced)), s(Some(High))]), Some(High));
         assert_eq!(combine(&[s(Some(Low)), s(Some(Enhanced))]), Some(Low));
         assert_eq!(combine(&[s(None)]), Some(Lossless));
-        let p = ZonePath::new(
-            vec![s(Some(Lossless))],
-            vec![("a".into(), "A".into(), vec![s(Some(Enhanced))], Health::default()), ("b".into(), "B".into(), vec![s(Some(High))], Health::default())],
-            false,
-        );
+        let p =
+            ZonePath::new(vec![s(Some(Lossless))], vec![("a".into(), "A".into(), vec![s(Some(Enhanced))], Health::default()), ("b".into(), "B".into(), vec![s(Some(High))], Health::default())], false);
         assert_eq!(p.outputs[0].quality, Some(Enhanced));
         assert_eq!(p.outputs[1].quality, Some(High));
         assert_eq!(p.quality, Some(High));

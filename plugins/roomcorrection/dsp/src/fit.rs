@@ -13,7 +13,9 @@ use crate::peq::{self, Band, Kind};
 pub enum Target {
     Flat,
     /// A straight tilt through 1 kHz, `db_per_decade` (usually negative: a gentle fall).
-    Tilt { db_per_decade: f64 },
+    Tilt {
+        db_per_decade: f64,
+    },
     /// A Harman-like in-room curve (approximate): a low shelf lifting the bass by `bass_db`
     /// below ~105 Hz and a fall of ~1 dB per octave above 1 kHz.
     Harman {
@@ -21,7 +23,9 @@ pub enum Target {
         bass_db: f64,
     },
     /// Own points (frequency, dB), interpolated on a log axis.
-    Custom { points: Vec<(f64, f64)> },
+    Custom {
+        points: Vec<(f64, f64)>,
+    },
 }
 
 fn five() -> f64 {
@@ -205,7 +209,11 @@ pub fn fit(freqs: &[f64], measured: &[f64], target: &[f64], opts: &Options) -> F
         }
         // a short local search over frequency, gain and Q
         let base = err(&bands);
-        let mut best = { let mut t = bands.clone(); t.push(b.clone()); err(&t) };
+        let mut best = {
+            let mut t = bands.clone();
+            t.push(b.clone());
+            err(&t)
+        };
         for _ in 0..4 {
             for (df, dg, dq) in [(1.03, 0.0, 1.0), (1.0 / 1.03, 0.0, 1.0), (1.0, 0.5, 1.0), (1.0, -0.5, 1.0), (1.0, 0.0, 1.2), (1.0, 0.0, 1.0 / 1.2)] {
                 let c = Band::peak((b.freq * df).clamp(opts.f_lo, opts.f_hi), (b.gain_db + dg).clamp(-opts.max_cut_db, opts.max_boost_db), (b.q * dq).clamp(opts.q_min, opts.q_max));

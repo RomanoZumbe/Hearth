@@ -192,11 +192,7 @@ pub fn refusal(cap: Cap) -> String {
 
 /// The ability a handler needs: `Err(403 response)` if `who` lacks it.
 pub fn require(settings: &Settings, who: &Who, cap: Cap) -> Result<(), crate::api::ApiError> {
-    if allowed(settings, who, cap) {
-        Ok(())
-    } else {
-        Err(crate::api::ApiError(axum::http::StatusCode::FORBIDDEN, refusal(cap)))
-    }
+    if allowed(settings, who, cap) { Ok(()) } else { Err(crate::api::ApiError(axum::http::StatusCode::FORBIDDEN, refusal(cap))) }
 }
 
 /// What a route needs, by its method and matched path. `None`: open to everyone let in (most
@@ -256,7 +252,13 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     let p = path;
     let cap = match p {
         // playback: handlers decide between playing, replacing and adding, or pausing and skipping
-        "/api/zones/{id}/queue" | "/api/zones/{id}/radio" | "/api/zones/{id}/input" | "/api/zones/{id}/play_service" | "/api/zones/{id}/control" | "/api/zones/{id}/url" | "/api/zones/{id}/restore" => return Dynamic,
+        "/api/zones/{id}/queue"
+        | "/api/zones/{id}/radio"
+        | "/api/zones/{id}/input"
+        | "/api/zones/{id}/play_service"
+        | "/api/zones/{id}/control"
+        | "/api/zones/{id}/url"
+        | "/api/zones/{id}/restore" => return Dynamic,
         // saving a zone's state for later changes nothing
         "/api/zones/{id}/snapshot" => Pause,
         // by item id: whoever queued it, or those who may reorder (the handler checks)

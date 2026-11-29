@@ -8,10 +8,10 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use anyhow::{anyhow, bail, Result};
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use anyhow::{Result, anyhow, bail};
 use argon2::Argon2;
-use rusqlite::{params, Connection, OptionalExtension};
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;

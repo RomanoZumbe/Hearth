@@ -89,15 +89,15 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
-use extism::{host_fn, Function, Manifest, Plugin, PluginBuilder, UserData, Wasm, PTR};
+use extism::{Function, Manifest, PTR, Plugin, PluginBuilder, UserData, Wasm, host_fn};
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::auth::Who;
 use crate::events::{Event, EventTx};
@@ -145,9 +145,16 @@ type Reply = Result<String, String>;
 enum Job {
     Event(Arc<str>),
     /// A pushed call: an export (`on_serial`, `on_levels`) with its JSON.
-    Call { export: &'static str, input: String },
+    Call {
+        export: &'static str,
+        input: String,
+    },
     /// A call someone waits for (a hook, a route): the answer goes back on `reply`.
-    Request { export: &'static str, input: String, reply: SyncSender<Reply> },
+    Request {
+        export: &'static str,
+        input: String,
+        reply: SyncSender<Reply>,
+    },
     Stop,
 }
 
@@ -166,20 +173,22 @@ pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path, lib: Arc<L
     host.sync();
     let h = host.clone();
     let mut rx = events.subscribe();
-    let _ = std::thread::Builder::new().name("plugin-events".into()).spawn(move || loop {
-        match rx.blocking_recv() {
-            Ok(ev) => {
-                if matches!(ev, Event::PluginsChanged) {
-                    h.sync();
+    let _ = std::thread::Builder::new().name("plugin-events".into()).spawn(move || {
+        loop {
+            match rx.blocking_recv() {
+                Ok(ev) => {
+                    if matches!(ev, Event::PluginsChanged) {
+                        h.sync();
+                    }
+                    h.fan_out(&ev);
                 }
-                h.fan_out(&ev);
-            }
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                for r in h.runners.lock().values().filter(|r| r.wants_events) {
-                    r.dropped.fetch_add(n, Ordering::Relaxed);
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    for r in h.runners.lock().values().filter(|r| r.wants_events) {
+                        r.dropped.fetch_add(n, Ordering::Relaxed);
+                    }
                 }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         }
     });
     host
@@ -218,7 +227,18 @@ impl Host {
             let stop = Arc::new(AtomicBool::new(false));
             let dropped = Arc::new(AtomicU64::new(0));
             let wants_events = spec.permissions.iter().any(|p| p == "events");
-            let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop: stop.clone(), dropped: dropped.clone(), lib: self.lib.clone(), zones: self.zones.clone(), rt: self.rt.clone(), jobs: tx.clone() };
+            let worker = Worker {
+                spec: spec.clone(),
+                plugins: self.plugins.clone(),
+                events: self.events.clone(),
+                cache: self.cache.clone(),
+                stop: stop.clone(),
+                dropped: dropped.clone(),
+                lib: self.lib.clone(),
+                zones: self.zones.clone(),
+                rt: self.rt.clone(),
+                jobs: tx.clone(),
+            };
             let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events, hooks: spec.hooks.clone() };
             let id = spec.id.clone();
             match std::thread::Builder::new().name(format!("plugin-{}", spec.id)).spawn(move || worker.run(rx)) {
@@ -1405,15 +1425,7 @@ impl Cron {
         if dow[7] {
             dow[0] = true;
         }
-        Ok(Cron {
-            minute: field(f[0], 0, 59)?,
-            hour: field(f[1], 0, 23)?,
-            dom: field(f[2], 1, 31)?,
-            month: field(f[3], 1, 12)?,
-            dow,
-            dom_any: f[2] == "*",
-            dow_any: f[4] == "*",
-        })
+        Ok(Cron { minute: field(f[0], 0, 59)?, hour: field(f[1], 0, 23)?, dom: field(f[2], 1, 31)?, month: field(f[3], 1, 12)?, dow, dom_any: f[2] == "*", dow_any: f[4] == "*" })
     }
 
     fn day_matches(&self, d: &chrono::DateTime<Local>) -> bool {

@@ -14,9 +14,9 @@ use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 
-use crate::flac::{encode_frame, BitWriter, Number};
+use crate::flac::{BitWriter, Number, encode_frame};
 use crate::md5::Md5;
 
 pub const BLOCK: usize = 4096;
@@ -218,11 +218,7 @@ impl Writer {
         let si = streaminfo(self.rate, self.channels, self.bits, self.samples, min, max, &md5);
         // the seek points that fit, evenly spread
         let slots = self.seek_slots as usize;
-        let points: Vec<(u64, u64, u16)> = if self.seek.len() <= slots {
-            self.seek.clone()
-        } else {
-            (0..slots).map(|i| self.seek[i * self.seek.len() / slots]).collect()
-        };
+        let points: Vec<(u64, u64, u16)> = if self.seek.len() <= slots { self.seek.clone() } else { (0..slots).map(|i| self.seek[i * self.seek.len() / slots]).collect() };
         let mut table = Vec::with_capacity(slots * 18);
         for (s, o, n) in &points {
             table.extend(s.to_be_bytes());
@@ -270,8 +266,8 @@ mod tests {
 
     fn decode_all(path: &Path) -> (u32, usize, Vec<f32>) {
         use symphonia::core::codecs::audio::AudioDecoderOptions;
-        use symphonia::core::formats::probe::Hint;
         use symphonia::core::formats::FormatOptions;
+        use symphonia::core::formats::probe::Hint;
         use symphonia::core::io::MediaSourceStream;
         use symphonia::core::meta::MetadataOptions;
         let mss = MediaSourceStream::new(Box::new(File::open(path).unwrap()), Default::default());

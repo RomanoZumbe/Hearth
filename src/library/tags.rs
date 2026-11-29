@@ -14,12 +14,12 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::collections::Playlist;
-use super::{art_key, now_secs, row_album, row_track, Album, Library, Track, ALBUM_SELECT, TRACK_SELECT};
+use super::{ALBUM_SELECT, Album, Library, TRACK_SELECT, Track, art_key, now_secs, row_album, row_track};
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tag_categories (
@@ -268,11 +268,7 @@ pub fn genre_title(name: &str) -> String {
         .map(|w| {
             let lw = w.to_lowercase();
             if UPPER.contains(&lw.as_str()) {
-                if lw.ends_with("-pop") {
-                    format!("{}-Pop", lw[..1].to_uppercase())
-                } else {
-                    lw.to_uppercase()
-                }
+                if lw.ends_with("-pop") { format!("{}-Pop", lw[..1].to_uppercase()) } else { lw.to_uppercase() }
             } else {
                 // Capitalize after spaces and hyphens: "hip-hop" → "Hip-Hop", "lo-fi" → "Lo-Fi".
                 lw.split('-')
@@ -416,11 +412,9 @@ impl Library {
         let key: Option<String> = match kind {
             "track" => c.query_row("SELECT path FROM tracks WHERE id = ?1", [id], |r| r.get(0)).optional()?,
             "album" => c
-                .query_row(
-                    "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-                    [id],
-                    |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-                )
+                .query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [id], |r| {
+                    Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?]))
+                })
                 .optional()?,
             "playlist" => c.query_row("SELECT id FROM playlists WHERE id = ?1", [id], |r| Ok(r.get::<_, i64>(0)?.to_string())).optional()?,
             _ => bail!("tags go on albums, tracks and playlists"),
@@ -429,8 +423,7 @@ impl Library {
     }
 
     fn tag_row(c: &Connection, id: i64) -> Result<Option<TagRow>> {
-        Ok(c.query_row("SELECT name, category_id FROM tags WHERE id = ?1", [id], |r| Ok(TagRow { name: r.get(0)?, category_id: r.get(1)? }))
-            .optional()?)
+        Ok(c.query_row("SELECT name, category_id FROM tags WHERE id = ?1", [id], |r| Ok(TagRow { name: r.get(0)?, category_id: r.get(1)? })).optional()?)
     }
 
     fn category_exists(c: &Connection, id: i64) -> Result<()> {
@@ -438,9 +431,7 @@ impl Library {
     }
 
     fn name_taken(c: &Connection, category: i64, name: &str, except: i64) -> Result<bool> {
-        Ok(c.query_row("SELECT 1 FROM tags WHERE category_id = ?1 AND name = ?2 AND id != ?3", params![category, name, except], |_| Ok(()))
-            .optional()?
-            .is_some())
+        Ok(c.query_row("SELECT 1 FROM tags WHERE category_id = ?1 AND name = ?2 AND id != ?3", params![category, name, except], |_| Ok(())).optional()?.is_some())
     }
 
     // ----- categories -----
@@ -492,10 +483,7 @@ impl Library {
     pub fn delete_category(&self, id: i64) -> Result<()> {
         let tags: Vec<(i64, String)> = {
             let c = self.conn.lock();
-            let kind: Option<String> = c
-                .query_row("SELECT kind FROM tag_categories WHERE id = ?1", [id], |r| r.get(0))
-                .optional()?
-                .ok_or_else(|| anyhow!("no such category"))?;
+            let kind: Option<String> = c.query_row("SELECT kind FROM tag_categories WHERE id = ?1", [id], |r| r.get(0)).optional()?.ok_or_else(|| anyhow!("no such category"))?;
             if kind.is_some() {
                 bail!("the built-in categories can't be deleted (they can be renamed)");
             }
@@ -505,8 +493,7 @@ impl Library {
         };
         let other = other_category(&self.conn.lock())?;
         for (tag, name) in tags {
-            let existing: Option<i64> =
-                self.conn.lock().query_row("SELECT id FROM tags WHERE category_id = ?1 AND name = ?2", params![other, name], |r| r.get(0)).optional()?;
+            let existing: Option<i64> = self.conn.lock().query_row("SELECT id FROM tags WHERE category_id = ?1 AND name = ?2", params![other, name], |r| r.get(0)).optional()?;
             match existing {
                 Some(into) => self.merge_tags(tag, into)?,
                 None => self.update_tag(tag, None, None, Some(other))?,
@@ -672,12 +659,8 @@ impl Library {
     /// A tag's picture: (bytes, type, version).
     pub fn tag_image(&self, id: i64) -> Result<Option<(Vec<u8>, String, i64)>> {
         let c = self.conn.lock();
-        Ok(c.query_row(
-            "SELECT i.data, i.mime, COALESCE(t.image_at, 0) FROM tag_images i JOIN tags t ON t.id = i.tag_id WHERE i.tag_id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?)
+        Ok(c.query_row("SELECT i.data, i.mime, COALESCE(t.image_at, 0) FROM tag_images i JOIN tags t ON t.id = i.tag_id WHERE i.tag_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?)
     }
 
     /// Delete a tag everywhere. Genres it came from stay switched off.
@@ -780,9 +763,8 @@ impl Library {
               WHERE e.track_id IN ({where_sql}) ORDER BY g.name COLLATE NOCASE"
         );
         let mut st = c.prepare(&sql)?;
-        let rows = st.query_map([arg], |r| {
-            Ok((r.get::<_, i64>(0)?, ItemTag { id: r.get(1)?, name: r.get(2)?, category_id: r.get(3)?, color: r.get(4)?, auto: r.get::<_, i64>(5)? != 0, icon: r.get(6)? }))
-        })?;
+        let rows =
+            st.query_map([arg], |r| Ok((r.get::<_, i64>(0)?, ItemTag { id: r.get(1)?, name: r.get(2)?, category_id: r.get(3)?, color: r.get(4)?, auto: r.get::<_, i64>(5)? != 0, icon: r.get(6)? })))?;
         let mut map: HashMap<i64, Vec<ItemTag>> = HashMap::new();
         for r in rows {
             let (t, tag) = r?;
@@ -798,7 +780,9 @@ impl Library {
         let sql = match kind {
             "track" => "SELECT g.id, g.name, g.category_id, g.color, e.auto, g.icon FROM track_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.track_id = ?1 ORDER BY g.name COLLATE NOCASE",
             "album" => "SELECT g.id, g.name, g.category_id, g.color, e.auto, g.icon FROM album_tags_eff e JOIN tags g ON g.id = e.tag_id WHERE e.album_id = ?1 ORDER BY g.name COLLATE NOCASE",
-            _ => "SELECT g.id, g.name, g.category_id, g.color, 0, g.icon FROM tag_links l JOIN tags g ON g.id = l.tag_id WHERE l.kind = 'playlist' AND l.key = CAST(?1 AS TEXT) ORDER BY g.name COLLATE NOCASE",
+            _ => {
+                "SELECT g.id, g.name, g.category_id, g.color, 0, g.icon FROM tag_links l JOIN tags g ON g.id = l.tag_id WHERE l.kind = 'playlist' AND l.key = CAST(?1 AS TEXT) ORDER BY g.name COLLATE NOCASE"
+            }
         };
         let tags = {
             let mut st = c.prepare(sql)?;
@@ -807,11 +791,9 @@ impl Library {
         };
         let tracks = match kind {
             "album" => Self::tags_of_tracks(&c, "SELECT id FROM tracks WHERE album_id = ?1", id)?,
-            "playlist" => Self::tags_of_tracks(
-                &c,
-                "SELECT t.id FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id OR (pt.track_id IS NULL AND t.path = pt.path) WHERE pt.playlist_id = ?1",
-                id,
-            )?,
+            "playlist" => {
+                Self::tags_of_tracks(&c, "SELECT t.id FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id OR (pt.track_id IS NULL AND t.path = pt.path) WHERE pt.playlist_id = ?1", id)?
+            }
             _ => HashMap::new(),
         };
         Ok(ItemTags { tags, tracks })

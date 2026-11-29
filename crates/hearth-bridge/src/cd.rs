@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Read};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use hearth_core::cdrom;
@@ -98,7 +98,11 @@ pub fn command(send: Sender, cmd: CdCommand) {
 
 /// Read one track with cd-paranoia (raw PCM on its stdout) and send it in pieces.
 fn read(send: &Sender, dev: &std::path::Path, index: u8, cmd: &CdCommand, cancel: &AtomicBool) -> anyhow::Result<(u64, u32)> {
-    let mut child = cdrom::paranoia(dev, cmd.track, cmd.secure, cmd.offset, "-").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow::anyhow!("cd-paranoia isn't installed on the bridge: {e}"))?;
+    let mut child = cdrom::paranoia(dev, cmd.track, cmd.secure, cmd.offset, "-")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("cd-paranoia isn't installed on the bridge: {e}"))?;
     let mut out = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let problems = Arc::new(AtomicU32::new(0));

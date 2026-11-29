@@ -7,10 +7,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{unbounded, RecvTimeoutError};
+use crossbeam_channel::{RecvTimeoutError, unbounded};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::api::{start_scan, AppState};
+use crate::api::{AppState, start_scan};
 
 const QUIET: Duration = Duration::from_secs(5);
 

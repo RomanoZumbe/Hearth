@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
 use crate::library::Library;
@@ -277,9 +277,10 @@ pub fn best_match_for(v: &Value, prefer: Option<&str>) -> Result<Option<Match>> 
     let Some(mut m) = best_match(v)? else { return Ok(None) };
     if let Some(fmt) = prefer {
         let rec = v["results"].as_array().into_iter().flatten().flat_map(|r| r["recordings"].as_array().into_iter().flatten()).find(|r| r["id"].as_str() == Some(m.recording_id.as_str()));
-        if let Some(rel) = rec.and_then(|r| r["releases"].as_array()).and_then(|rels| {
-            rels.iter().find(|rel| rel["mediums"].as_array().into_iter().flatten().any(|md| md["format"].as_str().is_some_and(|f| f.to_lowercase().contains(fmt))))
-        }) {
+        if let Some(rel) = rec
+            .and_then(|r| r["releases"].as_array())
+            .and_then(|rels| rels.iter().find(|rel| rel["mediums"].as_array().into_iter().flatten().any(|md| md["format"].as_str().is_some_and(|f| f.to_lowercase().contains(fmt)))))
+        {
             if let (Some(id), Some(medium)) = (rel["id"].as_str(), rel["mediums"].as_array().and_then(|a| a.first())) {
                 let track = medium["tracks"].as_array().and_then(|t| t.first());
                 m.release = Some((id.to_string(), rel["title"].as_str().unwrap_or("").to_string(), medium["position"].as_i64().unwrap_or(1), track.and_then(|t| t["position"].as_i64()).unwrap_or(0)));
@@ -361,16 +362,13 @@ fn lookup(key: &str, fp: &str, duration_s: i64, prefer: Option<&str>) -> Result<
     let base = std::env::var("HEARTH_ACOUSTID_API").unwrap_or_else(|_| "https://api.acoustid.org".into());
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     let agent = AGENT.get_or_init(|| ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into());
-    let mut res = agent
-        .post(format!("{}/v2/lookup", base.trim_end_matches('/')))
-        .header("User-Agent", &crate::metadata::user_agent())
-        .send_form([
-            ("client", key),
-            ("format", "json"),
-            ("meta", "recordings releases tracks"),
-            ("duration", &duration_s.max(1).to_string()),
-            ("fingerprint", fp),
-        ])?;
+    let mut res = agent.post(format!("{}/v2/lookup", base.trim_end_matches('/'))).header("User-Agent", &crate::metadata::user_agent()).send_form([
+        ("client", key),
+        ("format", "json"),
+        ("meta", "recordings releases tracks"),
+        ("duration", &duration_s.max(1).to_string()),
+        ("fingerprint", fp),
+    ])?;
     let v: Value = serde_json::from_str(&res.body_mut().with_config().limit(4 << 20).read_to_string()?)?;
     best_match_for(&v, prefer)
 }
@@ -447,18 +445,21 @@ impl Recognizer {
                 match self.following.as_ref().and_then(|f| f.next().cloned().map(|n| (n, f.album.clone(), f.art_url.clone()))) {
                     Some((next, album, art_url)) => {
                         self.set_listening(false);
-                        crate::recognize::set(&self.id, hearth_core::proto::InputMeta {
-                            dev: String::new(),
-                            title: next.title.clone(),
-                            artist: next.artist.clone(),
-                            album,
-                            duration_ms: next.length_ms.map(|l| l as u64),
-                            position_ms: Some(0),
-                            playing: true,
-                            art_url,
-                            source: Some("acoustid".into()),
-                            ..Default::default()
-                        });
+                        crate::recognize::set(
+                            &self.id,
+                            hearth_core::proto::InputMeta {
+                                dev: String::new(),
+                                title: next.title.clone(),
+                                artist: next.artist.clone(),
+                                album,
+                                duration_ms: next.length_ms.map(|l| l as u64),
+                                position_ms: Some(0),
+                                playing: true,
+                                art_url,
+                                source: Some("acoustid".into()),
+                                ..Default::default()
+                            },
+                        );
                         if let Some(f) = self.following.as_mut() {
                             f.at += 1;
                         }
@@ -543,11 +544,7 @@ fn caa_front(release_id: &str) -> String {
 /// The release's track list from MusicBrainz, positioned at the track just heard.
 fn follow(release_id: &str, title: &str, disc: i64, number: i64) -> Option<Following> {
     let rel = crate::mbfill::release(release_id).map_err(|e| tracing::debug!("MusicBrainz release {release_id}: {e:#}")).ok()?;
-    let tracks: Vec<ReleaseTrack> = rel
-        .tracks
-        .iter()
-        .map(|t| ReleaseTrack { disc: t.disc, number: t.number, title: t.title.clone(), artist: t.artist.clone(), length_ms: t.length_ms })
-        .collect();
+    let tracks: Vec<ReleaseTrack> = rel.tracks.iter().map(|t| ReleaseTrack { disc: t.disc, number: t.number, title: t.title.clone(), artist: t.artist.clone(), length_ms: t.length_ms }).collect();
     let at = tracks.iter().position(|t| t.disc == disc && t.number == number)?;
     Some(Following { release_id: release_id.to_string(), album: if rel.title.is_empty() { title.to_string() } else { rel.title }, art_url: Some(caa_front(release_id)), tracks, at })
 }
@@ -636,12 +633,15 @@ mod tests {
     fn tracks_are_split_by_silence() {
         let mut s = Segmenter::new(-50.0, 1000, 5000);
         let b = run_seg(&mut s, &[(-20.0, 6000), (-70.0, 1500), (-18.0, 7000), (-90.0, 1200)]);
-        assert_eq!(b, vec![
-            Boundary::Start { at_ms: 0, gap_ms: None },
-            Boundary::End { at_ms: 6000, length_ms: 6000 },
-            Boundary::Start { at_ms: 7500, gap_ms: Some(1500) },
-            Boundary::End { at_ms: 14500, length_ms: 7000 },
-        ]);
+        assert_eq!(
+            b,
+            vec![
+                Boundary::Start { at_ms: 0, gap_ms: None },
+                Boundary::End { at_ms: 6000, length_ms: 6000 },
+                Boundary::Start { at_ms: 7500, gap_ms: Some(1500) },
+                Boundary::End { at_ms: 14500, length_ms: 7000 },
+            ]
+        );
     }
 
     #[test]
@@ -674,9 +674,12 @@ mod tests {
 
     #[test]
     fn the_medium_s_format_is_preferred() {
-        let v: Value = serde_json::from_str(r#"{"status":"ok","results":[{"score":0.9,"recordings":[{"id":"r","title":"T","artists":[{"name":"A"}],
+        let v: Value = serde_json::from_str(
+            r#"{"status":"ok","results":[{"score":0.9,"recordings":[{"id":"r","title":"T","artists":[{"name":"A"}],
             "releases":[{"id":"cd-rel","title":"LP (CD)","mediums":[{"format":"CD","position":1,"tracks":[{"position":3}]}]},
-                        {"id":"vinyl-rel","title":"LP","mediums":[{"format":"12\" Vinyl","position":2,"tracks":[{"position":1}]}]}]}]}]}"#).unwrap();
+                        {"id":"vinyl-rel","title":"LP","mediums":[{"format":"12\" Vinyl","position":2,"tracks":[{"position":1}]}]}]}]}]}"#,
+        )
+        .unwrap();
         assert_eq!(best_match_for(&v, None).unwrap().unwrap().release.unwrap().0, "cd-rel");
         assert_eq!(best_match_for(&v, Some("vinyl")).unwrap().unwrap().release, Some(("vinyl-rel".into(), "LP".into(), 2, 1)));
     }
@@ -704,10 +707,13 @@ mod tests {
 
     #[test]
     fn lookup_answers() {
-        let v: Value = serde_json::from_str(r#"{"status":"ok","results":[
+        let v: Value = serde_json::from_str(
+            r#"{"status":"ok","results":[
             {"score":0.3,"recordings":[{"id":"low","title":"Low"}]},
             {"score":0.93,"recordings":[{"id":"rec-1","title":"Song One","artists":[{"name":"Band","joinphrase":" feat. "},{"name":"Guest"}],
-              "releases":[{"id":"rel-1","title":"The LP","mediums":[{"position":1,"track_count":3,"tracks":[{"position":2,"title":"Song One"}]}]}]}]}]}"#).unwrap();
+              "releases":[{"id":"rel-1","title":"The LP","mediums":[{"position":1,"track_count":3,"tracks":[{"position":2,"title":"Song One"}]}]}]}]}]}"#,
+        )
+        .unwrap();
         let m = best_match(&v).unwrap().unwrap();
         assert_eq!((m.recording_id.as_str(), m.title.as_str(), m.artist.as_str()), ("rec-1", "Song One", "Band feat. Guest"));
         assert_eq!(m.release, Some(("rel-1".into(), "The LP".into(), 1, 2)));

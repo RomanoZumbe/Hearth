@@ -23,16 +23,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::acoustid::Boundary;
 use crate::drafts;
 use crate::events::{Event, EventTx};
-use crate::library::drafts::{NewDraft, NewTrack};
 use crate::library::Library;
+use crate::library::drafts::{NewDraft, NewTrack};
 use crate::settings::Settings;
 
 const WINDOW_MS: i64 = 100;
@@ -110,8 +110,18 @@ pub fn init(lib: Arc<Library>, settings: Arc<Settings>, events: EventTx) {
         }
     }
     // drafts cut before year and genre were looked up: fill them in the background
-    let todo: Vec<i64> = lib.drafts().unwrap_or_default().into_iter()
-        .filter(|d| matches!(d.kind.as_str(), "recording" | "rip") && d.state == "ready" && (d.year.is_none() || d.genre.trim().is_empty()) && !d.album.trim().is_empty() && !d.album.starts_with("Recording ") && !d.album.starts_with("Audio CD ("))
+    let todo: Vec<i64> = lib
+        .drafts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| {
+            matches!(d.kind.as_str(), "recording" | "rip")
+                && d.state == "ready"
+                && (d.year.is_none() || d.genre.trim().is_empty())
+                && !d.album.trim().is_empty()
+                && !d.album.starts_with("Recording ")
+                && !d.album.starts_with("Audio CD (")
+        })
         .map(|d| d.id)
         .collect();
     if !todo.is_empty() {
@@ -164,11 +174,15 @@ pub fn by_draft(draft_id: i64) -> Option<Value> {
 }
 
 pub fn all() -> Vec<Value> {
-    recs().lock().values().map(|r| {
-        let mut v = status_of(r);
-        v["input_id"] = json!(r.input_id);
-        v
-    }).collect()
+    recs()
+        .lock()
+        .values()
+        .map(|r| {
+            let mut v = status_of(r);
+            v["input_id"] = json!(r.input_id);
+            v
+        })
+        .collect()
 }
 
 /// Start recording an input. Returns the draft it goes into.
@@ -186,13 +200,7 @@ pub fn start(input_id: &str, owner: Option<i64>) -> Result<i64> {
     let channels = src.format.channels as usize;
     let bits = if src.bits == Some(16) { 16 } else { 24 };
     let now = chrono::Local::now();
-    let draft = c.lib.create_draft(&NewDraft {
-        kind: "recording".into(),
-        source: format!("{}, {}", src.name, now.format("%-d %b %H:%M")),
-        state: "recording".into(),
-        owner,
-        ..Default::default()
-    })?;
+    let draft = c.lib.create_draft(&NewDraft { kind: "recording".into(), source: format!("{}, {}", src.name, now.format("%-d %b %H:%M")), state: "recording".into(), owner, ..Default::default() })?;
     let dir = drafts::draft_dir(draft);
     let made = (|| -> Result<_> {
         std::fs::create_dir_all(&dir)?;
@@ -269,7 +277,18 @@ struct Part {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run(c: &Ctx, rec: &Rec, rx: crossbeam_channel::Receiver<crate::capture::Captured>, mut writer: hearth_core::flacfile::Writer, rate: u32, channels: usize, bits: u32, name: &str, device: &str, kind: &str) -> Option<String> {
+fn run(
+    c: &Ctx,
+    rec: &Rec,
+    rx: crossbeam_channel::Receiver<crate::capture::Captured>,
+    mut writer: hearth_core::flacfile::Writer,
+    rate: u32,
+    channels: usize,
+    bits: u32,
+    name: &str,
+    device: &str,
+    kind: &str,
+) -> Option<String> {
     let set = settings(&c.settings);
     let ac = crate::acoustid::settings(&c.lib);
     let mut seg = crate::acoustid::Segmenter::new(ac.silence_db, ac.silence_ms, MIN_TRACK_MS);
@@ -443,10 +462,14 @@ fn norm(s: &str) -> String {
 fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, channels: usize, reason: Option<&str>, from: &Value) -> Result<()> {
     let lib = &c.lib;
     if parts.is_empty() {
-        lib.set_draft_state(rec.draft_id, "problem", Some(&match reason {
-            Some(r) => format!("stopped because of {r}; only silence was recorded"),
-            None => "only silence was recorded".into(),
-        }))?;
+        lib.set_draft_state(
+            rec.draft_id,
+            "problem",
+            Some(&match reason {
+                Some(r) => format!("stopped because of {r}; only silence was recorded"),
+                None => "only silence was recorded".into(),
+            }),
+        )?;
         return Ok(());
     }
     // AcoustID for parts without a name: the first two minutes of each, as s16
@@ -532,22 +555,25 @@ fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, c
         let samples = drafts::cut(&own, &ranges, &dir, &names)?;
         let (_, ch, bits, _, _) = hearth_core::flacfile::read_streaminfo(&own)?;
         for (i, p) in g.iter().enumerate() {
-            lib.add_draft_track(id, &NewTrack {
-                start_sample: Some(ranges[i].0 as i64),
-                end_sample: Some(ranges[i].1 as i64),
-                keep: Some(!p.incomplete),
-                number: Some(i as i64 + 1),
-                title: p.title.clone(),
-                artist: p.artist.clone(),
-                file: names[i].clone(),
-                rate: rate as i64,
-                channels: ch as i64,
-                bits: bits as i64,
-                samples: samples[i] as i64,
-                incomplete: p.incomplete,
-                mb_recording: p.mb_recording.clone(),
-                ..Default::default()
-            })?;
+            lib.add_draft_track(
+                id,
+                &NewTrack {
+                    start_sample: Some(ranges[i].0 as i64),
+                    end_sample: Some(ranges[i].1 as i64),
+                    keep: Some(!p.incomplete),
+                    number: Some(i as i64 + 1),
+                    title: p.title.clone(),
+                    artist: p.artist.clone(),
+                    file: names[i].clone(),
+                    rate: rate as i64,
+                    channels: ch as i64,
+                    bits: bits as i64,
+                    samples: samples[i] as i64,
+                    incomplete: p.incomplete,
+                    mb_recording: p.mb_recording.clone(),
+                    ..Default::default()
+                },
+            )?;
         }
         // album, artist, cover
         let album = g.iter().map(|p| p.album.trim()).find(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Recording {today}"));
@@ -598,7 +624,12 @@ mod tests {
         let p = plan_parts(9000, R, &b, &[], true, true);
         assert_eq!(p.iter().map(|p| (p.s, p.e, p.incomplete)).collect::<Vec<_>>(), vec![(0, 4500, true), (4500, 9000, true)]);
         // silence first, two whole tracks, silence at the end: trimmed, complete
-        let b = [Boundary::Start { at_ms: 1000, gap_ms: None }, Boundary::End { at_ms: 4000, length_ms: 3000 }, Boundary::Start { at_ms: 5000, gap_ms: Some(1000) }, Boundary::End { at_ms: 8000, length_ms: 3000 }];
+        let b = [
+            Boundary::Start { at_ms: 1000, gap_ms: None },
+            Boundary::End { at_ms: 4000, length_ms: 3000 },
+            Boundary::Start { at_ms: 5000, gap_ms: Some(1000) },
+            Boundary::End { at_ms: 8000, length_ms: 3000 },
+        ];
         let p = plan_parts(12000, R, &b, &[], false, false);
         assert_eq!(p.iter().map(|p| (p.s, p.e, p.incomplete)).collect::<Vec<_>>(), vec![(1000, 5000, false), (5000, 8000, false)]);
     }

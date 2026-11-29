@@ -10,8 +10,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::events::{Event, EventTx};
-use crate::library::tags::genre_title;
 use crate::library::Library;
+use crate::library::tags::genre_title;
 use crate::metadata;
 
 const MAX_GENRES: usize = 4;
@@ -20,12 +20,7 @@ const IDLE: Duration = Duration::from_secs(600);
 /// Genre names of a MusicBrainz entity with `inc=genres`, most votes first; minor ones (under a
 /// quarter of the top vote count) are left out.
 pub fn top_genres(v: &Value, max: usize) -> Vec<String> {
-    let mut g: Vec<(i64, String)> = v["genres"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| Some((x["count"].as_i64().unwrap_or(0), x["name"].as_str()?.to_string())))
-        .collect();
+    let mut g: Vec<(i64, String)> = v["genres"].as_array().into_iter().flatten().filter_map(|x| Some((x["count"].as_i64().unwrap_or(0), x["name"].as_str()?.to_string()))).collect();
     g.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let top = g.first().map(|x| x.0).unwrap_or(0);
     g.into_iter().filter(|(c, _)| *c * 4 >= top && *c > 0).take(max).map(|(_, n)| genre_title(&n)).collect()

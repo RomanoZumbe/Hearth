@@ -19,20 +19,20 @@
 //! the tests also get `/api/serial/test/...`, which acts as a plugin through this interface.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::auth::Who;
@@ -375,11 +375,7 @@ impl Port {
     }
 
     fn open_now(&self) -> Result<()> {
-        if registry().lock().handles.contains_key(&self.handle) {
-            Ok(())
-        } else {
-            bail!("the port is closed")
-        }
+        if registry().lock().handles.contains_key(&self.handle) { Ok(()) } else { bail!("the port is closed") }
     }
 
     pub fn write(&self, data: &[u8]) -> Result<()> {
@@ -531,11 +527,7 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
 }
 
 fn admin(who: &Who) -> Result<(), ApiError> {
-    if who.is_admin() {
-        Ok(())
-    } else {
-        Err(ApiError(StatusCode::FORBIDDEN, "only admins see serial devices".into()))
-    }
+    if who.is_admin() { Ok(()) } else { Err(ApiError(StatusCode::FORBIDDEN, "only admins see serial devices".into())) }
 }
 
 async fn list(axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {

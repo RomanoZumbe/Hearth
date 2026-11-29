@@ -23,15 +23,15 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use parking_lot::Mutex;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::api::{blocking, not_found, ApiError, ApiResult, AppState};
+use crate::api::{ApiError, ApiResult, AppState, blocking, not_found};
 use crate::settings::Settings;
 use crate::users::{self, Role, User};
 
@@ -330,8 +330,7 @@ fn admin(who: &Who) -> Result<(), ApiError> {
 }
 
 fn set_cookie(name: &str, value: &str, max_age: i64) -> HeaderValue {
-    HeaderValue::from_str(&format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}"))
-        .unwrap_or_else(|_| HeaderValue::from_static("hearth_key=; Path=/; Max-Age=0"))
+    HeaderValue::from_str(&format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}")).unwrap_or_else(|_| HeaderValue::from_static("hearth_key=; Path=/; Max-Age=0"))
 }
 
 // ---- failed logins, per address: each is slowed down; ten in 15 minutes lock the address out
@@ -363,7 +362,8 @@ async fn failed(ip: IpAddr, weight: u32) {
 
 fn too_many(secs: u64) -> Response {
     let mins = secs.div_ceil(60);
-    let mut res = (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": format!("too many wrong attempts; try again in {mins} minute{}", if mins == 1 { "" } else { "s" }), "retry_after": secs }))).into_response();
+    let mut res = (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": format!("too many wrong attempts; try again in {mins} minute{}", if mins == 1 { "" } else { "s" }), "retry_after": secs })))
+        .into_response();
     res.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(secs));
     res
 }
@@ -494,12 +494,14 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
     let settings = s.zones.settings();
     let any = users::any(settings);
     let home = home_network(peer);
-    let mode = if any { "users" } else if cfg().access_key.is_some() { "key" } else { "open" };
-    let pin_users: Vec<Value> = if any && home {
-        users::with_pin(settings)?.into_iter().map(|u| json!({ "id": u.id, "name": u.name, "color": u.color })).collect()
+    let mode = if any {
+        "users"
+    } else if cfg().access_key.is_some() {
+        "key"
     } else {
-        vec![]
+        "open"
     };
+    let pin_users: Vec<Value> = if any && home { users::with_pin(settings)?.into_iter().map(|u| json!({ "id": u.id, "name": u.name, "color": u.color })).collect() } else { vec![] };
     Ok(Json(json!({
         "mode": mode,
         "setup": !any,
@@ -748,10 +750,7 @@ fn last_admin(e: anyhow::Error) -> ApiError {
 pub async fn user_update(State(s): State<AppState>, Extension(who): Extension<Who>, Path(id): Path<i64>, Json(ch): Json<users::Change>) -> ApiResult<Value> {
     admin(&who)?;
     let settings = s.zones.settings().clone();
-    let u = tokio::task::spawn_blocking(move || users::update(&settings, id, &ch))
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(last_admin)?;
+    let u = tokio::task::spawn_blocking(move || users::update(&settings, id, &ch)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(last_admin)?;
     let _ = s.events.send(crate::events::Event::PeopleChanged);
     Ok(Json(json!(u)))
 }
@@ -850,6 +849,13 @@ mod tests {
         assert!(in_net(ip("1.2.3.4"), net("0.0.0.0/0")) && in_net(ip("10.0.0.1"), net("10.0.0.1")));
         assert!(parse_cidr("10.0.0.0/33").is_err() && parse_cidr("nope/8").is_err());
         assert!(home_network(Some(ip("127.0.0.1"))) && home_network(Some(ip("192.168.178.5"))) && !home_network(Some(ip("8.8.8.8"))) && !home_network(None));
-        assert_eq!(label_from(&{ let mut h = HeaderMap::new(); h.insert(header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")); h }), "Firefox on Linux");
+        assert_eq!(
+            label_from(&{
+                let mut h = HeaderMap::new();
+                h.insert(header::USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"));
+                h
+            }),
+            "Firefox on Linux"
+        );
     }
 }

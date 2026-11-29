@@ -12,13 +12,13 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::audio::Format;
 use crate::clock::{self, RefClock};
-use crate::dsp::{map_channels, to_s16le, Linear};
+use crate::dsp::{Linear, map_channels, to_s16le};
 use crate::output::{Output, OutputKind, Sink};
 use crate::stream::{Session, StreamHub};
 use crate::zone::ZoneManager;
@@ -574,7 +574,7 @@ impl Sink for CastSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
-        use crate::signalpath::{channels_step, resample_step, Step};
+        use crate::signalpath::{Step, channels_step, resample_step};
         let mut v = Vec::new();
         if let Some(src) = self.src {
             if src.channels != OUT_CHANNELS {
@@ -635,11 +635,8 @@ fn register(zones: &Arc<ZoneManager>, hub: &Arc<StreamHub>, http_port: u16, id: 
 }
 
 fn parse_addr(s: &str) -> Option<SocketAddr> {
-    let with_port = if s.rsplit_once(':').is_some_and(|(h, p)| !h.ends_with(':') && p.parse::<u16>().is_ok() && !h.contains(':')) || s.starts_with('[') {
-        s.to_string()
-    } else {
-        format!("{s}:{DEFAULT_PORT}")
-    };
+    let with_port =
+        if s.rsplit_once(':').is_some_and(|(h, p)| !h.ends_with(':') && p.parse::<u16>().is_ok() && !h.contains(':')) || s.starts_with('[') { s.to_string() } else { format!("{s}:{DEFAULT_PORT}") };
     with_port.to_socket_addrs().ok()?.next()
 }
 

@@ -5,11 +5,11 @@
 //! each (by hash).
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use super::plays::counts;
 use super::Library;
+use super::plays::counts;
 
 /// One entry of an input's history.
 #[derive(Debug, Clone, Serialize)]

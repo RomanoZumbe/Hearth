@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use chrono::{Datelike, Local, Timelike};
 use serde::{Deserialize, Serialize};
 
-use crate::api::{input_item, radio_item, AppState};
+use crate::api::{AppState, input_item, radio_item};
 use crate::zone::{Cmd, QueueItem};
 
 const KEY: &str = "alarms";
@@ -167,24 +167,26 @@ pub fn fire(s: &AppState, a: &Alarm) -> Result<()> {
 pub fn start(s: AppState) {
     std::thread::Builder::new()
         .name("alarms".into())
-        .spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(5));
-            // switched off in Settings → Plugins: no alarm fires (they stay saved)
-            if !crate::builtins::on("core.alarms") {
-                continue;
-            }
-            let now = Local::now();
-            let mut all = list(&s);
-            let mut changed = false;
-            for a in all.iter_mut().filter(|a| a.due(&now)) {
-                a.last_fired = Some(now.format("%Y-%m-%d").to_string());
-                changed = true;
-                if let Err(e) = fire(&s, a) {
-                    tracing::warn!("alarm {} ({}) failed: {e:#}", a.id, a.time);
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                // switched off in Settings → Plugins: no alarm fires (they stay saved)
+                if !crate::builtins::on("core.alarms") {
+                    continue;
                 }
-            }
-            if changed {
-                let _ = store(&s, &all);
+                let now = Local::now();
+                let mut all = list(&s);
+                let mut changed = false;
+                for a in all.iter_mut().filter(|a| a.due(&now)) {
+                    a.last_fired = Some(now.format("%Y-%m-%d").to_string());
+                    changed = true;
+                    if let Err(e) = fire(&s, a) {
+                        tracing::warn!("alarm {} ({}) failed: {e:#}", a.id, a.time);
+                    }
+                }
+                if changed {
+                    let _ = store(&s, &all);
+                }
             }
         })
         .expect("spawn alarms");
@@ -198,8 +200,15 @@ mod tests {
     #[test]
     fn due_once_per_day_on_chosen_days() {
         let mut a = Alarm {
-            id: String::new(), enabled: true, time: "07:30".into(), days: vec![1, 2, 3, 4, 5, 9], outputs: vec!["x".into()],
-            source: Source::Album { id: 1 }, volume: 120, fade_s: 30, last_fired: None,
+            id: String::new(),
+            enabled: true,
+            time: "07:30".into(),
+            days: vec![1, 2, 3, 4, 5, 9],
+            outputs: vec!["x".into()],
+            source: Source::Album { id: 1 },
+            volume: 120,
+            fade_s: 30,
+            last_fired: None,
         };
         a.validate().unwrap();
         assert_eq!((a.days.len(), a.volume, a.id.len()), (5, 100, 12));

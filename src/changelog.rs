@@ -22,9 +22,9 @@ use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::auth::Who;
@@ -44,12 +44,7 @@ pub fn set_router(r: axum::Router) {
 /// Make a request through the API as `who`. Returns the status and the JSON answer.
 pub async fn call(who: &Who, method: Method, uri: &str, body: Option<&Value>) -> (StatusCode, Value) {
     let Some(r) = ROUTER.get().cloned() else { return (StatusCode::SERVICE_UNAVAILABLE, Value::Null) };
-    let mut req = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json")
-        .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
-        .expect("a request");
+    let mut req = Request::builder().method(method).uri(uri).header("content-type", "application/json").body(Body::from(body.map(|b| b.to_string()).unwrap_or_default())).expect("a request");
     req.extensions_mut().insert(Internal(who.clone()));
     let res = match tower::ServiceExt::oneshot(r, req).await {
         Ok(r) => r,
@@ -91,7 +86,10 @@ enum Snap {
     /// Logged with what was sent; not undoable.
     Sent,
     /// A settings document: GET the same path (its `pick` part), PUT it back (DELETE for null).
-    PutBack { pick: Option<&'static str>, delete_when_null: bool },
+    PutBack {
+        pick: Option<&'static str>,
+        delete_when_null: bool,
+    },
     Meta,
     Cover,
     ItemTags,
@@ -135,19 +133,25 @@ fn recipe(method: &Method, p: &str) -> Option<Recipe> {
         (_, _) if p.starts_with("/api/users") || p.starts_with("/api/devices") || p == "/api/settings/access" => r("people", Sent),
         (_, _) if p.starts_with("/api/tags") => r("tags", Sent),
         (_, "/api/artists/{id}/image" | "/api/albums/{id}/art" | "/api/tracks/write") => r("metadata", Sent),
-        (_, _) if p.starts_with("/api/bridges") || p.starts_with("/api/outputs/") || p.starts_with("/api/inputs/{id}/enabled") || p.starts_with("/api/inputs/{id}/name") || p.starts_with("/api/sonos") => r("devices", Sent),
-        (_, _) if p.starts_with("/api/settings/") || p.starts_with("/api/services/") || p == "/api/recognition" || p == "/api/inputs/{id}/recognition" || p == "/api/library/scan" => r("settings", Sent),
+        (_, _)
+            if p.starts_with("/api/bridges")
+                || p.starts_with("/api/outputs/")
+                || p.starts_with("/api/inputs/{id}/enabled")
+                || p.starts_with("/api/inputs/{id}/name")
+                || p.starts_with("/api/sonos") =>
+        {
+            r("devices", Sent)
+        }
+        (_, _) if p.starts_with("/api/settings/") || p.starts_with("/api/services/") || p == "/api/recognition" || p == "/api/inputs/{id}/recognition" || p == "/api/library/scan" => {
+            r("settings", Sent)
+        }
         _ => None,
     }
 }
 
 /// The values of a route's `{name}` parts in a request path.
 fn path_params(matched: &str, path: &str) -> HashMap<String, String> {
-    matched
-        .split('/')
-        .zip(path.split('/'))
-        .filter_map(|(m, v)| m.strip_prefix('{').and_then(|m| m.strip_suffix('}')).map(|k| (k.to_string(), decode(v))))
-        .collect()
+    matched.split('/').zip(path.split('/')).filter_map(|(m, v)| m.strip_prefix('{').and_then(|m| m.strip_suffix('}')).map(|k| (k.to_string(), decode(v)))).collect()
 }
 
 fn decode(s: &str) -> String {
@@ -272,7 +276,10 @@ fn cover_snapshot(s: &AppState, album: i64) -> (Value, Option<Vec<u8>>) {
     let own = s.lib.custom_cover(album).ok().flatten();
     let title = s.lib.album_artist_title(album).ok().flatten().map(|(_, t)| t).unwrap_or_default();
     let hash = own.as_ref().map(|(d, _)| ring::digest::digest(&ring::digest::SHA256, d).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>());
-    (json!({ "album_id": album, "album": title, "custom": info.as_ref().is_some_and(|i| i.custom), "source": info.as_ref().and_then(|i| i.source.clone()), "v": info.and_then(|i| i.v), "hash": hash }), own.map(|(d, _)| d))
+    (
+        json!({ "album_id": album, "album": title, "custom": info.as_ref().is_some_and(|i| i.custom), "source": info.as_ref().and_then(|i| i.source.clone()), "v": info.and_then(|i| i.v), "hash": hash }),
+        own.map(|(d, _)| d),
+    )
 }
 
 fn item_tag_ids(s: &AppState, kind: &str, id: i64) -> Value {
@@ -393,7 +400,8 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
             (if m == "DELETE" { format!("put back the original cover of {album}") } else { format!("changed the cover of {album}") }, link)
         }
         Snap::ItemTags => {
-            let names = |v: &Value| v["tags"].as_array().map(|a| a.iter().map(|t| (t["id"].as_i64().unwrap_or(0), t["name"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
+            let names =
+                |v: &Value| v["tags"].as_array().map(|a| a.iter().map(|t| (t["id"].as_i64().unwrap_or(0), t["name"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default();
             let (b, a) = (names(before), names(after));
             let added: Vec<String> = a.iter().filter(|x| !b.contains(x)).map(|x| x.1.clone()).collect();
             let removed: Vec<String> = b.iter().filter(|x| !a.contains(x)).map(|x| x.1.clone()).collect();
@@ -409,7 +417,13 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
                 "playlist" => Some(format!("#/playlist/{id}")),
                 _ => None,
             };
-            let text = if !added.is_empty() { format!("tagged {item} {}", added.join(", ")) } else if !removed.is_empty() { format!("removed the tag {} from {item}", removed.join(", ")) } else { format!("changed the tags of {item}") };
+            let text = if !added.is_empty() {
+                format!("tagged {item} {}", added.join(", "))
+            } else if !removed.is_empty() {
+                format!("removed the tag {} from {item}", removed.join(", "))
+            } else {
+                format!("changed the tags of {item}")
+            };
             (text, link)
         }
         Snap::Tag => {
@@ -445,7 +459,11 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
                 "/api/users" => format!("added {}", c.body["name"].as_str().unwrap_or("someone")),
                 "/api/users/{id}" => {
                     let name = c.id("id").and_then(|id| crate::users::get(s.zones.settings(), id).ok().flatten()).map(|u| u.name).unwrap_or_else(|| "someone".into());
-                    if m == "DELETE" { format!("deleted {name}") } else { format!("changed {name}: {}", c.body.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()) }
+                    if m == "DELETE" {
+                        format!("deleted {name}")
+                    } else {
+                        format!("changed {name}: {}", c.body.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default())
+                    }
                 }
                 "/api/users/{id}/sessions" => "ended someone's logins".into(),
                 "/api/devices" => format!("added a device token ({})", c.body["label"].as_str().unwrap_or("")),
@@ -495,7 +513,8 @@ pub async fn layer(State(s): State<AppState>, req: Request, next: Next) -> Respo
         Ok(b) => b,
         Err(_) => return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "too large" }))).into_response(),
     };
-    let json_body: Value = if parts.headers.get("content-type").is_some_and(|v| v.to_str().unwrap_or("").starts_with("application/json")) { serde_json::from_slice(&bytes).unwrap_or(Value::Null) } else { Value::Null };
+    let json_body: Value =
+        if parts.headers.get("content-type").is_some_and(|v| v.to_str().unwrap_or("").starts_with("application/json")) { serde_json::from_slice(&bytes).unwrap_or(Value::Null) } else { Value::Null };
     let ctx = Ctx { s: &s, who: &who, params: path_params(&matched, &path), qs: query_params(query.as_deref()), path, query, body: json_body };
     // the EQ: only the household's (someone's own EQ is theirs)
     if rc.snap == Snap::EqAssign && !ctx.eq_household() {
@@ -641,11 +660,7 @@ fn bad(msg: &str) -> ApiError {
 }
 
 async fn ok_or(r: (StatusCode, Value)) -> Result<Value, ApiError> {
-    if r.0.is_success() {
-        Ok(r.1)
-    } else {
-        Err(ApiError(r.0, r.1.get("error").and_then(|e| e.as_str()).unwrap_or("undo failed").to_string()))
-    }
+    if r.0.is_success() { Ok(r.1) } else { Err(ApiError(r.0, r.1.get("error").and_then(|e| e.as_str()).unwrap_or("undo failed").to_string())) }
 }
 
 /// `POST /api/changelog/{id}/undo` (admins).
@@ -700,7 +715,8 @@ pub async fn undo(State(s): State<AppState>, Extension(who): Extension<Who>, Pat
                 .map(|t| {
                     let edited: Vec<String> = t["edited"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
                     let set: Map<String, Value> = edited.iter().map(|f| (f.clone(), t["current"][f].clone())).collect();
-                    let now_edited: Vec<String> = afters.get(&t["id"].as_i64().unwrap_or(0)).and_then(|a| a["edited"].as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    let now_edited: Vec<String> =
+                        afters.get(&t["id"].as_i64().unwrap_or(0)).and_then(|a| a["edited"].as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
                     let reset: Vec<String> = now_edited.into_iter().filter(|f| !edited.contains(f)).collect();
                     json!({ "id": t["id"], "set": set, "reset": reset })
                 })
@@ -806,7 +822,24 @@ pub async fn undo(State(s): State<AppState>, Extension(who): Extension<Who>, Pat
         let c = s.zones.settings().conn();
         c.execute("UPDATE changelog SET undone_at = ?2, undone_by = ?3 WHERE id = ?1", params![id, chrono::Utc::now().timestamp_millis(), by]).map_err(anyhow::Error::from)?;
     }
-    insert(s.zones.settings(), (who.user().map(|u| u.id), by, area_static(&e.area), "Undo".into(), format!("undid: {} ({})", e.summary, e.who), e.link.clone(), "POST".into(), format!("/api/changelog/{id}/undo"), None, Value::Null, Value::Null, None, false))?;
+    insert(
+        s.zones.settings(),
+        (
+            who.user().map(|u| u.id),
+            by,
+            area_static(&e.area),
+            "Undo".into(),
+            format!("undid: {} ({})", e.summary, e.who),
+            e.link.clone(),
+            "POST".into(),
+            format!("/api/changelog/{id}/undo"),
+            None,
+            Value::Null,
+            Value::Null,
+            None,
+            false,
+        ),
+    )?;
     Ok(Json(json!({ "undone": id })))
 }
 

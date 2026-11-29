@@ -4,14 +4,13 @@ use std::time::UNIX_EPOCH;
 
 use anyhow::Result;
 use lofty::prelude::*;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 use walkdir::WalkDir;
 
 use super::Library;
 
-pub const AUDIO_EXTENSIONS: &[&str] =
-    &["flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "alac", "caf", "mka", "wv"];
+pub const AUDIO_EXTENSIONS: &[&str] = &["flac", "mp3", "m4a", "mp4", "aac", "ogg", "oga", "opus", "wav", "aif", "aiff", "alac", "caf", "mka", "wv"];
 
 const COVER_NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart"];
 
@@ -61,9 +60,7 @@ pub fn split_artists(s: &str) -> Vec<String> {
     for p in parts {
         let lower = p.to_lowercase();
         // "Main feat. Guest" / "Main ft. Guest" / "Main featuring Guest" / "Main (feat. Guest)"
-        let split = [" (feat. ", " feat. ", " feat ", " ft. ", " featuring "]
-            .iter()
-            .find_map(|m| lower.find(m).map(|i| (i, m.len())));
+        let split = [" (feat. ", " feat. ", " feat ", " ft. ", " featuring "].iter().find_map(|m| lower.find(m).map(|i| (i, m.len())));
         match split {
             Some((i, len)) => {
                 out.push(p[..i].trim().to_string());
@@ -170,24 +167,16 @@ fn rg_number(s: &str) -> Option<f64> {
 }
 
 fn is_audio(p: &Path) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 pub(super) fn read_meta(path: &Path) -> Result<Meta> {
     let tf = lofty::read_from_path(path)?;
     let props = tf.properties();
     let tag = tf.primary_tag().or_else(|| tf.first_tag());
-    let get = |k: ItemKey| -> Option<String> {
-        tag.and_then(|t| t.get_string(k)).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
-    };
+    let get = |k: ItemKey| -> Option<String> { tag.and_then(|t| t.get_string(k)).map(str::trim).filter(|s| !s.is_empty()).map(String::from) };
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let dir_name = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Unknown Album".into());
+    let dir_name = path.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Unknown Album".into());
 
     let artist = get(ItemKey::TrackArtist).unwrap_or_else(|| "Unknown Artist".into());
     Ok(Meta {
@@ -250,18 +239,9 @@ fn artist_id(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<i64> {
 /// `set_year`: the album takes this track's year even when it has one (edits, re-reads).
 fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>, set_year: bool) -> rusqlite::Result<i64> {
     let aid = artist_id(tx, &m.album_artist)?;
-    tx.execute(
-        "INSERT OR IGNORE INTO albums(title, artist_id, year, added_at) VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER))",
-        params![m.album, aid, m.year],
-    )?;
-    let id: i64 =
-        tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![m.album, aid], |r| {
-            r.get(0)
-        })?;
-    tx.execute(
-        "UPDATE albums SET year = COALESCE(year, ?2), art_path = COALESCE(?3, art_path) WHERE id = ?1",
-        params![id, m.year, art.map(|p| p.to_string_lossy().into_owned())],
-    )?;
+    tx.execute("INSERT OR IGNORE INTO albums(title, artist_id, year, added_at) VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER))", params![m.album, aid, m.year])?;
+    let id: i64 = tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![m.album, aid], |r| r.get(0))?;
+    tx.execute("UPDATE albums SET year = COALESCE(year, ?2), art_path = COALESCE(?3, art_path) WHERE id = ?1", params![id, m.year, art.map(|p| p.to_string_lossy().into_owned())])?;
     if set_year {
         tx.execute("UPDATE albums SET year = ?2 WHERE id = ?1", params![id, m.year])?;
     }
@@ -273,9 +253,7 @@ fn album_id(tx: &Transaction<'_>, m: &Meta, art: Option<&Path>, set_year: bool) 
 /// together: re-home them under "Various Artists".
 fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
     let rows: Vec<(i64, String, i64, String, Option<i64>)> = {
-        let mut st = tx.prepare(
-            "SELECT t.id, t.path, t.album_id, al.title, al.year FROM tracks t JOIN albums al ON al.id = t.album_id",
-        )?;
+        let mut st = tx.prepare("SELECT t.id, t.path, t.album_id, al.title, al.year FROM tracks t JOIN albums al ON al.id = t.album_id")?;
         let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
         r.filter_map(|x| x.ok()).collect()
     };
@@ -289,15 +267,10 @@ fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
         if albums.len() < 2 {
             continue;
         }
-        let (title, year): (String, Option<i64>) = tx.query_row(
-            "SELECT title, year FROM albums WHERE id = ?1",
-            [tracks[0].1],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (title, year): (String, Option<i64>) = tx.query_row("SELECT title, year FROM albums WHERE id = ?1", [tracks[0].1], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let va = artist_id(tx, "Various Artists")?;
         tx.execute("INSERT OR IGNORE INTO albums(title, artist_id, year, added_at) VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER))", params![title, va, year])?;
-        let target: i64 =
-            tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![title, va], |r| r.get(0))?;
+        let target: i64 = tx.query_row("SELECT id FROM albums WHERE title = ?1 AND artist_id = ?2", params![title, va], |r| r.get(0))?;
         for (track_id, _, _) in &tracks {
             tx.execute("UPDATE tracks SET album_id = ?1 WHERE id = ?2", params![target, track_id])?;
         }
@@ -306,13 +279,10 @@ fn merge_compilations(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-
 /// Read one file (unless it is unchanged and `force` is off) with its edits applied, and store
 /// it. Returns `Some(true)` for an updated track, `Some(false)` for a new one.
 fn index_file(tx: &Transaction<'_>, path: &Path, key: &str, mtime: i64, size: i64, edits: &super::edits::Edits, force: bool) -> Result<Option<bool>> {
-    let existing: Option<(i64, i64, i64)> = tx
-        .query_row("SELECT id, mtime, size FROM tracks WHERE path = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .optional()?;
+    let existing: Option<(i64, i64, i64)> = tx.query_row("SELECT id, mtime, size FROM tracks WHERE path = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     if !force && matches!(existing, Some((_, m, s)) if m == mtime && s == size) {
         return Ok(None);
     }
@@ -342,9 +312,25 @@ fn index_file(tx: &Transaction<'_>, path: &Path, key: &str, mtime: i64, size: i6
             rg_track_peak=excluded.rg_track_peak, rg_album_gain=excluded.rg_album_gain,
             rg_album_peak=excluded.rg_album_peak",
         params![
-            key, mtime, size, meta.title, meta.artist, album, meta.track_no, meta.disc_no, meta.genre,
-            meta.duration_ms as i64, meta.sample_rate, meta.bit_depth, meta.channels, meta.codec,
-            meta.embedded_art, meta.rg[0], meta.rg[1], meta.rg[2], meta.rg[3]
+            key,
+            mtime,
+            size,
+            meta.title,
+            meta.artist,
+            album,
+            meta.track_no,
+            meta.disc_no,
+            meta.genre,
+            meta.duration_ms as i64,
+            meta.sample_rate,
+            meta.bit_depth,
+            meta.channels,
+            meta.codec,
+            meta.embedded_art,
+            meta.rg[0],
+            meta.rg[1],
+            meta.rg[2],
+            meta.rg[3]
         ],
     )?;
     let track_id: i64 = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [key], |r| r.get(0))?;
@@ -493,9 +479,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
     let stale: Vec<(i64, String)> = {
         let mut st = tx.prepare("SELECT id, path FROM tracks")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        rows.filter_map(|r| r.ok())
-            .filter(|(_, p): &(i64, String)| !seen.contains(p) && !keep_under.iter().any(|k| Path::new(p).starts_with(k)))
-            .collect()
+        rows.filter_map(|r| r.ok()).filter(|(_, p): &(i64, String)| !seen.contains(p) && !keep_under.iter().any(|k| Path::new(p).starts_with(k))).collect()
     };
     for (id, _) in &stale {
         tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;

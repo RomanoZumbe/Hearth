@@ -3,10 +3,10 @@
 //! plays (counted ones, by the Last.fm rule) or listening time (everything heard, skips too).
 //! Times are bucketed in the server's local time zone.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rusqlite::types::Value as Sql;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::Library;
 
@@ -236,8 +236,21 @@ impl Library {
             let label: String = r.get::<_, Option<String>>(1)?.filter(|l| !l.is_empty()).unwrap_or_else(|| key.clone());
             Ok(Row {
                 label: match by {
-                    "quality" => match key.as_str() { "hires" => "Hi-res", "lossless" => "Lossless", "lossy" => "Lossy", _ => "Unknown" }.to_string(),
-                    "source" => match key.as_str() { "library" => "Library", "radio" => "Radio", "input" => "Live inputs", "stream" => "Streaming", k => k }.to_string(),
+                    "quality" => match key.as_str() {
+                        "hires" => "Hi-res",
+                        "lossless" => "Lossless",
+                        "lossy" => "Lossy",
+                        _ => "Unknown",
+                    }
+                    .to_string(),
+                    "source" => match key.as_str() {
+                        "library" => "Library",
+                        "radio" => "Radio",
+                        "input" => "Live inputs",
+                        "stream" => "Streaming",
+                        k => k,
+                    }
+                    .to_string(),
                     "medium" if key.is_empty() => "No medium".into(),
                     _ => label,
                 },
@@ -366,7 +379,10 @@ impl Library {
         // each person's artists with counted plays
         let artist_counts = |uid: Option<i64>| -> Result<Vec<(String, String, i64)>> {
             let mut a2 = args.clone();
-            a2.push(match uid { Some(u) => Sql::Integer(u), None => Sql::Null });
+            a2.push(match uid {
+                Some(u) => Sql::Integer(u),
+                None => Sql::Null,
+            });
             let mut st = c.prepare(&format!(
                 "SELECT lower(trim(p.artist)) AS k, MIN(p.artist), SUM(p.counted) AS n FROM plays p
                   WHERE {w} AND p.user_id IS ? AND p.counted = 1 AND trim(p.artist) != '' GROUP BY k ORDER BY n DESC, k"
@@ -465,7 +481,8 @@ impl Library {
         let grid = |k: &str| -> Vec<Vec<i64>> { serde_json::from_value(hw[k].clone()).unwrap_or_default() };
         let (gp, gt) = (grid("plays"), grid("time_ms"));
         let hours: Vec<Value> = (0..24).map(|h| json!({ "hour": h, "plays": gp.iter().map(|d| d[h]).sum::<i64>(), "time_ms": gt.iter().map(|d| d[h]).sum::<i64>() })).collect();
-        let weekdays: Vec<Value> = (0..7).map(|d| json!({ "weekday": d, "plays": gp.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0), "time_ms": gt.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0) })).collect();
+        let weekdays: Vec<Value> =
+            (0..7).map(|d| json!({ "weekday": d, "plays": gp.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0), "time_ms": gt.get(d).map(|r| r.iter().sum::<i64>()).unwrap_or(0) })).collect();
         let top_hour = best(&hours);
         let top_weekday = best(&weekdays);
         let zones = self.report_places(&sc, "zone", "plays")?;

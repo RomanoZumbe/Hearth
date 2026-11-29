@@ -88,26 +88,32 @@ pub fn http(input: String) -> FnResult<String> {
     Ok(match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/hello") => respond(200, &json!({ "user": req.user, "role": req.role, "query": req.query })),
         ("POST", "/echo") => respond(201, &json!({ "got": req.json() })),
-        ("GET", "/stats") => respond(200, &json!({
-            "track_start": kv::get(Scope::Shared, "track_start")?,
-            "track_end": kv::get(Scope::Shared, "track_end")?,
-            "inits": kv::get(Scope::Shared, "inits")?,
-        })),
-        ("GET", "/db") => respond(200, &json!({
-            "tracks": one("SELECT count(*) FROM hearth.tracks"),
-            "join": one("SELECT count(*) FROM hearth.tracks t JOIN hearth.albums a ON a.id = t.album_id"),
-            "users": one("SELECT count(*) FROM hearth.users"),
-            "settings": one("SELECT count(*) FROM hearth.kv"),
-            "sessions": one("SELECT count(*) FROM hearth.sessions"),
-            "plays": one("SELECT count(*) FROM hearth.plays"),
-            "write_hearth": exec("UPDATE hearth.tracks SET title = 'x'"),
-            "drop_hearth": exec("DROP TABLE hearth.tracks"),
-            "attach": exec("ATTACH DATABASE 'other.db' AS other"),
-            "pragma": one("PRAGMA hearth.table_info(users)"),
-            "migrations": one("SELECT count(*) FROM _hearth_migrations"),
-            "seed": one("SELECT count(*) FROM notes WHERE text = 'seed'"),
-            "own_write": exec("INSERT INTO notes (text) VALUES ('more')"),
-        })),
+        ("GET", "/stats") => respond(
+            200,
+            &json!({
+                "track_start": kv::get(Scope::Shared, "track_start")?,
+                "track_end": kv::get(Scope::Shared, "track_end")?,
+                "inits": kv::get(Scope::Shared, "inits")?,
+            }),
+        ),
+        ("GET", "/db") => respond(
+            200,
+            &json!({
+                "tracks": one("SELECT count(*) FROM hearth.tracks"),
+                "join": one("SELECT count(*) FROM hearth.tracks t JOIN hearth.albums a ON a.id = t.album_id"),
+                "users": one("SELECT count(*) FROM hearth.users"),
+                "settings": one("SELECT count(*) FROM hearth.kv"),
+                "sessions": one("SELECT count(*) FROM hearth.sessions"),
+                "plays": one("SELECT count(*) FROM hearth.plays"),
+                "write_hearth": exec("UPDATE hearth.tracks SET title = 'x'"),
+                "drop_hearth": exec("DROP TABLE hearth.tracks"),
+                "attach": exec("ATTACH DATABASE 'other.db' AS other"),
+                "pragma": one("PRAGMA hearth.table_info(users)"),
+                "migrations": one("SELECT count(*) FROM _hearth_migrations"),
+                "seed": one("SELECT count(*) FROM notes WHERE text = 'seed'"),
+                "own_write": exec("INSERT INTO notes (text) VALUES ('more')"),
+            }),
+        ),
         _ => respond(404, &json!({ "error": format!("no route {} {}", req.method, req.path) })),
     })
 }

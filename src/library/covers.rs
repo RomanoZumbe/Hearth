@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{art_key, Library};
+use super::{Library, art_key};
 
 /// The largest cover (bytes).
 pub const MAX_COVER: usize = 10 << 20;
@@ -42,11 +42,9 @@ pub struct CoverInfo {
 
 impl Library {
     fn album_key_of(c: &Connection, album_id: i64) -> Result<Option<String>> {
-        Ok(c.query_row(
-            "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-            [album_id],
-            |r| Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?])),
-        )
+        Ok(c.query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| {
+            Ok(art_key(&[&r.get::<_, String>(0)?, &r.get::<_, String>(1)?]))
+        })
         .optional()?)
     }
 
@@ -65,10 +63,7 @@ impl Library {
         let c = self.conn.lock();
         let key = Self::album_key_of(&c, album_id)?.ok_or_else(|| anyhow!("no such album"))?;
         let v = next_version(&c, &key)?;
-        c.execute(
-            "INSERT OR REPLACE INTO album_covers(key, mime, data, source, v) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![key, mime, data, source, v],
-        )?;
+        c.execute("INSERT OR REPLACE INTO album_covers(key, mime, data, source, v) VALUES (?1, ?2, ?3, ?4, ?5)", params![key, mime, data, source, v])?;
         Ok(v)
     }
 
@@ -76,10 +71,7 @@ impl Library {
     pub fn restore_album_cover(&self, album_id: i64) -> Result<Option<i64>> {
         let c = self.conn.lock();
         let key = Self::album_key_of(&c, album_id)?.ok_or_else(|| anyhow!("no such album"))?;
-        let had: bool = c
-            .query_row("SELECT data IS NOT NULL FROM album_covers WHERE key = ?1", [&key], |r| r.get(0))
-            .optional()?
-            .unwrap_or(false);
+        let had: bool = c.query_row("SELECT data IS NOT NULL FROM album_covers WHERE key = ?1", [&key], |r| r.get(0)).optional()?.unwrap_or(false);
         if !had {
             return Ok(None);
         }
@@ -92,18 +84,15 @@ impl Library {
     pub(crate) fn custom_cover(&self, album_id: i64) -> Result<Option<(Vec<u8>, String)>> {
         let c = self.conn.lock();
         let Some(key) = Self::album_key_of(&c, album_id)? else { return Ok(None) };
-        Ok(c.query_row("SELECT data, mime FROM album_covers WHERE key = ?1 AND data IS NOT NULL", [key], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?)
+        Ok(c.query_row("SELECT data, mime FROM album_covers WHERE key = ?1 AND data IS NOT NULL", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
     pub fn cover_info(&self, album_id: i64) -> Result<CoverInfo> {
         let c = self.conn.lock();
         let Some(key) = Self::album_key_of(&c, album_id)? else { return Ok(CoverInfo { custom: false, source: None, v: None }) };
-        Ok(c.query_row("SELECT data IS NOT NULL, source, v FROM album_covers WHERE key = ?1", [key], |r| {
-            Ok(CoverInfo { custom: r.get(0)?, source: r.get(1)?, v: Some(r.get(2)?) })
-        })
-        .optional()?
-        .unwrap_or(CoverInfo { custom: false, source: None, v: None }))
+        Ok(c.query_row("SELECT data IS NOT NULL, source, v FROM album_covers WHERE key = ?1", [key], |r| Ok(CoverInfo { custom: r.get(0)?, source: r.get(1)?, v: Some(r.get(2)?) }))
+            .optional()?
+            .unwrap_or(CoverInfo { custom: false, source: None, v: None }))
     }
 
     /// The cache version of every album whose cover changed (`album id → version`).
@@ -132,12 +121,7 @@ impl Library {
     /// The album's artist and title (for the search).
     pub fn album_artist_title(&self, album_id: i64) -> Result<Option<(String, String)>> {
         let c = self.conn.lock();
-        Ok(c.query_row(
-            "SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1",
-            [album_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
+        Ok(c.query_row("SELECT ar.name, al.title FROM albums al JOIN artists ar ON ar.id = al.artist_id WHERE al.id = ?1", [album_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
     /// A small setting kept in the library (`meta` table).

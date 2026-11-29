@@ -56,7 +56,5 @@ pub fn max_boost_db(cfg: &Correction, rate: f64) -> f64 {
     if active_bands(cfg).next().is_none() {
         return 0.0;
     }
-    (0..2)
-        .map(|c| (0..240).map(|i| 20.0 * 1000f64.powf(i as f64 / 239.0)).filter(|f| *f < rate * 0.49).map(|f| response_db(cfg, c, f, rate)).fold(0.0f64, f64::max))
-        .fold(0.0f64, f64::max)
+    (0..2).map(|c| (0..240).map(|i| 20.0 * 1000f64.powf(i as f64 / 239.0)).filter(|f| *f < rate * 0.49).map(|f| response_db(cfg, c, f, rate)).fold(0.0f64, f64::max)).fold(0.0f64, f64::max)
 }

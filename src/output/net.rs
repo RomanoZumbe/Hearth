@@ -1,9 +1,9 @@
 //! Sink that streams timestamped PCM to a connected `hearth-endpoint`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use crossbeam_channel::Sender;
 
 use super::Sink;
@@ -15,7 +15,10 @@ use crate::proto::Msg;
 pub enum Outgoing {
     Msg(Msg),
     /// Time response; `t3` is stamped by the writer at send time.
-    TimeResp { t1: i64, t2: i64 },
+    TimeResp {
+        t1: i64,
+        t2: i64,
+    },
 }
 
 pub struct EndpointConn {
@@ -104,7 +107,7 @@ impl Sink for NetSink {
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
         use crate::proto::SampleFormat;
-        use crate::signalpath::{resample_step, Step};
+        use crate::signalpath::{Step, resample_step};
         let mut v = Vec::new();
         if let (Some(f), true) = (self.fmt, self.resampler.is_some()) {
             v.push(resample_step(f.rate, self.out_rate));

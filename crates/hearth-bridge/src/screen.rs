@@ -71,9 +71,11 @@ pub fn start(file: PathBuf) {
             touched.store(now_ms(), Ordering::Relaxed);
         }
     });
-    let _ = std::thread::Builder::new().name("screen".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_millis(500));
-        update();
+    let _ = std::thread::Builder::new().name("screen".into()).spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            update();
+        }
     });
 }
 

@@ -29,9 +29,5 @@ pub mod version;
 
 /// This machine's host name (`fallback` if it can't be read).
 pub fn hostname(fallback: &str) -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fallback.into())
+    std::fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.into())
 }

@@ -3,8 +3,8 @@
 //! when the next item starts or playback stops. A play counts by the Last.fm rule: at least
 //! 30 s heard and either half its length or 4 minutes; shorter ones are kept as skipped.
 
-use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use super::Library;
@@ -163,7 +163,6 @@ pub fn along_text(ids: &[i64]) -> Option<String> {
     if ids.is_empty() { None } else { Some(format!(",{},", ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))) }
 }
 
-
 pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
     let id: i64 = r.get(0)?;
     let album_id: Option<i64> = r.get(8)?;
@@ -195,10 +194,7 @@ pub(super) fn play_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Play> {
         rate: r.get(22)?,
         bits: r.get(23)?,
         lossless: r.get::<_, Option<i64>>(24)?.map(|v| v != 0),
-        art_url: art
-            .map(|h| format!("/api/plays/{id}/art?v={:x}", h as u64))
-            .or(art_url)
-            .or_else(|| album_id.filter(|a| *a > 0).map(|a| format!("/api/albums/{a}/art"))),
+        art_url: art.map(|h| format!("/api/plays/{id}/art?v={:x}", h as u64)).or(art_url).or_else(|| album_id.filter(|a| *a > 0).map(|a| format!("/api/albums/{a}/art"))),
         medium: r.get(27)?,
         user_id: r.get(28)?,
         user_name: r.get(29)?,

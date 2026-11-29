@@ -4,11 +4,11 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use super::{art_key, now_secs, Library};
-use crate::analysis::{combined_lufs, Analysis, VERSION};
+use super::{Library, art_key, now_secs};
+use crate::analysis::{Analysis, VERSION, combined_lufs};
 
 pub const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS track_analysis (
@@ -74,9 +74,7 @@ impl Library {
               WHERE a.path IS NULL OR a.mtime != t.mtime OR a.version < ?1
               ORDER BY t.album_id, t.disc_no, t.track_no LIMIT ?2",
         )?;
-        let r = st.query_map(params![VERSION, limit as i64], |r| {
-            Ok(AnalysisTask { track_id: r.get(0)?, path: PathBuf::from(r.get::<_, String>(1)?), mtime: r.get(2)? })
-        })?;
+        let r = st.query_map(params![VERSION, limit as i64], |r| Ok(AnalysisTask { track_id: r.get(0)?, path: PathBuf::from(r.get::<_, String>(1)?), mtime: r.get(2)? }))?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -92,18 +90,13 @@ impl Library {
                  VALUES (?1, ?2, ?3, 'ok', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![path, task.mtime, VERSION, a.waveform, a.lufs, a.lra, a.peak, a.true_peak, a.silence_start_ms, a.silence_end_ms, a.duration_ms, now_secs()],
             )?,
-            Err(_) => c.execute(
-                "INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, analyzed_at) VALUES (?1, ?2, ?3, 'error', ?4)",
-                params![path, task.mtime, VERSION, now_secs()],
-            )?,
+            Err(_) => c.execute("INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, analyzed_at) VALUES (?1, ?2, ?3, 'error', ?4)", params![path, task.mtime, VERSION, now_secs()])?,
         };
         // Album loudness from all its tracks (only once every track has a result).
         let album: Option<(i64, String, String)> = c
-            .query_row(
-                "SELECT al.id, ar.name, al.title FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id WHERE t.id = ?1",
-                [task.track_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row("SELECT al.id, ar.name, al.title FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id WHERE t.id = ?1", [task.track_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()?;
         if let Some((album_id, artist, title)) = album {
             let rows: Vec<(Option<String>, Option<f64>, Option<i64>, Option<f64>)> = {

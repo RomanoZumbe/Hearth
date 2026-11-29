@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -41,10 +41,8 @@ pub fn server_config(cert: Option<&Path>, key: Option<&Path>, data_dir: &Path) -
         }
         _ => anyhow::bail!("set both tls_cert and tls_key, or neither (then Hearth makes a self-signed certificate)"),
     };
-    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(&cert_path)
-        .with_context(|| format!("reading {}", cert_path.display()))?
-        .collect::<Result<_, _>>()
-        .with_context(|| format!("parsing {}", cert_path.display()))?;
+    let certs: Vec<CertificateDer<'static>> =
+        CertificateDer::pem_file_iter(&cert_path).with_context(|| format!("reading {}", cert_path.display()))?.collect::<Result<_, _>>().with_context(|| format!("parsing {}", cert_path.display()))?;
     if certs.is_empty() {
         anyhow::bail!("no certificate in {}", cert_path.display());
     }

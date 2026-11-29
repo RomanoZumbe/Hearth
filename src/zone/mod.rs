@@ -9,15 +9,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use anyhow::{anyhow, bail, Result};
-use crossbeam_channel::{unbounded, Sender};
+use anyhow::{Result, anyhow, bail};
+use crossbeam_channel::{Sender, unbounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::events::{Event, EventTx};
-use crate::settings::Settings;
 use crate::library::Track;
 use crate::output::{Output, OutputInfo};
+use crate::settings::Settings;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueItem {
@@ -128,17 +128,28 @@ pub struct StreamInfo {
 }
 
 pub enum Cmd {
-    SetQueue { items: Vec<QueueItem>, start: usize, position_ms: u64, play: bool },
+    SetQueue {
+        items: Vec<QueueItem>,
+        start: usize,
+        position_ms: u64,
+        play: bool,
+    },
     Append(Vec<QueueItem>),
     InsertNext(Vec<QueueItem>),
     Remove(usize),
     /// Move the item at `from` to `to` (playback goes on; audio decoded ahead is redone if the
     /// next track changed).
-    Move { from: usize, to: usize },
+    Move {
+        from: usize,
+        to: usize,
+    },
     /// Remove the item with this id (if it's still there).
     RemoveItem(u64),
     /// Move the item with this id after the one with id `after` (`None`: to the top).
-    MoveItem { uid: u64, after: Option<u64> },
+    MoveItem {
+        uid: u64,
+        after: Option<u64>,
+    },
     Clear,
     Play,
     Pause,
@@ -154,9 +165,18 @@ pub enum Cmd {
     /// Re-broadcast the zone state (e.g. after a volume change).
     Refresh,
     /// Fade the zone's audio out (then pause) or in, over `ms`.
-    Fade { out: bool, ms: u64 },
+    Fade {
+        out: bool,
+        ms: u64,
+    },
     /// Hand playback to the speakers' own music-service integration (see `play_streaming`).
-    PlayExternal { label: String, items: Vec<QueueItem>, start: usize, coordinator: Arc<crate::upnp::Controller>, ctl: crate::upnp::Ctl },
+    PlayExternal {
+        label: String,
+        items: Vec<QueueItem>,
+        start: usize,
+        coordinator: Arc<crate::upnp::Controller>,
+        ctl: crate::upnp::Ctl,
+    },
     /// Play an announcement on top of the music or instead of it (see `crate::announce`).
     Announce(Arc<crate::announcements::Clip>),
     Shutdown,
@@ -176,11 +196,7 @@ pub fn valid_icon(icon: &str) -> bool {
 
 impl Names {
     fn new(settings: Arc<Settings>) -> Arc<Self> {
-        Arc::new(Self {
-            map: parking_lot::RwLock::new(settings.zone_names()),
-            icons: parking_lot::RwLock::new(settings.zone_icons()),
-            settings,
-        })
+        Arc::new(Self { map: parking_lot::RwLock::new(settings.zone_names()), icons: parking_lot::RwLock::new(settings.zone_icons()), settings })
     }
 
     /// The zone's own icon; a group without one uses the first member speaker's icon.
@@ -693,9 +709,7 @@ impl ZoneManager {
     /// All present outputs with their enabled flag, for the settings page.
     pub fn output_entries(&self) -> Vec<OutputEntry> {
         let outs = self.outputs.lock().clone();
-        outs.iter()
-            .map(|o| OutputEntry { info: o.info(), enabled: self.is_enabled(&o.id), zone_id: self.zone_of_output(&o.id) })
-            .collect()
+        outs.iter().map(|o| OutputEntry { info: o.info(), enabled: self.is_enabled(&o.id), zone_id: self.zone_of_output(&o.id) }).collect()
     }
 
     /// Show or hide an output. Hiding takes it out of its zone (the zone disappears if it was
@@ -747,10 +761,7 @@ impl ZoneManager {
         let state = Arc::new(Mutex::new(ZoneState::new(outputs, self.names.clone())));
         let (tx, rx) = unbounded();
         let player = player::Player::new(id.clone(), state.clone(), rx, self.events.clone(), self.lead_ns);
-        let thread = std::thread::Builder::new()
-            .name(id.clone())
-            .spawn(move || player.run())
-            .expect("spawn zone thread");
+        let thread = std::thread::Builder::new().name(id.clone()).spawn(move || player.run()).expect("spawn zone thread");
         let snap = state.lock().snapshot(&id);
         self.zones.lock().insert(id.clone(), Zone { tx, state, thread: Some(thread) });
         let _ = self.events.send(Event::ZoneChanged { zone: snap });
@@ -850,13 +861,7 @@ impl ZoneManager {
 
     fn remove_output_now(&self, output_id: &str) {
         if let Some(o) = self.output(output_id) {
-            let peers = self
-                .zone_of_output(output_id)
-                .and_then(|z| self.zones.lock().get(&z).map(|z| z.output_ids()))
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|p| p != output_id)
-                .collect();
+            let peers = self.zone_of_output(output_id).and_then(|z| self.zones.lock().get(&z).map(|z| z.output_ids())).unwrap_or_default().into_iter().filter(|p| p != output_id).collect();
             let mut gone = self.gone.lock();
             gone.retain(|_, g| g.at.elapsed() < COMEBACK);
             gone.insert(output_id.to_string(), Gone { volume: o.volume(), muted: o.muted(), peers, at: std::time::Instant::now() });
@@ -993,24 +998,16 @@ impl ZoneManager {
         };
         let name = match service {
             "tidal" => "TIDAL",
-            "spotify" => bail!(
-                "Spotify plays through Hearth's Spotify devices: pick this zone's device (\"Hearth – …\") in the Spotify app. Starting Spotify from Hearth comes in a later update."
-            ),
+            "spotify" => bail!("Spotify plays through Hearth's Spotify devices: pick this zone's device (\"Hearth – …\") in the Spotify app. Starting Spotify from Hearth comes in a later update."),
             _ => bail!("unknown service {service}"),
         };
         let Some((coord, followers)) = crate::output::upnp::sonos_group(&outputs) else {
             bail!("{name} can only play on Sonos speakers (they stream it with the account linked in the Sonos app); pick a Sonos zone");
         };
         // A single track plays alone; an album starts at `start`.
-        let (enqueue_uri, metadata) =
-            crate::upnp::service_enqueue(service, kind, id, title).ok_or_else(|| anyhow!("unsupported {name} item"))?;
+        let (enqueue_uri, metadata) = crate::upnp::service_enqueue(service, kind, id, title).ok_or_else(|| anyhow!("unsupported {name} item"))?;
         let start_track = if kind == "album" { start as u32 + 1 } else { 1 };
-        let ctl = crate::upnp::Ctl::PlayQueue {
-            enqueue_uri,
-            metadata,
-            start_track,
-            followers: followers.iter().map(|f| f.renderer.clone()).collect(),
-        };
+        let ctl = crate::upnp::Ctl::PlayQueue { enqueue_uri, metadata, start_track, followers: followers.iter().map(|f| f.renderer.clone()).collect() };
         let label = format!("{name} via Sonos");
         self.send(zone, Cmd::PlayExternal { label, items, start: if kind == "album" { start } else { 0 }, coordinator: coord, ctl })
     }

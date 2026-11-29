@@ -143,7 +143,13 @@ fn magnitude_at(x: &[f32], rate: f64, freq: f64, start: usize, end: usize, fade_
     let (mut s, mut c) = (0.0f64, 1.0f64);
     for i in 0..len {
         let pos = i as f64;
-        let win = if pos < tin { 0.5 - 0.5 * (PI * pos / tin).cos() } else if pos > len as f64 - tout { 0.5 - 0.5 * (PI * (len as f64 - pos) / tout).cos() } else { 1.0 };
+        let win = if pos < tin {
+            0.5 - 0.5 * (PI * pos / tin).cos()
+        } else if pos > len as f64 - tout {
+            0.5 - 0.5 * (PI * (len as f64 - pos) / tout).cos()
+        } else {
+            1.0
+        };
         let v = x[start + i] as f64 * win;
         re += v * c;
         im -= v * s;
@@ -333,11 +339,7 @@ pub fn analyse(recording: &[f32], sweep: &Sweep, smoothing: f64, cal: Option<&Ca
     // noise: the part of the response after the sweep's harmonics, well before the impulse
     let noise_end = peak.saturating_sub((0.05 * sweep.rate as f64) as usize);
     let noise_start = noise_end.saturating_sub((0.2 * sweep.rate as f64) as usize);
-    let noise = if noise_end > noise_start {
-        (ir[noise_start..noise_end].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / (noise_end - noise_start) as f64).sqrt()
-    } else {
-        0.0
-    };
+    let noise = if noise_end > noise_start { (ir[noise_start..noise_end].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / (noise_end - noise_start) as f64).sqrt() } else { 0.0 };
     let snr = 20.0 * ((ir[peak].abs() as f64) / noise.max(1e-12)).log10();
     let freqs = log_freqs(sweep.f1, sweep.f2.min(sweep.rate as f64 * 0.45), 48);
     let raw = response(&ir, peak, sweep.rate, &freqs, 15.0);
@@ -474,5 +476,4 @@ mod tests {
         assert!(analyse(&vec![0.0; 48_000 * 10], &s, 0.0, None).is_err());
         assert!(analyse(&vec![0.1; 48_000], &s, 0.0, None).is_err());
     }
-
 }

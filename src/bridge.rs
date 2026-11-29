@@ -17,10 +17,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::capture::{self, Backend, LoopRule, Source, SourceKind};
 use crate::events::{Event, EventTx};
@@ -314,22 +314,15 @@ fn config_for(r: &Registry, key: &str) -> proto::BridgeConfig {
     if let Some(on) = r.online.get(key) {
         for o in &on.devices.outputs {
             let d = saved.outputs.get(&o.dev);
-            cfg.outputs.insert(
-                o.dev.clone(),
-                proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()), device_volume: use_device_volume(r, key, o) },
-            );
+            cfg.outputs.insert(o.dev.clone(), proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()), device_volume: use_device_volume(r, key, o) });
         }
         for i in &on.devices.inputs {
             cfg.inputs.insert(i.dev.clone(), proto::InputConfig { enabled: input_enabled(saved.inputs.get(&i.dev), &i.kind) });
         }
         if on.has("display") {
             let d = &saved.display;
-            cfg.display = Some(proto::DisplayConfig {
-                on: d.on.unwrap_or(true),
-                rotate: d.rotate,
-                brightness: d.brightness.filter(|_| on.has("brightness")),
-                sleep_minutes: d.sleep_minutes.unwrap_or(0),
-            });
+            cfg.display =
+                Some(proto::DisplayConfig { on: d.on.unwrap_or(true), rotate: d.rotate, brightness: d.brightness.filter(|_| on.has("brightness")), sleep_minutes: d.sleep_minutes.unwrap_or(0) });
         }
     }
     cfg
@@ -346,9 +339,13 @@ fn use_device_volume(r: &Registry, key: &str, o: &proto::OutputDevice) -> bool {
 fn attach(o: &crate::output::Output, conn: &Arc<EndpointConn>, dev: &str, level: Option<(u32, bool)>) {
     let (conn, dev) = (conn.clone(), dev.to_string());
     let (v, m) = level.unwrap_or((o.volume(), o.muted()));
-    o.attach_volume(Box::new(move |volume, muted| {
-        let _ = conn.send(Msg::Volume(proto::Volume { dev: dev.clone(), volume, muted }));
-    }), v, m);
+    o.attach_volume(
+        Box::new(move |volume, muted| {
+            let _ = conn.send(Msg::Volume(proto::Volume { dev: dev.clone(), volume, muted }));
+        }),
+        v,
+        m,
+    );
 }
 
 fn push_config(r: &mut Registry, key: &str) {
@@ -455,7 +452,23 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
         s.version = hello.version.clone();
         s.arch = hello.arch.clone().filter(|a| valid_arch(a)).unwrap_or_default();
         s.last_seen = now_ms();
-        r.online.insert(key.clone(), Online { conn: conn.clone(), since: now_ms(), same_machine, devices: Default::default(), cards: HashMap::new(), levels: HashMap::new(), kiosk: hello.kiosk, kiosk_sent: None, features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(), activity_sent: None, update_status: None, last_control: None });
+        r.online.insert(
+            key.clone(),
+            Online {
+                conn: conn.clone(),
+                since: now_ms(),
+                same_machine,
+                devices: Default::default(),
+                cards: HashMap::new(),
+                levels: HashMap::new(),
+                kiosk: hello.kiosk,
+                kiosk_sent: None,
+                features: hello.features.iter().take(16).map(|f| f.chars().take(32).collect()).collect(),
+                activity_sent: None,
+                update_status: None,
+                last_control: None,
+            },
+        );
         persist(r, &key);
         notify(r);
         Ok(())
@@ -1118,23 +1131,25 @@ pub fn power(key: &str, action: &str) -> Result<()> {
 /// it starts). Runs on its own thread, following zone and bridge changes.
 pub fn watch_activity(zones: Arc<ZoneManager>, mut rx: tokio::sync::broadcast::Receiver<Event>) {
     let _ = ZONES.set(zones.clone());
-    let _ = std::thread::Builder::new().name("bridge-activity".into()).spawn(move || loop {
-        match rx.blocking_recv() {
-            Ok(Event::OutputsChanged) => {
-                // A screen showing this server's own card follows when its cards change.
-                let _ = with(|r| {
-                    let keys: Vec<String> = r.online.iter().filter(|(_, o)| o.kiosk && o.same_machine && o.devices.outputs.is_empty()).map(|(k, _)| k.clone()).collect();
-                    for k in keys {
-                        push_config(r, &k);
-                    }
-                    Ok(())
-                });
-                update_activity(&zones)
+    let _ = std::thread::Builder::new().name("bridge-activity".into()).spawn(move || {
+        loop {
+            match rx.blocking_recv() {
+                Ok(Event::OutputsChanged) => {
+                    // A screen showing this server's own card follows when its cards change.
+                    let _ = with(|r| {
+                        let keys: Vec<String> = r.online.iter().filter(|(_, o)| o.kiosk && o.same_machine && o.devices.outputs.is_empty()).map(|(k, _)| k.clone()).collect();
+                        for k in keys {
+                            push_config(r, &k);
+                        }
+                        Ok(())
+                    });
+                    update_activity(&zones)
+                }
+                Ok(Event::ZoneChanged { .. } | Event::ZoneRemoved { .. } | Event::BridgesChanged) => update_activity(&zones),
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => update_activity(&zones),
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
-            Ok(Event::ZoneChanged { .. } | Event::ZoneRemoved { .. } | Event::BridgesChanged) => update_activity(&zones),
-            Ok(_) => {}
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => update_activity(&zones),
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         }
     });
 }
@@ -1145,9 +1160,7 @@ fn update_activity(zones: &ZoneManager) {
         let keys: Vec<String> = r.online.iter().filter(|(_, o)| o.has("display")).map(|(k, _)| k.clone()).collect();
         for key in keys {
             let shown = shown_output(r, &key);
-            let playing = shown
-                .and_then(|o| snaps.iter().find(|z| z.outputs.iter().any(|x| x.id == o)))
-                .is_some_and(|z| z.state == crate::zone::PlayState::Playing);
+            let playing = shown.and_then(|o| snaps.iter().find(|z| z.outputs.iter().any(|x| x.id == o))).is_some_and(|z| z.state == crate::zone::PlayState::Playing);
             let on = r.online.get_mut(&key).expect("listed");
             if on.activity_sent != Some(playing) {
                 let _ = on.conn.send(Msg::Activity(proto::Activity { playing }));
@@ -1284,12 +1297,8 @@ fn proto_sha256(path: &std::path::Path) -> Option<String> {
 /// Every build in the builds folder.
 pub fn builds() -> Vec<Build> {
     let Some(dir) = BUILDS_DIR.get() else { return Vec::new() };
-    let mut archs: Vec<String> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_prefix("hearth-bridge-")?.strip_suffix(".version").map(str::to_string))
-        .collect();
+    let mut archs: Vec<String> =
+        std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("hearth-bridge-")?.strip_suffix(".version").map(str::to_string)).collect();
     archs.sort();
     archs.iter().filter_map(|a| build_for(a)).collect()
 }

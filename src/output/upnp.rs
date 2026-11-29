@@ -6,15 +6,15 @@
 //! natively instead: one coordinator receives the stream and the others join it with
 //! `x-rincon:`, so Sonos keeps them in sync itself.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 
 use super::{Output, Sink};
 use crate::audio::Format;
 use crate::clock::{self, RefClock};
-use crate::dsp::{map_channels, to_s16le, to_s24le, Linear};
+use crate::dsp::{Linear, map_channels, to_s16le, to_s24le};
 use crate::stream::Session;
 use crate::upnp::{Controller, Ctl, Renderer};
 
@@ -50,11 +50,7 @@ pub fn is_sonos(o: &Output) -> bool {
 /// Plan sinks for a zone: independent streams, except that two or more Sonos speakers share
 /// one stream through a coordinator.
 pub fn open_zone(outputs: &[Arc<Output>]) -> Vec<(Arc<Output>, Result<Box<dyn Sink>>)> {
-    let sonos: Vec<(usize, Arc<Controller>)> = outputs
-        .iter()
-        .enumerate()
-        .filter_map(|(i, o)| controller(o).filter(|c| c.renderer.is_sonos).map(|c| (i, c)))
-        .collect();
+    let sonos: Vec<(usize, Arc<Controller>)> = outputs.iter().enumerate().filter_map(|(i, o)| controller(o).filter(|c| c.renderer.is_sonos).map(|c| (i, c))).collect();
     if sonos.len() < 2 {
         return outputs.iter().map(|o| (o.clone(), o.open())).collect();
     }
@@ -148,7 +144,8 @@ impl UpnpSink {
             mapped: Vec::new(),
             resampled: Vec::new(),
             bytes: Vec::new(),
-            end_at: 0, restarts_done: 0,
+            end_at: 0,
+            restarts_done: 0,
             sync,
             poll_stop: None,
             pushed_ns: 0,
@@ -375,7 +372,7 @@ impl Sink for UpnpSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
-        use crate::signalpath::{channels_step, resample_step, Step};
+        use crate::signalpath::{Step, channels_step, resample_step};
         let mut v = Vec::new();
         if let Some(src) = self.src {
             if src.channels != OUT_CHANNELS {

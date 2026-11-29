@@ -6,12 +6,12 @@
 //! closes.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use parking_lot::Mutex;
 use tokio::sync::Notify;
@@ -169,18 +169,11 @@ fn wav_response(status: StatusCode, len: u64, body: Body) -> Response {
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
     h.insert("transferMode.dlna.org", HeaderValue::from_static("Streaming"));
-    h.insert(
-        "contentFeatures.dlna.org",
-        HeaderValue::from_static("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"),
-    );
+    h.insert("contentFeatures.dlna.org", HeaderValue::from_static("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"));
     res
 }
 
-pub async fn handler(
-    State(hub): State<Arc<StreamHub>>,
-    Path(file): Path<String>,
-    headers: axum::http::HeaderMap,
-) -> Response {
+pub async fn handler(State(hub): State<Arc<StreamHub>>, Path(file): Path<String>, headers: axum::http::HeaderMap) -> Response {
     let id = file.strip_suffix(".wav").unwrap_or(&file);
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_range_start);
     let Some(session) = hub.get(id) else {

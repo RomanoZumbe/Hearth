@@ -23,7 +23,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
@@ -145,9 +145,7 @@ fn find_browser() -> Option<String> {
 fn default_browser(audio: Audio) -> Option<String> {
     let bin = find_browser()?;
     let alsa = if audio == Audio::AlsaLoopback { "--alsa-output-device={alsa} " } else { "" };
-    Some(format!(
-        "{bin} --headless=new --no-first-run --no-default-browser-check --disable-background-networking --autoplay-policy=no-user-gesture-required --user-data-dir={{profile}} {alsa}{{url}}"
-    ))
+    Some(format!("{bin} --headless=new --no-first-run --no-default-browser-check --disable-background-networking --autoplay-policy=no-user-gesture-required --user-data-dir={{profile}} {alsa}{{url}}"))
 }
 
 /// Captures one device's sound (raw s16le stereo 48 kHz from a command) into its live input.
@@ -212,12 +210,7 @@ impl Drop for SinkCapture {
 
 /// Run a pactl subcommand; its output.
 async fn pactl(launch: &Launch, args: &str) -> Result<String> {
-    let out = tokio::process::Command::new("sh")
-        .args(["-c", &format!("{} {args}", launch.pactl)])
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| anyhow!("pactl didn't start: {e}"))?;
+    let out = tokio::process::Command::new("sh").args(["-c", &format!("{} {args}", launch.pactl)]).stdin(Stdio::null()).output().await.map_err(|e| anyhow!("pactl didn't start: {e}"))?;
     if !out.status.success() {
         bail!("pactl {}: {}", args.split_whitespace().next().unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -559,13 +552,7 @@ impl Devices {
             dev.set(|s| s.state = "starting");
             let started = Instant::now();
             let mut command = tokio::process::Command::new("sh");
-            command
-                .args(["-c", &format!("exec {cmd}")])
-                .env("PULSE_SINK", &audio.sink)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
+            command.args(["-c", &format!("exec {cmd}")]).env("PULSE_SINK", &audio.sink).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
             // the browser goes when Hearth goes (a new start gives every device a new key)
             #[cfg(target_os = "linux")]
             unsafe {

@@ -109,12 +109,7 @@ pub fn outputs(all: bool) -> Vec<DeviceEntry> {
 /// it first appears and remembered.
 pub fn inputs(all: bool) -> Vec<InputDevice> {
     if let Some(f) = fake() {
-        return f
-            .inputs
-            .into_iter()
-            .filter(|i| is_virtual(&i.id) && i.rate >= 8000 && i.rate <= 384_000 && (1..=8).contains(&i.channels))
-            .map(|i| InputDevice { fake: true, ..i })
-            .collect();
+        return f.inputs.into_iter().filter(|i| is_virtual(&i.id) && i.rate >= 8000 && i.rate <= 384_000 && (1..=8).contains(&i.channels)).map(|i| InputDevice { fake: true, ..i }).collect();
     }
     let host = cpal::default_host();
     let devices = match host.input_devices() {
@@ -224,10 +219,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn take(outputs: bool, inputs: bool, all: bool) -> Self {
-        Self {
-            outputs: if outputs { self::outputs(all) } else { Vec::new() },
-            inputs: if inputs { self::inputs(all) } else { Vec::new() },
-        }
+        Self { outputs: if outputs { self::outputs(all) } else { Vec::new() }, inputs: if inputs { self::inputs(all) } else { Vec::new() } }
     }
 
     /// Devices in `next` that aren't in `self` and the other way round. An input whose

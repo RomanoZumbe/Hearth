@@ -145,10 +145,7 @@ fn keep(scope: Scope, listen: Value) -> Result<(), Error> {
 
 fn queued_scopes() -> Result<Vec<Scope>, Error> {
     let who = kv::get(Scope::Shared, "queued")?;
-    Ok(who
-        .as_array()
-        .map(|a| a.iter().filter_map(|v| if v == "shared" { Some(Scope::Shared) } else { v.as_i64().map(Scope::User) }).collect())
-        .unwrap_or_default())
+    Ok(who.as_array().map(|a| a.iter().filter_map(|v| if v == "shared" { Some(Scope::Shared) } else { v.as_i64().map(Scope::User) }).collect()).unwrap_or_default())
 }
 
 /// How many listens were submitted (shown on the plugin's tab).

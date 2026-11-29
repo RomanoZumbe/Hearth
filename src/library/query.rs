@@ -18,7 +18,7 @@
 
 use std::fmt::Write as _;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use rusqlite::types::Value as SqlValue;
 use serde::Serialize;
 
@@ -41,7 +41,11 @@ pub enum Node {
     Or(Vec<Node>),
     Not(Box<Node>),
     /// `field` is "" for bare words.
-    Cond { field: String, op: Op, value: String },
+    Cond {
+        field: String,
+        op: Op,
+        value: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -284,16 +288,10 @@ pub fn norm_field(s: &str) -> String {
 
 fn like(v: &str, contains: bool) -> String {
     let esc = v.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_").replace('*', "%");
-    if contains && !v.contains('*') {
-        format!("%{esc}%")
-    } else {
-        esc
-    }
+    if contains && !v.contains('*') { format!("%{esc}%") } else { esc }
 }
 
-pub const FIELDS: &[&str] = &[
-    "title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path", "origin",
-];
+pub const FIELDS: &[&str] = &["title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path", "origin"];
 
 /// Parse a number with an optional unit: "96k" → 96000, "8m" (duration) → 480000 ms, "90s".
 fn number(field: &str, v: &str) -> Result<f64> {
@@ -556,10 +554,7 @@ mod tests {
             parse("genre:rock OR genre:metal -mood:sad").unwrap().unwrap(),
             Node::Or(vec![c("genre", Op::Contains, "rock"), Node::And(vec![c("genre", Op::Contains, "metal"), Node::Not(Box::new(c("mood", Op::Contains, "sad")))])])
         );
-        assert_eq!(
-            parse("(a OR b) NOT c").unwrap().unwrap(),
-            Node::And(vec![Node::Or(vec![c("", Op::Contains, "a"), c("", Op::Contains, "b")]), Node::Not(Box::new(c("", Op::Contains, "c")))])
-        );
+        assert_eq!(parse("(a OR b) NOT c").unwrap().unwrap(), Node::And(vec![Node::Or(vec![c("", Op::Contains, "a"), c("", Op::Contains, "b")]), Node::Not(Box::new(c("", Op::Contains, "c")))]));
         // lowercase "and"/"or" are words (song titles), a lone "-" is a word too
         assert_eq!(parse("rock and roll").unwrap().unwrap(), Node::And(vec![c("", Op::Contains, "rock"), c("", Op::Contains, "and"), c("", Op::Contains, "roll")]));
         assert_eq!(parse("AC/DC - live").unwrap().unwrap(), Node::And(vec![c("", Op::Contains, "AC/DC"), c("", Op::Contains, "-"), c("", Op::Contains, "live")]));
@@ -594,7 +589,7 @@ mod tests {
 // ---------- running ----------
 
 use super::collections::Playlist;
-use super::{row_album, row_track, Album, Artist, Library, Track, ALBUM_SELECT, TRACK_SELECT};
+use super::{ALBUM_SELECT, Album, Artist, Library, TRACK_SELECT, Track, row_album, row_track};
 
 #[derive(Debug, Serialize)]
 pub struct QueryResult {
@@ -629,9 +624,7 @@ impl Library {
     pub fn run_query_for(&self, q: &str, limit: u32, fav_user: i64) -> Result<std::result::Result<QueryResult, ParseError>> {
         let ast = match parse(q) {
             Ok(Some(a)) => a,
-            Ok(None) => {
-                return Ok(Ok(QueryResult { tracks: vec![], albums: vec![], artists: vec![], playlists: vec![], total_tracks: 0, total_albums: 0, plain: true, ast: None }))
-            }
+            Ok(None) => return Ok(Ok(QueryResult { tracks: vec![], albums: vec![], artists: vec![], playlists: vec![], total_tracks: 0, total_albums: 0, plain: true, ast: None })),
             Err(e) => return Ok(Err(e)),
         };
         let ctx = Ctx { fav_user, ..self.query_ctx()? };
@@ -659,18 +652,14 @@ impl Library {
         let c = self.conn.lock();
         let p = || rusqlite::params_from_iter(params.iter());
         let tracks = {
-            let mut st = c.prepare(&format!(
-                "{TRACK_SELECT} WHERE {sql} ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE, t.disc_no, t.track_no LIMIT {limit}"
-            ))?;
+            let mut st = c.prepare(&format!("{TRACK_SELECT} WHERE {sql} ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE, t.disc_no, t.track_no LIMIT {limit}"))?;
             let r = st.query_map(p(), row_track)?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
         let total_tracks: i64 = c.query_row(&format!("SELECT COUNT(*) {FROM} WHERE {sql}"), p(), |r| r.get(0))?;
         let sub = format!("SELECT t.album_id {FROM} WHERE {sql}");
         let albums = {
-            let mut st = c.prepare(&format!(
-                "{ALBUM_SELECT} WHERE al.id IN ({sub}) GROUP BY al.id ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE LIMIT 500"
-            ))?;
+            let mut st = c.prepare(&format!("{ALBUM_SELECT} WHERE al.id IN ({sub}) GROUP BY al.id ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE LIMIT 500"))?;
             let r = st.query_map(p(), row_album)?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
@@ -705,9 +694,7 @@ impl Library {
         let mut params = Vec::new();
         let sql = ctx.compile(&ast, Target::Track, &mut params)?;
         let c = self.conn.lock();
-        let mut st = c.prepare(&format!(
-            "SELECT t.id {FROM} WHERE {sql} ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE, t.disc_no, t.track_no LIMIT {max}"
-        ))?;
+        let mut st = c.prepare(&format!("SELECT t.id {FROM} WHERE {sql} ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE, t.disc_no, t.track_no LIMIT {max}"))?;
         let r = st.query_map(rusqlite::params_from_iter(params.iter()), |r| r.get(0))?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
     }

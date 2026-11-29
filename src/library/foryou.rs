@@ -63,10 +63,7 @@ impl Library {
                 let r = st.query_map(p, |r| r.get(0))?;
                 Ok(r.collect::<rusqlite::Result<_>>()?)
             };
-            let recent = ids(
-                "SELECT album_id FROM plays WHERE album_id > 0 AND (?1 IS NULL OR user_id = ?1) GROUP BY album_id ORDER BY MAX(started) DESC LIMIT 10",
-                &[&user],
-            )?;
+            let recent = ids("SELECT album_id FROM plays WHERE album_id > 0 AND (?1 IS NULL OR user_id = ?1) GROUP BY album_id ORDER BY MAX(started) DESC LIMIT 10", &[&user])?;
             let lately = ids(
                 "SELECT album_id FROM plays WHERE album_id > 0 AND (?1 IS NULL OR user_id = ?1)
                   GROUP BY album_id HAVING SUM(counted) >= 3 AND MAX(started) < ?2 ORDER BY SUM(counted) DESC, MAX(started) DESC LIMIT 10",
@@ -141,7 +138,8 @@ impl Library {
             if score <= 0.0 {
                 continue;
             }
-            let like = seed_sets.iter().map(|(a, s)| (set.iter().filter(|x| s.contains(x.as_str())).count(), *a)).max_by(|x, y| x.0.cmp(&y.0).then(y.1.cmp(x.1))).map(|x| x.1.to_string()).unwrap_or_default();
+            let like =
+                seed_sets.iter().map(|(a, s)| (set.iter().filter(|x| s.contains(x.as_str())).count(), *a)).max_by(|x, y| x.0.cmp(&y.0).then(y.1.cmp(x.1))).map(|x| x.1.to_string()).unwrap_or_default();
             scored.push((score, *id, like));
         }
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));

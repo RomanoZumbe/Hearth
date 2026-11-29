@@ -125,7 +125,7 @@ impl Sink for MpdSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signalpath::Step> {
-        use crate::signalpath::{channels_step, Step};
+        use crate::signalpath::{Step, channels_step};
         let mut v = Vec::new();
         if let Some(src) = self.src {
             if src.channels != OUT_CHANNELS {

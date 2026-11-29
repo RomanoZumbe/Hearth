@@ -8,8 +8,8 @@ pub mod net;
 pub mod null;
 pub mod upnp;
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -316,11 +316,7 @@ impl Output {
     /// Delay (ns) a measured device adds after its reported position (its calibration, when it
     /// was measured that way).
     pub fn after_position_ns(&self) -> i64 {
-        if self.latency_after_position() {
-            self.latency_ms() * 1_000_000
-        } else {
-            0
-        }
+        if self.latency_after_position() { self.latency_ms() * 1_000_000 } else { 0 }
     }
 
     /// The delay group sync lines up: measured latency, fine-tuning by ear, and what the
@@ -512,10 +508,7 @@ pub const SYNC_OFFSET_MAX: i64 = 2000;
 /// on their own can't be shifted and get 0.
 pub fn delay_plan(outputs: &[Arc<Output>], max_early_ns: i64) -> Vec<i64> {
     let target = outputs.iter().filter(|o| !o.synced).map(|o| o.effective_latency_ms()).max().unwrap_or(0).max(0);
-    outputs
-        .iter()
-        .map(|o| if o.synced { ((target - o.effective_latency_ms()) * 1_000_000).max(-max_early_ns) } else { 0 })
-        .collect()
+    outputs.iter().map(|o| if o.synced { ((target - o.effective_latency_ms()) * 1_000_000).max(-max_early_ns) } else { 0 }).collect()
 }
 
 /// Whether a zone's outputs keep together: one clock domain, or Hearth outputs plus a single
@@ -641,8 +634,7 @@ mod tests {
     fn set_range_keeps_device_level_and_clamps() {
         let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let s2 = sent.clone();
-        let o = Output::new_device("x".into(), "X".into(), OutputKind::Upnp, None, 30, Box::new(move |v, _| s2.lock().push(v)),
-            Box::new(|| anyhow::bail!("no sink")), None);
+        let o = Output::new_device("x".into(), "X".into(), OutputKind::Upnp, None, 30, Box::new(move |v, _| s2.lock().push(v)), Box::new(|| anyhow::bail!("no sink")), None);
         o.set_range(VolumeRange::new(20, 40).unwrap());
         assert_eq!((o.volume(), o.device_volume()), (50, 30));
         assert!(sent.lock().is_empty(), "level inside the range: nothing sent");

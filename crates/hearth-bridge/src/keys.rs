@@ -48,11 +48,7 @@ pub fn parse(ev: &[u8]) -> Option<Event> {
         return None;
     }
     let t = EVENT_SIZE - 8;
-    Some(Event {
-        kind: u16::from_ne_bytes([ev[t], ev[t + 1]]),
-        code: u16::from_ne_bytes([ev[t + 2], ev[t + 3]]),
-        value: i32::from_ne_bytes([ev[t + 4], ev[t + 5], ev[t + 6], ev[t + 7]]),
-    })
+    Some(Event { kind: u16::from_ne_bytes([ev[t], ev[t + 1]]), code: u16::from_ne_bytes([ev[t + 2], ev[t + 3]]), value: i32::from_ne_bytes([ev[t + 4], ev[t + 5], ev[t + 6], ev[t + 7]]) })
 }
 
 /// Something a person did (keys, buttons, wheels, knobs, touch), not sync or status reports.

@@ -11,14 +11,14 @@
 //! - `POST /api/drafts/test` (only with `HEARTH_TEST_DRAFTS=1`): a draft of generated tones
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::api::{blocking, not_found, ApiError, ApiResult, AppState};
+use crate::api::{ApiError, ApiResult, AppState, blocking, not_found};
 use crate::auth::Who;
 use crate::drafts::{self, Conflict, ImportError};
 use crate::events::Event;
@@ -48,11 +48,7 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/rips/{id}/cancel", post(rip_cancel))
         .route("/api/rips/{id}/eject", post(rip_eject))
         .route("/api/settings/ripping", get(rip_settings_get).put(rip_settings_put));
-    if std::env::var("HEARTH_TEST_DRAFTS").as_deref() == Ok("1") {
-        r.route("/api/drafts/test", post(test_draft))
-    } else {
-        r
-    }
+    if std::env::var("HEARTH_TEST_DRAFTS").as_deref() == Ok("1") { r.route("/api/drafts/test", post(test_draft)) } else { r }
 }
 
 pub fn changed(s: &AppState) {
@@ -73,17 +69,25 @@ fn shown(s: &AppState, id: i64) -> anyhow::Result<Value> {
 
 async fn list(State(s): State<AppState>) -> ApiResult<Value> {
     let s2 = s.clone();
-    Ok(Json(blocking(move || {
-        let list: Vec<Value> = s2.lib.drafts()?.into_iter().map(|d| {
-            let mut v = json!(d);
-            v["duration_ms"] = json!(d.tracks.iter().filter(|t| t.keep).map(|t| t.duration_ms).sum::<i64>());
-            v["track_count"] = json!(d.tracks.len());
-            v["recording"] = json!(crate::recorder::by_draft(d.id));
-            v.as_object_mut().unwrap().remove("tracks");
-            v
-        }).collect();
-        Ok(json!({ "drafts": list, "staging": drafts::staging(), "free": drafts::free_bytes(&drafts::staging()) }))
-    }).await?))
+    Ok(Json(
+        blocking(move || {
+            let list: Vec<Value> = s2
+                .lib
+                .drafts()?
+                .into_iter()
+                .map(|d| {
+                    let mut v = json!(d);
+                    v["duration_ms"] = json!(d.tracks.iter().filter(|t| t.keep).map(|t| t.duration_ms).sum::<i64>());
+                    v["track_count"] = json!(d.tracks.len());
+                    v["recording"] = json!(crate::recorder::by_draft(d.id));
+                    v.as_object_mut().unwrap().remove("tracks");
+                    v
+                })
+                .collect();
+            Ok(json!({ "drafts": list, "staging": drafts::staging(), "free": drafts::free_bytes(&drafts::staging()) }))
+        })
+        .await?,
+    ))
 }
 
 async fn one(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -96,7 +100,8 @@ async fn edit(State(s): State<AppState>, Path(id): Path<i64>, Json(e): Json<Draf
     let v = blocking(move || {
         s2.lib.edit_draft(id, &e)?;
         shown(&s2, id)
-    }).await?;
+    })
+    .await?;
     changed(&s);
     Ok(Json(v))
 }
@@ -147,13 +152,19 @@ async fn cover_search(State(s): State<AppState>, Path(id): Path<i64>, Query(q): 
         let sources: Vec<String> = q.sources.as_deref().unwrap_or("").split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
         let token = lib.discogs_token();
         Ok(crate::covers::search(artist.trim(), album.trim(), &sources, token.as_deref()))
-    }).await?;
-    let results: Vec<Value> = res.results.iter().enumerate().map(|(n, c)| {
-        let mut v = json!(c);
-        v["n"] = json!(n);
-        v["thumb"] = json!(format!("/api/covers/search/{}/{n}/thumb", res.token));
-        v
-    }).collect();
+    })
+    .await?;
+    let results: Vec<Value> = res
+        .results
+        .iter()
+        .enumerate()
+        .map(|(n, c)| {
+            let mut v = json!(c);
+            v["n"] = json!(n);
+            v["thumb"] = json!(format!("/api/covers/search/{}/{n}/thumb", res.token));
+            v
+        })
+        .collect();
     Ok(Json(json!({ "token": res.token, "results": results, "errors": res.errors })))
 }
 
@@ -169,7 +180,8 @@ async fn cover_pick(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Jso
         let c = crate::covers::candidate(&b.token, b.n).ok_or_else(|| anyhow::anyhow!("that search result has expired; search again"))?;
         let (data, _) = crate::covers::fetch_image(&c.full, crate::library::covers::MAX_COVER).map_err(|e| anyhow::anyhow!("couldn't download the cover from {}: {e:#}", c.source))?;
         drafts::set_cover(&lib, id, &data)
-    }).await?;
+    })
+    .await?;
     changed(&s);
     Ok(Json(json!({ "v": v })))
 }
@@ -180,11 +192,9 @@ async fn audio(State(s): State<AppState>, Path((id, track)): Path<(i64, i64)>, r
         let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
         let t = d.tracks.iter().find(|t| t.id == track).ok_or_else(|| anyhow::anyhow!("no such track"))?;
         Ok(drafts::draft_dir(id).join(&t.file))
-    }).await?;
-    let res = tower_http::services::ServeFile::new_with_mime(path, &"audio/flac".parse().unwrap())
-        .try_call(req)
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    })
+    .await?;
+    let res = tower_http::services::ServeFile::new_with_mime(path, &"audio/flac".parse().unwrap()).try_call(req).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(res.map(axum::body::Body::new).into_response())
 }
 
@@ -202,7 +212,8 @@ async fn musicbrainz(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Js
         let mut v = shown(&s2, id)?;
         v["matched"] = json!(n);
         Ok(v)
-    }).await?;
+    })
+    .await?;
     changed(&s);
     Ok(Json(v))
 }
@@ -310,10 +321,13 @@ struct WaveQuery {
 
 async fn waveform(State(s): State<AppState>, Path(id): Path<i64>, Query(q): Query<WaveQuery>) -> ApiResult<Value> {
     let lib = s.lib.clone();
-    Ok(Json(json!(blocking(move || {
-        let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
-        drafts::waveform(&d, q.from, q.to, q.n.unwrap_or(1200))
-    }).await?)))
+    Ok(Json(json!(
+        blocking(move || {
+            let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
+            drafts::waveform(&d, q.from, q.to, q.n.unwrap_or(1200))
+        })
+        .await?
+    )))
 }
 
 #[derive(Deserialize)]
@@ -326,7 +340,8 @@ async fn parts_put(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
     let v = blocking(move || {
         drafts::set_parts(&s2.lib, id, &b.parts)?;
         shown(&s2, id)
-    }).await?;
+    })
+    .await?;
     changed(&s);
     Ok(Json(v))
 }
@@ -349,11 +364,9 @@ async fn session_audio(State(s): State<AppState>, Path(id): Path<i64>, req: axum
     let path = blocking(move || {
         let d = lib.draft(id)?.ok_or_else(|| anyhow::anyhow!("no such draft"))?;
         drafts::session_path(&d).ok_or_else(|| anyhow::anyhow!("no such recording for this draft"))
-    }).await?;
-    let res = tower_http::services::ServeFile::new_with_mime(path, &"audio/flac".parse().unwrap())
-        .try_call(req)
-        .await
-        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    })
+    .await?;
+    let res = tower_http::services::ServeFile::new_with_mime(path, &"audio/flac".parse().unwrap()).try_call(req).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(res.map(axum::body::Body::new).into_response())
 }
 
@@ -448,7 +461,8 @@ async fn test_draft(State(s): State<AppState>, axum::Extension(who): axum::Exten
             s2.lib.set_draft_owner(id, owner)?;
         }
         shown(&s2, id)
-    }).await?;
+    })
+    .await?;
     changed(&s);
     Ok(Json(v))
 }

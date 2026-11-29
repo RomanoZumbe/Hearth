@@ -1,15 +1,15 @@
 //! Server side of the Hearth endpoint protocol: accepts endpoint connections, answers
 //! discovery broadcasts and time-sync requests, and exposes each endpoint as an output.
 
+use std::collections::HashMap;
 use std::io::{BufReader, BufWriter, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, bounded};
 
 use crate::capture::{self, Backend, LoopRule, Source};
 use crate::clock;
@@ -179,14 +179,7 @@ fn live() -> &'static parking_lot::Mutex<HashMap<String, Arc<EndpointConn>>> {
 /// Run an endpoint after its Hello, whatever the transport: registers its output (and system
 /// audio source), answers time requests and status, and cleans up when `next` fails (the
 /// transport closed) or the connection was replaced.
-pub fn serve(
-    hello: proto::Hello,
-    conn: Arc<EndpointConn>,
-    zones: &ZoneManager,
-    server_name: &str,
-    peer: &str,
-    next: impl FnMut() -> Result<Msg>,
-) -> Result<()> {
+pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, server_name: &str, peer: &str, next: impl FnMut() -> Result<Msg>) -> Result<()> {
     serve_with(hello, conn, zones, server_name, peer, next, None)
 }
 
@@ -237,13 +230,7 @@ fn serve_with(
     }
     let capture_id = output_id.clone();
     let capture = hello.capture.then(|| {
-        let src = Source::new(
-            capture_id.clone(),
-            format!("{} system audio", hello.name),
-            hello.name.clone(),
-            LoopRule::Output(output_id.clone()),
-            Box::new(EndpointCapture { conn: conn.clone() }),
-        );
+        let src = Source::new(capture_id.clone(), format!("{} system audio", hello.name), hello.name.clone(), LoopRule::Output(output_id.clone()), Box::new(EndpointCapture { conn: conn.clone() }));
         capture::register(src.clone());
         src
     });
@@ -303,9 +290,7 @@ struct EndpointCapture {
 
 impl Backend for EndpointCapture {
     fn start(&self, _src: Arc<Source>) -> Result<()> {
-        self.conn
-            .send(Msg::CaptureStart { rate: capture::RATE, channels: capture::CHANNELS })
-            .map_err(|e| anyhow::anyhow!("endpoint {} unreachable: {e}", self.conn.name))
+        self.conn.send(Msg::CaptureStart { rate: capture::RATE, channels: capture::CHANNELS }).map_err(|e| anyhow::anyhow!("endpoint {} unreachable: {e}", self.conn.name))
     }
     fn stop(&self) {
         let _ = self.conn.send(Msg::CaptureStop);
@@ -314,8 +299,7 @@ impl Backend for EndpointCapture {
 
 /// `name`, or `name 2`, `name 3`, … if another output already has it.
 fn unique_name(zones: &ZoneManager, own_id: &str, name: &str) -> String {
-    let taken: std::collections::HashSet<String> =
-        zones.output_entries().into_iter().filter(|e| e.info.id != own_id).map(|e| e.info.name).collect();
+    let taken: std::collections::HashSet<String> = zones.output_entries().into_iter().filter(|e| e.info.id != own_id).map(|e| e.info.name).collect();
     if !taken.contains(name) {
         return name.to_string();
     }

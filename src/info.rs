@@ -6,11 +6,11 @@
 //! * News: recent and upcoming releases from MusicBrainz, plus headlines from a Google News
 //!   RSS search for the artist's name (only when `artist_news` is enabled).
 
-use anyhow::{anyhow, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
 
-use crate::library::{art_key, Library};
-use crate::metadata::{self, enc, Client};
+use crate::library::{Library, art_key};
+use crate::metadata::{self, Client, enc};
 
 const INFO_TTL: i64 = 30 * 24 * 3600;
 const MISSING_TTL: i64 = 3 * 24 * 3600;
@@ -23,36 +23,18 @@ pub fn lang(raw: Option<&str>) -> String {
 }
 
 fn wikidata_qid(rels: &Value) -> Option<String> {
-    rels["relations"]
-        .as_array()?
-        .iter()
-        .filter(|r| r["type"] == "wikidata")
-        .filter_map(|r| r["url"]["resource"].as_str())
-        .filter_map(|u| u.rsplit('/').next())
-        .next()
-        .map(str::to_string)
+    rels["relations"].as_array()?.iter().filter(|r| r["type"] == "wikidata").filter_map(|r| r["url"]["resource"].as_str()).filter_map(|u| u.rsplit('/').next()).next().map(str::to_string)
 }
 
 fn genres(v: &Value) -> Vec<String> {
-    let mut g: Vec<(i64, String)> = v["genres"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| Some((x["count"].as_i64().unwrap_or(0), x["name"].as_str()?.to_string())))
-        .collect();
+    let mut g: Vec<(i64, String)> = v["genres"].as_array().into_iter().flatten().filter_map(|x| Some((x["count"].as_i64().unwrap_or(0), x["name"].as_str()?.to_string()))).collect();
     g.sort_by(|a, b| b.0.cmp(&a.0));
     g.into_iter().take(6).map(|(_, n)| n).collect()
 }
 
 /// Wikipedia summary for a Wikidata item, in `lang` or English.
 fn wikipedia(client: &Client, qid: &str, lang: &str) -> Option<Value> {
-    let wd = client
-        .json(&format!(
-            "https://www.wikidata.org/w/api.php?action=wbgetentities&ids={}&props=sitelinks&sitefilter={}wiki|enwiki&format=json",
-            enc(qid),
-            lang
-        ))
-        .ok()?;
+    let wd = client.json(&format!("https://www.wikidata.org/w/api.php?action=wbgetentities&ids={}&props=sitelinks&sitefilter={}wiki|enwiki&format=json", enc(qid), lang)).ok()?;
     let links = &wd["entities"][qid]["sitelinks"];
     let (wl, title) = [lang, "en"].iter().find_map(|l| links[format!("{l}wiki")]["title"].as_str().map(|t| (l.to_string(), t.to_string())))?;
     let s = client.json(&format!("https://{wl}.wikipedia.org/api/rest_v1/page/summary/{}", enc(&title.replace(' ', "_")))).ok()?;

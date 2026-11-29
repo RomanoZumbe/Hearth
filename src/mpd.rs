@@ -12,8 +12,8 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use anyhow::{Context, Result, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::output::mpd::MpdSink;
 use crate::output::{Output, OutputKind, Sink};
@@ -139,10 +139,7 @@ impl MpdPlayer {
         let label = name.clone();
         let current: Arc<parking_lot::Mutex<Option<String>>> = Default::default();
         let (pw, cur) = (password.clone(), current.clone());
-        std::thread::Builder::new()
-            .name(thread_name)
-            .spawn(move || control_loop(&label, addr, pw.as_deref(), rx, cur))
-            .expect("spawn mpd controller");
+        std::thread::Builder::new().name(thread_name).spawn(move || control_loop(&label, addr, pw.as_deref(), rx, cur)).expect("spawn mpd controller");
         Arc::new(Self { name, addr, password, current, hub, base_url, tx })
     }
 
@@ -451,15 +448,7 @@ fn probe_all(cands: &mut HashMap<String, Candidate>, zones: &Arc<ZoneManager>, h
     cands.retain(|k, c| k.starts_with("cfg:") || c.registered.is_some() || !c.addrs.is_empty());
 }
 
-fn register(
-    name: &str,
-    addr: SocketAddr,
-    password: Option<String>,
-    p: &Probe,
-    zones: &Arc<ZoneManager>,
-    hub: &Arc<StreamHub>,
-    http_port: u16,
-) -> Result<String> {
+fn register(name: &str, addr: SocketAddr, password: Option<String>, p: &Probe, zones: &Arc<ZoneManager>, hub: &Arc<StreamHub>, http_port: u16) -> Result<String> {
     let host = crate::upnp::local_ip_for(addr.ip()).ok_or_else(|| anyhow!("no route to {}", addr.ip()))?;
     let base_url = match host {
         IpAddr::V4(v4) => format!("http://{v4}:{http_port}"),

@@ -26,7 +26,7 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use parking_lot::Mutex;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::auth::Who;
@@ -74,10 +74,7 @@ pub struct Info {
 pub fn info(zone: &str) -> Option<Info> {
     let g = sessions().lock();
     let s = g.get(zone).filter(|s| !s.members.is_empty())?;
-    Some(Info {
-        host: s.members[0].id,
-        members: s.members.iter().enumerate().map(|(i, m)| MemberInfo { id: m.id, name: m.name.clone(), host: i == 0, joined: m.joined }).collect(),
-    })
+    Some(Info { host: s.members[0].id, members: s.members.iter().enumerate().map(|(i, m)| MemberInfo { id: m.id, name: m.name.clone(), host: i == 0, joined: m.joined }).collect() })
 }
 
 /// The host of a zone's session (whose EQ applies).
@@ -186,10 +183,13 @@ pub fn sweep(zones: &ZoneManager) {
     let mut touched = Vec::new();
     // the zones' states first: a snapshot asks the zone, which asks this module (no lock held)
     let ids: Vec<String> = sessions().lock().keys().cloned().collect();
-    let stopped_now: HashMap<String, bool> = ids.into_iter().map(|z| {
-        let stopped = zones.snapshot(&z).is_none_or(|snap| snap.state == PlayState::Stopped);
-        (z, stopped)
-    }).collect();
+    let stopped_now: HashMap<String, bool> = ids
+        .into_iter()
+        .map(|z| {
+            let stopped = zones.snapshot(&z).is_none_or(|snap| snap.state == PlayState::Stopped);
+            (z, stopped)
+        })
+        .collect();
     {
         let mut g = sessions().lock();
         for (z, sess) in g.iter_mut() {

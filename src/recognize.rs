@@ -49,11 +49,30 @@ type Notify = Box<dyn Fn(&str) + Send + Sync>;
 
 /// What the listening history learns (see `crate::library::history`).
 pub enum HistoryEvent {
-    Started { input_id: String, title: String, artist: String, album: String, source: String, player: Option<String>, mbid: Option<String>, at: i64 },
+    Started {
+        input_id: String,
+        title: String,
+        artist: String,
+        album: String,
+        source: String,
+        player: Option<String>,
+        mbid: Option<String>,
+        at: i64,
+    },
     /// The open entry was a wrong guess: remove it.
-    Discard { input_id: String },
-    Art { input_id: String, hash: u64, mime: &'static str, data: Vec<u8> },
-    Ended { input_id: String, at: i64 },
+    Discard {
+        input_id: String,
+    },
+    Art {
+        input_id: String,
+        hash: u64,
+        mime: &'static str,
+        data: Vec<u8>,
+    },
+    Ended {
+        input_id: String,
+        at: i64,
+    },
 }
 type History = Box<dyn Fn(HistoryEvent) + Send + Sync>;
 static HISTORY: OnceLock<History> = OnceLock::new();
@@ -83,20 +102,22 @@ const IDLE: Duration = Duration::from_secs(600);
 pub fn init(on_change: Notify) {
     let _ = NOTIFY.set(on_change);
     // reports run out on their own: tell the zones when one does
-    let _ = std::thread::Builder::new().name("recognize-expiry".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(5) / scale().min(10));
-        let gone: Vec<String> = {
-            let mut st = STORE.lock();
-            let Some(map) = st.as_mut() else { continue };
-            let gone: Vec<String> = map.iter().filter(|(_, e)| expired(e)).map(|(k, _)| k.clone()).collect();
-            for k in &gone {
-                map.remove(k);
+    let _ = std::thread::Builder::new().name("recognize-expiry".into()).spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(5) / scale().min(10));
+            let gone: Vec<String> = {
+                let mut st = STORE.lock();
+                let Some(map) = st.as_mut() else { continue };
+                let gone: Vec<String> = map.iter().filter(|(_, e)| expired(e)).map(|(k, _)| k.clone()).collect();
+                for k in &gone {
+                    map.remove(k);
+                }
+                gone
+            };
+            for k in gone {
+                history(HistoryEvent::Ended { input_id: k.clone(), at: now_ms() });
+                notify(&k);
             }
-            gone
-        };
-        for k in gone {
-            history(HistoryEvent::Ended { input_id: k.clone(), at: now_ms() });
-            notify(&k);
         }
     });
 }
@@ -159,12 +180,7 @@ pub fn set(input_id: &str, m: InputMeta) {
         mbid: m.mbid.filter(|s| s.len() <= 64),
     };
     // the cover: sent along, or fetched from its address (cached)
-    let sent_art = m
-        .art
-        .as_deref()
-        .and_then(hearth_core::b64::decode)
-        .filter(|d| d.len() <= MAX_ART)
-        .and_then(|d| crate::library::covers::cover_type(&d).map(|t| (d, t)));
+    let sent_art = m.art.as_deref().and_then(hearth_core::b64::decode).filter(|d| d.len() <= MAX_ART).and_then(|d| crate::library::covers::cover_type(&d).map(|t| (d, t)));
     let mut fetch = None;
     let mut events = Vec::new();
     {
@@ -209,8 +225,13 @@ pub fn set(input_id: &str, m: InputMeta) {
             }
         }
         let changed = prev.as_ref().is_none_or(|p| {
-            p.meta.title != meta.title || p.meta.artist != meta.artist || p.meta.album != meta.album || p.meta.playing != meta.playing || p.art_v != art_v
-                || p.meta.duration_ms != meta.duration_ms || p.meta.position_ms.unwrap_or(0).abs_diff(meta.position_ms.unwrap_or(0)) > 0
+            p.meta.title != meta.title
+                || p.meta.artist != meta.artist
+                || p.meta.album != meta.album
+                || p.meta.playing != meta.playing
+                || p.art_v != art_v
+                || p.meta.duration_ms != meta.duration_ms
+                || p.meta.position_ms.unwrap_or(0).abs_diff(meta.position_ms.unwrap_or(0)) > 0
         });
         map.insert(input_id.to_string(), Entry { meta, art, art_v, updated: Instant::now(), since_ms });
         drop(st);
@@ -357,13 +378,7 @@ mod tests {
     use super::*;
 
     fn entry(playing: bool, duration_ms: Option<u64>, position_ms: u64, age: Duration) -> Entry {
-        Entry {
-            meta: InputMeta { title: "x".into(), playing, duration_ms, position_ms: Some(position_ms), ..Default::default() },
-            art: None,
-            art_v: 0,
-            updated: Instant::now() - age,
-            since_ms: 0,
-        }
+        Entry { meta: InputMeta { title: "x".into(), playing, duration_ms, position_ms: Some(position_ms), ..Default::default() }, art: None, art_v: 0, updated: Instant::now() - age, since_ms: 0 }
     }
 
     #[test]
@@ -380,7 +395,19 @@ mod tests {
 
     #[test]
     fn set_get_clear() {
-        set("bi:test:system", InputMeta { dev: "system".into(), title: " Song ".into(), artist: "Band".into(), playing: false, position_ms: Some(1000), duration_ms: Some(0), art_url: Some("ftp://x".into()), ..Default::default() });
+        set(
+            "bi:test:system",
+            InputMeta {
+                dev: "system".into(),
+                title: " Song ".into(),
+                artist: "Band".into(),
+                playing: false,
+                position_ms: Some(1000),
+                duration_ms: Some(0),
+                art_url: Some("ftp://x".into()),
+                ..Default::default()
+            },
+        );
         let s = get("bi:test:system").unwrap();
         assert_eq!((s.title.as_str(), s.duration_ms, s.position_ms, s.art_url.is_none()), ("Song", None, Some(1000), true));
         set("bi:test:system", InputMeta { dev: "system".into(), art: Some(hearth_core::b64::encode(b"not a picture")), title: "Song".into(), ..Default::default() });

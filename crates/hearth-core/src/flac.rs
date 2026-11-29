@@ -6,7 +6,7 @@
 //! LPC. The decoder reads exactly these subframe types (it rejects LPC). Frames are checked
 //! against symphonia's FLAC decoder in the tests.
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{Result, bail, ensure};
 
 pub const BITS: u32 = 24;
 const MAX_BLOCK: usize = 65535;
@@ -311,9 +311,8 @@ pub fn encode(samples: &[f32], channels: usize, rate: u32, sample_number: u64) -
     let mut start = 0;
     while start < frames {
         let n = (frames - start).min(MAX_BLOCK);
-        let ch: Vec<Vec<i64>> = (0..channels)
-            .map(|c| (start..start + n).map(|i| (samples[i * channels + c].clamp(-1.0, 1.0) * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i64).collect())
-            .collect();
+        let ch: Vec<Vec<i64>> =
+            (0..channels).map(|c| (start..start + n).map(|i| (samples[i * channels + c].clamp(-1.0, 1.0) * 8_388_608.0).round().clamp(-8_388_608.0, 8_388_607.0) as i64).collect()).collect();
         out = encode_frame(out, &ch, rate, BITS, Number::Sample(sample_number + start as u64), &mut scratch);
         start += n;
     }
@@ -363,13 +362,16 @@ pub(crate) fn encode_frame(out: Vec<u8>, ch: &[Vec<i64>], rate: u32, bits: u32, 
     let (rc, rate_extra) = rate_code(rate);
     w.put(4, rc);
     w.put(4, assignment);
-    w.put(3, match bps {
-        8 => 0b001,
-        12 => 0b010,
-        16 => 0b100,
-        20 => 0b101,
-        _ => 0b110,
-    });
+    w.put(
+        3,
+        match bps {
+            8 => 0b001,
+            12 => 0b010,
+            16 => 0b100,
+            20 => 0b101,
+            _ => 0b110,
+        },
+    );
     w.put(1, 0);
     utf8_number(&mut w, n);
     if bs_code.is_none() {
@@ -557,11 +559,7 @@ mod tests {
                 let t = (i / channels) as f32 / 48_000.0;
                 let c = (i % channels) as f32;
                 let v = 0.3 * (t * 440.0 * std::f32::consts::TAU + c).sin() + 0.1 * (t * 3_100.0 * std::f32::consts::TAU).sin() + ((seed >> 9) as f32 / 8_388_608.0 - 1.0) * 0.001;
-                if bits16 {
-                    (v * 32768.0).round() / 32768.0
-                } else {
-                    v
-                }
+                if bits16 { (v * 32768.0).round() / 32768.0 } else { v }
             })
             .collect()
     }
@@ -611,7 +609,12 @@ mod tests {
             let t = std::time::Instant::now();
             let size: usize = src.chunks(chunk).enumerate().map(|(i, c)| encode(c, 2, rate, (i * chunk / 2) as u64).len()).sum();
             let secs = src.len() as f64 / 2.0 / rate as f64;
-            println!("{path}: {:.0}% of s16, {:.0}% of s24, {:.0}x realtime", 100.0 * size as f64 / (src.len() * 2) as f64, 100.0 * size as f64 / (src.len() * 3) as f64, secs / t.elapsed().as_secs_f64());
+            println!(
+                "{path}: {:.0}% of s16, {:.0}% of s24, {:.0}x realtime",
+                100.0 * size as f64 / (src.len() * 2) as f64,
+                100.0 * size as f64 / (src.len() * 3) as f64,
+                secs / t.elapsed().as_secs_f64()
+            );
         }
     }
 
@@ -661,8 +664,8 @@ mod tests {
     #[test]
     fn symphonia_decodes_our_frames() {
         use symphonia::core::codecs::audio::AudioDecoderOptions;
-        use symphonia::core::formats::probe::Hint;
         use symphonia::core::formats::FormatOptions;
+        use symphonia::core::formats::probe::Hint;
         use symphonia::core::io::MediaSourceStream;
         use symphonia::core::meta::MetadataOptions;
 
@@ -691,9 +694,7 @@ mod tests {
         hint.with_extension("flac");
         let mut format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).unwrap();
         let track = format.default_track(symphonia::core::formats::TrackType::Audio).unwrap().clone();
-        let mut dec = symphonia::default::get_codecs()
-            .make_audio_decoder(track.codec_params.as_ref().unwrap().audio().unwrap(), &AudioDecoderOptions::default())
-            .unwrap();
+        let mut dec = symphonia::default::get_codecs().make_audio_decoder(track.codec_params.as_ref().unwrap().audio().unwrap(), &AudioDecoderOptions::default()).unwrap();
         let mut got: Vec<f32> = Vec::new();
         while let Ok(Some(packet)) = format.next_packet() {
             let buf = dec.decode(&packet).unwrap();

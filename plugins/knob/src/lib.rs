@@ -448,7 +448,13 @@ fn turned(handle: u32, k: &mut Knob, steps: i64, speed: f64, seq: i64, zones: &[
         update(handle, k, zones, false);
     }
     let step = settings()["step"].as_f64().unwrap_or(2.0).clamp(1.0, 10.0) as i64;
-    let mult = if speed >= 12.0 { 3 } else if speed >= 6.0 { 2 } else { 1 };
+    let mult = if speed >= 12.0 {
+        3
+    } else if speed >= 6.0 {
+        2
+    } else {
+        1
+    };
     let delta = (steps * step * mult).clamp(-10, 10);
     // from the zone's volume now (someone else may have changed it since), the last known as
     // a fallback
@@ -537,10 +543,15 @@ fn scan() {
             }
         }
     }
-    let handles: Vec<(u32, u64)> = with_state(|s| s.knobs.iter_mut().map(|(h, k)| {
-        k.ping += 1;
-        (*h, k.ping)
-    }).collect());
+    let handles: Vec<(u32, u64)> = with_state(|s| {
+        s.knobs
+            .iter_mut()
+            .map(|(h, k)| {
+                k.ping += 1;
+                (*h, k.ping)
+            })
+            .collect()
+    });
     for (h, n) in handles {
         send(h, &json!({ "t": "ping", "n": n }));
     }
@@ -549,11 +560,7 @@ fn scan() {
 /// What the plugin's tab in Settings shows (kept in its shared storage).
 fn write_status() {
     let knobs: Vec<Value> = with_state(|s| s.knobs.values().map(|k| json!({ "device": k.device, "fw": k.fw, "id": k.id, "zone": k.zone_id })).collect());
-    let _ = kv::set(
-        Scope::Shared,
-        "status",
-        &json!({ "knobs": knobs, "firmware": { "version": FIRMWARE_VERSION, "size": FIRMWARE.len(), "available": !FIRMWARE.is_empty() } }),
-    );
+    let _ = kv::set(Scope::Shared, "status", &json!({ "knobs": knobs, "firmware": { "version": FIRMWARE_VERSION, "size": FIRMWARE.len(), "available": !FIRMWARE.is_empty() } }));
 }
 
 /// Update a knob's firmware with the build this plugin carries. Only reached through the

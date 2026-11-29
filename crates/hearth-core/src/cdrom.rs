@@ -14,7 +14,12 @@ pub fn devices() -> Vec<PathBuf> {
         return list.split(',').map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from).collect();
     }
     let mut v: Vec<PathBuf> = std::fs::read_dir("/dev")
-        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sr") && n.len() > 2 && n[2..].chars().all(|c| c.is_ascii_digit()))).collect())
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sr") && n.len() > 2 && n[2..].chars().all(|c| c.is_ascii_digit())))
+                .collect()
+        })
         .unwrap_or_default();
     v.sort();
     v

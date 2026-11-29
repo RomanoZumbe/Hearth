@@ -9,9 +9,9 @@
 
 use axum::extract::{Query, State};
 use axum::{Extension, Json};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::api::{ApiResult, AppState};
 use crate::auth::Who;
@@ -141,10 +141,7 @@ pub async fn list(State(s): State<AppState>, Extension(who): Extension<Who>, Que
     let all = who.is_admin();
     let mut out = Vec::new();
     for e in query(settings, &q).map_err(crate::api::ApiError::from)? {
-        let ok = all
-            || e.zone_id.is_some()
-            || (me.is_some() && e.user_id == me)
-            || e.playlist_id.is_some_and(|p| visible.contains(&p));
+        let ok = all || e.zone_id.is_some() || (me.is_some() && e.user_id == me) || e.playlist_id.is_some_and(|p| visible.contains(&p));
         if ok {
             out.push(e);
             if out.len() >= limit {

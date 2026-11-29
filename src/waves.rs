@@ -225,7 +225,7 @@ pub fn asset(themes_dir: &Path, id: &str, name: &str) -> Option<(Vec<u8>, &'stat
 // Only `custom-…` wave themes can be written or removed; files are always written from
 // checked values, never copied from the request.
 
-pub use crate::themes::{EditError, CUSTOM_PREFIX};
+pub use crate::themes::{CUSTOM_PREFIX, EditError};
 
 pub fn is_custom(id: &str) -> bool {
     id.len() > CUSTOM_PREFIX.len() && id.starts_with(CUSTOM_PREFIX) && themefile::valid_id(id)

@@ -1,6 +1,6 @@
 //! Internet radio directory via the community-run Radio Browser API (no key needed).
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,10 +22,7 @@ pub struct Station {
 fn servers() -> Vec<String> {
     match std::env::var("HEARTH_RADIO_API") {
         Ok(u) => vec![u],
-        Err(_) => ["https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://fi1.api.radio-browser.info"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        Err(_) => ["https://de1.api.radio-browser.info", "https://de2.api.radio-browser.info", "https://fi1.api.radio-browser.info"].iter().map(|s| s.to_string()).collect(),
     }
 }
 
@@ -56,13 +53,7 @@ fn get(path_query: &str) -> Result<Vec<Station>> {
             Ok(mut res) if res.status().is_success() => {
                 let v: Value = serde_json::from_str(&res.body_mut().read_to_string()?)?;
                 // Radio Browser lists HLS (.m3u8) streams too; Hearth plays plain HTTP streams only.
-                return Ok(v
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(station_from)
-                    .filter(|s| !s.url.to_lowercase().contains(".m3u8") && s.codec.as_deref() != Some("UNKNOWN"))
-                    .collect());
+                return Ok(v.as_array().into_iter().flatten().filter_map(station_from).filter(|s| !s.url.to_lowercase().contains(".m3u8") && s.codec.as_deref() != Some("UNKNOWN")).collect());
             }
             Ok(res) => last = Some(anyhow::anyhow!("radio directory HTTP {}", res.status())),
             Err(e) => last = Some(e.into()),
@@ -89,8 +80,11 @@ mod tests {
 
     #[test]
     fn maps_station() {
-        let v: Value = serde_json::from_str(r#"{"stationuuid": "u1", "name": " Radio X ", "url": "http://a/pls",
-            "url_resolved": "http://a/stream.mp3", "favicon": "", "countrycode": "DE", "codec": "MP3", "bitrate": 128, "tags": "rock"}"#).unwrap();
+        let v: Value = serde_json::from_str(
+            r#"{"stationuuid": "u1", "name": " Radio X ", "url": "http://a/pls",
+            "url_resolved": "http://a/stream.mp3", "favicon": "", "countrycode": "DE", "codec": "MP3", "bitrate": 128, "tags": "rock"}"#,
+        )
+        .unwrap();
         let s = station_from(&v).unwrap();
         assert_eq!((s.name.as_str(), s.url.as_str(), s.bitrate), ("Radio X", "http://a/stream.mp3", Some(128)));
         assert!(s.favicon.is_none());

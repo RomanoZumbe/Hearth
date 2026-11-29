@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
@@ -120,11 +120,7 @@ pub struct ServiceStatus {
 }
 
 pub(crate) fn http() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .http_status_as_error(false)
-        .build()
-        .into()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into()
 }
 
 pub fn user_agent() -> String {
@@ -361,11 +357,7 @@ impl Services {
             }
             return Ok(self.spotify_provider.clone());
         }
-        self.providers
-            .read()
-            .get(&service)
-            .map(|(_, p)| p.clone())
-            .ok_or_else(|| anyhow!("{} is not set up (Settings → Streaming services)", service.name()))
+        self.providers.read().get(&service).map(|(_, p)| p.clone()).ok_or_else(|| anyhow!("{} is not set up (Settings → Streaming services)", service.name()))
     }
 
     pub fn configured(&self) -> Vec<Service> {

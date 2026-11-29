@@ -22,16 +22,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::cdtoc::{self, Toc};
 use crate::drafts;
 use crate::events::{Event, EventTx};
-use crate::library::drafts::{NewDraft, NewTrack};
 use crate::library::Library;
+use crate::library::drafts::{NewDraft, NewTrack};
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -810,7 +810,10 @@ fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
             tracing::warn!("AccurateRip: {e:#}");
             None
         });
-        let releases_v: Vec<Value> = releases.iter().map(|r| json!({ "id": r.id, "title": r.title, "artist": r.artist, "date": r.date, "country": r.country, "disc": r.disc, "discs": r.discs, "tracks": r.tracks.len() })).collect();
+        let releases_v: Vec<Value> = releases
+            .iter()
+            .map(|r| json!({ "id": r.id, "title": r.title, "artist": r.artist, "date": r.date, "country": r.country, "disc": r.disc, "discs": r.discs, "tracks": r.tracks.len() }))
+            .collect();
         lib.set_draft_extra(draft, &json!({ "discid": discid, "toc": cdtoc::musicbrainz_toc(&toc), "accuraterip": ar.is_some(), "releases": releases_v, "drive": name }))?;
         // the tracks
         let dir = drafts::draft_dir(draft);

@@ -254,11 +254,8 @@ pub fn fir_from_upload(name: &str, bytes: &[u8]) -> Result<Fir, String> {
         return from_cfg(cfg_name, &String::from_utf8_lossy(cfg), &files);
     }
     // one WAV per rate: 48 kHz, else the closest
-    let mut wavs: Vec<(String, Wav, Vec<u8>)> = files
-        .iter()
-        .filter(|(n, _)| n.to_ascii_lowercase().ends_with(".wav"))
-        .filter_map(|(n, d)| read_wav(d).ok().map(|w| (n.clone(), w, d.clone())))
-        .collect();
+    let mut wavs: Vec<(String, Wav, Vec<u8>)> =
+        files.iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with(".wav")).filter_map(|(n, d)| read_wav(d).ok().map(|w| (n.clone(), w, d.clone()))).collect();
     if wavs.is_empty() {
         return Err("the zip holds no WAV files".into());
     }
@@ -290,12 +287,14 @@ fn from_cfg(cfg_name: &str, text: &str, files: &[(String, Vec<u8>)]) -> Result<F
         rest = &rest[4..];
         let fidx: usize = idx.split_whitespace().next().and_then(|t| t.parse().ok()).unwrap_or(0);
         let pairs = |s: &str| -> Vec<(usize, f64)> {
-            s.split_whitespace().filter_map(|t| {
-                let v: f64 = t.parse().ok()?;
-                let ch = v.trunc() as usize;
-                let g = v.fract();
-                Some((ch, if g == 0.0 { 1.0 } else { g * 10.0 }))
-            }).collect()
+            s.split_whitespace()
+                .filter_map(|t| {
+                    let v: f64 = t.parse().ok()?;
+                    let ch = v.trunc() as usize;
+                    let g = v.fract();
+                    Some((ch, if g == 0.0 { 1.0 } else { g * 10.0 }))
+                })
+                .collect()
         };
         let (i, o) = (pairs(inw), pairs(outw));
         if i.len() != 1 || o.len() != 1 || i[0].0 != o[0].0 || i[0].0 >= outs {

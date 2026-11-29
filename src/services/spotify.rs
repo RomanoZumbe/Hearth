@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde_json::Value;
 
-use super::{enc, http, user_agent, year_of, Provider, SAlbum, SArtist, STrack, SearchResult};
+use super::{Provider, SAlbum, SArtist, STrack, SearchResult, enc, http, user_agent, year_of};
 use crate::spotify::account::Account;
 
 const SVC: &str = "spotify";
@@ -61,11 +61,7 @@ impl Spotify {
         let url = if path_query.starts_with("http") { path_query.to_string() } else { format!("{}{path_query}", self.api_url) };
         for attempt in 0..2 {
             let token = self.account.access_token(attempt > 0)?;
-            let mut res = http()
-                .get(&url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("User-Agent", user_agent())
-                .call()?;
+            let mut res = http().get(&url).header("Authorization", format!("Bearer {token}")).header("User-Agent", user_agent()).call()?;
             let status = res.status().as_u16();
             let body = res.body_mut().read_to_string().unwrap_or_default();
             match status {
@@ -97,12 +93,7 @@ impl Provider for Spotify {
             .into_iter()
             .flatten()
             .filter(|a| !a.is_null())
-            .map(|a| SArtist {
-                service: SVC.into(),
-                id: a["id"].as_str().unwrap_or_default().to_string(),
-                name: a["name"].as_str().unwrap_or_default().to_string(),
-                image: image(&a["images"], 480),
-            })
+            .map(|a| SArtist { service: SVC.into(), id: a["id"].as_str().unwrap_or_default().to_string(), name: a["name"].as_str().unwrap_or_default().to_string(), image: image(&a["images"], 480) })
             .collect();
         let tracks = v["tracks"]["items"]
             .as_array()
@@ -156,12 +147,7 @@ impl Provider for Spotify {
 
     fn artist(&self, id: &str) -> Result<(SArtist, Vec<SAlbum>)> {
         let a = self.get(&format!("/artists/{}", enc(id)))?;
-        let artist = SArtist {
-            service: SVC.into(),
-            id: id.to_string(),
-            name: a["name"].as_str().unwrap_or_default().to_string(),
-            image: image(&a["images"], 480),
-        };
+        let artist = SArtist { service: SVC.into(), id: id.to_string(), name: a["name"].as_str().unwrap_or_default().to_string(), image: image(&a["images"], 480) };
         let mut albums = Vec::new();
         let mut page = self.get(&format!("/artists/{}/albums?include_groups=album,single,compilation&limit=10&{}", enc(id), self.market()))?;
         for _ in 0..6 {
@@ -181,10 +167,13 @@ mod tests {
 
     #[test]
     fn maps_album() {
-        let v: Value = serde_json::from_str(r#"{"id": "abc", "name": "Origin of Symmetry", "album_type": "album",
+        let v: Value = serde_json::from_str(
+            r#"{"id": "abc", "name": "Origin of Symmetry", "album_type": "album",
             "release_date": "2001-06-18", "total_tracks": 11,
             "artists": [{"id": "m", "name": "Muse"}],
-            "images": [{"url": "https://i/640", "width": 640}, {"url": "https://i/300", "width": 300}, {"url": "https://i/64", "width": 64}]}"#).unwrap();
+            "images": [{"url": "https://i/640", "width": 640}, {"url": "https://i/300", "width": 300}, {"url": "https://i/64", "width": 64}]}"#,
+        )
+        .unwrap();
         let a = album_from(&v);
         assert_eq!((a.title.as_str(), a.artist.as_str(), a.year, a.track_count), ("Origin of Symmetry", "Muse", Some(2001), Some(11)));
         assert_eq!(a.cover.as_deref(), Some("https://i/640"));

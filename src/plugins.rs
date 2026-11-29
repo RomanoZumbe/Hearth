@@ -24,16 +24,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use parking_lot::{Mutex, RwLock};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::api::{ApiError, ApiResult, AppState};
 use crate::auth::Who;
@@ -340,7 +340,21 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         settings.push(setting(k, v)?);
     }
-    Ok(Manifest { id: raw.id, name: raw.name.trim().into(), version: raw.version, hearth: raw.hearth, description: raw.description, permissions: perms, entry, wasm, hosts, serial, hooks, routes, settings })
+    Ok(Manifest {
+        id: raw.id,
+        name: raw.name.trim().into(),
+        version: raw.version,
+        hearth: raw.hearth,
+        description: raw.description,
+        permissions: perms,
+        entry,
+        wasm,
+        hosts,
+        serial,
+        hooks,
+        routes,
+        settings,
+    })
 }
 
 /// A settings value checked against its definition.
@@ -698,10 +712,9 @@ impl Plugins {
 
     /// Switch a built-in plugin on or off (kept as a `plugins` row; no row means on).
     pub fn set_builtin(&self, id: &str, on: bool) -> Result<()> {
-        self.conn.lock().execute(
-            "INSERT INTO plugins(id, enabled, installed_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
-            rusqlite::params![id, on as i64, now()],
-        )?;
+        self.conn
+            .lock()
+            .execute("INSERT INTO plugins(id, enabled, installed_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled", rusqlite::params![id, on as i64, now()])?;
         crate::builtins::set(id, on);
         tracing::info!("built-in plugin {id} switched {}", if on { "on" } else { "off" });
         Ok(())
@@ -882,7 +895,18 @@ impl Plugins {
                 let has = |p: &str| m.permissions.iter().any(|x| x == p);
                 let db = has("storage").then(|| self.data_file(&m.id)).flatten();
                 let hearth_db = (db.is_some() && (has("library.read") || has("history.read"))).then(|| self.db.clone()).flatten();
-                Some(BackendSpec { id: m.id.clone(), dir, wasm, hooks: m.hooks.clone(), routes: m.routes.clone(), db, hearth_db, permissions: m.permissions.clone(), hosts: m.hosts.clone(), fingerprint })
+                Some(BackendSpec {
+                    id: m.id.clone(),
+                    dir,
+                    wasm,
+                    hooks: m.hooks.clone(),
+                    routes: m.routes.clone(),
+                    db,
+                    hearth_db,
+                    permissions: m.permissions.clone(),
+                    hosts: m.hosts.clone(),
+                    fingerprint,
+                })
             })
             .collect()
     }
@@ -912,11 +936,7 @@ impl Plugins {
             },
             _ => true,
         };
-        if ok {
-            Ok(())
-        } else {
-            Err((StatusCode::FORBIDDEN, format!("only {} may use this", if need == "admin" { "admins" } else { "users" })))
-        }
+        if ok { Ok(()) } else { Err((StatusCode::FORBIDDEN, format!("only {} may use this", if need == "admin" { "admins" } else { "users" }))) }
     }
 
     /// A backend's settings, defaults filled in (the `settings_get` host function).
@@ -1003,7 +1023,8 @@ impl Plugins {
                 if text.len() > VALUE_MAX {
                     return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("a value may be at most {} KB", VALUE_MAX >> 10)));
                 }
-                let exists: bool = c.query_row("SELECT 1 FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key], |_| Ok(true)).optional().map_err(ise)?.unwrap_or(false);
+                let exists: bool =
+                    c.query_row("SELECT 1 FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key], |_| Ok(true)).optional().map_err(ise)?.unwrap_or(false);
                 if !exists {
                     let n: i64 = c.query_row("SELECT COUNT(*) FROM plugin_storage WHERE plugin = ?1 AND scope = ?2", params![id, scope], |r| r.get(0)).map_err(ise)?;
                     if n >= KEYS_MAX {
@@ -1043,11 +1064,7 @@ fn plugins(s: &AppState) -> Result<&Arc<Plugins>, ApiError> {
     s.plugins.as_ref().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "plugins are off".into()))
 }
 fn admin(who: &Who) -> Result<(), ApiError> {
-    if who.is_admin() {
-        Ok(())
-    } else {
-        Err(ApiError(StatusCode::FORBIDDEN, "only admins manage plugins".into()))
-    }
+    if who.is_admin() { Ok(()) } else { Err(ApiError(StatusCode::FORBIDDEN, "only admins manage plugins".into())) }
 }
 fn err((code, msg): (StatusCode, String)) -> ApiError {
     ApiError(code, msg)
@@ -1060,7 +1077,8 @@ fn changed(s: &AppState) {
 }
 
 pub fn routes(r: Router<AppState>) -> Router<AppState> {
-    let r = r.route("/api/plugins", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::max(ZIP_MAX + (1 << 20))))
+    let r = r
+        .route("/api/plugins", get(list).post(upload).layer(axum::extract::DefaultBodyLimit::max(ZIP_MAX + (1 << 20))))
         .route("/api/plugins/active", get(active))
         .route("/api/plugins/{id}", axum::routing::put(update).delete(remove))
         .route("/api/plugins/{id}/storage/{scope}", get(storage_keys))
@@ -1069,11 +1087,7 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/plugins/{id}/r/{*rest}", axum::routing::any(route))
         .route("/plugins/{id}/{*path}", get(file));
     // tests: send a plugin's backend message (`hearth_message`) without a backend
-    if std::env::var("HEARTH_TEST_PLUGIN_MESSAGES").as_deref() == Ok("1") {
-        r.route("/api/plugins/{id}/test-message", axum::routing::post(test_message))
-    } else {
-        r
-    }
+    if std::env::var("HEARTH_TEST_PLUGIN_MESSAGES").as_deref() == Ok("1") { r.route("/api/plugins/{id}/test-message", axum::routing::post(test_message)) } else { r }
 }
 
 async fn test_message(State(s): State<AppState>, axum::extract::Path(id): axum::extract::Path<String>, Json(data): Json<Value>) -> StatusCode {
@@ -1084,18 +1098,43 @@ async fn test_message(State(s): State<AppState>, axum::extract::Path(id): axum::
 /// Largest request body a plugin route takes.
 const ROUTE_BODY_MAX: usize = 1 << 20;
 
-async fn route_root(s: State<AppState>, who: axum::Extension<Who>, UrlPath(id): UrlPath<String>, q: axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+async fn route_root(
+    s: State<AppState>,
+    who: axum::Extension<Who>,
+    UrlPath(id): UrlPath<String>,
+    q: axum::extract::RawQuery,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
     plugin_route(s, who, id, String::new(), q, method, headers, body).await
 }
 
-async fn route(s: State<AppState>, who: axum::Extension<Who>, UrlPath((id, rest)): UrlPath<(String, String)>, q: axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+async fn route(
+    s: State<AppState>,
+    who: axum::Extension<Who>,
+    UrlPath((id, rest)): UrlPath<(String, String)>,
+    q: axum::extract::RawQuery,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
     plugin_route(s, who, id, rest, q, method, headers, body).await
 }
 
 /// A plugin's own route (phase 5): checked here (it is on, has routes, who may call them),
 /// then answered by its backend's `http` export.
 #[allow(clippy::too_many_arguments)]
-async fn plugin_route(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, id: String, rest: String, axum::extract::RawQuery(q): axum::extract::RawQuery, method: axum::http::Method, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Response {
+async fn plugin_route(
+    State(s): State<AppState>,
+    axum::Extension(who): axum::Extension<Who>,
+    id: String,
+    rest: String,
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
     let fail = |code: StatusCode, msg: String| (code, Json(json!({ "error": msg }))).into_response();
     let Some(p) = s.plugins.as_ref() else { return fail(StatusCode::NOT_FOUND, "plugins are off".into()) };
     if let Err((code, msg)) = p.route_allowed(&id, &who) {
@@ -1142,7 +1181,9 @@ async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<W
     let p = plugins(&s)?;
     p.rescan();
     p.sync_serial();
-    Ok(Json(json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list(), "builtins": crate::builtins::list() })))
+    Ok(Json(
+        json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list(), "builtins": crate::builtins::list() }),
+    ))
 }
 
 async fn active(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
@@ -1153,7 +1194,10 @@ async fn active(State(s): State<AppState>, axum::Extension(who): axum::Extension
 async fn upload(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, body: axum::body::Bytes) -> ApiResult<Value> {
     admin(&who)?;
     let p = plugins(&s)?.clone();
-    let (plugin, new) = tokio::task::spawn_blocking(move || p.install(&body)).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (plugin, new) = tokio::task::spawn_blocking(move || p.install(&body))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     changed(&s);
     Ok(Json(json!({ "plugin": plugin, "new_permissions": new })))
 }

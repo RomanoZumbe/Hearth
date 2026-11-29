@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -210,12 +210,15 @@ pub fn search(artist: &str, album: &str, sources: &[String], discogs_token: Opti
             if !want(id) || (*id == "discogs" && discogs_token.is_none()) {
                 continue;
             }
-            jobs.push((i, sc.spawn(move || match *id {
-                "caa" => caa(artist, album),
-                "itunes" => itunes(artist, album),
-                "deezer" => deezer(artist, album),
-                _ => discogs(artist, album, discogs_token.unwrap_or_default()),
-            })));
+            jobs.push((
+                i,
+                sc.spawn(move || match *id {
+                    "caa" => caa(artist, album),
+                    "itunes" => itunes(artist, album),
+                    "deezer" => deezer(artist, album),
+                    _ => discogs(artist, album, discogs_token.unwrap_or_default()),
+                }),
+            ));
         }
         for (i, j) in jobs {
             results.push((i, j.join().unwrap_or_else(|_| Err(anyhow!("failed")))));

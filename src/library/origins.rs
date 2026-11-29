@@ -5,7 +5,7 @@
 //! were added outside Hearth: their date is when their album first came into the library.
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::Value;
 

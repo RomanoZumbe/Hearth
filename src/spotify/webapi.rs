@@ -7,12 +7,12 @@
 
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::services::{http, user_agent};
-use crate::spotify::account::{api_url, Account};
+use crate::spotify::account::{Account, api_url};
 
 /// One request; a 401 refreshes the token once. `None` for answers without a body.
 fn request(account: &Account, method: &str, path_query: &str, body: Option<&Value>) -> Result<Option<Value>> {
@@ -23,12 +23,7 @@ fn request(account: &Account, method: &str, path_query: &str, body: Option<&Valu
         let ua = user_agent();
         let mut res = match method {
             "GET" => http().get(&url).header("Authorization", &auth).header("User-Agent", &ua).call()?,
-            "PUT" => http()
-                .put(&url)
-                .header("Authorization", &auth)
-                .header("User-Agent", &ua)
-                .header("Content-Type", "application/json")
-                .send(body.map(|b| b.to_string()).unwrap_or_default())?,
+            "PUT" => http().put(&url).header("Authorization", &auth).header("User-Agent", &ua).header("Content-Type", "application/json").send(body.map(|b| b.to_string()).unwrap_or_default())?,
             m => bail!("unsupported method {m}"),
         };
         let status = res.status().as_u16();

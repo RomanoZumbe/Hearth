@@ -72,10 +72,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: lint
-      # The code isn't kept rustfmt-formatted (yet): reported, not failing.
-      - name: rustfmt (report only)
-        continue-on-error: true
-        run: cargo fmt --all --check
+      # Formatting follows rustfmt.toml (long lines, as the code was written): enforced.
+      - name: rustfmt
+        run: |
+          cargo fmt --all --check
+          for d in plugins/knob plugins/roomcorrection examples/plugins/listenbrainz examples/plugins/ratings tests/plugins/wasmtest tests/plugins/hooktest; do
+            (cd "$d" && cargo fmt --check)
+          done
       - name: clippy (report only)
         continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -W clippy::all

@@ -19,15 +19,15 @@
 //! - `GET /api/spotify/library`: the account's playlists and saved albums.
 //! - `GET /api/spotify/playlists/{id}`: a playlist and its tracks.
 
+use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::api::{blocking, ApiError, ApiResult, AppState};
+use crate::api::{ApiError, ApiResult, AppState, blocking};
 use crate::auth::Who;
 
 /// Where the browser goes after a login (successful or not): the settings page reads the
@@ -70,9 +70,7 @@ fn device_for(s: &AppState, zone: &str) -> Result<(std::sync::Arc<crate::spotify
     if !s.spotify.account.connected() {
         return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming → Spotify)".into()));
     }
-    let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| {
-        ApiError(StatusCode::CONFLICT, "this zone has no Spotify device: add one for its speaker in Settings → Streaming → Spotify".into())
-    })?;
+    let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| ApiError(StatusCode::CONFLICT, "this zone has no Spotify device: add one for its speaker in Settings → Streaming → Spotify".into()))?;
     let sid = dev.status().spotify_id.ok_or_else(|| ApiError(StatusCode::CONFLICT, format!("{} isn't ready in Spotify yet", dev.conf.name)))?;
     Ok((dev, sid))
 }

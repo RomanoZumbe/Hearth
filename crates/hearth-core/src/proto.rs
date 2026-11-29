@@ -496,29 +496,64 @@ fn yes() -> bool {
 #[derive(Debug, Clone)]
 pub enum Msg {
     Hello(Hello),
-    Welcome { server: String },
-    TimeReq { t1: i64 },
-    TimeResp { t1: i64, t2: i64, t3: i64 },
-    Configure { rate: u32, channels: u16 },
-    Audio { play_at: i64, samples: Vec<f32> },
+    Welcome {
+        server: String,
+    },
+    TimeReq {
+        t1: i64,
+    },
+    TimeResp {
+        t1: i64,
+        t2: i64,
+        t3: i64,
+    },
+    Configure {
+        rate: u32,
+        channels: u16,
+    },
+    Audio {
+        play_at: i64,
+        samples: Vec<f32>,
+    },
     Flush,
     Ping,
-    CaptureStart { rate: u32, channels: u16 },
+    CaptureStart {
+        rate: u32,
+        channels: u16,
+    },
     CaptureStop,
-    CaptureData { samples: Vec<i16> },
-    AudioS16 { play_at: i64, samples: Vec<i16> },
+    CaptureData {
+        samples: Vec<i16>,
+    },
+    AudioS16 {
+        play_at: i64,
+        samples: Vec<i16>,
+    },
     /// 24-bit samples, little-endian, 3 bytes each.
-    AudioS24 { play_at: i64, data: Vec<u8> },
+    AudioS24 {
+        play_at: i64,
+        data: Vec<u8>,
+    },
     /// One or more FLAC frames (24-bit, lossless).
-    AudioFlac { play_at: i64, data: Vec<u8> },
+    AudioFlac {
+        play_at: i64,
+        data: Vec<u8>,
+    },
     /// Playback health reported by the endpoint.
     Status(crate::sink::SinkStats),
     Devices(Devices),
     BridgeConfig(BridgeConfig),
     InputStart(InputStart),
-    InputStop { dev: String },
+    InputStop {
+        dev: String,
+    },
     /// Captured audio from a bridge input.
-    InputData { index: u16, format: SampleFormat, captured_at: i64, data: Vec<u8> },
+    InputData {
+        index: u16,
+        format: SampleFormat,
+        captured_at: i64,
+        data: Vec<u8>,
+    },
     Volume(Volume),
     Kiosk(Kiosk),
     Power(Power),
@@ -530,12 +565,21 @@ pub enum Msg {
     CdDrives(CdDrives),
     CdCommand(CdCommand),
     CdEvent(CdEvent),
-    CdAudio { drive: u8, track: u8, offset: u64, crc: u32, data: Vec<u8> },
+    CdAudio {
+        drive: u8,
+        track: u8,
+        offset: u64,
+        crc: u32,
+        data: Vec<u8>,
+    },
     SerialOffer(SerialOffer),
     SerialDevices(SerialDevices),
     SerialCtl(SerialCtl),
     /// Bytes of an open serial port, either way.
-    SerialData { handle: u32, data: Vec<u8> },
+    SerialData {
+        handle: u32,
+        data: Vec<u8>,
+    },
     SerialEvent(SerialEvent),
     SerialFlash(SerialFlash),
 }
@@ -884,15 +928,11 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
             if p.len() < 6 {
                 return Err(bad("short configure"));
             }
-            Msg::Configure {
-                rate: u32::from_le_bytes(p[0..4].try_into().unwrap()),
-                channels: u16::from_le_bytes(p[4..6].try_into().unwrap()),
-            }
+            Msg::Configure { rate: u32::from_le_bytes(p[0..4].try_into().unwrap()), channels: u16::from_le_bytes(p[4..6].try_into().unwrap()) }
         }
         6 => {
             let play_at = i64_at(p, 0)?;
-            let samples =
-                p[8..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            let samples = p[8..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
             Msg::Audio { play_at, samples }
         }
         7 => Msg::Flush,
@@ -901,10 +941,7 @@ pub fn decode_body(buf: &[u8]) -> io::Result<Msg> {
             if p.len() < 6 {
                 return Err(bad("short capture start"));
             }
-            Msg::CaptureStart {
-                rate: u32::from_le_bytes(p[0..4].try_into().unwrap()),
-                channels: u16::from_le_bytes(p[4..6].try_into().unwrap()),
-            }
+            Msg::CaptureStart { rate: u32::from_le_bytes(p[0..4].try_into().unwrap()), channels: u16::from_le_bytes(p[4..6].try_into().unwrap()) }
         }
         10 => Msg::CaptureStop,
         11 => Msg::CaptureData { samples: p.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect() },
@@ -1068,7 +1105,24 @@ mod tests {
             Msg::Hello(h) => assert!(h.playback && !h.capture && h.max_rate == 0 && h.format.is_none() && h.kind.is_none()),
             other => panic!("{other:?}"),
         }
-        let h = Hello { protocol: 1, id: "a".into(), name: "A".into(), version: "1".into(), max_rate: 0, capture: false, playback: true, format: None, kind: None, key: None, parent: None, device: None, host: None, kiosk: false, features: vec![], arch: None };
+        let h = Hello {
+            protocol: 1,
+            id: "a".into(),
+            name: "A".into(),
+            version: "1".into(),
+            max_rate: 0,
+            capture: false,
+            playback: true,
+            format: None,
+            kind: None,
+            key: None,
+            parent: None,
+            device: None,
+            host: None,
+            kiosk: false,
+            features: vec![],
+            arch: None,
+        };
         assert_eq!(serde_json::to_string(&h).unwrap(), r#"{"protocol":1,"id":"a","name":"A","version":"1","max_rate":0,"capture":false,"playback":true}"#);
     }
 
@@ -1104,7 +1158,9 @@ mod tests {
             Msg::CdEvent(CdEvent { drive: "sr0".into(), kind: "toc".into(), cdinfo: Some("x".into()), ..Default::default() }),
             Msg::CdAudio { drive: 0, track: 3, offset: 1 << 33, crc: crc32(b"abc"), data: vec![1, 2, 3, 4] },
             Msg::SerialOffer(SerialOffer { ids: vec!["303a:1001".into(), "1a86:*".into()] }),
-            Msg::SerialDevices(SerialDevices { devices: vec![SerialDevice { id: "303a:1001:44BD".into(), vid: "303a".into(), pid: "1001".into(), serial: "44BD".into(), port: "ttyACM0".into(), ..Default::default() }] }),
+            Msg::SerialDevices(SerialDevices {
+                devices: vec![SerialDevice { id: "303a:1001:44BD".into(), vid: "303a".into(), pid: "1001".into(), serial: "44BD".into(), port: "ttyACM0".into(), ..Default::default() }],
+            }),
             Msg::SerialCtl(SerialCtl { handle: 7, action: "lines".into(), dtr: Some(false), rts: Some(true), ..Default::default() }),
             Msg::SerialData { handle: 7, data: vec![0, 255, 10, 13, 0] },
             Msg::SerialData { handle: u32::MAX, data: vec![] },

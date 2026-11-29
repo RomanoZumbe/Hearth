@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, Receiver, RecvTimeoutError};
+use crossbeam_channel::{Receiver, RecvTimeoutError, bounded};
 use parking_lot::Mutex;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -44,9 +44,18 @@ pub struct SourceInfo {
 }
 
 enum Inner {
-    Codec { format: Box<dyn FormatReader>, decoder: Box<dyn AudioDecoder>, track_id: u32 },
+    Codec {
+        format: Box<dyn FormatReader>,
+        decoder: Box<dyn AudioDecoder>,
+        track_id: u32,
+    },
     /// Live PCM from a capture source (see [`crate::capture`]).
-    Pcm { rx: Receiver<crate::capture::Captured>, format: Format, started: bool, slip: crate::capture::Slip },
+    Pcm {
+        rx: Receiver<crate::capture::Captured>,
+        format: Format,
+        started: bool,
+        slip: crate::capture::Slip,
+    },
 }
 
 // ---------- HTTP (internet radio) sources ----------
@@ -72,9 +81,7 @@ impl Read for ChannelReader {
                     self.pos = 0;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(0), // stream ended
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "radio stream stalled"))
-                }
+                Err(RecvTimeoutError::Timeout) => return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "radio stream stalled")),
             }
         }
         let n = out.len().min(self.buf.len() - self.pos);
@@ -126,12 +133,7 @@ impl<R: Read> Read for IcyReader<R> {
 }
 
 fn stream_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .build()
-        .into()
+    ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_recv_response(Some(Duration::from_secs(10))).http_status_as_error(false).build().into()
 }
 
 /// First stream URL in a .pls or .m3u playlist.
@@ -153,29 +155,14 @@ fn open_http(url: &str, depth: u32) -> Result<(Box<dyn Read + Send + Sync>, Opti
     if url.to_lowercase().split('?').next().unwrap_or("").ends_with(".m3u8") {
         bail!("HLS streams (.m3u8) aren't supported");
     }
-    let res = stream_agent()
-        .get(url)
-        .header("Icy-MetaData", "1")
-        .header("User-Agent", crate::services::user_agent())
-        .call()
-        .with_context(|| format!("connecting to {url}"))?;
+    let res = stream_agent().get(url).header("Icy-MetaData", "1").header("User-Agent", crate::services::user_agent()).call().with_context(|| format!("connecting to {url}"))?;
     if !res.status().is_success() {
         bail!("radio stream answered HTTP {}", res.status());
     }
-    let ctype = res
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase();
+    let ctype = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").split(';').next().unwrap_or("").trim().to_lowercase();
     let metaint: usize = res.headers().get("icy-metaint").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     let lower = url.to_lowercase();
-    let is_playlist = ctype.contains("scpls") || ctype.contains("mpegurl") || ctype.contains("pls")
-        || lower.ends_with(".pls") || lower.ends_with(".m3u");
+    let is_playlist = ctype.contains("scpls") || ctype.contains("mpegurl") || ctype.contains("pls") || lower.ends_with(".pls") || lower.ends_with(".m3u");
     if is_playlist {
         if depth > 2 {
             bail!("too many nested playlists");
@@ -218,11 +205,7 @@ fn open_http(url: &str, depth: u32) -> Result<(Box<dyn Read + Send + Sync>, Opti
     })?;
     let title = Arc::new(Mutex::new(None));
     let reader = ChannelReader { rx, buf: Vec::new(), pos: 0 };
-    let src: Box<dyn Read + Send + Sync> = if metaint > 0 {
-        Box::new(IcyReader { inner: reader, metaint, until_meta: metaint, title: title.clone() })
-    } else {
-        Box::new(reader)
-    };
+    let src: Box<dyn Read + Send + Sync> = if metaint > 0 { Box::new(IcyReader { inner: reader, metaint, until_meta: metaint, title: title.clone() }) } else { Box::new(reader) };
     Ok((src, hint, title))
 }
 
@@ -240,18 +223,10 @@ impl Decoder {
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
         }
-        let format = symphonia::default::get_probe()
-            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-            .context("unsupported container")?;
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).context("unsupported container")?;
         let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio track"))?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .ok_or_else(|| anyhow!("missing audio codec parameters"))?;
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .context("unsupported codec")?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("missing audio codec parameters"))?;
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).context("unsupported codec")?;
         let track_id = track.id;
         let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false, live: None };
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None, source })
@@ -265,18 +240,10 @@ impl Decoder {
         if let Some(ext) = hint_ext {
             hint.with_extension(ext);
         }
-        let format = symphonia::default::get_probe()
-            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-            .context("unsupported stream format")?;
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).context("unsupported stream format")?;
         let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio in stream"))?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .ok_or_else(|| anyhow!("missing audio codec parameters"))?;
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .context("unsupported stream codec")?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("missing audio codec parameters"))?;
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).context("unsupported stream codec")?;
         let track_id = track.id;
         let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: true, capture: false, live: None };
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: Some(title), source })
@@ -290,18 +257,10 @@ impl Decoder {
         if let Some(e) = ext {
             hint.with_extension(e);
         }
-        let format = symphonia::default::get_probe()
-            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
-            .context("not an audio file Hearth can read")?;
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).context("not an audio file Hearth can read")?;
         let track = format.default_track(TrackType::Audio).ok_or_else(|| anyhow!("no audio in the file"))?;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .ok_or_else(|| anyhow!("missing audio codec parameters"))?;
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .context("unsupported codec")?;
+        let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or_else(|| anyhow!("missing audio codec parameters"))?;
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).context("unsupported codec")?;
         let track_id = track.id;
         let source = SourceInfo { codec: decoder.codec_info().short_name.to_string(), bits: params.bits_per_sample, radio: false, capture: false, live: None };
         Ok(Self { inner: Inner::Codec { format, decoder, track_id }, buf: Vec::new(), live_title: None, source })
@@ -316,13 +275,7 @@ impl Decoder {
     pub fn open_capture(id: &str) -> Result<Self> {
         let (rx, src) = crate::capture::open(id)?;
         let input = src.kind == crate::capture::SourceKind::Input;
-        let source = SourceInfo {
-            codec: "capture".into(),
-            bits: src.bits.map(u32::from),
-            radio: false,
-            capture: true,
-            live: Some((src.name.clone(), input)),
-        };
+        let source = SourceInfo { codec: "capture".into(), bits: src.bits.map(u32::from), radio: false, capture: true, live: Some((src.name.clone(), input)) };
         let format = src.format;
         Ok(Self { inner: Inner::Pcm { rx, format, started: false, slip: crate::capture::Slip::new(format) }, buf: Vec::new(), live_title: None, source })
     }

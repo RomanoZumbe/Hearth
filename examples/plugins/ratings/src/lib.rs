@@ -16,10 +16,7 @@ fn album_id(path: &str) -> Option<i64> {
 }
 
 fn album(id: i64, me: Option<i64>) -> Result<Value, Error> {
-    let a = db::query(
-        "SELECT a.title, (SELECT count(*) FROM hearth.tracks t WHERE t.album_id = a.id) FROM hearth.albums a WHERE a.id = ?1",
-        &[json!(id)],
-    )?;
+    let a = db::query("SELECT a.title, (SELECT count(*) FROM hearth.tracks t WHERE t.album_id = a.id) FROM hearth.albums a WHERE a.id = ?1", &[json!(id)])?;
     let Some(row) = a.rows.first() else { return Ok(Value::Null) };
     let r = db::query("SELECT avg(stars), count(*) FROM ratings WHERE album_id = ?1", &[json!(id)])?;
     let (avg, count) = r.rows.first().map(|x| (x[0].clone(), x[1].clone())).unwrap_or((Value::Null, json!(0)));

@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde_json::Value;
 
-use super::{enc, http, user_agent, year_of, Credentials, Provider, SAlbum, SArtist, STrack, SearchResult, TokenCache};
+use super::{Credentials, Provider, SAlbum, SArtist, STrack, SearchResult, TokenCache, enc, http, user_agent, year_of};
 
 const SVC: &str = "tidal";
 
@@ -71,12 +71,7 @@ impl<'a> Included<'a> {
 }
 
 fn rel_ids(res: &Value, name: &str) -> Vec<(String, String)> {
-    res["relationships"][name]["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| Some((r["type"].as_str()?.to_string(), r["id"].as_str()?.to_string())))
-        .collect()
+    res["relationships"][name]["data"].as_array().into_iter().flatten().filter_map(|r| Some((r["type"].as_str()?.to_string(), r["id"].as_str()?.to_string()))).collect()
 }
 
 /// Pick an artwork file around `want` px wide.
@@ -108,12 +103,7 @@ impl Tidal {
         let url = format!("{}{path_query}{sep}countryCode={}", self.api_url, self.creds.country);
         for attempt in 0..2 {
             let token = self.tokens.get(&self.auth_url, &self.creds, attempt > 0)?;
-            let mut res = http()
-                .get(&url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Accept", "application/vnd.api+json")
-                .header("User-Agent", user_agent())
-                .call()?;
+            let mut res = http().get(&url).header("Authorization", format!("Bearer {token}")).header("Accept", "application/vnd.api+json").header("User-Agent", user_agent()).call()?;
             let status = res.status().as_u16();
             let body = res.body_mut().read_to_string().unwrap_or_default();
             match status {
@@ -156,17 +146,8 @@ impl Tidal {
         SAlbum {
             service: SVC.into(),
             id: a["id"].as_str().unwrap_or_default().to_string(),
-            title: [at["title"].as_str().unwrap_or(""), at["version"].as_str().unwrap_or("")]
-                .iter()
-                .filter(|s| !s.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" – "),
-            artist: artists
-                .iter()
-                .filter_map(|r| r["attributes"]["name"].as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
+            title: [at["title"].as_str().unwrap_or(""), at["version"].as_str().unwrap_or("")].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" – "),
+            artist: artists.iter().filter_map(|r| r["attributes"]["name"].as_str()).collect::<Vec<_>>().join(", "),
             artist_id: artist_ids.first().map(|(_, id)| id.clone()),
             year: year_of(at["releaseDate"].as_str()),
             cover: inc.rel(a, "coverArt").first().and_then(|art| artwork_url(art, 640)),
@@ -203,10 +184,7 @@ impl Tidal {
 
 impl Provider for Tidal {
     fn search(&self, query: &str) -> Result<SearchResult> {
-        let doc = self.get(&format!(
-            "/searchResults?filter%5Bquery%5D={}&explicitFilter=include&include=albums&include=artists&include=tracks",
-            enc(query)
-        ))?;
+        let doc = self.get(&format!("/searchResults?filter%5Bquery%5D={}&explicitFilter=include&include=albums&include=artists&include=tracks", enc(query)))?;
         let data = if doc["data"].is_array() { doc["data"][0].clone() } else { doc["data"].clone() };
         let album_ids: Vec<String> = rel_ids(&data, "albums").into_iter().map(|(_, id)| id).take(12).collect();
         let artist_ids: Vec<String> = rel_ids(&data, "artists").into_iter().map(|(_, id)| id).take(12).collect();
@@ -348,7 +326,8 @@ mod tests {
 
     #[test]
     fn jsonapi_album() {
-        let doc: Value = serde_json::from_str(r#"{
+        let doc: Value = serde_json::from_str(
+            r#"{
           "data": {"id": "1", "type": "albums",
             "attributes": {"title": "Abraxas", "releaseDate": "1970-09-23", "numberOfItems": 9, "duration": "PT37M", "albumType": "ALBUM"},
             "relationships": {"artists": {"data": [{"id": "7", "type": "artists"}]},
@@ -361,7 +340,9 @@ mod tests {
                {"href": "https://img/640.jpg", "meta": {"width": 640, "height": 640}},
                {"href": "https://img/1280.jpg", "meta": {"width": 1280, "height": 1280}}]}},
             {"id": "t1", "type": "tracks", "attributes": {"title": "Singing Winds, Crying Beasts", "duration": "PT4M48S"}}
-          ]}"#).unwrap();
+          ]}"#,
+        )
+        .unwrap();
         let t = Tidal::new(Credentials { client_id: "x".into(), client_secret: "y".into(), country: "DE".into() });
         let inc = Included::new(&doc);
         let a = t.album_from(&doc["data"], &inc);
