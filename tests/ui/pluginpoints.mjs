@@ -25,7 +25,10 @@ const ok = await P.activate("test", (hearth) => {
   hearth.slots.add("now.actions", () => h("button", { class: "icon-btn test-now-btn" }, "N"));
   hearth.slots.add("now.overlay", () => h("div", { class: "test-overlay" }, "overlay"));
   hearth.slots.add("artist.actions", () => { throw new Error("broken slot"); });
-  hearth.menus.track({ label: "Remember track", icon: "tag", run: (t) => { seen.ran = t.id; } });
+  hearth.menus.track({ label: "Remember track", icon: "tag", run: (t) => { seen.ran = t.id; seen.ranTitle = t.title; } });
+  // only on the first track of an album (`when` decides per row); one that throws hides itself
+  hearth.menus.track({ label: "First only", icon: "plus", when: (t) => t.title === seen.firstTitle, run() {} });
+  hearth.menus.track({ label: "Broken when", icon: "plus", when: () => { throw new Error("broken when"); }, run() {} });
   hearth.settings.tab({ title: "Test plugin", render: (box) => box.append(h("p", { class: "test-tab" }, "Test settings")) });
   hearth.visualizers.add({ id: "bars", name: "Test bars", create: (canvas, feed) => {
     seen.created++; seen.feed = feed;
@@ -55,13 +58,18 @@ check("an unknown plugin page says so", /Page not available/.test(text($(".view"
 check("the player bar shows its button, for the selected zone", await until(() => text($("#player .p-plugins .test-bar-btn")) === nullZone.name));
 check("…and onZone reported the zone", seen.zone === nullZone.id);
 const album = (await api("/albums"))[0];
+const albumTracks = (await api(`/albums/${album.id}`)).tracks;
+seen.firstTitle = albumTracks[0].title;
 await go(`#/album/${album.id}`); await sleep(500);
 check("the album page shows its action", text($(".actions .test-album-btn")) === `Album ${album.id}`);
 const plugBtn = $('tr[data-track] .row-plugin[title="Remember track"]');
 check("track rows have its menu item", !!plugBtn);
 const trackId = +plugBtn?.closest("tr").dataset.track;
 plugBtn?.click(); await sleep(100);
-check("…which runs with the track", seen.ran === trackId && trackId > 0, String(seen.ran));
+check("…which runs with the track (its id and title)", seen.ran === trackId && trackId > 0 && seen.ranTitle === albumTracks.find((x) => x.id === trackId)?.title, String(seen.ran));
+const firstOnly = $$('tr[data-track] .row-plugin[title="First only"]');
+check("`when` shows an action only on the rows it says yes to", firstOnly.length === 1 && +firstOnly[0].closest("tr").dataset.track === albumTracks[0].id, firstOnly.length);
+check("…a `when` that throws hides its action", !$('.row-plugin[title="Broken when"]'));
 await go(`#/artist/${album.artist_id}`); await sleep(500);
 check("a slot that throws leaves the page working", !!$(".view h1") && /broken slot/.test(P.error("test") || ""), P.error("test"));
 

@@ -2600,11 +2600,14 @@ function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 /// A track row's actions. Phones show only the favourite and a ⋯ button, which lists the
 /// others with their names (app.css); larger screens show them all on hover as before.
 function rowActions(...items) {
+  // the row's track, when the caller says (`{ track: t }` first): plugins' `when` decides on it
+  const t = items[0] && !(items[0] instanceof Node) && items[0].track ? items.shift().track : null;
+  const info = t ? { id: t.id, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id, duration_ms: t.duration_ms } : null;
   // plugins' items (menus.track): which track is read from the row when clicked
-  const plug = Plugins.trackMenu().map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
+  const plug = Plugins.trackMenu(info).map((it) => h("button", { class: "icon-btn sm row-plugin", title: it.label, "aria-label": it.label, onclick: (e) => {
     e.stopPropagation();
     const id = +e.currentTarget.closest("[data-track]")?.dataset.track;
-    if (id) Plugins.runMenu(it, { id });
+    if (id) Plugins.runMenu(it, info && info.id === id ? info : { id });
   } }, icon(it.icon)));
   const btns = [...items.flat().filter(Boolean), ...plug];
   const more = h("button", { class: "icon-btn sm row-more", type: "button", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => {
@@ -3945,7 +3948,7 @@ async function renderAlbum(id, token) {
       cols.has("quality") && t.sample_rate ? h("span", { class: "tq" }, `${t.bit_depth ? `${t.bit_depth}/` : ""}${fmtRate(t.sample_rate).replace(/ kHz$/, "")}`) : null,
       h("span", { class: "ttags", hidden: !cols.has("tags") })),
     variousArtists || cols.has("artist") ? h("div", { class: "sub" }, t.artist) : null),
-    rowActions(
+    rowActions({ track: t },
       favButton("track", t.id),
       trackTagButton(t, () => refreshTags()),
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),
@@ -4359,7 +4362,7 @@ async function renderSearch(q, token) {
         h("tr", { "data-track": t.id, onclick: () => queue({ track_ids: ids, mode: "replace", start: i }) },
           h("td", { class: "num" }, selBox(t.id), art(t.album_id, t.album)),
           h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, `${t.artist} · ${t.album}`)),
-          rowActions(
+          rowActions({ track: t },
             trackTagButton(t),
             h("button", { class: "icon-btn sm", title: "Track details", onclick: (e) => { e.stopPropagation(); openTrackDetail(t.id); } }, icon("info")),
             editInfoButton(t),
@@ -6153,7 +6156,7 @@ function trackRow(t, i, onPlay, opts = {}) {
   return h("tr", { "data-track": t.id, tabindex: 0, onclick: onPlay, onkeydown: (e) => { if (e.key === "Enter") onPlay(); } },
     h("td", { class: "num" }, t.album_id ? selBox(t.id) : null, h("span", { class: "n" }, opts.number ?? (t.track_no ?? i + 1))),
     h("td", {}, h("div", { class: "title" }, t.title, h("span", { class: "ttags" })), h("div", { class: "sub" }, opts.showAlbum ? `${t.artist} · ${t.album}` : (opts.showArtist ? t.artist : ""))),
-    rowActions(
+    rowActions({ track: t },
       favButton("track", t.id),
       opts.noTagButton || opts.extra ? null : trackTagButton(t),
       h("button", { class: "icon-btn sm", "data-need": "add", title: "Add to playlist", onclick: (e) => { e.stopPropagation(); playlistPicker(e.currentTarget, { track_ids: [t.id] }); } }, icon("list")),

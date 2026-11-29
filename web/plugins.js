@@ -90,8 +90,9 @@ export const visualizer = (id) => reg.visualizers.get(id) || null;
 /** Settings tabs plugins added: [{ key, title, render, need }]. */
 export const settingsTabs = () => [...reg.tabs.entries()].map(([key, t]) => ({ key: `p-${key.replace("/", "-")}`, ...t }));
 
-/** Track menu items for a track (by id). */
-export const trackMenu = () => [...reg.menu.values()];
+/** Track menu items for a track: those whose `when(track)` (if given) says yes. A `when` that
+ *  throws hides its item (and the error is reported like any of the plugin's). */
+export const trackMenu = (track) => [...reg.menu.values()].filter((it) => typeof it.when !== "function" || (track && !!guard(it.owner, it.when, track)));
 export function runMenu(item, track) { guard(item.owner, item.run, track); }
 
 /** Server events, after the app has handled them. A plugin's messages from its backend
@@ -223,7 +224,7 @@ export function makeApi(owner, extra = {}) {
     /** An item in a track row's actions: run(track) with { id } (the track id). */
     track(item = {}) {
       if (typeof item.run !== "function" || !item.label) throw new Error("menus.track({ label, run }): both needed");
-      return add(reg.menu, `${owner}#${++seq}`, { owner, label: String(item.label), icon: item.icon || "plus", run: item.run, when: item.when });
+      return add(reg.menu, `${owner}#${++seq}`, { owner, label: String(item.label), icon: item.icon || "plus", run: item.run, when: typeof item.when === "function" ? item.when : null });
     },
   };
   const settings = {
