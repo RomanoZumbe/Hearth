@@ -48,7 +48,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("storage", "Keep its own data"),
     ("library.read", "Read the library (artists, albums, tracks, tags, playlists, favourites)"),
     ("history.read", "Read the listening history"),
-    ("library.write", "Edit metadata, tags and playlists"),
+    ("library.write", "Tag items, and change playlists and favourites"),
     ("zones.read", "See the zones"),
     ("zones.control", "Control the zones (play, pause, skip, queue, volume)"),
     ("audio.spectrum", "Read the live spectrum of a zone"),

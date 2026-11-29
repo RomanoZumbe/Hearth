@@ -130,6 +130,12 @@ pl = r.get("plugins") or []
 check("search: a plugin adds its results", pl and pl[0]["plugin"] == "hooktest" and pl[0]["results"][0]["title"] == "Hooked: Tone" and pl[0]["results"][0]["url"] == "#/search", pl)
 check("…next to the library's own", len(r["tracks"]) > 0, len(r["tracks"]))
 check("…under the plugin's name", bool(pl) and pl[0].get("name") == "Hook test", pl and pl[0].get("name"))
+# ---- 3a'. library.write: tags, playlists, favourites through Hearth's API; nothing else
+code, lw, _ = call("POST", "/api/plugins/hooktest/r/library", {"album_id": album["id"]})
+check("library.write: the plugin tags an album", code == 200 and "ok" in lw["tag"] and any(t["name"] == "From plugin" for t in get(f"/api/tags/of/album/{album['id']}")), (code, lw and lw.get("tag")))
+check("…makes a playlist and fills it", "ok" in lw["playlist"] and "ok" in lw["add"] and any(p["name"] == "Plugin list" and p["track_count"] > 0 for p in get("/api/playlists")), (lw.get("playlist"), lw.get("add")))
+check("…adds a favourite", "ok" in lw["favorite"], lw.get("favorite"))
+check("…but may not delete playlists or edit metadata", "can't" in lw["delete_playlist"].get("error", "") and "can't" in lw["metadata"].get("error", "") and any(p["name"] == "Plugin list" for p in get("/api/playlists")), (lw.get("delete_playlist"), lw.get("metadata")))
 r = get("/api/search?q=Tone&plugins_only=true")
 check("plugins_only: just the plugins' results", r["tracks"] == [] and r["albums"] == [] and (r.get("plugins") or [{}])[0].get("plugin") == "hooktest", {k: len(v) for k, v in r.items()})
 
