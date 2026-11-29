@@ -1,0 +1,25 @@
+# Room correction (room correction plan, part B): measure a speaker in its room, correct it
+# towards a target curve, or import filters made with other tools. A real plugin: its backend
+# (plugin.wasm, built with tools/build_wasm_plugins.sh) does the signal processing (sweep,
+# deconvolution, smoothing, fitting, importers) and keeps measurements in its own database;
+# Hearth's core plays the sweep under its own limits (outputs.test_signal), records USB
+# measurement mics (audio.capture) and applies the result to the speaker's correction chain
+# (outputs.correction). Off until an admin switches it on and approves its permissions.
+id = "roomcorrection"
+name = "Room correction"
+version = "1.0.0"
+hearth = 1
+description = "Measure a speaker with a microphone (this browser's, or a USB measurement mic on a bridge or the server), correct it towards a target curve with parametric EQ, or import filters from REW, Equalizer APO, AutoEQ and convolution tools."
+permissions = ["storage", "zones.read", "outputs.test_signal", "audio.capture", "outputs.correction"]
+
+[frontend]
+entry = "web/main.js"
+
+[backend]
+wasm = "plugin.wasm"
+routes = "admin"
+
+[settings]
+sweep_seconds = { kind = "num", label = "Sweep length (seconds)", min = 3, max = 20, default = 8 }
+level_db = { kind = "num", label = "Sweep level suggested (dBFS RMS; Hearth never goes above −20)", min = -60, max = -20, default = -30 }
+smoothing = { kind = "choice", label = "Smoothing shown and fitted", options = [["24", "1/24 octave"], ["12", "1/12 octave"], ["6", "1/6 octave"], ["3", "1/3 octave"]], default = "12" }
