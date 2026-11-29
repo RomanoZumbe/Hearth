@@ -18,6 +18,8 @@ entry = "web/main.js"
 
 [backend]
 wasm = "plugin.wasm"
+# its one route starts a firmware update: admins only
+routes = "admin"
 
 [settings]
 zone = { kind = "text", label = "Zone it controls (a zone name; empty: the zone of the bridge it's plugged into)", default = "", max = 100 }

@@ -305,6 +305,18 @@ try:
     st = knob.wait_for(lambda x: x.get("t") == "state" and x.get("ack") == 10)
     check("…turns change the volume again", st and st["volume"] == min(100, v0 + 2), (st, v0))
 
+    # ---- firmware updates go through the plugin's admin-only route, never through storage
+    code, _ = call("PUT", "/api/plugins/knob/storage/shared/flash_request", {"device": "x", "at": 1})
+    time.sleep(3)
+    check("a flash_request in shared storage no longer starts anything", not get("/api/serial").get("flashes"), get("/api/serial"))
+    code, body = call("POST", "/api/plugins/knob/r/flash", {"device": "no-such-knob"})
+    check("the flash route answers for an unknown knob with 404", code == 404, (code, body))
+    code, body = call("POST", "/api/plugins/knob/r/flash", {})
+    check("…without a device with 400", code == 400, (code, body))
+    code, body = call("GET", "/api/plugins/knob/r/other")
+    check("…and other paths with 404", code == 404, (code, body))
+    check("the manifest keeps its routes for admins", any(p["id"] == "knob" and p.get("routes") == "admin" for p in get("/api/plugins")["plugins"]), [p.get("routes") for p in get("/api/plugins")["plugins"]])
+
     # ---- off
     call("PUT", "/api/plugins/knob", {"enabled": False})
     check("switching the plugin off closes the knob's port", wait(lambda: not any(d.get("open_by") for d in get("/api/serial")["devices"]), 10) is not None or get("/api/serial")["devices"] == [], get("/api/serial"))

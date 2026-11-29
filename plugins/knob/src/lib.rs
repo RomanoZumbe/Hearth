@@ -556,14 +556,14 @@ fn write_status() {
     );
 }
 
-/// An admin asked for a firmware update on the plugin's tab (`flash_request`).
-fn flash_if_asked() {
-    let req = kv::get(Scope::Shared, "flash_request").unwrap_or(Value::Null);
-    let Some(device) = req["device"].as_str().map(str::to_string) else { return };
-    let _ = kv::remove(Scope::Shared, "flash_request");
+/// Update a knob's firmware with the build this plugin carries. Only reached through the
+/// plugin's route, which Hearth lets only admins call (`[backend] routes = "admin"`).
+fn flash(device: &str) -> (u16, String) {
     if FIRMWARE.is_empty() {
-        let _ = kv::set(Scope::Shared, "flash_note", &json!("This plugin carries no firmware build (see docs/knob.md)."));
-        return;
+        return (409, "This plugin carries no firmware build (see docs/knob.md).".into());
+    }
+    if !with_state(|s| s.knobs.values().any(|k| k.device == device)) {
+        return (404, format!("no knob {device} is connected"));
     }
     // the port closes for the flash; the knob is opened again once it's back
     let open: Vec<u32> = with_state(|s| s.knobs.iter().filter(|(_, k)| k.device == device).map(|(h, _)| *h).collect());
@@ -571,12 +571,13 @@ fn flash_if_asked() {
         serial::close(h);
         with_state(|s| s.knobs.remove(&h));
     }
-    let note = match serial::flash(&device, FIRMWARE, 0) {
-        Ok(()) => format!("Updating {device} to firmware {FIRMWARE_VERSION}…"),
-        Err(e) => format!("The update didn't start: {e}"),
+    let (code, note) = match serial::flash(device, FIRMWARE, 0) {
+        Ok(()) => (202, format!("Updating {device} to firmware {FIRMWARE_VERSION}…")),
+        Err(e) => (502, format!("The update didn't start: {e}")),
     };
     info(&format!("knob: {note}"));
     let _ = kv::set(Scope::Shared, "flash_note", &json!(note));
+    (code, note)
 }
 
 // ---------- exports ----------
@@ -591,7 +592,6 @@ pub fn init(_: String) -> FnResult<()> {
 
 #[plugin_fn]
 pub fn tick(_: String) -> FnResult<()> {
-    flash_if_asked();
     scan();
     Ok(())
 }
@@ -665,4 +665,22 @@ pub fn on_levels(input: String) -> FnResult<()> {
         send(h, &json!({ "t": "levels", "l": lv.l, "r": lv.r }));
     }
     Ok(())
+}
+
+/// The plugin's route: `POST /api/plugins/knob/r/flash {"device": …}` starts a firmware update.
+/// Hearth only lets admins call this plugin's routes; the role is checked here again.
+#[plugin_fn]
+pub fn http(input: String) -> FnResult<String> {
+    let req = Request::parse(&input)?;
+    if req.role != "admin" {
+        return Ok(respond(403, &json!({ "error": "only admins update the knob's firmware" })));
+    }
+    if req.path.trim_end_matches('/') != "/flash" || req.method != "POST" {
+        return Ok(respond(404, &json!({ "error": "no such route" })));
+    }
+    let Some(device) = req.json()["device"].as_str().map(str::to_string) else {
+        return Ok(respond(400, &json!({ "error": "device: the knob to update" })));
+    };
+    let (code, note) = flash(&device);
+    Ok(respond(code, &json!({ "note": note })))
 }

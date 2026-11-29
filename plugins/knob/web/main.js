@@ -1,8 +1,8 @@
 // Rotary knob (plugin API 1): the web part. A tab in Settings that lists the knobs the backend
 // has found (firmware version, zone) and lets an admin update their firmware with the build the
-// plugin carries. The backend does the work: the button only leaves a request in the plugin's
-// shared storage ("flash_request"), which the backend picks up within two seconds and hands to
-// the bridge. Progress shows below (and in Settings → Plugins).
+// plugin carries. The button calls the plugin's own route (POST …/r/flash), which Hearth lets
+// only admins reach; the backend hands the image to the bridge. Progress shows below (and in
+// Settings → Plugins).
 //
 // Kiosk mode (knob plan, phase 5): on a bridge's screen, the knob plugged into that bridge can
 // drive the web UI ("Drive the screen" in the knob's menu). The backend sends what the knob
@@ -59,9 +59,9 @@ export function activate(hearth) {
             if (!confirm(`Update the knob's firmware to ${fw.version}? It restarts afterwards.`)) return;
             e.currentTarget.disabled = true;
             try {
-              await store.shared.set("flash_request", { device, at: Date.now() });
-              toast("Firmware update requested");
-            } catch (err) { toast(err.message); }
+              const r = await hearth.backend("flash", { method: "POST", body: { device } });
+              toast(r?.note || "Firmware update started");
+            } catch (err) { toast(err.message); e.currentTarget && (e.currentTarget.disabled = false); }
           },
         }, `Update to ${fw.version || "?"}`);
         view.replaceChildren(
