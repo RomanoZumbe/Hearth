@@ -109,6 +109,13 @@ for i, t in enumerate(rock1):          # …rock a lot, but four months ago
 for i, t in enumerate(house1):         # Admin: house this week
     for k in range(3):
         play(t, now - (k + 1) * DAY - i * 60_000, aid, "Admin")
+# sound features (as Hearth's analysis stores them; analysis itself is off in tests): the
+# classical quartet's second album analysed as energetic, with tempos
+q9 = by_album("Quartet Nine 2")
+for i, t in enumerate(q9):
+    path, mtime = db.execute("SELECT path, mtime FROM tracks WHERE id = ?", (t,)).fetchone()
+    db.execute("INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, analyzed_at, bpm, energy, danceability, moods) VALUES (?, ?, 3, 'ok', 0, ?, 0.9, 0.3, ',energetic,')",
+               (path, mtime, 150 - i * 10))
 db.commit()
 
 # ---- For you: the plugin's rows
@@ -133,6 +140,9 @@ moods = {i["id"]: i for i in rows["moods"]["items"]}
 check("mood mixes from the genres (no sound features here)", set(moods) == {"mix-mood-calm", "mix-mood-focus", "mix-mood-energetic", "mix-mood-party"}, list(moods))
 calm = tr("mix-mood-calm")
 check("…Calm: ambient and classical", calm and {artist_of(t) for t in calm} <= {"Calm Waters", "Quartet Nine"}, {artist_of(t) for t in calm})
+en = tr("mix-mood-energetic")
+check("…analysed tracks go by their sound: the quartet's analysed album is energetic, not calm", set(q9) <= set(en) and not set(q9) & set(calm), [artist_of(t) for t in en])
+check("…the mood mixes say they come from the sound once there is some", moods["mix-mood-energetic"]["subtitle"] == "From the sound of your music", moods["mix-mood-energetic"])
 party = tr("mix-mood-party")
 check("…Party: house and hip hop", party and {artist_of(t) for t in party} <= {"Night Floor", "Block Words"}, {artist_of(t) for t in party})
 
@@ -173,6 +183,9 @@ check("…limited by minutes (2 s tracks: 30 in a minute, but the album has 10)"
 req("/api/favorites", "POST", {"kind": "track", "id": rock1[0]}, cookie=uma)
 code, s3, _ = sm("", "POST", {"name": "My favourites", "query": "is:fav"})
 check("…is:fav means the owner's favourites", code == 201 and sm(f"/{s3['id']}/tracks")[1]["tracks"] == [rock1[0]], sm(f"/{s3['id']}/tracks")[1])
+code, st, _ = sm("", "POST", {"name": "Quartet by tempo", "query": "album:\"Quartet Nine 2\"", "sort": "tempo"})
+check("…sorted by tempo (sound features), slow to fast", code == 201 and sm(f"/{st['id']}/tracks")[1]["tracks"] == list(reversed(q9)), (code, st))
+sm(f"/{st['id']}", "DELETE")
 code, r, _ = sm("/preview", "POST", {"name": "x", "query": "artist:\"Night Floor\""})
 check("a preview counts and shows a few", code == 200 and r["count"] == 10 and len(r["tracks"]) == 10, r)
 code, r, _ = sm("", "POST", {"name": "", "query": "genre:jazz"})
