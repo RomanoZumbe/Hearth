@@ -1,6 +1,7 @@
 # Plan: AI through MCP (Hearth as an MCP server plugin)
 
-Status: **planned** (2026-11-29)
+Status: **phases 1–5 done** (2026-11-29). See "Done, as built" at the end. Open: `start_radio`
+(TODO below), linked-app pairing as a login alternative, a UI test for Settings → AI tools.
 
 ## Context
 From your list of ideas (cluster D), AI integration:
@@ -84,6 +85,8 @@ From your list of ideas (cluster D), AI integration:
   - `set_volume` (relative or absolute, within zone limits);
   - `group_zones`, `ungroup`;
   - `start_radio` (from track, album or artist, once the auto-playlists plan's radio exists);
+    **TODO:** not built. The Mixes plugin's radio route wasn't on main when this was built;
+    add the tool (a `plugins.read`-style call to the Mixes route, as the person) once it is;
   - `announce` (text → spoken on a zone, only if a TTS source exists; otherwise the tool
     isn't offered).
 - **Library and search** (`library.read`):
@@ -223,3 +226,57 @@ From your list of ideas (cluster D), AI integration:
   - ask it to play something, make a playlist, and tidy a few artist names (then review the
     suggestions);
   - try HA voice if you use Assist.
+
+## Done, as built (2026-11-29)
+
+**Decisions:**
+- **MCP revision 2025-06-18** (2025-03-26 accepted too; any other request gets 2025-06-18).
+  Streamable HTTP with JSON answers only: notifications and client responses get 202, `GET` and
+  `DELETE` 405 with `Allow: POST`, batches are refused (2025-06-18 dropped them). Sessions: an
+  `Mcp-Session-Id` from `initialize`, used only to remember the client's name for "via".
+- **Room correction data: cross-plugin route reads, not core summaries.** A new permission
+  `plugins.read` lets a plugin `GET /api/plugins/<other>/r/…` through Hearth's API, as
+  whoever it acts for (so the other plugin's `routes` role applies; the room correction
+  plugin's routes are admin-only, so only admins' AI tools see measurements). Never its own
+  routes (that would wait on itself). Generic, and the measurements stay with the plugin.
+- **Acting as the token's person: `act_as_caller = true`** in `[backend]` (with `routes`
+  only). During an `http` call, zone, library, suggestion and plugin calls run as the person
+  asking, not as the plugin's device, so role, permissions and zone limits apply and playlists
+  are theirs. `act_via("<client>")` suffixes their name ("Ann via Claude Desktop") in the
+  activity feed, the change log and suggestion sources.
+- **Suggestions:** anyone logged in may file (it's the safe way to propose); listing and
+  deciding need the metadata ability. Accepting replays the edit through Hearth's own API as
+  the person accepting (`PATCH /api/tracks/meta`, `PATCH /api/albums/{id}/meta`,
+  `PUT /api/outputs/{id}/correction`), so it's logged and undoable; a refused edit leaves it
+  open with the error.
+- **No `announce` tool:** Hearth's announcements take an audio URL and there's no TTS.
+- **Rate limit** per person, counted per minute window advanced by the plugin's own schedule;
+  the **AI volume cap** applies on top of the person's zone limits.
+- Tool schemas are strict (`additionalProperties: false`), and the plugin enforces unknown and
+  missing arguments itself too, since clients don't always validate.
+
+**Built:**
+- Phase 1: route request headers in (`mcp-session-id`, `mcp-protocol-version`, `accept`,
+  `user-agent`, `last-event-id`) and an allowed list out (`mcp-session-id`, `allow`,
+  `cache-control`); SDK `req.header()`, `respond_with()`, `act_via()`, `suggest()`; host reads of
+  `/api/library/stats`, `/api/reports`, `/api/suggestions`; group/ungroup zone actions;
+  `src/suggestions.rs` + `src/library/suggestions.rs` (table, validation, before values);
+  `suggestions_changed` event; Review → Suggestions in the web app (before → after per field,
+  accept, reject, "All" history). Suite `suggestions`.
+- Phase 2: `plugins/mcp` (Rust/WASM): initialize, ping, tools/list|call, resources/list|read
+  (`hearth://search-syntax`, `hearth://library/summary`, `hearth://zones`), prompts
+  (`make_playlist`, `tidy_artists`, `explain_room`); control tools (`list_zones`,
+  `now_playing`, `play`, `control`, `set_volume`, `group_zones`, `ungroup_zone`) and library
+  tools (`search`, `get_album`, `get_artist`, `library_stats`, `listening_report`, `for_you`);
+  Settings → AI tools (address, "Connect: make a token for me", snippets per client); group
+  switches in the plugin's settings.
+- Phase 3: `list_playlists`, `create_playlist`, `add_to_playlist`, `suggest_metadata_fixes`,
+  `list_suggestions`, `get_room_correction`, `suggest_correction`; volume cap; rate limit;
+  "via <client>".
+- Phase 4: `hearth mcp-stdio --url … [--token-file …]` (or `HEARTH_TOKEN`), one JSON-RPC line
+  in, one out; keeps the session id; SSE `data:` lines unwrapped; HTTP errors become JSON-RPC
+  errors for that id. Snippets for Claude Code, Claude Desktop, Home Assistant (`?key=`).
+- Phase 5: `docs/ai-mcp.md`, plugin docs (`suggest`, `plugins.read`, `act_as_caller`, route
+  headers, new reads), docs index.
+- Tests: `tests/fakes/mcp_client.py`, suite `mcp` (Docker, builds the plugin), suite
+  `suggestions`. No AI service is called; one silent virtual speaker.

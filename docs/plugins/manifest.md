@@ -57,6 +57,13 @@ stars = { kind = "num", label = "Most stars", min = 3, max = 10, default = 5 }
 | `audio.capture` | record from a live input for a short time (`capture::start/take`; room correction measuring) |
 | `outputs.test_signal` | play a test signal on an idle speaker, under Hearth's level cap (`test_signal::play/stop`) |
 | `outputs.correction` | read and replace a speaker's room correction and filter (`correction::get/put/fir`) |
+| `suggest` | file suggestions into Review → Suggestions (`suggest(json)`) and read them; nothing changes until a person accepts one |
+| `plugins.read` | read other plugins' routes (`get("/api/plugins/<other>/r/…")`), as the person asking |
+
+`act_as_caller = true` in `[backend]` (only with `routes`): while the plugin answers one of its
+routes, its zone, library, suggestion and plugin calls run **as the person asking**, with their
+role, permissions and zone limits, instead of as the plugin. `act_via("Claude")` adds "via
+Claude" to their name in the activity feed and the change log. The AI tools plugin uses this.
 
 The web part reaches Hearth's API with the viewer's own rights (`hearth.api`), whatever
 permissions the plugin has. Permissions limit what the server part, storage and the live

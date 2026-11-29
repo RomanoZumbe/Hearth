@@ -40,6 +40,8 @@
 - [Raspberry Pi image](pi-image.md): a flashable speaker or server, screens, buttons, knobs and
   remotes.
 - [Rotary knob](knob.md): the CrowPanel 1.46" display as a remote on a bridge (a plugin).
+- [AI tools (MCP)](ai-mcp.md): letting Claude Desktop, Claude Code, Home Assistant's Assist or
+  another MCP client play, search, make playlists and suggest fixes you review (a plugin).
 - [Home Assistant](home-assistant.md): the integration (speakers as media players, the media
   browser, announcements and TTS, automations) and Home Assistant's players as Hearth speakers.
 

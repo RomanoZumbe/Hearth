@@ -59,6 +59,10 @@ subscription.
 - **A rotary knob with a screen:** the CrowPanel 1.46" display on a bridge's USB port shows the
   volume, a VU meter and what plays, controls its zone, and can drive the bridge's screen
   (a plugin; see [the knob](docs/knob.md)).
+- **AI tools of your choice (MCP):** Claude Desktop, Claude Code, Home Assistant's Assist or
+  another MCP client can play, search, make playlists and suggest library fixes that wait in
+  Review until you accept them; Hearth itself calls no AI service (a plugin; see
+  [AI tools](docs/ai-mcp.md)).
 
 | Now Playing | Zones |
 |---|---|
@@ -132,7 +136,7 @@ The full documentation is in [`docs/`](docs/README.md):
 |---|---|
 | **Setting up** | [Getting started](docs/getting-started.md) · [Configuration](docs/configuration.md) · [Settings](docs/settings.md) · [Plugins](docs/plugins.md) |
 | **Listening** | [Library](docs/library.md) · [Search](docs/search.md) · [Tags](docs/tags.md) · [Playback](docs/playback.md) · [Zones](docs/zones.md) · [EQ](docs/eq.md) · [History](docs/history.md) · [Streaming and radio](docs/streaming-and-radio.md) |
-| **Devices** | [Speakers](docs/speakers.md) · [Correction and speaker setup](docs/room-correction.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) · [Rotary knob](docs/knob.md) · [Home Assistant](docs/home-assistant.md) |
+| **Devices** | [Speakers](docs/speakers.md) · [Correction and speaker setup](docs/room-correction.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) · [Rotary knob](docs/knob.md) · [Home Assistant](docs/home-assistant.md) · [AI tools (MCP)](docs/ai-mcp.md) |
 | **Bringing music in** | [Live inputs](docs/inputs.md) · [Recording and ripping](docs/recording-and-ripping.md) · [Covers and metadata](docs/metadata.md) |
 | **Look and people** | [Appearance](docs/appearance.md) · [Users and roles](docs/users.md) |
 | **Under the hood** | [How Hearth works](docs/architecture.md) · [HTTP API](docs/api.md) · [Development](docs/development.md) · [Writing plugins](docs/plugins/README.md) |

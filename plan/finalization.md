@@ -162,6 +162,29 @@ Before new features (playback fine-tuning, automatic playlists, AI/MCP), you wan
   - **1.0.0:** if setup is easy enough by then; the release plan's phase 8 decision.
 - Tag it, then let the release workflow publish.
 
+### Added by later plans
+
+#### AI through MCP
+- **Automated:**
+  - `suggestions`: Review → Suggestions in the core: filing (shapes, before values), accept
+    as a normal edit (track and album metadata, room correction) with change log and undo,
+    reject, roles (anyone logged in files, metadata rights decide).
+  - `mcp` (Docker, builds `plugins/mcp`): a scripted MCP client (`tests/fakes/mcp_client.py`,
+    no AI service) for initialize, notifications, ping, GET → 405, batches and parse errors,
+    resources, prompts, every tool with valid and invalid input, suggestions changing nothing
+    until accepted, group switches, the AI volume cap, the rate limit, tokens and acting as
+    the person (their playlist, a listener's refusal, zone limits, "via <client>"), and the
+    `hearth mcp-stdio` proxy round trip. Silent virtual speakers only.
+- **Manual (yours):**
+  1. Install and switch on the AI tools plugin; Settings → AI tools → connect Claude Desktop
+     or Claude Code (or another MCP client) with the shown setup.
+  2. Ask it to play something in a room (at a volume you're comfortable with), then to pause.
+  3. Ask it to make a playlist for a mood; check it in Playlists (it's yours).
+  4. Ask it to tidy a few artist names; review the suggestions in Review → Suggestions,
+     accept one and reject one; undo the accepted one in Settings → Change log.
+  5. If you use Home Assistant Assist: add the MCP integration with the address and
+     `?key=<token>`, and ask Assist by voice to play something.
+
 ## Phases (each committed when you say so)
 
 0. **Housekeeping.** Save this plan as `plan/finalization.md`.
