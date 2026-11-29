@@ -102,9 +102,13 @@ fade, volume (software or on the device), EQ, channel mapping, resampling, bit d
 mixer or direct hardware, transport (the network format), sync delay, network buffer and the
 output.
 
+The **Buffer** step shows the speaker's [buffer setting](speakers.md#buffer-per-speaker) and
+how long volume and EQ changes take to be heard; **Peak limiter** appears while the
+[limiter](eq.md#the-peak-limiter) can work, with how often it caught peaks.
+
 Each speaker also shows its **health**: latency, buffer, sync error, and dropouts since
 playback started and in the last 30 seconds. Frequent dropouts get a warning with advice
-(usually: a weak Wi-Fi link; raise `lead_ms`).
+(usually: a weak Wi-Fi link; set the speaker's buffer to *Stable* or *Auto*).
 
 ## ReplayGain
 

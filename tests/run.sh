@@ -280,6 +280,14 @@ suite_tags()     {
     server "$lib" "null_outputs = 1" "rescan_minutes = 0" "online_genres = true"
     run python3 tests/api/tags.py "$d" "$WORK/mb-fake.log"
 }
+# playback fine-tuning plan: buffer per speaker (and Auto, phase 2), two null outputs and the
+# fake network speaker
+suite_buffering() {
+    fake python3 tests/fakes/fake_renderer.py "$WORK/renderer-buf.json"
+    # Auto's 30 stable minutes take 15 s here
+    HEARTH_TEST_AUTO_SPEED=120 server long "null_outputs = 2" 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'
+    HEARTH_TEST_AUTO=1 run python3 tests/api/buffering.py "$WORK/renderer-buf.json"
+}
 suite_netbuffer() {
     fake python3 tests/fakes/fake_renderer.py "$WORK/renderer.json"
     server long 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'
@@ -796,6 +804,8 @@ suite_ha()       { HEARTH_TEST_DRAFTS=1 server basic "null_outputs = 2" "music_d
 suite_announce() { HEARTH_TEST_LEVELS=1 server long "null_outputs = 2"; run python3 tests/api/announce.py; }
 # a zone's announcement settings in Settings → Zones (nothing is played)
 suite_announcegui() { server basic "null_outputs = 2"; run node tests/ui/announce.mjs web; }
+# playback fine-tuning phases 3-4: the peak limiter and loudness-matched EQ/correction, measured on noise shaped like the reference music spectrum (pink, -3 dB/oct more above 1 kHz) at a virtual output
+suite_leveling() { HEARTH_TEST_LEVELS=1 HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -f lavfi -i \"anoisesrc=color=pink:amplitude=0.6:sample_rate=48000:seed=7,firequalizer=gain='if(gt(f,1000),-4.342945*log(f/1000),0)'\" -ac 2 -f s16le -" server long "null_outputs = 1" "capture = true"; run python3 tests/api/leveling.py; }
 suite_halogin()  { server basic "null_outputs = 1"; run python3 tests/ha/run.py test_login.py; }
 # Home Assistant's players as outputs (HA plan phase 5), against a fake HA (REST + WebSocket)
 suite_haoutputs() {
@@ -812,7 +822,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)

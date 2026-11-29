@@ -55,17 +55,27 @@ check("switched off: kept, not active", r.status === 200 && !r.body.active && r.
 d = await levelNear(0);
 check("…back to the original level", Math.abs(d) < 0.8, d);
 
-// a cut at the tone: no automatic headroom needed
-r = await put({ peq: [band(300, -6)] });
-check("a −6 dB cut at 300 Hz: no headroom (it's a cut)", r.status === 200 && r.body.headroom_db === 0, r.body);
+// the "safe" level (the old automatic headroom): a cut at the tone needs none
+const safe = { auto: true, db: 0, mode: "safe" };
+r = await put({ peq: [band(300, -6)], headroom: safe });
+check("safe: a −6 dB cut at 300 Hz needs no headroom (it's a cut)", r.status === 200 && r.body.headroom_db === 0, r.body);
 d = await levelNear(-6);
 check("…the tone drops by 6 dB", Math.abs(d + 6) < 0.8, d);
 
-// a boost far from the tone: automatic headroom lowers everything by it
-r = await put({ peq: [band(30, 4)] });
-check("a +4 dB boost at 30 Hz: automatic headroom about −4 dB", r.status === 200 && Math.abs(r.body.headroom_db + 4) < 0.3, r.body);
+// safe: a boost far from the tone lowers everything by it
+r = await put({ peq: [band(30, 4)], headroom: safe });
+check("safe: a +4 dB boost at 30 Hz gives about −4 dB of headroom", r.status === 200 && Math.abs(r.body.headroom_db + 4) < 0.3, r.body);
 d = await levelNear(-4);
 check("…the 300 Hz tone is 4 dB lower (headroom, the boost is elsewhere)", Math.abs(d + 4) < 0.8, d);
+
+// the default, matched loudness (playback fine-tuning plan): a cut is made up a little, a deep
+// bass boost costs almost nothing (K-weighting hardly counts 30 Hz)
+r = await put({ peq: [band(300, -6)] });
+check("matched: a cut raises the level a little", r.status === 200 && r.body.headroom_db > 0.2 && r.body.headroom_db < 2, r.body.headroom_db);
+r = await put({ peq: [band(30, 4)] });
+check("matched: a +4 dB boost at 30 Hz costs well under 1 dB", r.status === 200 && r.body.headroom_db < 0 && r.body.headroom_db > -1, r.body.headroom_db);
+d = await levelNear(r.body.headroom_db);
+check("…the 300 Hz tone moves only by that", Math.abs(d - r.body.headroom_db) < 0.8, d);
 
 // per channel: a mono stream can't tell left from right, so one-channel bands don't apply to it
 r = await put({ peq: [band(300, -9, { channel: "right" }), band(300, -9, { channel: "left" })] });

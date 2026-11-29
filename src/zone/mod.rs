@@ -125,6 +125,10 @@ pub struct StreamInfo {
     pub channels: u16,
     /// True when every output receives the source rate/channels unmodified.
     pub bit_perfect: bool,
+    /// The zone's lead for this stream (ms): decode to playback, from its speakers' buffer
+    /// settings (`crate::buffering`).
+    #[serde(default)]
+    pub lead_ms: u64,
 }
 
 pub enum Cmd {

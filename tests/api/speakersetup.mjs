@@ -26,7 +26,9 @@ let r = await put(mains, { role: "mains", crossover: { freq: 80, order: 3 } });
 check("a crossover order other than 2, 4, 8: refused", r.status === 400 && /order/.test(r.body.error), r);
 r = await put(mains, { role: "mains", crossover: { freq: 500, order: 4 }, channels: [{ level_db: 12, distance_cm: 99999, invert: false }] });
 check("out-of-range values are clamped (crossover 200 Hz, level +6 dB, distance 30 m)", r.status === 200 && r.body.correction.speakers.crossover.freq === 200 && r.body.correction.speakers.channels[0].level_db === 6 && r.body.correction.speakers.channels[0].distance_cm === 3000, r.body?.correction?.speakers);
-check("…a +6 dB level trim gets 6 dB of automatic headroom", Math.abs(r.body.headroom_db + 6) < 0.01, r.body.headroom_db);
+check("…a +6 dB level trim is deliberate: the matched level leaves it (the peak limiter guards it)", r.body.headroom_db === 0, r.body.headroom_db);
+r = await put(mains, { role: "mains", crossover: { freq: 200, order: 4 }, channels: [{ level_db: 6, distance_cm: 3000, invert: false }] }, { headroom: { auto: true, db: 0, mode: "safe" } });
+check("…with the safe level it gets 6 dB of headroom", Math.abs(r.body.headroom_db + 6) < 0.01, r.body.headroom_db);
 
 // the mains 3.432 m away (10 ms), the sub next to the seat
 r = await put(mains, { role: "mains", crossover: { freq: 80, order: 4 }, channels: [{ distance_cm: 343.2 }, { distance_cm: 343.2 }] });

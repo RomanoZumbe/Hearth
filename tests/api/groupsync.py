@@ -218,7 +218,7 @@ check("bridge card volume: heard within about a second", quiet is not None and (
 print("  measured:", round((quiet - t_set) / 1e6) if quiet else None)
 br = lambda oid: next((b for b in (next(x for x in api("/api/zones") if x["id"] == g).get("signal_path") or {}).get("outputs", []) if b["output_id"] == oid), {})
 step = lambda oid: next((s for s in br(oid).get("steps", []) if s["kind"] == "buffer"), None)
-check("signal path: the player is sent 8 s ahead, the card isn't", (step(MPD) or {}).get("label", "").startswith("Sent up to 8 s") and step(C) is None, (step(MPD), step(C)))
+check("signal path: the player is sent 8 s ahead, the card only has its lead buffer", (step(MPD) or {}).get("label", "").startswith("Sent up to 8 s") and (step(C) or {}).get("label") == "Buffer", (step(MPD), step(C)))
 # phase 6: 45 s later the card has followed the player's drift
 start_target = zg["measured_sync"]["target_ms"]
 time.sleep(max(0, 45 - (time.time() - cs)))
