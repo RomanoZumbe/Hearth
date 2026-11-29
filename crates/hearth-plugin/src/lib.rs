@@ -371,9 +371,11 @@ pub mod zones {
     }
 }
 
-/// Changing the library through Hearth's API as the plugin (`library.write`): tags on items,
-/// playlists and favourites. Permissions, playlist ownership and the change log apply as for a
-/// device; deleting tags or playlists and editing metadata aren't available to plugins.
+/// Changing the library through Hearth's API (`library.write`): tags on items, playlists and
+/// favourites. The plugin acts for the household with an admin's rights on these routes only (an
+/// admin approved the permission): playlists and favourites it makes are the household's, and the
+/// change log names "plugin <id>". Deleting tags or playlists and editing metadata aren't
+/// available to plugins.
 pub mod library {
     use super::*;
 

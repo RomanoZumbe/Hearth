@@ -43,7 +43,7 @@
 //! |---|---|---|
 //! | `hearth_get(path)` | `zones.read` / `library.read` | a GET through Hearth's own API (see `READ_PATHS`) → `{"status", "body"}` |
 //! | `hearth_zone(zone, what, json)` | `zones.control` | POST `/api/zones/<zone>/<what>` (`control`, `queue`, `radio`, `input`, `url`) → `{"status", "body"}` |
-//! | `hearth_library(method, path, json)` | `library.write` | POST/PATCH/DELETE through Hearth's API on tags of items, playlists and favourites (see `WRITE_ROUTES`) → `{"status", "body"}` |
+//! | `hearth_library(method, path, json)` | `library.write` | POST/PATCH/DELETE through Hearth's API on tags of items, playlists and favourites (see `WRITE_ROUTES`), as the household with an admin's rights → `{"status", "body"}` |
 //! | `hearth_cover(json)` | `library.read` | `{"album_id", "w", "h", "fmt": "rgb565le" or "rgb888"}` → the cover cropped square and scaled, base64 |
 //! | `hearth_levels(zone)` | `audio.spectrum` | the zone's live levels to `on_levels` (~30/s); `""` stops |
 //! | `hearth_serial_devices()` | `devices.serial` | the declared USB devices plugged into bridges, JSON |
@@ -357,6 +357,26 @@ impl Ctx {
     /// Who the plugin is to Hearth's API: a device, so it follows the users' rules and limits.
     fn who(&self) -> Who {
         Who::Device { id: None, label: format!("plugin {}", self.id) }
+    }
+
+    /// Who library writes (`library.write`) act as: the household (user 0) with an admin's
+    /// rights, named after the plugin. An admin approved the permission, and `WRITE_ROUTES`
+    /// limits what it reaches; playlists and favourites it makes are the household's.
+    fn library_who(&self) -> Who {
+        Who::User {
+            user: crate::users::User {
+                id: 0,
+                name: format!("plugin {}", self.id),
+                role: crate::users::Role::Admin,
+                color: String::new(),
+                has_pin: false,
+                disabled: false,
+                created: 0,
+                last_seen: None,
+                avatar: None,
+            },
+            session: "plugin".into(),
+        }
     }
 }
 
@@ -877,7 +897,7 @@ fn read_permission(path: &str) -> Option<&'static str> {
 const ZONE_ACTIONS: &[&str] = &["control", "queue", "radio", "input", "url"];
 
 /// What `hearth_library` may change (`library.write`): tags on items, playlists and favourites,
-/// through Hearth's own API as the plugin (so permissions, ownership and the change log apply).
+/// through Hearth's own API for the household with an admin's rights (see `Ctx::library_who`).
 /// `{…}` stands for one path part of letters, digits and `_ . : -`. Deleting tags or playlists,
 /// merging tags and editing metadata stay out.
 const WRITE_ROUTES: &[(&str, &str)] = &[
@@ -906,7 +926,11 @@ fn write_allowed(method: &str, path: &str) -> bool {
 }
 
 fn api_answer(c: &Ctx, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
-    let (status, v) = c.rt.block_on(crate::changelog::call(&c.who(), method, uri, body));
+    api_answer_as(c, &c.who(), method, uri, body)
+}
+
+fn api_answer_as(c: &Ctx, who: &Who, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
+    let (status, v) = c.rt.block_on(crate::changelog::call(who, method, uri, body));
     json!({ "status": status.as_u16(), "body": v }).to_string()
 }
 
@@ -944,7 +968,7 @@ host_fn!(hearth_library(data: Ctx; method: String, path: String, body: String) -
             "PATCH" => axum::http::Method::PATCH,
             _ => axum::http::Method::DELETE,
         };
-        api_answer(c, m, &path, body.as_ref())
+        api_answer_as(c, &c.library_who(), m, &path, body.as_ref())
     })
 });
 
