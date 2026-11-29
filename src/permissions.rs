@@ -232,6 +232,10 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path.starts_with("/api/linked")
         // Home Assistant's address and token: reading them too needs the Settings ability
         || path.starts_with("/api/homeassistant")
+        // first-run setup, music folders and the folder browser: admins (the handlers check)
+        || path.starts_with("/api/setup/")
+        || path == "/api/library/folders"
+        || path == "/api/library/browse"
     {
         return Dynamic;
     }

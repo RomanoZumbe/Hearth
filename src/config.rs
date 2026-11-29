@@ -240,10 +240,199 @@ fn default_true() -> bool {
     true
 }
 
+/// The configuration Hearth runs with, and where it came from (for the log at start).
+pub struct Loaded {
+    pub cfg: Config,
+    /// The file read, if any (without one, every key has its default).
+    pub file: Option<PathBuf>,
+    /// The environment variables that changed something.
+    pub env: Vec<String>,
+    /// The data folder, when Hearth chose one: the database, caches, certificates and plugin
+    /// data live there.
+    pub data_dir: Option<PathBuf>,
+}
+
+/// Every key of the config file: each can also be set as `HEARTH_<KEY>` (a unit test keeps
+/// this list in step with [`Config`]).
+pub const KEYS: &[&str] = &[
+    "listen", "https_listen", "tls_cert", "tls_key", "music_dirs", "database", "staging_dir", "web_root", "local_outputs",
+    "all_alsa_devices", "name", "endpoint_port", "network_buffer_ms", "browser_buffer_ms", "lead_ms", "upnp", "capture", "inputs",
+    "upnp_allow", "upnp_devices", "cast", "cast_devices", "mpd", "mpd_hosts", "snapcast", "snapcast_port", "snapcast_announce",
+    "mdns_announce", "announce_max_volume", "announce_allow_public", "online_artwork", "audio_analysis", "online_genres", "access_key",
+    "guest_networks", "rescan_minutes", "app_dir", "bridge_builds", "online_info", "artist_news", "metadata_contact", "themes_dir",
+    "plugins_dir", "null_outputs", "spotify_browser", "spotify_audio", "spotify_capture", "spotify_pactl",
+];
+
+/// The data folder when there is no config file and no `HEARTH_DATA`.
+pub const DEFAULT_DATA_DIR: &str = "data";
+
+/// Environment variables Hearth reads (they override the file).
+pub const ENV_VARS: &[(&str, &str)] = &[
+    ("HEARTH_CONFIG", "the config file (default: hearth.toml here, else $HEARTH_DATA/hearth.toml; none is fine)"),
+    ("HEARTH_DATA", "the data folder: database, caches, certificates, plugin data (default: ./data without a config file)"),
+    ("HEARTH_MUSIC", "music folders, separated by ':' (more can be added in Settings → Library)"),
+    ("HEARTH_PORT", "the web app's port (default 9330)"),
+    ("HEARTH_NAME", "the server's name"),
+    ("HEARTH_PLUGINS", "the plugins folder"),
+];
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading config {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))
+    }
+
+    /// Every key at its default (no file).
+    pub fn defaults() -> Self {
+        toml::from_str("").expect("defaults")
+    }
+
+    /// The configuration to run with: `explicit` (from `--config`) must exist; otherwise
+    /// `$HEARTH_CONFIG`, `hearth.toml` here or `$HEARTH_DATA/hearth.toml` when there, else the
+    /// defaults. Then the environment variables ([`ENV_VARS`]) override.
+    pub fn resolve(explicit: Option<&Path>) -> Result<Loaded> {
+        Self::resolve_with(explicit, &|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
+    }
+
+    pub fn resolve_with(explicit: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Result<Loaded> {
+        let data_env = env("HEARTH_DATA").map(PathBuf::from);
+        let config_env = env("HEARTH_CONFIG").map(PathBuf::from);
+        let file = match explicit.map(Path::to_path_buf).or_else(|| config_env.clone()) {
+            Some(p) => Some(p),
+            None => [Some(PathBuf::from("hearth.toml")), data_env.as_ref().map(|d| d.join("hearth.toml"))]
+                .into_iter()
+                .flatten()
+                .find(|p| p.is_file()),
+        };
+        let mut table: toml::Table = match &file {
+            Some(p) => {
+                let text = std::fs::read_to_string(p).with_context(|| format!("reading config {}", p.display()))?;
+                toml::from_str(&text).with_context(|| format!("parsing config {}", p.display()))?
+            }
+            None => toml::Table::new(),
+        };
+        let has_db = table.contains_key("database");
+        let mut used = Vec::new();
+        // every key also as HEARTH_<KEY> (HEARTH_LOCAL_OUTPUTS=false, HEARTH_UPNP_DEVICES=["…"]):
+        // a TOML value, else taken as text
+        for key in KEYS {
+            let var = format!("HEARTH_{}", key.to_uppercase());
+            if let Some(raw) = env(&var) {
+                let value = toml::from_str::<toml::Table>(&format!("v = {raw}"))
+                    .ok()
+                    .and_then(|mut t| t.remove("v"))
+                    .unwrap_or_else(|| toml::Value::String(raw.clone()));
+                table.insert((*key).to_string(), value);
+                used.push(var);
+            }
+        }
+        let mut cfg: Config = toml::Value::Table(table).try_into().context("the config (file and HEARTH_* variables)")?;
+        if explicit.is_none() && config_env.is_some() {
+            used.push("HEARTH_CONFIG".to_string());
+        }
+        if data_env.is_some() {
+            used.push("HEARTH_DATA".to_string());
+        }
+        // The data folder: $HEARTH_DATA, or ./data when there's no file. A file keeps its own
+        // paths (`database` and what lives next to it) unless HEARTH_DATA says otherwise.
+        let data_dir = match (&data_env, &file) {
+            (Some(d), _) => Some(d.clone()),
+            (None, None) => Some(PathBuf::from(DEFAULT_DATA_DIR)),
+            (None, Some(_)) => None,
+        };
+        if let Some(d) = &data_dir {
+            if data_env.is_some() || !has_db {
+                cfg.database = d.join("hearth.db");
+            }
+        }
+        if let Some(m) = env("HEARTH_MUSIC") {
+            cfg.music_dirs = m.split(':').map(str::trim).filter(|x| !x.is_empty()).map(PathBuf::from).collect();
+            used.push("HEARTH_MUSIC".to_string());
+        }
+        if let Some(p) = env("HEARTH_PORT") {
+            let port: u16 = p.trim().parse().with_context(|| format!("HEARTH_PORT: not a port: {p}"))?;
+            let host = cfg.listen.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_else(|| "0.0.0.0".into());
+            cfg.listen = format!("{host}:{port}");
+            used.push("HEARTH_PORT".to_string());
+        }
+        cfg.name = cfg.name.trim().to_string();
+        if let Some(p) = env("HEARTH_PLUGINS") {
+            cfg.plugins_dir = PathBuf::from(p);
+            used.push("HEARTH_PLUGINS".to_string());
+        }
+        Ok(Loaded { cfg, file, env: used, data_dir })
+    }
+}
+
+/// This machine's address on the LAN, for "open http://…" (no packet is sent: a UDP socket
+/// only picks the route).
+pub fn lan_ip() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    s.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_unspecified())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn env(m: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let m: HashMap<String, String> = m.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |k| m.get(k).cloned()
+    }
+
+    #[test]
+    fn no_file_defaults_and_data_folder() {
+        let base = std::env::temp_dir().join(format!("hearth-cfg-none-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        // a missing explicit file is an error; no file at all is fine
+        assert!(Config::resolve_with(Some(&base.join("missing.toml")), &env(&[])).is_err());
+        let l = Config::resolve_with(None, &env(&[("HEARTH_DATA", base.to_str().unwrap()), ("HEARTH_MUSIC", "/a:/b :"), ("HEARTH_PORT", "9400"), ("HEARTH_NAME", "Den")])).unwrap();
+        assert!(l.file.is_none());
+        assert_eq!(l.cfg.database, base.join("hearth.db"));
+        assert_eq!(l.cfg.music_dirs, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert_eq!(l.cfg.listen, "0.0.0.0:9400");
+        assert_eq!(l.cfg.name, "Den");
+        let mut used = l.env.clone();
+        used.sort();
+        assert_eq!(used, vec!["HEARTH_DATA", "HEARTH_MUSIC", "HEARTH_NAME", "HEARTH_PORT"]);
+        assert!(Config::resolve_with(None, &env(&[("HEARTH_PORT", "x")])).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn every_key_as_a_variable() {
+        // KEYS lists exactly the fields of Config
+        let src = include_str!("config.rs");
+        let body = &src[src.find("pub struct Config {").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let fields: Vec<&str> = body.lines().filter_map(|l| l.strip_prefix("    pub ")).filter_map(|l| l.split(':').next()).collect();
+        assert_eq!(fields, KEYS);
+        let l = Config::resolve_with(None, &env(&[("HEARTH_LOCAL_OUTPUTS", "false"), ("HEARTH_UPNP_DEVICES", "[\"http://a/d.xml\"]"), ("HEARTH_METADATA_CONTACT", "me@example.org"), ("HEARTH_NULL_OUTPUTS", "2")])).unwrap();
+        assert!(!l.cfg.local_outputs);
+        assert_eq!(l.cfg.upnp_devices, vec!["http://a/d.xml".to_string()]);
+        assert_eq!(l.cfg.metadata_contact.as_deref(), Some("me@example.org"));
+        assert_eq!(l.cfg.null_outputs, 2);
+        assert!(Config::resolve_with(None, &env(&[("HEARTH_NULL_OUTPUTS", "lots")])).is_err());
+    }
+
+    #[test]
+    fn a_file_keeps_its_paths_unless_hearth_data() {
+        let base = std::env::temp_dir().join(format!("hearth-cfg-file-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let f = base.join("h.toml");
+        std::fs::write(&f, "database = \"/srv/h.db\"\nmusic_dirs = [\"/m\"]\nlisten = \"127.0.0.1:9330\"\n").unwrap();
+        let l = Config::resolve_with(Some(&f), &env(&[])).unwrap();
+        assert_eq!(l.cfg.database, PathBuf::from("/srv/h.db"));
+        assert!(l.data_dir.is_none());
+        let l = Config::resolve_with(Some(&f), &env(&[("HEARTH_DATA", "/d"), ("HEARTH_PORT", "9500")])).unwrap();
+        assert_eq!(l.cfg.database, PathBuf::from("/d/hearth.db"));
+        assert_eq!(l.cfg.listen, "127.0.0.1:9500");
+        // a file without `database`: the old default stays (existing setups unchanged)
+        std::fs::write(&f, "music_dirs = [\"/m\"]\n").unwrap();
+        assert_eq!(Config::resolve_with(Some(&f), &env(&[])).unwrap().cfg.database, PathBuf::from("hearth.db"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

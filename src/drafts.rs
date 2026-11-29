@@ -344,7 +344,7 @@ pub fn set_import_settings(settings: &Settings, lib: &Library, mut s: ImportSett
     ensure!(s.pattern.contains("{title}") || s.pattern.contains("{track}"), "the pattern needs {{title}} or {{track}}, or files would get the same name");
     ensure!(!s.pattern.split('/').any(|c| c.trim() == ".."), "the pattern can't go up a folder");
     if let Some(d) = &s.music_dir {
-        ensure!(lib.music_dirs.iter().any(|m| m.to_string_lossy() == *d), "that isn't one of the music folders");
+        ensure!(lib.music_dirs().iter().any(|m| m.to_string_lossy() == *d), "that isn't one of the music folders");
     }
     settings.set_kv("import", &serde_json::to_string(&s)?)?;
     Ok(s)
@@ -359,13 +359,14 @@ fn writable(dir: &Path) -> bool {
 /// The chosen music folder, else the first one Hearth may write to (a read-only USB drive or
 /// share next to a writable folder: the writable one), else the first.
 pub fn music_dir(lib: &Library, s: &ImportSettings) -> Result<PathBuf> {
+    let dirs = lib.music_dirs();
     s.music_dir
         .as_ref()
-        .and_then(|d| lib.music_dirs.iter().find(|m| m.to_string_lossy() == *d))
-        .or_else(|| lib.music_dirs.iter().find(|m| writable(m)))
-        .or_else(|| lib.music_dirs.first())
+        .and_then(|d| dirs.iter().find(|m| m.to_string_lossy() == *d))
+        .or_else(|| dirs.iter().find(|m| writable(m)))
+        .or_else(|| dirs.first())
         .cloned()
-        .ok_or_else(|| anyhow!("there is no music folder to import into (music_dirs in hearth.toml)"))
+        .ok_or_else(|| anyhow!("there is no music folder to import into (add one in Settings → Library)"))
 }
 
 /// A name that is safe as one file or folder name on any file system.

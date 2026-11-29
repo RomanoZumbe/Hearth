@@ -175,7 +175,7 @@ impl Library {
     }
 
     fn inside_music_dirs(&self, path: &Path) -> bool {
-        self.music_dirs.iter().any(|d| path.starts_with(d))
+        self.music_dirs().iter().any(|d| path.starts_with(d))
     }
 
     fn album_cover_bytes(&self, album_id: i64) -> Result<Option<(Vec<u8>, String)>> {

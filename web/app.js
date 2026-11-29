@@ -3694,7 +3694,7 @@ async function render() {
     const active = a.dataset.route === r.name || (r.name === "album" && a.dataset.route === "albums") || (r.name === "artist" && a.dataset.route === "artists") || (r.name === "playlist" && a.dataset.route === "playlists") || (r.name === "tag" && a.dataset.route === "tags") || (r.name === "p" && a.dataset.route === `p/${r.arg.split("/").slice(0, 2).join("/")}`);
     a.classList.toggle("active", active);
   }
-  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, spotify: renderSpotify, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage };
+  const views = { albums: renderAlbums, album: renderAlbum, artists: renderArtists, artist: renderArtist, search: renderSearch, radio: renderRadio, inputs: renderInputs, review: renderReview, queue: renderQueue, zones: renderZones, settings: renderSettings, eq: renderEq, now: renderNow, playlists: renderPlaylists, playlist: renderPlaylist, spotify: renderSpotify, tags: renderTags, tag: renderTag, history: renderHistory, activity: renderActivity, p: renderPluginPage, setup: renderSetup };
   const fn = views[r.name] || renderAlbums;
   try {
     await fn(r.arg, token);
@@ -8281,6 +8281,8 @@ const SETTINGS_TABS = [
   ["streaming", "Streaming"],
   ["homeassistant", "Home Assistant"],
   ["import", "Import"],
+  ["library", "Library"],
+  ["about", "About"],
 ];
 
 function renderSettings() {
@@ -8289,7 +8291,7 @@ function renderSettings() {
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
   const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
-  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings" };
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings", library: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
   const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id));
@@ -8297,7 +8299,7 @@ function renderSettings() {
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -11368,10 +11370,171 @@ const boot = () => {
   loadMedia();
   loadCoverVersions();
   if (KIOSK) kioskStart();
-  loadMe();
+  loadMe().then(maybeOpenSetup);
   render();
   connect();
 };
+
+// ---------- first-run setup and the music folders (release plan, phase 2) ----------
+/// A fresh server (nothing set up, no music) opens the setup wizard once, for admins, not on
+/// kiosk screens or in the Android app; Settings → About opens it again.
+async function maybeOpenSetup() {
+  if (KIOSK || window.HearthApp || !ME.admin || (ME.mode === "users" && !ME.who)) return;
+  if (route().name === "setup") return;
+  try {
+    const st = await api("/setup/state");
+    if (!st.done) location.hash = "#/setup";
+  } catch { /* an older server, or not allowed */ }
+}
+
+const SETUP = { step: 0, state: null, folders: null, browse: null };
+const SETUP_STEPS = [["admin", "Admin"], ["music", "Music"], ["name", "Name"], ["speakers", "Speakers"], ["phones", "Phones & apps"], ["done", "Done"]];
+
+async function renderSetup() {
+  SETUP.state = await api("/setup/state").catch(() => ({}));
+  const step = SETUP_STEPS[Math.min(SETUP.step, SETUP_STEPS.length - 1)][0];
+  const go = (n) => { SETUP.step = Math.max(0, Math.min(SETUP_STEPS.length - 1, n)); renderSetup(); };
+  const finish = async () => {
+    await api("/setup/done", { method: "POST" }).catch(() => {});
+    SETUP.step = 0;
+    location.hash = "#/albums";
+  };
+  const steps = h("ol", { class: "setup-steps" }, SETUP_STEPS.map(([id, label], i) =>
+    h("li", { class: `${i === SETUP.step ? "on" : ""}${i < SETUP.step ? " past" : ""}`, "data-step": id }, label)));
+  const body = h("div", { class: "setup-body", "data-step": step });
+  const nav = h("div", { class: "setup-nav" },
+    SETUP.step > 0 ? h("button", { class: "btn ghost", "data-action": "back", onclick: () => go(SETUP.step - 1) }, "Back") : null,
+    h("span", { class: "spacer" }),
+    step !== "done" ? h("button", { class: "btn ghost small", "data-action": "skip", title: "Close the setup; Settings → About opens it again", onclick: finish }, "Skip setup") : null,
+    step !== "done" ? h("button", { class: "btn primary", "data-action": "next", onclick: () => go(SETUP.step + 1) }, "Next") : h("button", { class: "btn primary", "data-action": "finish", onclick: finish }, "Start listening"));
+  const fill = { admin: setupAdmin, music: setupMusic, name: setupName, speakers: setupSpeakers, phones: setupPhones, done: setupDone }[step];
+  show(h("div", { class: "setup-view" },
+    h("div", { class: "view-head" }, h("svg", { class: "setup-flame" }, h("use", { href: "#i-flame" })), h("h1", {}, "Set up Hearth")),
+    steps, body, nav));
+  await fill(body, go);
+}
+
+function setupAdmin(body) {
+  if (ME.mode === "users") {
+    body.append(h("h2", {}, "Admin account"), h("p", { class: "muted" }, `Logins are on${meUser() ? `: you're ${meUser().name}` : ""}. People and their roles are in Settings → Users.`));
+    return;
+  }
+  const name = h("input", { class: "rename-input", placeholder: "Your name", autocomplete: "username", "aria-label": "Name", "data-field": "name" });
+  const pw = h("input", { class: "rename-input", type: "password", placeholder: "Password (8 characters or more)", autocomplete: "new-password", "aria-label": "Password", "data-field": "password" });
+  const err = h("div", { class: "small setup-err" });
+  body.append(h("h2", {}, "Admin account"),
+    h("p", { class: "muted" }, "Without accounts, everyone on your network can use and change Hearth. With an admin account, people log in, and you decide what others may do. You can also add one later (Settings → Users)."),
+    h("div", { class: "setup-form" }, name, pw,
+      h("button", { class: "btn small", "data-action": "create-admin", onclick: async () => {
+        err.textContent = "";
+        const r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value.trim(), password: pw.value }) });
+        if (!r.ok) { err.textContent = (await r.json().catch(() => ({}))).error || "That didn't work."; return; }
+        await refreshMe();
+        applyCaps();
+        renderUserMenu();
+        toast(`Welcome, ${name.value.trim()}: logins are on`);
+        SETUP.step = 1;
+        renderSetup();
+      } }, "Create admin")),
+    err, h("p", { class: "small muted" }, "Or press Next to keep Hearth open for everyone on your network."));
+}
+
+/// The music folders: a list (from the config, added here), and a browser of the server's folders.
+async function setupMusic(body) {
+  body.append(h("h2", {}, "Music"), h("p", { class: "muted" }, "Where is your music? Pick one or more folders on the server; Hearth reads them (it never changes your files unless you edit tags) and keeps watching them."));
+  body.append(musicFolders());
+}
+
+function musicFolders() {
+  const box = h("div", { class: "music-folders" });
+  const list = h("div", { class: "folder-list" });
+  const browser = h("div", { class: "folder-browser" });
+  const draw = async () => {
+    let r;
+    try { r = await api("/library/folders"); } catch (e) { list.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
+    list.replaceChildren(...(r.folders.length ? r.folders.map((f) => h("div", { class: "device-row folder-row", "data-path": f.path, "data-source": f.source },
+      icon("album"),
+      h("div", { class: "grow" }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, f.path),
+        h("div", { class: "small muted" }, f.source === "config" ? "from the config (hearth.toml or HEARTH_MUSIC)" : "added here", f.readable ? "" : " · can't be read now")),
+      f.source === "added" ? h("button", { class: "btn ghost small", "data-action": "remove-folder", onclick: async () => {
+        if (!confirm(`Stop using ${f.path}? Its tracks leave the library (the files stay).`)) return;
+        if (await attempt(() => api("/library/folders", { method: "DELETE", body: { path: f.path } }), "Folder removed")) draw();
+      } }, "Remove") : null))
+      : [h("p", { class: "muted folders-none" }, "No music folder yet.")]));
+  };
+  const open = async (path) => {
+    let r;
+    try { r = await api(`/library/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`); } catch (e) { browser.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
+    browser.replaceChildren(
+      h("div", { class: "folder-here" },
+        r.parent ? h("button", { class: "btn ghost small", "data-action": "up", onclick: () => open(r.parent) }, "Up") : r.path ? h("button", { class: "btn ghost small", "data-action": "up", onclick: () => open("") }, "Up") : null,
+        h("span", { class: "grow ellipsis small" }, r.path || "Choose a starting point"),
+        r.path ? h("button", { class: "btn small primary", "data-action": "add-folder", onclick: async () => {
+          const res = await attempt(() => api("/library/folders", { method: "PUT", body: { path: r.path } }), "Folder added: scanning");
+          if (res) draw();
+        } }, "Use this folder") : null),
+      h("div", { class: "folder-dirs" }, r.dirs.length ? r.dirs.map((d) => h("button", { class: "folder-dir", "data-path": d.path, onclick: () => open(d.path) }, icon("chevron"), h("span", { class: "ellipsis" }, d.name)))
+        : h("p", { class: "small muted" }, "No folders in here.")));
+  };
+  box.append(list, h("div", { class: "section-title" }, "Add a folder"), browser);
+  draw();
+  open("");
+  return box;
+}
+
+async function setupName(body) {
+  const input = h("input", { class: "rename-input", maxlength: 60, value: SETUP.state?.name || "Hearth", "aria-label": "Server name", "data-field": "server-name" });
+  body.append(h("h2", {}, "Name"), h("p", { class: "muted" }, "How Hearth shows up on your network: in apps, Home Assistant and on other speakers' screens."),
+    h("div", { class: "setup-form" }, input,
+      h("button", { class: "btn small", "data-action": "save-name", onclick: () => attempt(() => api("/setup/name", { method: "PUT", body: { name: input.value } }), "Saved: from the next start") }, "Save")));
+}
+
+/// The speakers Hearth found: names only (nothing plays).
+async function setupSpeakers(body) {
+  const outs = await api("/outputs").catch(() => []);
+  body.append(h("h2", {}, "Speakers"),
+    h("p", { class: "muted" }, "These are the speakers Hearth found so far. More appear as they're found (Sonos, Chromecast, network players, Hearth bridges); Settings → Devices manages them."),
+    h("div", { class: "setup-speakers" }, outs.length ? outs.map((o) => h("div", { class: "device-row", "data-output": o.id }, icon("speaker"),
+      h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, o.name), h("div", { class: "small muted" }, o.kind))))
+      : h("p", { class: "muted" }, "None yet. A Raspberry Pi with the Hearth image, the Android app, or this browser (Settings → This Browser) can be one.")));
+}
+
+function setupPhones(body) {
+  const st = SETUP.state || {};
+  const https = st.https_port ? `https://${location.hostname}:${st.https_port}/` : null;
+  body.append(h("h2", {}, "Phones & apps"),
+    h("ul", { class: "setup-list" },
+      h("li", {}, "Open ", h("code", {}, location.origin), " on any phone or computer in your network."),
+      h("li", {}, https ? ["Some features (this browser as a speaker, Spotify login, measuring with a phone) need ", h("a", { href: https }, https), " (your browser asks once about the certificate)."]
+        : "Some features (this browser as a speaker, Spotify login, measuring with a phone) need https: set https_listen in the config."),
+      h("li", {}, "The Android app: ", h("a", { href: "/app/hearth.apk" }, "download it here"), " when the server offers it, or from the GitHub release."),
+      h("li", {}, "Home Assistant: install the Hearth integration via HACS; it finds this server by itself.")));
+}
+
+function setupDone(body) {
+  const st = SETUP.state || {};
+  body.append(h("h2", {}, "Ready"),
+    h("p", { class: "muted" }, st.music_dirs ? `Hearth is reading your music (${st.tracks || 0} tracks so far); albums appear as they're found.` : "No music folder yet: you can add one later in Settings → Library."));
+}
+
+function settingsLibrary() {
+  return [h("div", { class: "section-title" }, "Music folders"),
+    h("p", { class: "muted small", style: { maxWidth: "720px" } }, "Hearth reads these folders and watches them for changes. Folders from the config file or HEARTH_MUSIC are changed there; the others here."),
+    musicFolders(),
+    h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now"))];
+}
+
+function settingsAbout() {
+  const box = h("div", { class: "about-hearth" });
+  api("/status").then((st) => box.replaceChildren(
+    h("div", { class: "section-title" }, "Hearth"),
+    h("p", {}, `Version ${st.version || "?"}${st.server_name ? ` · ${st.server_name}` : ""}`),
+    h("p", { class: "small muted" }, st.library ? `${st.library.tracks} tracks · ${st.library.albums} albums · ${st.library.artists} artists` : ""),
+    ME.admin ? h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "open-setup", onclick: () => { SETUP.step = 0; location.hash = "#/setup"; } }, "Open the setup")) : null,
+    h("p", { class: "small muted" }, h("a", { href: "https://github.com/RomanoZumbe/Hearth", target: "_blank", rel: "noopener noreferrer" }, "Hearth on GitHub")),
+  )).catch((e) => box.replaceChildren(h("p", { class: "muted" }, e.message)));
+  return box;
+}
 if (KIOSK?.token) kioskLogin().finally(boot);
 else boot();
 

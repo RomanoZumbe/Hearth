@@ -192,7 +192,10 @@ pub struct Stats {
 
 pub struct Library {
     conn: Mutex<Connection>,
-    pub music_dirs: Vec<PathBuf>,
+    /// Music folders from the config file or `HEARTH_MUSIC`.
+    config_dirs: Vec<PathBuf>,
+    /// Music folders added in the web app (Settings → Library), kept in the settings table.
+    added_dirs: parking_lot::RwLock<Vec<PathBuf>>,
 }
 
 /// Tracks with their ReplayGain: from the tags, or (files without any ReplayGain tags)
@@ -334,7 +337,32 @@ impl Library {
         edits::migrate(&conn)?;
         plays::migrate(&conn)?;
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', '4')", [])?;
-        Ok(Self { conn: Mutex::new(conn), music_dirs })
+        Ok(Self { conn: Mutex::new(conn), config_dirs: music_dirs, added_dirs: parking_lot::RwLock::new(Vec::new()) })
+    }
+
+    /// Every music folder: the config's first, then the ones added in the web app.
+    pub fn music_dirs(&self) -> Vec<PathBuf> {
+        let mut v = self.config_dirs.clone();
+        for d in self.added_dirs.read().iter() {
+            if !v.contains(d) {
+                v.push(d.clone());
+            }
+        }
+        v
+    }
+
+    /// The music folders from the config file or `HEARTH_MUSIC` (not changeable in the app).
+    pub fn config_dirs(&self) -> &[PathBuf] {
+        &self.config_dirs
+    }
+
+    /// The music folders added in the web app.
+    pub fn added_dirs(&self) -> Vec<PathBuf> {
+        self.added_dirs.read().clone()
+    }
+
+    pub fn set_added_dirs(&self, dirs: Vec<PathBuf>) {
+        *self.added_dirs.write() = dirs;
     }
 
     pub fn stats(&self) -> Result<Stats> {
