@@ -1,6 +1,6 @@
 # Plan: automatic playlists
 
-Status: **phases 2–6 done** (2026-11-29: the For You slot, the Mixes plugin with smart playlists, mixes, mood mixes and radio, the docs); phase 1 (sound features) on its own branch. Split into core + the `plugins/mixes` plugin on 2026-11-29.
+Status: **done** (2026-11-29: phase 1 sound features and moods as data; phases 2–6 the For You slot, the Mixes plugin with smart playlists, mixes, mood mixes and radio, the docs). Split into core + the `plugins/mixes` plugin on 2026-11-29.
 
 ## Context
 From your list of ideas (cluster C): playlists that make and update themselves.
@@ -194,6 +194,59 @@ From your list of ideas (cluster C): playlists that make and update themselves.
        known keys; energy ordering; loudness-normalised energy; percentile moods.
      - **API:** the fields are stored and searchable.
      - **Re-analysis:** resumes after a restart.
+
+   **Done, as built (2026-11-29):**
+   - **`src/features.rs`** (new, written from scratch): the mono mix low-passed and decimated
+     to ~11 kHz; a 1024-point spectrum every 128 samples (~86 frames/s) for the onset strength
+     (log-compressed spectral flux), high-band share and flatness; a 4096-point spectrum every
+     8th frame for the chroma (100 Hz–2 kHz).
+     - **Tempo:** autocorrelation of the detrended onset envelope, scored by a comb over 4 beat
+       multiples, minus evidence for a beat at half the period, times a broad prior around
+       120 BPM; 60–200 BPM on a 0.25 BPM grid, refined by a parabola.
+     - **Key:** Pearson correlation of the chroma with the 24 rotated Krumhansl–Kessler
+       profiles; Camelot code from the key.
+     - **Energy, danceability, brightness, acousticness:** combinations of level-independent
+       measures (log-spectral flux, transient share, high-band share, flatness, beat strength,
+       tempo).
+     - Under 5 s, or (nearly) silent: no features.
+   - **`src/analysis.rs`:** `VERSION` 3. The waveform blob keeps its own `WAVEFORM_VERSION` 2,
+     so clients see no change. The analyser feeds the extractor sample by sample, streaming as
+     before.
+   - **Storage:** feature columns added to `track_analysis` by `analysis::migrate`.
+   - **Background re-analysis:** new and changed files go first, then tracks of older
+     versions. An old row keeps its loudness/ReplayGain until it's redone, and the work is
+     resumable per track.
+     - On machines with ≤ 4 cores, it pauses as long as each track took (about half a core).
+     - `HEARTH_ANALYSIS_IDLE_SECS` shortens the idle wait for tests.
+   - **`src/library/moods.rs`:** percentile ranks of energy and danceability across the
+     library, the five mood rules, calm-genre nudge. Stored as `energy_pct`, `dance_pct`,
+     `moods` (",calm,focus,"); recomputed at start and after every batch of 20 analysed
+     tracks.
+   - **Search** (`src/library/query.rs`): `bpm:` (a single number matches ±3 BPM),
+     `energy:`, `dance:` (0–1 or a percentage, a single number means at least), `key:` and
+     `camelot:` (enharmonics match through the Camelot code), `mood:`. It matches the sound mood
+     *or* tags of a "Mood" tag category, if one exists, so existing searches keep working.
+   - **Web:** track details show tempo, key (Camelot), energy, danceability, moods.
+     Settings → Library has a "Sound analysis" line with progress.
+   - **Measured on generated material:**
+     - clicks at 80/120/174 BPM → 80.0/120.2/173.8 BPM (confidence 1.0);
+     - C major, A minor, G major, D minor progressions all right (confidence 0.90–0.94);
+     - clicks 14 dB quieter keep the same energy (0.96) and danceability;
+     - chords 0.25 vs clicks 0.96 energy.
+   - **Speed:** about 1.5 s per track including decoding (≈ 40 tracks/min on this machine), so
+     the 1 496-track library is re-analysed in about 40 minutes. A Pi is several times slower,
+     and throttled.
+   - **Tests:**
+     - **Unit:** `features::tests` (tempo, keys, energy ordering and level independence,
+       short/silent, key parsing and Camelot), `moods::tests`, query number parsing.
+     - **API suite:** `soundfeatures` (generated library from `tests/gen/sound.py`), covering
+       analysis, details, every search field, helpful errors, and re-analysis of an older
+       version keeping the loudness meanwhile.
+   - **Decisions:**
+     - `mood:` matches both sound moods and a "Mood" tag category, rather than renaming one.
+     - Key names use C#, Eb, F#, Ab, Bb in both modes.
+     - Moods are only as good as the simple rules: they're for you to judge on your library
+       (finalization plan).
 
 2. **Core: the For You slot.**
    - `foryou.rows` in web/plugins.js, rows from plugins on the start page.

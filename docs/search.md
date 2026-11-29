@@ -17,7 +17,7 @@ query language: fields, comparisons, `AND`/`OR`/`NOT` and parentheses. The resul
 | `artist` | `a`, `by` | `artist:"miles davis"` | Track or album artist |
 | `album` | `al` | `album:blue` | Album title |
 | `tag` | `tags` | `tag:christmas` | A tag in any category |
-| *category* | | `genre:jazz`, `mood:calm` | A tag in that [tag category](tags.md) |
+| *category* | | `genre:jazz`, `occasion:dinner` | A tag in that [tag category](tags.md) |
 | `year` | `y`, `date` | `year:1977`, `year:1970..1979`, `year:>=2000` | Album year |
 | `format` | `codec`, `type` | `format:flac` | flac, mp3, aac/m4a/alac, ogg, opus, wav, aiff, wavpack, ape |
 | `rate` | `samplerate`, `sr`, `khz` | `rate:>48k`, `rate:96khz` | Sample rate |
@@ -26,6 +26,12 @@ query language: fields, comparisons, `AND`/`OR`/`NOT` and parentheses. The resul
 | `playlist` | `pl` | `playlist:"road trip"` | Tracks in a playlist |
 | `path` | `file`, `folder` | `path:bootlegs` | File path |
 | `origin` | `from`, `source` | `origin:rip` | How it came in: `recording`, `rip` (or `cd`), `import`, `files` |
+| `bpm` | `tempo` | `bpm:120..128`, `bpm:>140`, `bpm:90` | Tempo in beats per minute; a single number matches within 3 BPM |
+| `energy` | | `energy:>0.7`, `energy:>70%` | How intense it sounds, 0–1 (or a percentage); a single number means at least that |
+| `dance` | `danceability` | `dance:>60%` | A strong, regular beat at a danceable tempo, 0–1 |
+| `key` | | `key:"A minor"`, `key:Am`, `key:C#`, `key:"Db major"` | Musical key (enharmonics match: C# = Db) |
+| `camelot` | | `camelot:8A` | The key as a Camelot code (for smooth DJ-style transitions) |
+| `mood` | `moods` | `mood:calm` | A mood from the sound: `calm`, `focus`, `energetic`, `party`, `melancholic`. If you also have a tag category called "Mood", its tags match too |
 | `is` | `has` | `is:fav` | See below |
 
 `is:` takes:
@@ -36,6 +42,11 @@ query language: fields, comparisons, `AND`/`OR`/`NOT` and parentheses. The resul
 | `is:hires` (`hi-res`) | More than 16 bit or more than 48 kHz |
 | `is:lossless` / `is:lossy` | By format |
 | `is:tagged` / `is:untagged` | Tracks (or their albums) with or without any tag |
+
+Tempo, energy, danceability, key and moods come from Hearth's own audio analysis, which runs in
+the background (Settings → Library shows how far it has got). Moods are relative to your
+library: "energetic" is the energetic end of *your* music, so a library of quiet jazz has one
+too. Tracks the analysis hasn't reached yet don't match these fields.
 
 ## Comparisons and ranges
 

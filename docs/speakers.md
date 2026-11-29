@@ -135,6 +135,31 @@ Hearth's own speakers get each chunk just in time, so volume and EQ still react 
 measured delay and drift show in the signal path. This hasn't been tried with real Sonos and
 MPD devices yet.
 
+## Buffer per speaker
+
+Each speaker has a **Buffer** button in Settings → Devices: how much audio it gets
+ahead of time. More is steadier on weak Wi-Fi, less makes volume and EQ changes heard sooner.
+
+| Speaker kind | Fast | Balanced (default) | Stable | Auto |
+|---|---|---|---|---|
+| Hearth's own (sound card, bridge, endpoint, Android) | 150 ms | `lead_ms` (400 ms) | 1 s | 150 ms – 2 s |
+| Network speakers (Sonos/UPnP, MPD, Cast, Home Assistant) | 2 s | `network_buffer_ms` (8 s) | 15 s | 2 – 20 s |
+| Browsers | 1 s | `browser_buffer_ms` (3 s) | 6 s | 1 – 8 s |
+
+**Custom** sets an exact value. The popover says how long until changes are heard ("volume and
+EQ changes are heard after about 0.9 s"), and the signal path's **Buffer** step repeats it.
+
+- **Hearth's own speakers** share the zone's timing: a zone or group takes the largest buffer
+  among them. A change applies from the next start (play after stop, a new queue), never
+  cutting into what is playing.
+- **Network speakers and browsers** each get their own amount; a change applies at once.
+- **Auto** starts at the low end, grows ×1.5 when the speaker drops out (at most once a
+  minute) and shrinks ÷1.25 after 30 quiet minutes of playing. The value is remembered across
+  restarts, and the popover shows the last changes ("raised after 2 dropouts at 21:14").
+
+Changing it needs the *settings* permission. API: `GET`/`PUT /api/outputs/{id}/buffer` with
+`{"mode": "fast" | "balanced" | "stable" | "auto" | "custom", "ms": …}`.
+
 ## Correction and speaker setup
 
 Each speaker can have room correction (parametric EQ, a convolution filter) and a speaker setup

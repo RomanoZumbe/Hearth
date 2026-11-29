@@ -23,12 +23,40 @@ spectrum after the EQ.
 - **Presets** along the bottom: Flat, Bass boost, Warm, Vocal, Bright, Loudness, Late night,
   and your own.
 
-Up to 10 bands per curve: peak, low and high shelf, low and high cut. A preamp gives headroom
-automatically, so boosts don't clip. EQ is applied after the volume, in high precision.
+Up to 10 bands per curve: peak, low and high shelf, low and high cut. EQ is applied after the
+volume, in high precision.
 
 An active EQ makes the stream no longer bit-perfect, and the signal path says so. On network
-speakers (Sonos, MPD, Cast), EQ changes are heard after their buffer (`network_buffer_ms`,
-8 s). EQ isn't applied when Sonos plays TIDAL itself.
+speakers (Sonos, MPD, Cast), EQ changes are heard after the speaker's buffer (8 s by default;
+see [buffer per speaker](speakers.md#buffer-per-speaker)). EQ isn't applied when Sonos plays
+TIDAL itself.
+
+## Level: equally loud with and without the EQ
+
+A boost makes music louder, so "with EQ" always sounded better than "without" — or, with the
+old automatic headroom, a bass boost made everything quieter by the whole boost. The **Level**
+choice under the preamp decides:
+
+| Level | What it does |
+|---|---|
+| **Equally loud (with peak limiter)** | The default. The EQ is compensated for how much louder or quieter it makes typical music, measured like hearing (the K-weighting of loudness meters, LUFS, on an average music spectrum). A +6 dB bass shelf costs about 1–2 dB instead of 6; a cut makes up what it takes away. Switching the EQ on and off sounds equally loud. The rare peaks that end up over full scale are caught by the peak limiter. |
+| **Safe** | Lowers the level by the curve's largest boost. Never over full scale, no limiter, but boosts make music quieter. |
+| **Preamp only** | Just the preamp you set. Peaks that would clip are caught by the peak limiter. |
+
+The preamp value shows the compensation in brackets; hovering it says, for example,
+"−1.4 dB to stay equally loud". EQs saved before levels existed keep working: those with the
+automatic preamp became **Equally loud**, those with a fixed preamp **Preamp only**.
+
+### The peak limiter
+
+At the end of every speaker's chain (after the EQs, announcements and the
+[correction](room-correction.md)) sits a true-peak limiter with a −1 dBTP ceiling: it looks
+2 ms ahead, also between samples, and turns the level down just enough, then back up over
+about 80 ms. It only works when something before it can go over full scale; otherwise it is
+idle and the audio passes **bit-exact** (bit-perfect stays bit-perfect). While it works, the
+signal path shows a **Peak limiter** step with how often and how deep it caught peaks.
+
+Its 2 ms lookahead is the same on every speaker, so grouped speakers stay in step.
 
 ## Your own presets
 

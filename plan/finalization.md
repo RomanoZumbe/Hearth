@@ -166,6 +166,22 @@ Before new features (playback fine-tuning, automatic playlists, AI/MCP), you wan
 Plans built after this one was written append their checks here, and phase 1 folds them into
 `plan/acceptance.md`.
 
+#### Automatic playlists: sound features
+- **Automated:**
+  - unit tests `features::tests`, `moods::tests`, `library::query::tests`;
+  - the `soundfeatures` API suite: generated click tracks and chords, every search field,
+    re-analysis of older versions;
+  - `analysis`, `analysisgui`, `query`, `searchgui` unchanged.
+- **Manual (you):**
+  - after the background re-analysis (Settings → Library → Sound analysis shows "All … tracks
+    analysed"), open track details for 5–10 tracks whose tempo and key you know: are BPM and
+    key right? Note any half/double tempo errors.
+  - **Searches:** try `mood:calm`, `mood:energetic`, `mood:party`, `mood:melancholic` and
+    `energy:>80%`. Do the results feel right for your library?
+  - **Speed:** playback stays smooth on the server while the re-analysis runs.
+  - **A Pi server:** if you run one, the re-analysis there is slow but doesn't disturb
+    playback.
+
 #### Automatic playlists: For You and the Mixes plugin
 - **Automated:**
   - the `mixes` API suite (the plugin built to WASM, on a six-genre test library with a seeded
@@ -191,7 +207,7 @@ Plans built after this one was written append their checks here, and phase 1 fol
   - **An evening of radio** on the Sonos (your volume): start it from a track, an album and an
     artist. Is it pleasant, does it drift without wandering off, do More / Less like this and
     skips steer it, does it stop when you play something else?
-  - Benny logged in: his mixes are his; a listener can play a mix but not keep a radio going.
+  - Benny logged in: Benny's mixes are their own; a listener can play a mix but not keep a radio going.
   - Home Assistant's media browser (if you use it): For you → Your mixes; one plays. The knob:
     For you in its menu.
 
@@ -240,3 +256,36 @@ Plans built after this one was written append their checks here, and phase 1 fol
   or not applicable, with the test or the manual result noted.
 - **Silent only:** automated tests stay silent and on fake devices.
 - **Manual:** checks use your real devices at your volume, and only when you run them.
+
+### Added by later plans
+
+#### Playback fine-tuning
+From `plan/playback-tuning.md` (buffer per speaker, Auto, the peak limiter, loudness-matched EQ
+and correction).
+
+- **Automated suites** (silent, virtual outputs and the fake renderer):
+  - `buffering`: buffer modes per speaker class, custom values and refusals, the zone lead from
+    its Hearth outputs (largest in a group, applied from the next start), the fake renderer's
+    write-ahead on Fast and Stable, Auto growing on `/drop` at most once a minute and shrinking
+    after accelerated stable time.
+  - `leveling`: pink noise through an EQ on/off within ±0.5 dB K-weighted (matched), Safe
+    quieter, Preamp-only louder; peaks never over −1 dBTP at the virtual output; the "Peak
+    limiter" step only while it can work; old saved EQs read as matched; correction A/B equally
+    loud and the Safe mode.
+  - Unchanged suites that cover the touched code: `netbuffer`, `signalpath`, `groupsync`,
+    `zones`, `permissions`, `eq`, `eqapi`, `eqown`, `eqassign`, `eqpresets`, `correction`,
+    `correctiongui`, `speakersetup`, `fir`, `announce`, `roomcorrection`, `signalpathgui`,
+    `eqpresetsgui` (several of these were updated for the new defaults: the Buffer step, the
+    limiter instead of clipping, the safe level where a test means the old headroom).
+  - Unit tests: `buffering::tests`, `correction::limiter::tests` (ceiling on sines, squares
+    and inter-sample peaks, bit-exact when unarmed or quiet, smooth release, latency),
+    `loudness::tests`, and the matched/safe/manual cases in `eq` and `correction`.
+- **Manual checks (yours, at your volume):**
+  - [ ] A Wi-Fi Sonos on **Auto**: plays without dropouts over an evening; the Buffer popover
+    shows Auto raising after a dropout and coming back down after quiet time.
+  - [ ] A wired bridge on **Fast**: volume and EQ changes heard after about 0.7 s, no
+    dropouts; switch back to Balanced from the next start.
+  - [ ] An EQ preset (e.g. Bass boost) switched on and off by ear: equally loud; the same for
+    Correction on/off with a measured correction.
+  - [ ] The signal path shows "Peak limiter" while a boosted EQ plays and not with the EQ off
+    (bit-perfect again).

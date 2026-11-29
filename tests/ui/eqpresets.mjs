@@ -34,7 +34,7 @@ check("…marked again", await until(() => !!$(".eq-own-preset.on")));
 
 // change it: "Update" appears and saves into the preset
 const pre = $('input[aria-label="Preamp"]');
-$(".eq-auto input, label.eq-auto input")?.click();
+{ const l = $(".eq-auto select"); if (l) { l.value = "manual"; l.dispatchEvent(new w.Event("change", { bubbles: true })); } } // the level: preamp only
 pre.value = "-4"; pre.dispatchEvent(new w.Event("input", { bubbles: true }));
 check("after a change: 'Update “My warm room”' appears", await until(() => !!$(".eq-update-preset") && /Update “My warm room”/.test(text($(".eq-update-preset"))), 3000));
 $(".eq-update-preset").click();

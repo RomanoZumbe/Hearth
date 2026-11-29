@@ -7,6 +7,8 @@
 //! year:1970..1979  year:>=2000   comparisons and ranges (also rate, bits, duration)
 //! rate:>48k  bits:24  duration:>8m  format:flac  is:fav  is:hires  playlist:mix
 //! origin:recording  origin:rip  origin:files   how it came into the library
+//! bpm:120..128  energy:>0.7  dance:>60%  key:"A minor"  key:Am  camelot:8A   sound features
+//! mood:calm  mood:party        moods from the sound (and a "mood" tag category if you have one)
 //! genre:rock OR genre:metal      AND is implied; OR, NOT / -term, parentheses
 //! -tag:christmas  NOT (mood:sad OR mood:dark)
 //! tag:*jazz*                     * is a wildcard in tag names and text
@@ -291,7 +293,7 @@ fn like(v: &str, contains: bool) -> String {
     if contains && !v.contains('*') { format!("%{esc}%") } else { esc }
 }
 
-pub const FIELDS: &[&str] = &["title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path", "origin"];
+pub const FIELDS: &[&str] = &["title", "artist", "album", "tag", "year", "format", "rate", "bits", "duration", "is", "playlist", "path", "origin", "bpm", "energy", "dance", "key", "camelot", "mood"];
 
 /// Parse a number with an optional unit: "96k" → 96000, "8m" (duration) → 480000 ms, "90s".
 fn number(field: &str, v: &str) -> Result<f64> {
@@ -311,6 +313,11 @@ fn number(field: &str, v: &str) -> Result<f64> {
                 Some(n) => (n.to_string(), 60_000.0),
                 None => (v.strip_suffix('s').unwrap_or(&v).to_string(), 1000.0),
             }
+        }
+        // 0–1, or a percentage: "0.7", "70%", "70"
+        "energy" | "dance" => {
+            let n: f64 = v.trim_end_matches('%').parse().map_err(|_| anyhow::anyhow!("“{v}” isn't a number for {field} (0–1 or a percentage)"))?;
+            return Ok(if n > 1.0 { n / 100.0 } else { n });
         }
         _ => (v.clone(), 1.0),
     };
@@ -396,6 +403,12 @@ impl Ctx {
             "playlist" | "pl" => "playlist",
             "path" | "file" | "folder" => "path",
             "origin" | "from" | "source" => "origin",
+            "bpm" | "tempo" => "bpm",
+            "energy" => "energy",
+            "dance" | "danceability" => "dance",
+            "key" => "key",
+            "camelot" => "camelot",
+            "mood" | "moods" => "mood",
             other => {
                 if let Some(id) = self.category(other) {
                     return Ok(format!("cat:{id}"));
@@ -463,6 +476,11 @@ impl Ctx {
         if target == Target::Playlist {
             return match field {
                 "tag" => Ok(self.tag_cond(None, op, value, target, params)),
+                // playlists have no sound: `mood:` means the "Mood" tag category there
+                "mood" => match self.category("mood") {
+                    Some(id) => Ok(self.tag_cond(Some(id), op, value, target, params)),
+                    None => bail!("not a playlist condition"),
+                },
                 "" | "title" | "playlist" => Ok(self.text(&["p.name"], op, value, params)),
                 _ => bail!("not a playlist condition"),
             };
@@ -508,6 +526,49 @@ impl Ctx {
                 "files" | "outside" => "(t.path NOT IN (SELECT path FROM origins))".to_string(),
                 other => bail!("unknown “origin:{other}” (recording, rip, files)"),
             },
+            // sound features (analysis version 3)
+            "bpm" => {
+                let cond = if numeric {
+                    compare("bpm", "bpm", op, value, params)?
+                } else {
+                    // "bpm:120": within 3 BPM
+                    let v = number("bpm", value)?;
+                    params.push(SqlValue::Real(v - 3.0));
+                    params.push(SqlValue::Real(v + 3.0));
+                    "(bpm BETWEEN ? AND ?)".to_string()
+                };
+                format!("(t.path IN (SELECT path FROM track_analysis WHERE status = 'ok' AND {cond}))")
+            }
+            f @ ("energy" | "dance") => {
+                let col = if f == "energy" { "energy" } else { "danceability" };
+                // "energy:0.7" without a comparison means at least that much
+                let cond = compare(col, f, if numeric { op } else { &Op::Ge }, value, params)?;
+                format!("(t.path IN (SELECT path FROM track_analysis WHERE status = 'ok' AND {cond}))")
+            }
+            "key" | "camelot" => {
+                let Some(k) = crate::features::Key::parse(value) else {
+                    bail!("unknown key “{value}” (for example A minor, Am, C#, Db major, 8A)");
+                };
+                params.push(SqlValue::Text(k.camelot()));
+                "(t.path IN (SELECT path FROM track_analysis WHERE status = 'ok' AND camelot = ?))".to_string()
+            }
+            "mood" => {
+                let v = value.to_lowercase();
+                let sound = super::moods::MOODS.contains(&v.as_str());
+                let tags = self.category("mood");
+                let mut parts = Vec::new();
+                if sound {
+                    params.push(SqlValue::Text(format!("%,{v},%")));
+                    parts.push("(t.path IN (SELECT path FROM track_analysis WHERE status = 'ok' AND moods LIKE ?))".to_string());
+                }
+                if let Some(id) = tags {
+                    parts.push(self.tag_cond(Some(id), op, value, target, params));
+                }
+                if parts.is_empty() {
+                    bail!("unknown mood “{value}” ({})", super::moods::MOODS.join(", "));
+                }
+                format!("({})", parts.join(" OR "))
+            }
             "playlist" => {
                 params.push(SqlValue::Text(like(value, !value.contains('*'))));
                 "(t.id IN (SELECT t2.id FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id
@@ -581,6 +642,10 @@ mod tests {
         assert_eq!(number("rate", "96k").unwrap(), 96000.0);
         assert_eq!(number("rate", "44.1khz").unwrap(), 44100.0);
         assert_eq!(number("duration", "8m").unwrap(), 480_000.0);
+        assert_eq!(number("energy", "70%").unwrap(), 0.7);
+        assert_eq!(number("energy", "0.7").unwrap(), 0.7);
+        assert_eq!(number("dance", "65").unwrap(), 0.65);
+        assert_eq!(number("bpm", "128").unwrap(), 128.0);
         assert_eq!(number("duration", "1:30").unwrap(), 90_000.0);
         assert_eq!(number("duration", "90s").unwrap(), 90_000.0);
     }

@@ -48,9 +48,14 @@ check("eq_active on output", (await api("/api/outputs")).body.find((o) => o.id =
 const zs = (await api(`/api/zones/${zone.id}`)).body;
 check("stream no longer bit-perfect", zs.stream && zs.stream.bit_perfect === false, zs.stream);
 
+await api(`/api/outputs/${enc}/eq`, "PUT", { enabled: true, preamp_db: 0, auto_preamp: true, level: "safe", bands: [{ kind: "peak", freq: 1000, gain_db: 6, q: 1 }] });
+await sleep(1500);
+check("safe level cancels the boost", Math.abs(recentDb() - base) < 0.7, recentDb() - base);
+// the default (matched loudness): compensated for the curve's loudness on typical music, so a
+// narrow boost at the tone's frequency keeps most of its effect there
 await api(`/api/outputs/${enc}/eq`, "PUT", { enabled: true, preamp_db: 0, auto_preamp: true, bands: [{ kind: "peak", freq: 1000, gain_db: 6, q: 1 }] });
 await sleep(1500);
-check("auto headroom cancels the boost", Math.abs(recentDb() - base) < 0.7, recentDb() - base);
+check("matched level: between no boost and the full boost", recentDb() - base > 2 && recentDb() - base < 5.7, recentDb() - base);
 
 await api(`/api/outputs/${enc}/eq`, "PUT", { enabled: true, preamp_db: 0, auto_preamp: false, bands: [{ kind: "low_pass", freq: 200, q: 0.71 }] });
 await sleep(1500);

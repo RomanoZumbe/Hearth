@@ -51,14 +51,35 @@ pub struct EqSettings {
     /// Gain applied before the filters, in dB.
     #[serde(default)]
     pub preamp_db: f64,
-    /// Lower the preamp automatically by the curve's highest boost, so boosts can't clip.
+    /// Older setting: lower the preamp automatically (now `level`; kept so older clients and
+    /// saved EQs keep working: true reads as "matched", false as "manual").
     #[serde(default = "default_true")]
     pub auto_preamp: bool,
+    /// How the level is kept (playback fine-tuning plan): matched loudness (with the peak
+    /// limiter), safe (lower by the largest boost), or the manual preamp only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
     pub bands: Vec<Band>,
+}
+
+/// How an EQ (or a correction's headroom) keeps the level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    /// As loud as without the EQ, measured like hearing (`crate::loudness`); rare peaks are
+    /// caught by the peak limiter.
+    Matched,
+    /// Lowered by the curve's largest boost: never over full scale, but boosts make it quieter.
+    Safe,
+    /// Only the preamp set by hand.
+    Manual,
 }
 
 impl EqSettings {
     pub fn validate(&mut self) -> anyhow::Result<()> {
+        if let Some(l) = self.level {
+            self.auto_preamp = l != Level::Manual;
+        }
         if self.bands.len() > MAX_BANDS {
             anyhow::bail!("at most {MAX_BANDS} bands");
         }
@@ -86,17 +107,39 @@ impl EqSettings {
         self.bands.iter().filter(|b| b.enabled).map(|b| Coef::new(b, rate).magnitude_db(freq, rate)).sum()
     }
 
-    /// Effective preamp in dB, including the automatic headroom.
+    /// The largest gain at any frequency (dB): the effective preamp plus the curve's largest
+    /// boost. Above 0 the peak limiter is armed.
+    pub fn max_gain_db(&self, rate: f64) -> f64 {
+        let max = (0..240).map(|i| 20.0 * 1000f64.powf(i as f64 / 239.0)).filter(|f| *f < rate * 0.49).map(|f| self.response_db(f, rate)).fold(f64::MIN, f64::max).max(0.0);
+        self.effective_preamp_db(rate) + max
+    }
+
+    /// The level mode in effect: `level`, or for EQs saved before it existed, "matched" when they
+    /// had the automatic preamp and "manual" when not.
+    pub fn level(&self) -> Level {
+        self.level.unwrap_or(if self.auto_preamp { Level::Matched } else { Level::Manual })
+    }
+
+    /// How much louder (dB, K-weighted, on typical music) the curve makes things.
+    pub fn loudness_db(&self, rate: f64) -> f64 {
+        crate::loudness::delta_db(|f| self.response_db(f.min(rate * 0.49), rate))
+    }
+
+    /// Effective preamp in dB, including the automatic part of the level mode: matched
+    /// compensates the curve's loudness change, safe lowers by its largest boost.
     pub fn effective_preamp_db(&self, rate: f64) -> f64 {
-        if !self.auto_preamp {
-            return self.preamp_db;
+        match self.level() {
+            Level::Manual => self.preamp_db,
+            Level::Matched => self.preamp_db - self.loudness_db(rate),
+            Level::Safe => {
+                let max = (0..240)
+                    .map(|i| 20.0 * 1000f64.powf(i as f64 / 239.0)) // 20 Hz .. 20 kHz
+                    .filter(|f| *f < rate * 0.49)
+                    .map(|f| self.response_db(f, rate))
+                    .fold(0.0f64, f64::max);
+                self.preamp_db - max
+            }
         }
-        let max = (0..240)
-            .map(|i| 20.0 * 1000f64.powf(i as f64 / 239.0)) // 20 Hz .. 20 kHz
-            .filter(|f| *f < rate * 0.49)
-            .map(|f| self.response_db(f, rate))
-            .fold(0.0f64, f64::max);
-        self.preamp_db - max
     }
 }
 
@@ -261,6 +304,7 @@ mod tests {
             enabled: true,
             preamp_db: 0.0,
             auto_preamp: false,
+            level: None,
             bands: vec![band(BandKind::Peak, 1000.0, 6.0, 1.0), band(BandKind::LowShelf, 100.0, -4.0, 0.7), band(BandKind::HighShelf, 8000.0, 3.0, 0.7)],
         };
         for f in [50.0, 1000.0, 3000.0, 15000.0] {
@@ -275,16 +319,25 @@ mod tests {
 
     #[test]
     fn auto_preamp_prevents_boost_above_0db() {
-        let s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, bands: vec![band(BandKind::Peak, 60.0, 9.0, 0.8)] };
+        let s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, level: Some(Level::Safe), bands: vec![band(BandKind::Peak, 60.0, 9.0, 0.8)] };
         let pre = s.effective_preamp_db(44_100.0);
         assert!((pre + 9.0).abs() < 0.3, "{pre}");
-        let flat = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, bands: vec![band(BandKind::Peak, 60.0, 0.0, 1.0)] };
+        // saved before levels existed with the automatic preamp: matched, a much smaller cut
+        let old = EqSettings { level: None, ..s.clone() };
+        assert_eq!(old.level(), Level::Matched);
+        let m = old.effective_preamp_db(44_100.0);
+        assert!(m < 0.0 && m > -4.0, "{m}");
+        assert!(old.max_gain_db(44_100.0) > 0.0, "the limiter is armed");
+        let manual = EqSettings { auto_preamp: false, level: None, ..s.clone() };
+        assert_eq!(manual.level(), Level::Manual);
+        assert_eq!(manual.effective_preamp_db(44_100.0), 0.0);
+        let flat = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, level: None, bands: vec![band(BandKind::Peak, 60.0, 0.0, 1.0)] };
         assert!(!flat.is_active());
     }
 
     #[test]
     fn low_pass_cuts() {
-        let s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: false, bands: vec![band(BandKind::LowPass, 500.0, 0.0, 0.707)] };
+        let s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: false, level: None, bands: vec![band(BandKind::LowPass, 500.0, 0.0, 0.707)] };
         let mut p = EqProcessor::new();
         p.update(1, Some(&s), 44_100, 1);
         assert!(measure(&mut p, 5000.0, 44_100.0) < -30.0);
@@ -295,7 +348,7 @@ mod tests {
 
     #[test]
     fn validate_clamps_and_limits() {
-        let mut s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, bands: vec![band(BandKind::Peak, 5.0, 40.0, 50.0)] };
+        let mut s = EqSettings { enabled: true, preamp_db: 0.0, auto_preamp: true, level: None, bands: vec![band(BandKind::Peak, 5.0, 40.0, 50.0)] };
         s.validate().unwrap();
         assert_eq!((s.bands[0].freq, s.bands[0].gain_db, s.bands[0].q), (10.0, 24.0, 18.0));
         s.bands = vec![band(BandKind::Peak, 100.0, 0.0, 1.0); 11];

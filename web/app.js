@@ -4599,8 +4599,38 @@ function eqResponse(eq, f, rate) {
   for (const b of eq.bands) if (b.enabled) db += eqMagDb(eqCoef(b, rate), f, rate);
   return db;
 }
+/// The level mode of an EQ: "matched" (as loud as without it, peaks caught by the limiter),
+/// "safe" (lowered by the largest boost) or "manual"; EQs saved before modes existed read their
+/// old auto-preamp switch (on: matched).
+const eqLevel = (eq) => eq.level || (eq.auto_preamp === false ? "manual" : "matched");
+/// K-weighting power (ITU-R BS.1770, at 48 kHz) and the reference music spectrum (pink, −3 dB per
+/// octave above 1 kHz): the same as the server's crate::loudness, for the live display.
+function kWeightPower(f) {
+  const fs = 48000;
+  const bq = (b, a) => {
+    const w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    const nr = b[0] + b[1] * c1 + b[2] * c2, ni = -(b[1] * s1 + b[2] * s2), dr = 1 + a[0] * c1 + a[1] * c2, di = -(a[0] * s1 + a[1] * s2);
+    return (nr * nr + ni * ni) / (dr * dr + di * di);
+  };
+  let k = Math.tan(Math.PI * 1681.974450955533 / fs), q = 0.7071752369554196;
+  const vh = Math.pow(10, 3.999843853973347 / 20), vb = Math.pow(vh, 0.4996667741545416);
+  let a0 = 1 + k / q + k * k;
+  const shelf = bq([(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0], [2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]);
+  k = Math.tan(Math.PI * 38.13547087602444 / fs); q = 0.5003270373238773; a0 = 1 + k / q + k * k;
+  return shelf * bq([1, -2, 1], [2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]);
+}
+const LOUD_GRID = (() => {
+  const g = [];
+  for (let i = 0; i < 400; i++) { const f = 20 * Math.pow(1000, i / 399); g.push([f, (f > 1000 ? 1000 / f : 1) * kWeightPower(f)]); }
+  const sum = g.reduce((a, [, w]) => a + w, 0);
+  return g.map(([f, w]) => [f, w / sum]);
+})();
+/// How much louder (dB) a curve makes typical music, weighted like hearing.
+const loudnessDb = (curve) => 10 * Math.log10(Math.max(1e-12, LOUD_GRID.reduce((a, [f, w]) => a + w * Math.pow(10, curve(f) / 10), 0)));
 function eqPreamp(eq, rate) {
-  if (!eq.auto_preamp) return eq.preamp_db;
+  const mode = eqLevel(eq);
+  if (mode === "manual") return eq.preamp_db;
+  if (mode === "matched") return eq.preamp_db - loudnessDb((f) => eqResponse(eq, Math.min(f, rate * 0.49), rate));
   let max = 0;
   for (let i = 0; i < 120; i++) {
     const f = 20 * Math.pow(1000, i / 119);
@@ -4608,6 +4638,7 @@ function eqPreamp(eq, rate) {
   }
   return eq.preamp_db - max;
 }
+const EQ_LEVELS = [["matched", "Equally loud (with peak limiter)"], ["safe", "Safe: lower by the largest boost"], ["manual", "Preamp only"]];
 const fmtHz = (f) => (f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`);
 const fmtDb = (d) => `${d > 0 ? "+" : ""}${d.toFixed(1)} dB`;
 
@@ -4625,7 +4656,7 @@ async function getEqPresets(force) {
 }
 const eqClone = (e) => JSON.parse(JSON.stringify(e));
 /// Does this EQ sound like that preset (same bands, preamp, headroom)?
-const eqKey = (e) => JSON.stringify([e.preamp_db, !!e.auto_preamp, e.bands.map((b) => [b.kind, +b.freq, +b.gain_db, +b.q, b.enabled !== false])]);
+const eqKey = (e) => JSON.stringify([e.preamp_db, eqLevel(e), e.bands.map((b) => [b.kind, +b.freq, +b.gain_db, +b.q, b.enabled !== false])]);
 const eqSame = (a, b) => !!a && !!b && eqKey(a) === eqKey(b);
 /// A small picture of an EQ curve (±12 dB, 20 Hz–20 kHz).
 function eqMiniCurve(eq, w = 120, h0 = 36) {
@@ -4810,7 +4841,7 @@ async function renderEq(arg, token) {
     power: h("button", { class: "eq-power", onclick: () => eqSet((e) => { e.enabled = !e.enabled; }), title: "Turn the EQ on or off (B)" }),
     preamp: h("input", { type: "range", min: -24, max: 24, step: 0.5, "aria-label": "Preamp" }),
     preampVal: h("span", { class: "eq-num" }),
-    auto: h("input", { type: "checkbox" }),
+    auto: h("select", { class: "eq-level", "aria-label": "Level" }, EQ_LEVELS.map(([v, l]) => h("option", { value: v }, l))),
     status: h("span", { class: "small muted eq-status" }),
     bands: h("div", { class: "eq-bands" }),
     meterIn: h("div", { class: "eq-meter-fill" }),
@@ -4820,7 +4851,7 @@ async function renderEq(arg, token) {
     idle: h("div", { class: "eq-idle" }, "Play something in this zone to see its spectrum"),
   };
   EQ.ui.preamp.addEventListener("input", () => eqSet((e) => { e.preamp_db = +EQ.ui.preamp.value; }, false));
-  EQ.ui.auto.addEventListener("change", () => eqSet((e) => { e.auto_preamp = EQ.ui.auto.checked; }));
+  EQ.ui.auto.addEventListener("change", () => eqSet((e) => { e.level = EQ.ui.auto.value; e.auto_preamp = e.level !== "manual"; }));
 
   // own presets: apply, save the current curve as one, update the one it came from
   const ownPresets = h("div", { class: "eq-presets eq-own", "aria-label": "Your presets" });
@@ -4872,7 +4903,7 @@ async function renderEq(arg, token) {
           eqMiniCurve(builtinEq(make), 40, 16), name))),
       ownPresets,
       h("label", { class: "eq-pre" }, h("span", {}, "Preamp"), EQ.ui.preamp, EQ.ui.preampVal),
-      h("label", { class: "eq-auto small" }, EQ.ui.auto, "Auto headroom (prevents clipping)")),
+      h("label", { class: "eq-auto small" }, h("span", {}, "Level"), EQ.ui.auto)),
     EQ.ui.bands,
   );
   eqRefreshControls();
@@ -4958,8 +4989,10 @@ function eqRefreshTop() {
   u.preamp.value = e.preamp_db;
   setRangeFill(u.preamp);
   const eff = eqPreamp(e, EQ.rate);
-  u.preampVal.textContent = e.auto_preamp ? `${fmtDb(e.preamp_db)} (${fmtDb(eff)})` : fmtDb(e.preamp_db);
-  u.auto.checked = e.auto_preamp;
+  const mode = eqLevel(e);
+  u.preampVal.textContent = mode === "manual" ? fmtDb(e.preamp_db) : `${fmtDb(e.preamp_db)} (${fmtDb(eff)})`;
+  u.preampVal.title = mode === "matched" ? `${fmtDb(eff - e.preamp_db)} to stay equally loud` : mode === "safe" ? "lowered by the largest boost" : "";
+  u.auto.value = mode;
   u.status.textContent = EQ.saved ? (EQ.item ? (EQ.assign ? `Saved for this ${EQ.item.kind}` : "") : "Saved") : "Saving…";
 }
 
@@ -5469,6 +5502,11 @@ function analysisRows(a, rg) {
     ["Album loudness", a.album_lufs != null ? `${a.album_lufs.toFixed(1)} LUFS` : null],
     ["Measured gain", a.measured_gain_db != null ? `${dB(a.measured_gain_db)}${hasTags ? " (the file's ReplayGain tags are used)" : " (used as ReplayGain: the file has no tags)"}` : null],
     ["Sound starts / ends", a.silence_start_ms != null ? `${fmtTime(a.silence_start_ms)} / ${fmtTime(a.silence_end_ms)}` : null],
+    ["Tempo", a.bpm != null ? `${Math.round(a.bpm)} BPM` : null],
+    ["Key", a.key ? `${a.key} (${a.camelot})` : null],
+    ["Energy", a.energy != null ? `${Math.round(a.energy * 100)} %` : null],
+    ["Danceability", a.danceability != null ? `${Math.round(a.danceability * 100)} %` : null],
+    ["Moods", a.moods?.length ? a.moods.join(", ") : null],
   ]);
 }
 
@@ -8546,7 +8584,7 @@ function settingsEqPresets() {
         name.addEventListener("keydown", (e) => { if (e.key === "Enter") rename(); });
         name.addEventListener("blur", rename);
         return h("div", { class: "device-row eq-preset-row", "data-preset": p.id }, eqMiniCurve(p.eq),
-          h("div", { class: "grow", style: { minWidth: 0 } }, name, h("div", { class: "small muted" }, `${p.eq.bands.filter((b) => b.enabled).length} bands${p.eq.auto_preamp ? " · auto headroom" : ` · preamp ${fmtDb(p.eq.preamp_db)}`}`)),
+          h("div", { class: "grow", style: { minWidth: 0 } }, name, h("div", { class: "small muted" }, `${p.eq.bands.filter((b) => b.enabled).length} bands${eqLevel(p.eq) === "matched" ? " · equally loud" : eqLevel(p.eq) === "safe" ? " · safe headroom" : ` · preamp ${fmtDb(p.eq.preamp_db)}`}`)),
           h("button", { class: "btn ghost small danger", title: `Delete “${p.name}”`, onclick: async () => {
             if (!window.confirm(`Delete the preset “${p.name}”? Speakers using its curve keep it.`)) return;
             if (await attempt(() => api(`/eq/presets/${p.id}`, { method: "DELETE" }).then(() => true), "Preset deleted")) { eqPresetsCache = null; draw(); }
@@ -10571,7 +10609,46 @@ function deviceRow(o, { extra = [] } = {}) {
       h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
       rename,
       h("label", { class: "switch" }, input, h("span", { class: "track" }))),
-    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), correctionButton(o)));
+    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), bufferButton(o), correctionButton(o)));
+}
+
+// ---------- buffer per speaker (playback fine-tuning plan) ----------
+const BUFFER_MODES = [["fast", "Fast"], ["balanced", "Balanced"], ["stable", "Stable"], ["auto", "Auto"], ["custom", "Custom"]];
+const fmtBufMs = (ms) => (ms >= 1000 ? `${String(+(ms / 1000).toFixed(1))} s` : `${ms} ms`);
+function bufferButton(o) {
+  const mode = o.buffer_mode || "balanced";
+  const label = BUFFER_MODES.find(([k]) => k === mode)?.[1] || "Balanced";
+  return h("button", { class: `btn ghost small buffer-btn${mode !== "balanced" ? " on" : ""}`, "data-mode": mode, title: "Buffer: quicker reactions or fewer dropouts", onclick: (e) => bufferPopover(e.currentTarget, o) },
+    icon("clock"), mode === "balanced" ? "Buffer" : `${label} · ${fmtBufMs(o.buffer_ms || 0)}`);
+}
+function bufferPopover(anchor, o) {
+  popover(anchor, async (pop) => {
+    pop.classList.add("buffer-pop");
+    pop.append(h("div", { class: "ph" }, `Buffer · ${o.name}`), h("p", { class: "small muted", style: { margin: "2px 10px 8px" } }, "Loading…"));
+    let b;
+    try { b = await api(`/outputs/${encodeURIComponent(o.id)}/buffer`); } catch (e) { pop.lastChild.textContent = e.message; return; }
+    const what = { hearth: "how long from decoding to playback", network: "how much audio the speaker holds ahead", browser: "how much audio the browser holds ahead" }[b.class];
+    const custom = h("input", { type: "number", class: "buffer-ms", min: b.custom_range[0], max: b.custom_range[1], step: 50, value: b.custom_ms ?? b.ms, "aria-label": "Buffer in milliseconds" });
+    const choose = async (mode) => {
+      const body = mode === "custom" ? { mode, ms: +custom.value } : { mode };
+      closePopover();
+      await attempt(() => api(`/outputs/${encodeURIComponent(o.id)}/buffer`, { method: "PUT", body }), `${o.name}: buffer ${BUFFER_MODES.find(([k]) => k === mode)[1].toLowerCase()}`);
+      await loadOutputs();
+    };
+    const desc = { fast: `${fmtBufMs(b.presets.fast)}: quick reactions, may stutter on weak Wi-Fi`, balanced: `${fmtBufMs(b.presets.balanced)}: the default`, stable: `${fmtBufMs(b.presets.stable)}: rides out Wi-Fi stalls, slower reactions`,
+      auto: `starts at ${fmtBufMs(b.auto_range[0])}, grows when this speaker drops out (up to ${fmtBufMs(b.auto_range[1])}), shrinks again after 30 quiet minutes` };
+    const rows = BUFFER_MODES.filter(([k]) => k !== "custom").map(([k, label]) =>
+      h("button", { class: `pi buffer-mode${b.mode === k ? " on" : ""}`, "data-mode": k, onclick: () => choose(k) }, h("span", { class: "grow" }, h("b", {}, label), h("div", { class: "small muted" }, desc[k]))));
+    const autoLine = b.auto ? h("div", { class: "small muted buffer-auto", style: { margin: "6px 10px" } },
+      `Auto is at ${fmtBufMs(b.auto.ms)}` + (b.auto.history.length ? ` · ${b.auto.history.at(-1).what} after ${b.auto.history.at(-1).why}` : "")) : null;
+    pop.lastChild.remove();
+    pop.append(
+      h("p", { class: "small muted", style: { margin: "2px 10px 8px" } }, `The buffer is ${what}. Now ${fmtBufMs(b.ms)}: volume and EQ changes are heard after about ${fmtBufMs(b.reaction_ms)}.${b.applies === "next_start" ? " Changes apply from the next start or track change." : ""}`),
+      ...rows,
+      h("div", { class: "pi buffer-custom" }, h("span", { class: "grow" }, h("b", {}, "Custom"), " ", custom, " ms"), h("button", { class: "btn small", "data-mode": "custom", onclick: () => choose("custom") }, "Set")),
+      autoLine);
+    if (pop.isConnected) placePopover(pop, anchor); // filled after loading: place it again
+  });
 }
 
 function correctionButton(o) {
@@ -10651,12 +10728,13 @@ async function fillCorrection(body, id) {
   const out = S.outputs.find((o) => o.id === id);
   let c = data.correction || corrDefault();
   let info = data;
+  const hmode = () => c.headroom.mode || (c.headroom.auto ? "matched" : "manual");
   const status = h("div", { class: "small muted corr-status" });
   const curveBox = h("div", { class: "corr-curve-box" });
   const table = h("div", { class: "corr-bands" });
   const paintStatus = () => {
     const parts = [info.active ? "On" : c.enabled ? "Nothing set yet" : "Off (bypassed)"];
-    if (info.headroom_db) parts.push(`headroom ${info.headroom_db.toFixed(1)} dB${c.headroom.auto ? " (automatic)" : ""}`);
+    if (info.headroom_db) parts.push(`level ${info.headroom_db > 0 ? "+" : ""}${info.headroom_db.toFixed(1)} dB${hmode() === "matched" ? " (equally loud)" : hmode() === "safe" ? " (safe)" : ""}`);
     if (info.latency_ms) parts.push(`adds ${info.latency_ms.toFixed(1)} ms (group sync counts it)`);
     parts.push(info.clips ? `clipped ${info.clips} time${info.clips === 1 ? "" : "s"} since Hearth started` : "no clipping");
     status.textContent = parts.join(" · ");
@@ -10675,9 +10753,12 @@ async function fillCorrection(body, id) {
 
   const onSw = h("input", { type: "checkbox", checked: c.enabled, "aria-label": "Correction on" });
   onSw.addEventListener("change", () => { c.enabled = onSw.checked; save(); });
-  const auto = h("input", { type: "checkbox", checked: c.headroom.auto, "aria-label": "Automatic headroom" });
-  const manual = h("input", { type: "number", min: -24, max: 0, step: 0.5, value: c.headroom.db, class: "corr-num", disabled: c.headroom.auto, "aria-label": "Headroom in dB" });
-  auto.addEventListener("change", () => { c.headroom.auto = auto.checked; manual.disabled = auto.checked; changed(); });
+  // the level mode (playback fine-tuning plan): matched loudness with the peak limiter, safe, or
+  // manual; corrections saved before modes existed read their automatic switch
+  const auto = h("select", { class: "corr-level", "aria-label": "Level" },
+    [["matched", "Equally loud (with peak limiter)"], ["safe", "Safe: lower by the largest boost"], ["manual", "Manual"]].map(([v, l]) => h("option", { value: v, selected: hmode() === v }, l)));
+  const manual = h("input", { type: "number", min: -24, max: 0, step: 0.5, value: c.headroom.db, class: "corr-num", disabled: hmode() !== "manual", "aria-label": "Headroom in dB" });
+  auto.addEventListener("change", () => { c.headroom.mode = auto.value; c.headroom.auto = auto.value !== "manual"; manual.disabled = auto.value !== "manual"; changed(); });
   manual.addEventListener("change", () => { c.headroom.db = Math.min(0, +manual.value || 0); changed(); });
 
   const num = (b, key, attrs, label) => {
@@ -10717,9 +10798,9 @@ async function fillCorrection(body, id) {
       h("div", { class: "corr-head" }, h("label", { class: "corr-on" }, h("span", { class: "switch" }, onSw, h("span", { class: "track" })), "Correction on"), h("span", { class: "spacer" }), remove),
       status),
     h("div", { class: "settings-group" },
-      h("div", { class: "section-title" }, "Headroom"),
-      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, "Lowers the level before the correction so its boosts can't clip. Automatic takes the largest boost of the whole chain."),
-      h("div", { class: "corr-headroom" }, h("label", {}, auto, " Automatic"), h("label", {}, "Manual ", manual, " dB"))),
+      h("div", { class: "section-title" }, "Level"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, "Equally loud: the correction is compensated for how much louder or quieter it makes music (weighted like hearing), so switching it on and off is a fair comparison; the rare peaks that would clip are caught by the peak limiter. Safe lowers the level by the largest boost of the whole chain. Manual uses the value set."),
+      h("div", { class: "corr-headroom" }, h("label", {}, auto), h("label", {}, "Manual ", manual, " dB"))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Parametric EQ"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, `Up to ${info.max_bands_per_channel} bands per channel, each on both channels or one.`),
@@ -11642,7 +11723,28 @@ function settingsLibrary() {
   return [h("div", { class: "section-title" }, "Music folders"),
     h("p", { class: "muted small", style: { maxWidth: "720px" } }, "Hearth reads these folders and watches them for changes. Folders from the config file or HEARTH_MUSIC are changed there; the others here."),
     musicFolders(),
-    h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now"))];
+    h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now")),
+    h("div", { class: "section-title" }, "Sound analysis"),
+    analysisProgress()];
+}
+
+/** How far the background audio analysis (loudness, waveform, tempo, key, energy, moods) has
+ *  got; refreshed while the tab is open. */
+function analysisProgress() {
+  const box = h("p", { class: "small muted analysis-progress", style: { maxWidth: "720px" } }, "…");
+  const paint = () => api("/status").then((st) => {
+    const a = st.analysis || { analysed: 0, total: 0 };
+    const done = a.total > 0 && a.analysed >= a.total;
+    box.textContent = a.total === 0
+      ? "No tracks yet."
+      : done
+        ? `All ${a.total} tracks analysed: loudness, waveform, tempo, key, energy and moods.`
+        : `${a.analysed} of ${a.total} tracks analysed. Hearth works through the rest in the background, without disturbing playback (tempo, key, energy and moods become searchable as it goes).`;
+    box.dataset.done = done ? "1" : "0";
+    if (!done && box.isConnected !== false) setTimeout(() => { if (box.isConnected) paint(); }, 10_000);
+  }).catch(() => {});
+  paint();
+  return box;
 }
 
 /** Settings → About (release plan, phases 1–2): which Hearth this is (release builds show the
