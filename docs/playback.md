@@ -155,8 +155,9 @@ to a group or to several zones starts together on Hearth's own speakers.
   (`tts.speak`, automations with `announce: true`) or the [API](api.md)
   (`POST /api/zones/{id}/announce`). Only audio from this machine or the local network, at most
   10 MB or 5 minutes ([configuration](configuration.md#announcements)).
-- **Per zone** (duck or pause, how far to duck, the chime, the volume): set through the API for
-  now; there's no page for it in the web app yet.
+- **Per zone:** Settings → Zones → **Announcements** (admins): turn the music down or pause it,
+  how much quieter (dB), a short chime first, and the announcement volume (or the speaker's
+  current volume). Also through the API (`/api/zones/{id}/announce/settings`).
 - Announcements are never recorded and don't count as plays.
 
 ## Recording

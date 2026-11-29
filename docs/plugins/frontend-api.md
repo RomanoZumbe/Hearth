@@ -106,8 +106,17 @@ server only sends the waveform while such a view is shown, about 30 times a seco
 ## Track actions
 
 ```js
-hearth.menus.track({ label: "Add to my list", icon: "plus", run(track) { /* track.id */ } });
+hearth.menus.track({
+  label: "Add to my list", icon: "plus",
+  when: (track) => track.duration_ms > 60000,   // optional: show it only on some rows
+  run(track) { /* track.id, .title, .artist, .album, .album_id, .duration_ms */ },
+});
 ```
+
+- `run(track)` gets the row's track: `id`, `title`, `artist`, `album`, `album_id`,
+  `duration_ms` (only `id` on rows that don't say more).
+- `when(track)`, if given, decides per row whether the action shows; a `when` that throws hides
+  the action, and the error shows in Settings → Plugins.
 
 ## Settings
 
@@ -158,7 +167,9 @@ const favs = await hearth.storage.user.get("favourites");
 - `user`: the viewer's own values; `shared`: the plugin's, the same for everyone.
 - `get(key)`, `set(key, value)`, `delete(key)`, `keys()`. Values are JSON, at most 64 KB each,
   500 keys per scope. Keys: letters, digits, `.`, `-`, `_`, at most 100.
-- Only users and admins may change shared values; listeners and guests may read them.
+- Only admins may change shared values, or also users when the manifest says
+  `[storage] shared_writes = "user"` ([manifest](manifest.md#storage)); listeners and guests may
+  read them.
 - The server part sees the same values (`kv::…` with `Scope::Shared` / `Scope::User(id)`).
 
 ## API

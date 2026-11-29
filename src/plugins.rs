@@ -48,7 +48,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("storage", "Keep its own data"),
     ("library.read", "Read the library (artists, albums, tracks, tags, playlists, favourites)"),
     ("history.read", "Read the listening history"),
-    ("library.write", "Edit metadata, tags and playlists"),
+    ("library.write", "Tag items, and change playlists and favourites"),
     ("zones.read", "See the zones"),
     ("zones.control", "Control the zones (play, pause, skip, queue, volume)"),
     ("audio.spectrum", "Read the live spectrum of a zone"),
@@ -94,8 +94,15 @@ struct RawManifest {
     frontend: Option<RawFrontend>,
     backend: Option<RawBackend>,
     devices: Option<RawDevices>,
+    storage: Option<RawStorage>,
     #[serde(default)]
     settings: toml::Table,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStorage {
+    /// Who may write its shared values from the web app: "admin" (default) or "user".
+    shared_writes: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -163,6 +170,9 @@ pub struct Manifest {
     pub hooks: Vec<String>,
     /// Who may call its routes (`[backend] routes`), None: it has none.
     pub routes: Option<String>,
+    /// Who may write its shared storage through the API (`[storage] shared_writes`): "admin"
+    /// (the default) or "user" (users and admins).
+    pub shared_writes: String,
     pub settings: Vec<SettingDef>,
 }
 
@@ -333,6 +343,10 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
     if !serial.is_empty() && !perms.iter().any(|p| p == "devices.serial") {
         bail!("devices.serial: also ask for the \"devices.serial\" permission");
     }
+    let shared_writes = raw.storage.and_then(|s| s.shared_writes).unwrap_or_else(|| "admin".into());
+    if !["admin", "user"].contains(&shared_writes.as_str()) {
+        bail!("storage.shared_writes: \"admin\" or \"user\"");
+    }
     let mut settings = Vec::new();
     for (k, v) in &raw.settings {
         if k.is_empty() || k.len() > 40 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
@@ -353,6 +367,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         serial,
         hooks,
         routes,
+        shared_writes,
         settings,
     })
 }
@@ -662,7 +677,7 @@ impl Plugins {
                     "permissions": m.permissions.iter().map(|p| json!({ "id": p, "text": PERMISSIONS.iter().find(|(k, _)| k == p).map(|x| x.1).unwrap_or("") })).collect::<Vec<_>>(),
                     "approved": r.approved, "missing": missing,
                     "frontend": m.entry.is_some(), "backend": m.wasm.is_some(),
-                    "hooks": m.hooks, "routes": m.routes,
+                    "hooks": m.hooks, "routes": m.routes, "shared_writes": m.shared_writes,
                     "data_file": self.data_file(&m.id).filter(|f| f.exists()).map(|f| f.display().to_string()),
                     "devices": { "serial": m.serial },
                     "serial": if m.serial.is_empty() { Value::Null } else { crate::serial::plugin_json(&m.id) },
@@ -998,6 +1013,12 @@ impl Plugins {
         self.get(id).is_some_and(|f| Self::usable(&f, &self.row(id)).is_some_and(|m| m.permissions.iter().any(|p| p == "storage")))
     }
 
+    /// Whether users (not only admins) may write the plugin's shared values through the API
+    /// (`[storage] shared_writes = "user"`).
+    fn users_write_shared(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|f| Self::usable(&f, &self.row(id)).is_some_and(|m| m.shared_writes == "user"))
+    }
+
     pub fn storage_get(&self, id: &str, scope: &str, key: &str) -> Result<Option<Value>> {
         let c = self.conn.lock();
         let v: Option<String> = c.query_row("SELECT value FROM plugin_storage WHERE plugin = ?1 AND scope = ?2 AND key = ?3", params![id, scope, key], |r| r.get(0)).optional()?;
@@ -1233,8 +1254,9 @@ async fn remove(State(s): State<AppState>, axum::Extension(who): axum::Extension
     Ok(Json(json!({ "removed": id, "kept_data": q.keep_data })))
 }
 
-/// The storage scope for `who`: "shared", or "u:<id>" for "user". Writing shared values needs
-/// a user or admin (not listeners, guests or devices).
+/// The storage scope for `who`: "shared", or "u:<id>" for "user". Writing shared values needs an
+/// admin, or also a user when the plugin's manifest says `[storage] shared_writes = "user"`
+/// (never listeners, guests or devices). A plugin's backend writes its storage itself.
 fn scope(p: &Plugins, id: &str, who: &Who, scope: &str, write: bool) -> Result<String, ApiError> {
     if !p.storage_allowed(id) {
         return Err(ApiError(StatusCode::FORBIDDEN, "this plugin isn't on or may not keep data".into()));
@@ -1247,11 +1269,11 @@ fn scope(p: &Plugins, id: &str, who: &Who, scope: &str, write: bool) -> Result<S
         "shared" => {
             let may_write = match who {
                 Who::Open | Who::Key => true,
-                Who::User { user, .. } => matches!(user.role, Role::Admin | Role::User),
+                Who::User { user, .. } => user.role == Role::Admin || (user.role == Role::User && p.users_write_shared(id)),
                 _ => false,
             };
             if write && !may_write {
-                return Err(ApiError(StatusCode::FORBIDDEN, "your role may not change shared values".into()));
+                return Err(ApiError(StatusCode::FORBIDDEN, "only admins change this plugin's shared values".into()));
             }
             Ok("shared".into())
         }
@@ -1336,6 +1358,10 @@ show = { kind = "bool", default = true }
     fn manifests() {
         let m = parse_manifest(MANIFEST, None).unwrap();
         assert_eq!(m.permissions, vec!["storage"], "duplicates dropped");
+        assert_eq!(m.shared_writes, "admin", "shared values: admins only by default");
+        let users = format!("{MANIFEST}\n[storage]\nshared_writes = \"user\"\n");
+        assert_eq!(parse_manifest(&users, None).unwrap().shared_writes, "user");
+        assert!(parse_manifest(&users.replace("\"user\"", "\"anyone\""), None).is_err());
         assert_eq!(m.settings.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), vec!["title", "count", "style", "show"], "in the file's order");
         assert_eq!(m.settings[2].default, json!("grid"));
         for (bad, why) in [

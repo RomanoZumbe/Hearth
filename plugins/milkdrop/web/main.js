@@ -217,13 +217,18 @@ export function activate(hearth) {
     if (active.favOnly && !favorites.length) toast("No favourites yet: star the presets you like.");
     paintControls();
   };
-  /** The preset shown on this zone whenever Milkdrop opens there (shared; again to unpin). */
+  /** The preset shown on this zone whenever Milkdrop opens there (shared; again to unpin).
+   *  Pinning is for everyone, so only admins may (the plugin's shared values are admin-only). */
   const togglePin = async () => {
     const z = hearth.zone();
     if (!active?.current || !z || !store) return;
     const key = zoneKey(z);
-    if (active.pinned === active.current) { await store.shared.delete(key).catch(() => {}); active.pinned = null; toast("No preset pinned to this zone."); }
-    else { await store.shared.set(key, active.current).catch((e) => toast(e.message)); active.pinned = active.current; toast(`“${active.current}” is pinned to ${z.name || "this zone"}.`); }
+    try {
+      if (active.pinned === active.current) { await store.shared.delete(key); active.pinned = null; toast("No preset pinned to this zone."); }
+      else { await store.shared.set(key, active.current); active.pinned = active.current; toast(`“${active.current}” is pinned to ${z.name || "this zone"}.`); }
+    } catch (e) {
+      toast(/admin/i.test(e.message) ? "Only admins pin a preset to a zone." : e.message);
+    }
     paintControls();
   };
 

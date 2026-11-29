@@ -112,7 +112,7 @@ the presets keep moving without music. A device without WebGL 2 shows a short no
 | Heart | add the preset to your favourites (per person) |
 | Shuffle (second) | presets change by themselves, or stay |
 | List | only your favourites |
-| Speaker | always start this zone with this preset (for everyone); again to unpin |
+| Speaker | always start this zone with this preset (for everyone, so admins only); again to unpin |
 
 **Settings** (Settings → Plugins → Milkdrop): change presets by themselves, seconds per preset,
 blend time, random order, and light mode. Light mode draws at half the resolution and half the

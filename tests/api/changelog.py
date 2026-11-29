@@ -130,7 +130,7 @@ check("making a tag: logged", e["area"] == "tags" and e["summary"] == "made the 
 made = e
 req(f"/api/tags/of/album/{aid}", "POST", {"id": tag["id"]}, cookie=admin)
 e = latest()
-check("tagging an album: logged", e["summary"] == "tagged First Light Morning" and e["link"] == f"#/album/{aid}", e)
+check("tagging an album: logged", e["summary"] == "tagged First Light with Morning" and e["link"] == f"#/album/{aid}", e)
 check("…undone", undo(e)[0] == 200 and not any(t["id"] == tag["id"] for t in req(f"/api/tags/of/album/{aid}", cookie=admin)[1]["tags"]))
 req(f"/api/tags/{tag['id']}", "PATCH", {"name": "Dawn songs"}, cookie=admin)
 e = latest()
@@ -179,6 +179,22 @@ zid = out["zone_id"]
 req(f"/api/zones/{zid}/queue", "POST", {"album_id": album["id"], "mode": "replace"}, cookie=admin)
 req(f"/api/zones/{zid}/control", "POST", {"action": "stop"}, cookie=admin)
 check("playing isn't logged", len(log()) == n)
+
+# ---- summaries name what they were about (not raw paths and ids)
+oname = out["name"]
+req(f"/api/outputs/{out['id']}/correction", "PUT", {"enabled": True, "headroom": {"auto": True}, "peq": []}, cookie=admin)
+e = log()[0]
+check("a speaker's room correction: by the speaker's name", e["summary"] == f"changed the room correction of {oname}", e["summary"])
+req(f"/api/outputs/{out['id']}/correction", "DELETE", cookie=admin)
+check("…removed", log()[0]["summary"] == f"removed the room correction of {oname}", log()[0]["summary"])
+req(f"/api/outputs/{out['id']}/name", "PUT", {"name": "Den speaker"}, cookie=admin)
+check("renaming a speaker", log()[0]["summary"] == f"renamed {oname} to \"Den speaker\"", log()[0]["summary"])
+req(f"/api/outputs/{out['id']}/name", "PUT", {"name": ""}, cookie=admin)
+check("…and its own name back", log()[0]["summary"].startswith("gave ") and log()[0]["summary"].endswith(" its own name back"), log()[0]["summary"])
+req("/api/settings/snapcast", "PUT", {"enabled": False}, cookie=admin)
+check("a settings page by its name", log()[0]["summary"] == "changed the Snapcast server settings", log()[0]["summary"])
+check("no raw route words in any summary", not any("{" in x["summary"] or " id " in f" {x['summary']} " for x in log()), [x["summary"] for x in log()[:12]])
+n = len(log())
 
 # ---- filters, keeping
 check("by area", log("?area=covers") and all(x["area"] == "covers" for x in log("?area=covers")))

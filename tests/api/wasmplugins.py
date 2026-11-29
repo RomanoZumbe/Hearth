@@ -130,8 +130,8 @@ wait(lambda: plugin("wasmtest")["backend_status"].get("running"))
 time.sleep(1)
 zone_change()
 den = wait(lambda: kv("wasmtest", "denied"))
-need = {"zones": "zones.read", "control": "zones.control", "library": "library.read", "levels": "audio.spectrum", "serial": "devices.serial"}
-check("zone, library, levels and serial calls without their permissions are refused", den and all("error" in den[k] and p in den[k]["error"] for k, p in need.items()), den)
+need = {"zones": "zones.read", "control": "zones.control", "library": "library.read", "levels": "audio.spectrum", "serial": "devices.serial", "write": "library.write"}
+check("zone, library, library writes, levels and serial calls without their permissions are refused", den and all("error" in den[k] and p in den[k]["error"] for k, p in need.items()), den)
 check("…and paths outside what plugins may read are refused too", den and "error" in den["outside"] and "can't read" in den["outside"]["error"], den and den.get("outside"))
 
 # ---- 4. failures

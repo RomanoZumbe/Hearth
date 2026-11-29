@@ -88,6 +88,27 @@ pub fn http(input: String) -> FnResult<String> {
     Ok(match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/hello") => respond(200, &json!({ "user": req.user, "role": req.role, "query": req.query })),
         ("POST", "/echo") => respond(201, &json!({ "got": req.json() })),
+        // library.write: tag an album, make a playlist, add a favourite; and try what plugins may not
+        ("POST", "/library") => {
+            let album = req.json()["album_id"].as_i64().unwrap_or(0);
+            let r = |e: Result<Value, Error>| match e {
+                Ok(v) => json!({ "ok": v }),
+                Err(e) => json!({ "error": e.to_string() }),
+            };
+            let pl = library::create_playlist(&json!({ "name": "Plugin list" }));
+            let pl_id = pl.as_ref().ok().and_then(|v| v["id"].as_i64()).unwrap_or(0);
+            respond(
+                200,
+                &json!({
+                    "tag": r(library::tag("album", album, &json!({ "name": "From plugin" }))),
+                    "playlist": r(pl),
+                    "add": r(library::add_to_playlist(pl_id, &json!({ "album_id": album }))),
+                    "favorite": r(library::favorite(&json!({ "kind": "album", "id": album }))),
+                    "delete_playlist": r(library::send_raw("DELETE", &format!("/api/playlists/{pl_id}"), None)),
+                    "metadata": r(library::send_raw("PATCH", &format!("/api/albums/{album}/meta"), Some(&json!({ "title": "x" })))),
+                }),
+            )
+        }
         ("GET", "/stats") => respond(
             200,
             &json!({

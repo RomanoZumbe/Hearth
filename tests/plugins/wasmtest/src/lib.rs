@@ -78,6 +78,7 @@ pub fn on_event(input: String) -> FnResult<()> {
                     "outside": r(get("/api/users").map(|v| v.to_string())),
                     "levels": r(follow_levels("zone-1").map(|_| String::new())),
                     "serial": r(serial::devices().map(|d| d.len().to_string())),
+                    "write": r(library::favorite(&json!({ "kind": "album", "id": 1 })).map(|v| v.to_string())),
                 }),
             )?;
         }
