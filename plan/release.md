@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **planned** (2026-11-29)
+Status: phase 1 done (2026-11-29); phases 2–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -236,6 +236,52 @@ You want:
      - unit tests (version parsing and comparison, the stamp);
      - the bridge update suites (offered only when newer; dev builds);
      - `check_versions.sh` on the tree.
+   - **Done, as built (2026-11-29):**
+     - **One number:** `[workspace.package] version = "0.9.0"` in `Cargo.toml`; the server,
+       `hearth-core` and `hearth-bridge` inherit it. The plugin SDK crate keeps its own (it
+       follows the plugin API).
+     - **The stamp:** `hearth_core::version` (re-exported as `hearth::version`).
+       - `HEARTH_RELEASE=1` at build time: `0.9.0`.
+       - Otherwise: `0.9.0-dev+<id>`, with the id from `HEARTH_BUILD` (`tools/build_id.sh`,
+         used by the build scripts), or the commit (`hearth-core/build.rs` runs git), or plain
+         `0.9.0-dev`.
+       - `tools/version.sh` prints the same string for the bridge build `.version` files
+         (`build_arm64.sh`, `build_bridge_portable.sh`).
+       - `build_id.sh` stays; it is the build id part.
+     - **Where it shows:** `hearth --version` and `hearth-bridge --version`; the first log
+       line; `/api/status` (`version`, plus `release`, `protocol`, `plugin_api`); mDNS TXT;
+       Settings → **About** (a new last tab: version, server name, bridge protocol, plugin
+       API, links to the changelog and `docs/releases.md`). Phase 2 adds the wizard link
+       there.
+     - **Bridge updates:** `offer_update(available, running)` follows SemVer precedence:
+       newer, or the same version with other build metadata (dev builds); never older;
+       unparsable versions fall back to "different".
+     - **Android:** `versionName` is read from `../Cargo.toml` at build time, and
+       `versionCode` = major·10000 + minor·100 + patch (900 for 0.9.0, up from 9).
+     - **HA:** the manifest says 0.9.0.
+     - **Scripts:**
+       - `tools/check_versions.sh [vX.Y.Z]`: crates inherit the version, `Cargo.lock`, the HA
+         manifest, the Android build reads Cargo, a CHANGELOG section (or `[Unreleased]`), and
+         with a tag, that the tag matches.
+       - `tools/bump_version.sh X.Y.Z [--tag]`: sets everything, runs git-cliff, adds a
+         summary placeholder, checks, commits "Release X.Y.Z", and tags locally only with
+         `--tag`.
+     - **Changelog:** `cliff.toml` (git-cliff 2.7.0 via its Docker image, not installed)
+       groups the "Area: summary" commits into Plugins, Room correction, People, Bridges and
+       the Pi image, Speakers and sync, Library and history, Web app and looks, Android app,
+       Streaming and Spotify, Home Assistant, Rotary knob, Other, Docs, Plans. Merges and
+       Tests: commits are left out. The first `CHANGELOG.md` holds everything so far under
+       `[Unreleased]`; the first `bump_version.sh` turns it into a release section.
+     - **Docs:** `docs/releases.md` covers the policy, release/dev builds, bridge updates,
+       the compatibility table (HEP 1, plugin API 1, database schema), the changelog, the
+       release process and the release archives.
+     - **Tests:**
+       - 4 unit tests in `hearth_core::version`: the stamp, parsing, the SemVer precedence
+         order from semver.org, and update offers.
+       - `bridgeupdate` now reads the version from `Cargo.toml` and checks two more cases:
+         an older build is not offered, another build of the same version is.
+       - `zones` expects the About tab.
+       - The Android debug build reports versionName 0.9.0 and versionCode 900.
 
 2. **Zero-config start and the setup wizard.**
    - Optional `hearth.toml`, env variables, the data folder, music folders in Settings →

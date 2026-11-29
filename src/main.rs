@@ -14,7 +14,7 @@ use hearth::stream::StreamHub;
 use hearth::{config, endpoint, output, upnp};
 
 #[derive(Parser)]
-#[command(name = "hearth", version, about = "Hearth local music server")]
+#[command(name = "hearth", version = hearth::version::full(), about = "Hearth local music server")]
 struct Args {
     /// Config file (TOML).
     #[arg(short, long, default_value = "hearth.toml")]
@@ -33,6 +33,7 @@ async fn main() -> Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
     let args = Args::parse();
+    tracing::info!("Hearth {}", hearth::version::full());
     let cfg = config::Config::load(&args.config)?;
 
     if args.list_outputs {

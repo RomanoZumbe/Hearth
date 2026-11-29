@@ -1562,6 +1562,7 @@ async function loadStats() {
     if (st.auth && !st.authorized) return showLogin();
     S.stats = st.library;
     S.scanning = st.scanning;
+    S.server = { version: st.version, release: !!st.release, protocol: st.protocol, plugin_api: st.plugin_api, name: st.server_name };
   } catch { /* offline */ }
   renderStats();
 }
@@ -8292,12 +8293,12 @@ function renderSettings() {
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id));
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title]), ["about", "About"]].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, about: settingsAbout }[tab]();
   const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
   // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
@@ -11454,6 +11455,24 @@ function webEndpointBanner() {
   b = h("button", { id: "wep-banner", type: "button", class: "wep-banner", onclick: () => WEP.ep?.unlock() },
     icon("speaker"), h("span", {}, "Click to let this browser play as a speaker"));
   document.body.append(b);
+}
+
+/** Settings → About (release plan, phase 1): which Hearth this is. Release builds show the plain
+ *  version (0.9.0); other builds show the build they come from (0.9.0-dev+<commit>). */
+function settingsAbout() {
+  const sv = S.server || {};
+  const row = (label, value) => h("div", { class: "device-row about-row" }, h("div", { class: "grow", style: { fontWeight: 600 } }, label), h("div", { class: "small muted", "data-about": label.toLowerCase() }, value ?? "–"));
+  return [
+    h("div", { class: "section-title" }, "About Hearth"),
+    h("div", { class: "settings-about" },
+      row("Version", sv.version ? `${sv.version}${sv.release ? "" : " (development build)"}` : null),
+      row("Server name", sv.name),
+      row("Bridge protocol", sv.protocol != null ? `version ${sv.protocol}` : null),
+      row("Plugin API", sv.plugin_api != null ? `version ${sv.plugin_api}` : null)),
+    h("p", { class: "small muted" }, "Hearth uses one version for the server, the bridges, the web app, the Android app and the Home Assistant integration. ",
+      h("a", { href: "https://github.com/RomanoZumbe/Hearth/blob/main/CHANGELOG.md", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--accent)" } }, "What changed"), " · ",
+      h("a", { href: "https://github.com/RomanoZumbe/Hearth/blob/main/docs/releases.md", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--accent)" } }, "Versions and releases")),
+  ];
 }
 
 function settingsBrowser() {

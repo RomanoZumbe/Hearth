@@ -128,7 +128,7 @@ pub(crate) fn http() -> ureq::Agent {
 }
 
 pub fn user_agent() -> String {
-    format!("Hearth/{} (local music server)", env!("CARGO_PKG_VERSION"))
+    format!("Hearth/{} (local music server)", crate::version::BASE)
 }
 
 /// Percent-encode a query value.

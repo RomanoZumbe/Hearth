@@ -35,8 +35,8 @@ pub fn set_contact(contact: Option<String>) {
 /// The User-Agent: Hearth's version and only the contact the user set.
 pub(crate) fn user_agent() -> String {
     match CONTACT.get().and_then(|c| c.as_deref()) {
-        Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
-        _ => format!("Hearth/{} (local music server)", env!("CARGO_PKG_VERSION")),
+        Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", crate::version::BASE, c.trim()),
+        _ => format!("Hearth/{} (local music server)", crate::version::BASE),
     }
 }
 
@@ -96,8 +96,8 @@ fn credit(v: &Value) -> String {
 impl Client {
     fn new(contact: Option<&str>) -> Self {
         let user_agent = match contact {
-            Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", env!("CARGO_PKG_VERSION"), c.trim()),
-            _ => format!("Hearth/{} (local music server)", env!("CARGO_PKG_VERSION")),
+            Some(c) if !c.trim().is_empty() => format!("Hearth/{} ( {} )", crate::version::BASE, c.trim()),
+            _ => format!("Hearth/{} (local music server)", crate::version::BASE),
         };
         // One shared agent: connections (and TLS sessions) are reused across lookups.
         static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();

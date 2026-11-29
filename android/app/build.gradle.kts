@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// One version for all of Hearth (release plan): read from the workspace Cargo.toml
+// ([workspace.package] version, set with tools/bump_version.sh). versionCode must grow with
+// every release: major·10000 + minor·100 + patch (0.9.0 → 900).
+val hearthVersion: String = run {
+    val toml = rootProject.file("../Cargo.toml").readText()
+    val section = toml.substringAfter("[workspace.package]", "").substringBefore("\n[")
+    Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(section)?.groupValues?.get(1)
+        ?: error("no [workspace.package] version in ../Cargo.toml")
+}
+val hearthVersionCode: Int = hearthVersion.substringBefore('-').split('.').map { it.toInt() }
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 android {
     namespace = "local.hearth.android"
     compileSdk = 35
@@ -11,8 +23,8 @@ android {
         applicationId = "local.hearth.android"
         minSdk = 29 // Android 10: needed later for capturing phone audio
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.9.0"
+        versionCode = hearthVersionCode
+        versionName = hearthVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

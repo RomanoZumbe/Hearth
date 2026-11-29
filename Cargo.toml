@@ -1,6 +1,6 @@
 [package]
 name = "hearth"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
@@ -66,6 +66,11 @@ members = ["crates/hearth-core", "crates/hearth-bridge"]
 exclude = ["crates/hearth-plugin", "examples/plugins", "tests/plugins", "plugins/knob"]
 # `cargo build` builds the server and the bridge.
 default-members = [".", "crates/hearth-bridge"]
+
+# One version for the server, the bridge, the web app, the Android app and the Home Assistant
+# integration (release plan): set with tools/bump_version.sh, checked by tools/check_versions.sh.
+[workspace.package]
+version = "0.9.0"
 
 # Versions shared by the server, hearth-core and hearth-bridge.
 [workspace.dependencies]

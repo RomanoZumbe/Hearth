@@ -70,3 +70,4 @@ pub mod watch;
 pub mod zone;
 pub mod zonelimits;
 pub mod tls;
+pub mod version;

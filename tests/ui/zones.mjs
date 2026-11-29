@@ -74,7 +74,7 @@ const card = $$(".zone-card").find((c) => text(c.querySelector("h3")) === "Küch
 check("zones page card icon", card?.querySelector(".zone-icon use")?.getAttribute("href") === "#z-kitchen");
 await go("#/settings"); await sleep(600);
 const tabs = $$(".tabs a").map(text);
-check("tabs (no Sonos without Sonos)", JSON.stringify(tabs) === JSON.stringify(["Appearance", "Layout", "Zones", "Playback", "Alarms", "Tags", "EQ presets", "Devices", "Correction", "This Browser", "Streaming", "Home Assistant", "Import", "Users", "Change log", "Plugins"]), tabs.join(","));
+check("tabs (no Sonos without Sonos)", JSON.stringify(tabs) === JSON.stringify(["Appearance", "Layout", "Zones", "Playback", "Alarms", "Tags", "EQ presets", "Devices", "Correction", "This Browser", "Streaming", "Home Assistant", "Import", "Users", "Change log", "Plugins", "About"]), tabs.join(","));
 check("appearance default", text($(".tabs a.active")) === "Appearance" && !!$("#themes"));
 await go("#/settings/zones"); await sleep(400);
 const zr = $$(".tab-body .device-row").find((r) => text(r).includes("Küche"));

@@ -1,6 +1,6 @@
 [package]
 name = "hearth-core"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 description = "Code shared by the Hearth server and hearth-bridge: endpoint protocol, clock, sound cards, capture, DSP, FLAC"
 
