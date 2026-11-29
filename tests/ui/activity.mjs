@@ -85,6 +85,8 @@ check("your song is up next: said", await until(() => /Your song is up next/.tes
 await call(`/users/${leoId}`, { method: "PATCH", body: { role: "user" }, cookie: admin });
 await call(`/zones/${zone.id}/control`, { method: "POST", body: { action: "stop" }, cookie: admin });
 await call(`/zones/${zone.id}/queue`, { method: "DELETE", cookie: admin });
+// (stopping takes a moment; a user may not replace what's playing)
+await until(async () => (await call(`/zones/${zone.id}`, { cookie: admin })).json.state !== "playing");
 const rq = await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: long.id, mode: "replace" }, cookie: leo });
 check("…Leo (now a user) replaces the queue", rq.status === 200, JSON.stringify(rq.json));
 await until(async () => (await call(`/zones/${zone.id}`, { cookie: leo })).json.state === "playing");

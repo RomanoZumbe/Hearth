@@ -121,8 +121,24 @@ code, body, _ = add(admin, pick[1])
 check("admins always add straight away", code == 200 and "requested" not in body)
 pending = add(lu, pick[2])[1]["requested"]
 check("switching auto-approve on lets in what waits", party({"on": True, "auto_approve": True})[1]["pending"] == [] and pending in up())
-left = len(up())
-n1 = len(z()["queue"])
+
+
+def settled():
+    # queue and upcoming requests from one snapshot, once they've settled (what auto-approve let
+    # in may still be moving between them)
+    last, same, snap = None, 0, None
+    for _ in range(40):
+        snap = z()
+        cur = (len(snap["queue"]), len(snap.get("party", {}).get("upcoming", [])))
+        same = same + 1 if cur == last else 0
+        if same >= 3:
+            break
+        last = cur
+        time.sleep(0.1)
+    return cur
+
+
+n1, left = settled()
 code, info, _ = party({"on": False})
 check("off: approved requests stay, at the end of the queue; the party is gone", code == 200 and info is None and wait(lambda: len(z()["queue"]) == n1 + left) and "party" not in z(), (n1, left, len(z()["queue"])))
 check("…a listener adds straight away again", "requested" not in add(leo, pick[0])[1])

@@ -28,3 +28,27 @@ and ffmpeg. Logs and generated music go to `$HEARTH_TEST_DIR` (default `$TMPDIR/
   Google Cast device (TLS with a throwaway self-signed certificate, made with openssl).
 
 Needs openssl for the Cast suite.
+
+## Groups, shards and CI
+
+```sh
+tests/run.sh --list                       # the suites that would run, one per line
+HEARTH_SHARD=2/5 tests/run.sh             # every 5th suite, starting with the 2nd
+HEARTH_CI=1 tests/run.sh                  # without the "local" group (below)
+HEARTH_DOCKER=0 tests/run.sh              # without the suites that need Docker
+HEARTH_DOCKER=only tests/run.sh           # only those
+HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release, skip the unit tests
+```
+
+- **Docker suites** (`layoutshots`, `wasmplugins`, `wasmhooks`, `knob`, `knobnavgui`,
+  `roomcorrection`, `roomcorrectiongui`) need Docker: a headless browser for the screenshots and
+  the WASM plugin builds. Without Docker they're left out.
+- **The "local" group** runs only on a developer's machine and is left out with `HEARTH_CI=1`:
+  the Pi builds under qemu (`*arm64`, only present after `tools/build_arm64.sh`), `groupsync`,
+  which checks sync to a few milliseconds and needs an unloaded machine, and `cast`, whose fake
+  Cast device on GitHub's runners sometimes receives no audio in its two-second measuring window
+  (twice in eight runs, also after waiting for the first bytes; it passes reliably locally).
+- **GitHub Actions** (`.github/workflows/ci.yml`) builds once, runs the unit tests, then the
+  suites in five parallel shards with `HEARTH_CI=1 HEARTH_DOCKER=0`, plus one job for the Docker
+  suites. Failed jobs upload their logs as an artifact. The HA suites set up their own venv
+  with uv (`tests/ha/requirements.txt`).

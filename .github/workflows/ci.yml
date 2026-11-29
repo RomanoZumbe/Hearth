@@ -1,0 +1,176 @@
+# Hearth CI (release plan, phase 5): on every push and pull request, build Hearth, run the unit
+# tests and the API/UI suites of tests/run.sh, split over parallel jobs. The suites only use
+# silent virtual outputs and fakes; nothing here reaches real devices or services.
+# Left out here (tests/run.sh's "local" group, HEARTH_CI=1): the Pi builds under qemu and the
+# suites that time sync to the millisecond, which shared runners can't hold reliably.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev pkg-config
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+      - name: Build (release)
+        run: cargo build --release --workspace
+      - name: Unit tests
+        run: cargo test --release --workspace --lib
+      - name: Keep the binaries for the suites
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: |
+            target/release/hearth
+            target/release/hearth-bridge
+            target/release/hearth-endpoint
+          retention-days: 3
+
+  lint:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versions agree
+        run: tools/check_versions.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Web scripts parse
+        run: |
+          for f in web/*.js plugins/*/web/*.js examples/plugins/*/web/*.js; do
+            [ -f "$f" ] || continue
+            node --check "$f" || exit 1
+          done
+      - name: System packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev pkg-config
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+      # The code isn't kept rustfmt-formatted (yet): reported, not failing.
+      - name: rustfmt (report only)
+        continue-on-error: true
+        run: cargo fmt --all --check
+      - name: clippy (report only)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets -- -W clippy::all
+
+  suites:
+    name: Suites ${{ matrix.shard }}/5
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      HEARTH_CI: "1"
+      HEARTH_DOCKER: "0"
+      HEARTH_SKIP_BUILD: "1"
+      HEARTH_SKIP_UNIT: "1"
+      HEARTH_SHARD: ${{ matrix.shard }}/5
+      HEARTH_TEST_DIR: /tmp/hearth-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: target/release
+      - run: chmod +x target/release/hearth target/release/hearth-bridge target/release/hearth-endpoint
+      - name: System packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac libasound2t64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: tests/ha/requirements.txt
+      - name: jsdom
+        uses: actions/cache@v4
+        with:
+          path: tests/ui/node_modules
+          key: jsdom-${{ hashFiles('tests/ui/package.json') }}
+      - name: Which suites
+        run: tests/run.sh --list | tr '\n' ' '
+      - name: Suites
+        run: tests/run.sh
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-shard-${{ matrix.shard }}
+          path: /tmp/hearth-tests/logs
+          retention-days: 7
+
+  docker-suites:
+    name: Suites that need Docker
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HEARTH_CI: "1"
+      HEARTH_DOCKER: only
+      HEARTH_SKIP_BUILD: "1"
+      HEARTH_SKIP_UNIT: "1"
+      HEARTH_TEST_DIR: /tmp/hearth-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: target/release
+      - run: chmod +x target/release/hearth target/release/hearth-bridge target/release/hearth-endpoint
+      - name: System packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac libasound2t64
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: jsdom
+        uses: actions/cache@v4
+        with:
+          path: tests/ui/node_modules
+          key: jsdom-${{ hashFiles('tests/ui/package.json') }}
+      - name: Which suites
+        run: tests/run.sh --list | tr '\n' ' '
+      - name: Suites
+        run: tests/run.sh
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-docker
+          path: /tmp/hearth-tests/logs
+          retention-days: 7

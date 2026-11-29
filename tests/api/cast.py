@@ -47,6 +47,8 @@ check("media receiver launched", f and f["launches"] == 1, f)
 m = f["loads"][0] if f else {}
 check("LOAD of a live WAV stream", m.get("contentType") == "audio/wav" and m.get("streamType") == "LIVE" and "/stream/" in m.get("contentId", ""), m)
 check("stream format 2 ch / 16-bit, at most 48 kHz", f and f["wav_header"]["channels"] == 2 and f["wav_header"]["bits"] == 16 and f["wav_header"]["rate"] in (44100, 48000), f and f["wav_header"])
+# once audio flows (the device may start pulling a moment after the LOAD), measure two seconds
+wait(lambda: fake()["bytes"] > 0)
 b1 = fake()["bytes"]; time.sleep(2); b2 = fake()["bytes"]
 check("audio flows (~180 kB/s)", 250_000 < b2 - b1 < 500_000, b2 - b1)
 z = api(f"/api/zones/{zone}")

@@ -175,8 +175,9 @@ errs = []
 
 def add_many(cookie):
     for i in range(10):
-        if req(f"/api/playlists/{mix}/tracks", "POST", {"track_ids": [tracks[i % len(tracks)]]}, cookie=cookie)[0] != 200:
-            errs.append(cookie[:20])
+        code, body, _ = req(f"/api/playlists/{mix}/tracks", "POST", {"track_ids": [tracks[i % len(tracks)]]}, cookie=cookie)
+        if code != 200:
+            errs.append((cookie[:20], code, str(body)[:120]))
 
 
 ts = [threading.Thread(target=add_many, args=(c,)) for c in (uma, leo)]

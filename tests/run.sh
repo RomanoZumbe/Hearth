@@ -7,9 +7,20 @@
 #   tests/run.sh               all offline suites
 #   tests/run.sh zones eq      selected suites
 #   ONLINE=1 tests/run.sh      also suites that use MusicBrainz/Wikipedia (details)
+#   tests/run.sh --list        print the suites that would run (after the filters below), one per line
+#
+# Filters and switches (CI uses them; see tests/README.md):
+#   HEARTH_CI=1          leave out the "local" group (suites for this machine only: qemu, timing-sensitive)
+#   HEARTH_SHARD=i/n     run only every n-th suite of the list, starting with the i-th (1-based)
+#   HEARTH_DOCKER=0      leave out the suites that need Docker (also left out when Docker isn't there)
+#   HEARTH_DOCKER=only   run only the suites that need Docker
+#   HEARTH_SKIP_BUILD=1  use the binaries already in target/release (no cargo build)
+#   HEARTH_SKIP_UNIT=1   don't run the unit tests
 #
 # Needs: cargo, node (jsdom is installed into tests/ui on first run), python3, ffmpeg.
 set -u
+LIST_ONLY=""
+[ "${1:-}" = "--list" ] && { LIST_ONLY=1; shift; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${HEARTH_TEST_DIR:-${TMPDIR:-/tmp}/hearth-tests}
 BIN="$ROOT/target/release/hearth"
@@ -25,10 +36,13 @@ export HEARTH_CD_DEVICES=""
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 PASSED=""; FAILED=""
 
-say "building"
-cargo build --release -q || exit 1
-sh tests/gen_music.sh "$WORK/music" || exit 1
-[ -d tests/ui/node_modules/jsdom ] || (cd tests/ui && npm install --silent --no-audit --no-fund) || exit 1
+if [ -z "$LIST_ONLY" ]; then
+    say "building"
+    if [ -z "${HEARTH_SKIP_BUILD:-}" ]; then cargo build --release -q || exit 1; fi
+    [ -x "$BIN" ] || { echo "no server binary at $BIN" >&2; exit 1; }
+    sh tests/gen_music.sh "$WORK/music" || exit 1
+    [ -d tests/ui/node_modules/jsdom ] || (cd tests/ui && npm install --silent --no-audit --no-fund) || exit 1
+fi
 
 PORT=9350
 SERVER_PID=""
@@ -87,7 +101,17 @@ server_noconf() {
     sleep 1
 }
 
-fake() { "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & FAKE_PIDS="$FAKE_PIDS $!"; sleep 0.5; }
+# fake COMMAND...: start a fake service and wait (up to 3 s) until it listens on a port, so the
+# server never probes it before it's up (a cold Python start on a slow machine can take > 0.5 s)
+fake() {
+    "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & pid=$!; FAKE_PIDS="$FAKE_PIDS $pid"
+    sleep 0.2
+    for _ in $(seq 1 28); do
+        ss -ltnupH 2> /dev/null | grep -q "pid=$pid," && break
+        sleep 0.1
+    done
+    sleep 0.3
+}
 
 cleanup() {
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2> /dev/null
@@ -788,14 +812,38 @@ suite_localmedia() {
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"
+# suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
+DOCKER_SUITES="layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"
+case "${HEARTH_DOCKER:-auto}" in
+    0) ;;
+    only) ALL="$DOCKER_SUITES" ;;
+    *) docker info > /dev/null 2>&1 && ALL="$ALL $DOCKER_SUITES" ;;
+esac
+# The "local" group: suites only for this machine, left out with HEARTH_CI=1. The Pi builds
+# under qemu, and suites that measure timing closely (sync within milliseconds, buffers riding
+# out stalls), which shared CI runners with 2-4 cores can't hold reliably.
+LOCAL="bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64 groupsync cast"
+if [ -n "${HEARTH_CI:-}" ]; then
+    keep=""; for t in $ALL; do case " $LOCAL " in *" $t "*) ;; *) keep="$keep $t" ;; esac; done; ALL=$keep
+fi
 SUITES=${*:-$ALL}
+if [ -n "${HEARTH_SHARD:-}" ]; then
+    i=${HEARTH_SHARD%/*}; n=${HEARTH_SHARD#*/}; k=0; keep=""
+    for t in $SUITES; do k=$((k + 1)); [ $(( (k - i) % n )) -eq 0 ] && keep="$keep $t"; done
+    SUITES=$keep
+fi
+if [ -n "$LIST_ONLY" ]; then
+    for t in $SUITES; do echo "$t"; done
+    exit 0
+fi
 
-say "unit tests"
-if cargo test --release -q --workspace --lib > "$WORK/logs/unit.log" 2>&1; then
-    printf '  ok    %-10s %s passed\n' unit "$(grep -oE '[0-9]+ passed' "$WORK/logs/unit.log" | awk '{n += $1} END {print n}')"
-else
-    FAILED="$FAILED unit"; printf '  FAIL  unit       see %s\n' "$WORK/logs/unit.log"
+if [ -z "${HEARTH_SKIP_UNIT:-}" ]; then
+    say "unit tests"
+    if cargo test --release -q --workspace --lib > "$WORK/logs/unit.log" 2>&1; then
+        printf '  ok    %-10s %s passed\n' unit "$(grep -oE '[0-9]+ passed' "$WORK/logs/unit.log" | awk '{n += $1} END {print n}')"
+    else
+        FAILED="$FAILED unit"; printf '  FAIL  unit       see %s\n' "$WORK/logs/unit.log"
+    fi
 fi
 say "suites"
 for SUITE in $SUITES; do

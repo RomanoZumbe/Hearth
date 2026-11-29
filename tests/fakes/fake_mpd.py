@@ -21,12 +21,15 @@ def check_jump():
 PORT = int(sys.argv[2]); LOG = sys.argv[1]
 st = {"volume": 40, "state": "stop", "queue": {}, "next": 1, "songid": None, "events": [], "streams": []}
 lock = threading.Lock()
+_save_lock = threading.Lock()
 def log(**e):
     e["t"] = round(time.time(), 3); st["events"].append(e)
-    # written whole, then renamed: readers never see half a file
-    with open(LOG + ".tmp", "w") as f:
-        json.dump({k: v for k, v in st.items() if k != "queue"} | {"queue": list(st["queue"].items())}, f)
-    os.replace(LOG + ".tmp", LOG)
+    # written whole, then renamed: readers never see half a file; one thread at a time, or one
+    # could publish another's half-written temp file
+    with _save_lock:
+        with open(LOG + ".tmp", "w") as f:
+            json.dump({k: v for k, v in st.items() if k != "queue"} | {"queue": list(st["queue"].items())}, f)
+        os.replace(LOG + ".tmp", LOG)
 cur = {"stop": None}
 def pull(url, rec):
     stop = threading.Event()

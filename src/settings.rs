@@ -22,7 +22,14 @@ pub struct Settings {
 
 impl Settings {
     pub fn open(db: &Path) -> Result<Self> {
-        let conn = Connection::open(db)?;
+        let mut conn = Connection::open(db)?;
+        // the library has its own connection to the same file: wait for the other's write
+        // instead of failing at once with "database is locked"
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // transactions take the write lock when they begin: one that started reading could
+        // not upgrade after another connection wrote, and would fail at once (the busy
+        // timeout doesn't apply to that)
+        conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS output_settings (

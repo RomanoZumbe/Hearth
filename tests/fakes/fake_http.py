@@ -10,11 +10,15 @@ state = {"requests": [], "listens": [], "fail": 0}
 lock = threading.Lock()
 
 
+_save_lock = threading.Lock()
+
 def save():
-    with open(STATE + ".tmp", "w") as f:
-        json.dump(state, f)
+    # one thread at a time (the server is threaded): else one could publish another's half-written file
     import os
-    os.replace(STATE + ".tmp", STATE)
+    with _save_lock:
+        with open(STATE + ".tmp", "w") as f:
+            json.dump(state, f)
+        os.replace(STATE + ".tmp", STATE)
 
 
 class H(BaseHTTPRequestHandler):

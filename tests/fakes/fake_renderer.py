@@ -18,12 +18,17 @@ state = {"volume": 25, "muted": False, "events": [], "buffer": {}, "transport": 
 stall = {"until": 0.0}
 PREBUFFER = 1.0
 
+_save_lock = threading.Lock()
+
 def save():
-    """Write the state atomically (readers never see a half-written file)."""
-    tmp = LOG + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, LOG)
+    """Write the state atomically (readers never see a half-written file). Several threads save
+    (the HTTP handler, the stream reader): one at a time, or one could publish another's
+    half-written temp file."""
+    with _save_lock:
+        tmp = LOG + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f)
+        os.replace(tmp, LOG)
 
 def log(**ev):
     ev["t"] = round(time.time(), 3)

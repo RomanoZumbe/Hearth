@@ -233,7 +233,7 @@ fn serve_with(
         zones.add_output(output.clone());
     }
     if let Some(c) = card {
-        crate::bridge::card_connected(c, &conn);
+        crate::bridge::card_connected(c, &conn, &output);
     }
     let capture_id = output_id.clone();
     let capture = hello.capture.then(|| {

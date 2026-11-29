@@ -68,7 +68,13 @@ pub fn start_scan(s: &AppState) -> bool {
                     total: st.total,
                 });
             }
-            Err(e) => tracing::error!("scan failed: {e:#}"),
+            Err(e) => {
+                tracing::error!("scan failed: {e:#}");
+                // the scan is over either way: clients (the web app, Home Assistant) would
+                // otherwise show "scanning" until the next scan
+                let total = s.lib.stats().map(|st| st.tracks as u64).unwrap_or(0);
+                let _ = s.events.send(Event::ScanFinished { added: 0, updated: 0, removed: 0, total });
+            }
         }
         s.scanning.store(false, Ordering::SeqCst);
     });
