@@ -20,7 +20,7 @@ const call = async (path, method = "GET", body) => {
 const until = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await sleep(100); } return !!(await cond()); };
 
 const p = (await call("/plugins")).json.plugins.find((x) => x.id === "roomcorrection");
-await call("/plugins/roomcorrection", "PUT", { approve: p.permissions, enabled: true });
+await call("/plugins/roomcorrection", "PUT", { approve: p.permissions.map((x) => x.id), enabled: true });
 await until(async () => (await call("/plugins/roomcorrection/r/info")).status === 200, 15000);
 
 // the simulated room: 0.6 s of silence, then the sweep at 0.5 and its reflection 4 ms later

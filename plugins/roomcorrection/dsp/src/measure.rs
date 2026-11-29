@@ -85,20 +85,36 @@ pub fn convolve(a: &[f32], b: &[f32]) -> Vec<f32> {
     if a.is_empty() || b.is_empty() {
         return Vec::new();
     }
+    // The plugin runs in at most 64 MB, and a 10 s recording needs a 2^20-point transform: both
+    // signals go into one complex buffer (a as the real part, b as the imaginary part), f32,
+    // and their spectra are separated from its symmetry, multiplied in place, transformed back.
     let len = a.len() + b.len() - 1;
     let n = len.next_power_of_two();
-    let mut planner = FftPlanner::<f64>::new();
+    let mut planner = FftPlanner::<f32>::new();
     let fwd = planner.plan_fft_forward(n);
     let inv = planner.plan_fft_inverse(n);
-    let mut x: Vec<Complex<f64>> = a.iter().map(|&v| Complex::new(v as f64, 0.0)).chain(std::iter::repeat(Complex::new(0.0, 0.0))).take(n).collect();
-    let mut y: Vec<Complex<f64>> = b.iter().map(|&v| Complex::new(v as f64, 0.0)).chain(std::iter::repeat(Complex::new(0.0, 0.0))).take(n).collect();
-    fwd.process(&mut x);
-    fwd.process(&mut y);
-    for (p, q) in x.iter_mut().zip(&y) {
-        *p *= q;
+    let mut x: Vec<Complex<f32>> = (0..n).map(|i| Complex::new(a.get(i).copied().unwrap_or(0.0), b.get(i).copied().unwrap_or(0.0))).collect();
+    let mut scratch = vec![Complex::new(0.0f32, 0.0); fwd.get_inplace_scratch_len().max(inv.get_inplace_scratch_len())];
+    fwd.process_with_scratch(&mut x, &mut scratch);
+    // A[k] = (X[k] + X*[N-k]) / 2, B[k] = (X[k] - X*[N-k]) / 2j; the product A·B in place,
+    // k and N-k together
+    let prod = |xk: Complex<f32>, xnk: Complex<f32>| -> Complex<f32> {
+        let a = (xk + xnk.conj()) * 0.5;
+        let b = (xk - xnk.conj()) * Complex::new(0.0, -0.5);
+        a * b
+    };
+    for k in 0..=n / 2 {
+        let nk = (n - k) % n;
+        let (xk, xnk) = (x[k], x[nk]);
+        x[k] = prod(xk, xnk);
+        if nk != k {
+            x[nk] = prod(xnk, xk);
+        }
     }
-    inv.process(&mut x);
-    x.iter().take(len).map(|c| (c.re / n as f64) as f32).collect()
+    inv.process_with_scratch(&mut x, &mut scratch);
+    drop(scratch);
+    let scale = 1.0 / n as f32;
+    x.iter().take(len).map(|c| c.re * scale).collect()
 }
 
 /// The impulse response of a recording of the sweep: deconvolved, and the index of its main
@@ -305,7 +321,14 @@ pub fn analyse(recording: &[f32], sweep: &Sweep, smoothing: f64, cal: Option<&Ca
     if peak_lvl < 1e-4 {
         return Err("the recording is silent: is the microphone on, and the speaker playing?".into());
     }
-    let (ir, peak) = impulse_response(recording, sweep);
+    // only the part with the sweep: from half a second before it starts, for its length and 2 s
+    // more. Keeps the transform at 2^20 points (the plugin has 64 MB) however long the
+    // microphone recorded before and after.
+    let thr = peak_lvl * 0.05;
+    let onset = recording.iter().position(|v| v.abs() > thr).unwrap_or(0);
+    let start = onset.saturating_sub(sweep.rate as usize / 2);
+    let end = (start + sweep.frames() + 2 * sweep.rate as usize).min(recording.len());
+    let (ir, peak) = impulse_response(&recording[start..end], sweep);
     let inv_len = sweep.frames();
     // noise: the part of the response after the sweep's harmonics, well before the impulse
     let noise_end = peak.saturating_sub((0.05 * sweep.rate as f64) as usize);
@@ -322,7 +345,7 @@ pub fn analyse(recording: &[f32], sweep: &Sweep, smoothing: f64, cal: Option<&Ca
     if let Some(c) = cal {
         c.apply(&freqs, &mut db);
     }
-    let delay = peak as f64 - (inv_len as f64 - 1.0);
+    let delay = peak as f64 - (inv_len as f64 - 1.0) + start as f64;
     Ok(Measurement { freqs, db, peak_index: peak, delay_ms: delay / sweep.rate as f64 * 1000.0, recording_peak_db: 20.0 * (peak_lvl as f64).log10(), snr_db: snr })
 }
 
@@ -402,11 +425,22 @@ mod tests {
     }
 
     #[test]
+    fn a_long_recording_is_cropped_and_the_delay_still_counts_from_its_start() {
+        let s = Sweep::default();
+        let room = Room { delay: 48_000 * 3 / 2, taps: vec![(0, 0.5)] };
+        let mut rec = room.record(&s, -80.0);
+        rec.extend(std::iter::repeat(0.0).take(48_000 * 4));
+        let m = analyse(&rec, &s, 0.0, None).unwrap();
+        assert!((m.delay_ms - 1500.0).abs() < 0.1, "delay {}", m.delay_ms);
+    }
+
+    #[test]
     fn the_sweep_through_its_inverse_is_flat() {
         let s = Sweep::default();
         let ir = convolve(&s.signal(), &s.inverse());
         let peak = ir.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0;
-        let freqs = log_freqs(40.0, 16_000.0, 3);
+        // from 50 Hz: below it the sweep fades in (its first 50 ms)
+        let freqs = log_freqs(50.0, 16_000.0, 3);
         let r = response(&ir, peak, 48_000, &freqs, 15.0);
         for (f, d) in freqs.iter().zip(&r) {
             assert!(d.abs() < 0.5, "{f} Hz: {d}");

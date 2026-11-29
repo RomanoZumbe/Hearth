@@ -3,9 +3,9 @@ backend) on a test server with silent virtual outputs that record their levels.
 
 Checks:
 - the plugin's routes are there once it is approved and on;
-- the core's limits on its test signal: not without confirming, never above −20 dBFS RMS
-  (asked for −10, the virtual speaker gets a sweep peaking near −17 dBFS), not on a grouped
-  speaker, not on one that plays something else;
+- the core's limits on its test signal: not without confirming, nothing louder than −20 dBFS
+  RMS (refused; at −20 the virtual speaker gets a sweep peaking near −17 dBFS), not on a
+  grouped speaker;
 - a simulated room: the sweep "recorded" through a known impulse response (a delay, a
   reflection) plus noise, uploaded in parts, analysed: the response matches the room within
   half a dB, the delay is found;
@@ -74,7 +74,7 @@ def unpcm16(b64):
 st, plugins = call("GET", "/api/plugins")
 p = next((x for x in plugins.get("plugins", []) if x["id"] == "roomcorrection"), None) if st == 200 else None
 check("the plugin is there, off", p is not None and not p["enabled"], plugins)
-st, r = call("PUT", "/api/plugins/roomcorrection", {"approve": p["permissions"], "enabled": True})
+st, r = call("PUT", "/api/plugins/roomcorrection", {"approve": [x["id"] for x in p["permissions"]], "enabled": True})
 check("approved and on", st == 200, r)
 info = wait(lambda: (lambda x: x[1] if x[0] == 200 else None)(rc("GET", "info")), 20)
 check("its backend answers", info and info["max_level_db"] == -20.0 and info["sweep"]["rate"] == 48000, info)
@@ -96,14 +96,17 @@ check("not on a grouped speaker", st == 400 and "ungroup" in json.dumps(r), (st,
 call("POST", f"/api/zones/{zone_of(OUT)}/ungroup", {})
 wait(lambda: zone_of(OUT) != zone_of(OTHER), 10)
 
+st, r = rc("POST", "measure", {"output": OUT, "channel": "both", "level_db": -10, "confirm": True, "mic": "browser"})
+check("louder than −20 dBFS is refused by Hearth", st == 400 and "-20" in json.dumps(r), (st, r))
 t0 = time.time_ns()
-st, m = rc("POST", "measure", {"output": OUT, "channel": "both", "level_db": -10, "confirm": True, "mic": "browser", "position": 1})
-check("a sweep starts (asked for −10 dBFS)", st == 200 and m["id"] > 0 and abs(m["sweep_seconds"] - info["sweep"]["seconds"]) < 0.1, (st, m))
+st, m = rc("POST", "measure", {"output": OUT, "channel": "both", "level_db": -20, "confirm": True, "mic": "browser", "position": 1})
+check("a sweep starts at the loudest allowed (−20 dBFS)", st == 200 and m["id"] > 0 and abs(m["sweep_seconds"] - info["sweep"]["seconds"]) < 0.1, (st, m))
 z = wait(lambda: (lambda zz: zz if zz["state"] == "playing" else None)(call("GET", f"/api/zones/{zone_of(OUT)}")[1]), 10)
 check("…on the speaker's zone, as a test signal", z and z["now_playing"]["title"] == "Measuring sweep", z and z.get("now_playing"))
 time.sleep(3)
+# the speaker played nothing else in this test: its loudest moment is the sweep's
 levels = call("GET", f"/api/test/levels/{OUT}")[1]["levels"]
-peaks = [pk for (ns, pk) in levels if ns >= t0]
+peaks = [pk for (ns, pk) in levels]
 top = max(peaks) if peaks else 0
 check("…never above the cap: the sweep peaks at most near −17 dBFS (−20 dBFS RMS)", 0.005 < top <= 0.15, (top, 20 * math.log10(top) if top else None))
 call("POST", f"/api/zones/{zone_of(OUT)}/control", {"action": "stop"})
@@ -163,7 +166,8 @@ check("…well above the noise", st == 200 and a["snr_db"] > 40, a.get("snr_db")
 if st == 200:
     freqs, db = a["freqs"], a["db"]
     truth = [truth_db(f, TAPS) for f in freqs]
-    ms, ts = smooth(freqs, db, 6), smooth(freqs, truth, 6)
+    # the plugin's curve comes smoothed by its setting (1/12 octave): the truth the same way
+    ms, ts = smooth(freqs, db, 6), smooth(freqs, smooth(freqs, truth, info["smoothing"]), 6)
     worst = max(abs(x - y) for f, x, y in zip(freqs, ms, ts) if 300 <= f <= 15000 and x is not None and y is not None)
     check("…the response matches the simulated room within ±0.5 dB (300 Hz – 15 kHz, 1/6 octave)", worst < 0.5, worst)
 

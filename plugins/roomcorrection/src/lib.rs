@@ -40,7 +40,7 @@ fn num_setting(key: &str, default: f64) -> f64 {
 }
 
 fn sweep() -> Sweep {
-    Sweep { seconds: num_setting("sweep_seconds", 8.0).clamp(3.0, 20.0), ..Sweep::default() }
+    Sweep { seconds: num_setting("sweep_seconds", 8.0).clamp(3.0, 9.0), ..Sweep::default() }
 }
 
 fn smoothing() -> f64 {
