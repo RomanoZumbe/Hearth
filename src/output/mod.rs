@@ -103,6 +103,10 @@ pub struct OutputInfo {
     pub correction_latency_ms: f64,
     /// Measured play-at → sound delay (ms), 0 when not calibrated.
     pub latency_ms: i64,
+    /// The buffer setting ("fast", "balanced", "stable", "auto", "custom") and what it means
+    /// now (ms; `crate::buffering`).
+    pub buffer_mode: crate::buffering::Mode,
+    pub buffer_ms: u64,
     /// What the calibration was measured against: "position" (MPD/Sonos: the delay after
     /// the device's reported position) or "stream" (from the stream start).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -278,6 +282,8 @@ impl Output {
             correction_active: self.correction().is_some_and(|c| c.is_active()),
             correction_latency_ms: self.correction_latency_ns() as f64 / 1e6,
             latency_ms: self.latency_ms(),
+            buffer_mode: crate::buffering::setting(&self.id).mode,
+            buffer_ms: crate::buffering::buffer_ms(self),
             latency_basis: (self.latency_ms() != 0).then(|| if self.latency_after_position() { "position" } else { "stream" }),
             recalibrate: !self.synced && matches!(self.kind, OutputKind::Mpd | OutputKind::Upnp | OutputKind::Ha) && self.latency_ms() != 0 && !self.latency_after_position(),
             sync_offset_ms: self.sync_offset_ms(),

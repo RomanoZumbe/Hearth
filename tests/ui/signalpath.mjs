@@ -20,7 +20,7 @@ const pop = () => $(".popover.sp-pop");
 check("popover opens", !!pop() && text(pop().querySelector(".sp-title")) === "Signal path");
 check("overall badge", text(pop().querySelector(".sp-badge")) === "Lossless");
 const labels = () => [...pop().querySelectorAll(".sp-label")].map(text);
-check("chain: source then output", labels().join("|") === "FLAC|Virtual Output 1", labels().join("|"));
+check("chain: source, the speaker's buffer, then output", labels().join("|") === "FLAC|Buffer|Virtual Output 1", labels().join("|"));
 check("legend", [...pop().querySelectorAll(".sp-legend > span")].map(text).join(",") === "Lossless,Enhanced,High quality,Low quality,information");
 
 // live update while open: EQ → Enhanced

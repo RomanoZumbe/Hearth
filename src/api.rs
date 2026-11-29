@@ -198,6 +198,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/outputs/{id}/range", post(output_range))
         .route("/api/outputs/{id}/name", axum::routing::put(output_rename))
         .route("/api/outputs/{id}/eq", get(output_eq_get).put(output_eq_put).delete(output_eq_delete))
+        .route("/api/outputs/{id}/buffer", get(output_buffer_get).put(output_buffer_put))
         .route("/api/outputs/{id}/correction", get(output_correction_get).put(output_correction_put).delete(output_correction_delete))
         .route("/api/outputs/{id}/test-tone", post(output_test_tone).delete(output_test_tone_stop))
         .route("/api/outputs/{id}/correction/fir", axum::routing::put(output_fir_put).delete(output_fir_delete).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
@@ -2130,6 +2131,30 @@ async fn output_eq_delete(State(s): State<AppState>, Path(id): Path<String>) -> 
 
 /// An output's room correction and speaker setup, with what follows from it: the headroom it
 /// applies, the delay it adds (counted by group sync) and how often the output clipped.
+/// A speaker's buffer setting (playback fine-tuning plan): mode, what it means in ms, the
+/// reaction time, Auto's state.
+async fn output_buffer_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
+    let out = s.zones.output(&id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no such output: {id}")))?;
+    Ok(Json(crate::buffering::describe(&out)))
+}
+
+#[derive(Deserialize)]
+struct BufferBody {
+    mode: crate::buffering::Mode,
+    #[serde(default)]
+    ms: Option<u64>,
+}
+
+async fn output_buffer_put(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<BufferBody>) -> ApiResult<Value> {
+    let out = s.zones.output(&id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no such output: {id}")))?;
+    if b.mode == crate::buffering::Mode::Custom && b.ms.is_none() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "custom needs ms".into()));
+    }
+    crate::buffering::set(&id, b.mode, b.ms);
+    let _ = s.events.send(Event::OutputsChanged);
+    Ok(Json(crate::buffering::describe(&out)))
+}
+
 async fn output_correction_get(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     let out = s.zones.output(&id).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no such output: {id}")))?;
     let c = out.correction();

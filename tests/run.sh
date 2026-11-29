@@ -280,6 +280,14 @@ suite_tags()     {
     server "$lib" "null_outputs = 1" "rescan_minutes = 0" "online_genres = true"
     run python3 tests/api/tags.py "$d" "$WORK/mb-fake.log"
 }
+# playback fine-tuning plan: buffer per speaker (and Auto, phase 2), two null outputs and the
+# fake network speaker
+suite_buffering() {
+    fake python3 tests/fakes/fake_renderer.py "$WORK/renderer-buf.json"
+    # Auto's 30 stable minutes take 15 s here
+    HEARTH_TEST_AUTO_SPEED=120 server long "null_outputs = 2" 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'
+    HEARTH_TEST_AUTO=1 run python3 tests/api/buffering.py "$WORK/renderer-buf.json"
+}
 suite_netbuffer() {
     fake python3 tests/fakes/fake_renderer.py "$WORK/renderer.json"
     server long 'upnp = true' 'upnp_allow = ["127.0.0.1"]' 'upnp_devices = ["http://127.0.0.1:18400/desc.xml"]'

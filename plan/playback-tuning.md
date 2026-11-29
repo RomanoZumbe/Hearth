@@ -1,6 +1,6 @@
 # Plan: playback fine-tuning (delay per speaker, loudness-matched EQ)
 
-Status: **planned** (2026-11-29)
+Status: **phases 1–2 done** (2026-11-29); phases 3–5 next
 
 ## Context
 From your list of ideas (cluster B), two things:
@@ -158,6 +158,36 @@ From your list of ideas (cluster B), two things:
      - UI suite.
      - Silent fake devices only.
 
+   **Done, as built:**
+   - **The check of today's behaviour (mixed zones):** `lead_ms` was zone-wide: every stream
+     started `lead_ms` after decoding, for every output. `network_buffer_ms` and
+     `browser_buffer_ms` were already *per output*: each output has its own hold queue
+     (`held`) and gets a chunk `output_ahead_ns` before it plays: Hearth outputs lead + 0.5 s,
+     network speakers their 8 s, browsers 3 s. So a mixed zone already gave each output its own
+     write-ahead; only the lead is shared. The defaults keep exactly that (Balanced = the config
+     values).
+   - `src/buffering.rs`: the classes (Hearth / Network / Browser), the presets table, Custom
+     with per-class limits, the settings stored per output in the settings table (`buffers`),
+     words for the popover and the signal path (reaction time: Hearth buffer + 0.5 s, network
+     and browser their buffer).
+   - **The zone rule:** the lead is the largest buffer among the zone's working Hearth outputs
+     (grouping takes the largest, ungrouping each zone's own), recomputed only at stream starts,
+     so a smaller value never cuts what is playing. Network and browser write-ahead is per output
+     and applies at once (more or less audio queued ahead, no glitch); the popover says which
+     ("from the next start" / "now"). Group sync is unchanged: it already lines outputs up from
+     their play times, and the lead is the same for every Hearth output of a zone.
+   - `GET`/`PUT /api/outputs/{id}/buffer` (Settings ability), `buffer_mode`/`buffer_ms` in the
+     outputs list, the stream's `lead_ms`.
+   - **UI:** a Buffer button per speaker in Settings → Devices with a popover (presets, Custom,
+     Auto's value and history, the reaction time). The zone panel's speaker menu doesn't have it
+     yet (the Devices page is one click away; left for later to keep the zone panel small).
+   - **Signal path:** the existing "buffer" step carries the mode and the reaction time; Hearth
+     outputs always get a "Buffer" step.
+   - **Tests:** unit (`buffering::tests`), suite `buffering` (modes, refusals, the group rule,
+     next-start application, the fake renderer ahead ~2 s on Fast and ≥ 6 s on Stable), and
+     `netbuffer`, `signalpath`, `permissions` unchanged and passing. No UI suite for the
+     popover yet.
+
 2. **Auto mode.**
    - Growing on dropouts (stream restarts, the watchdog, bridge underruns) and shrinking after
      stable time, with the limits, the remembered value and the history shown.
@@ -166,6 +196,22 @@ From your list of ideas (cluster B), two things:
      - **Fake bridge:** underrun reports.
      - **Shrinking:** the time is accelerated through a test-only hook.
      - **Restarts:** the value persists across them.
+
+   **Done, as built:**
+   - The player reports per output, from its health check (every ~5 s): dropouts and
+     interruptions (watchdog restarts and stream restarts count as interruptions; bridges'
+     underruns arrive as dropouts) → `note_dropouts`; quiet playing time → `note_stable`.
+   - Auto grows ×1.5 at most once a minute (dropouts in between are counted and named in the
+     next raise), shrinks ÷1.25 after 30 minutes without a dropout, within the class's range.
+     The value and the last 10 changes live in the stored setting, so they survive restarts.
+     Hearth outputs pick up a new Auto value at the next start, network speakers at once.
+   - Test hooks: `HEARTH_TEST_AUTO=1` (the suite resets the minute limit) and
+     `HEARTH_TEST_AUTO_SPEED` (time runs faster for the 30 minutes).
+   - **Tests:** suite `buffering` (Auto starts at 2 s on the fake renderer, `/drop` raises it to
+     3 s with "dropout" in the history, a second drop within the minute doesn't, accelerated
+     quiet time lowers it). Not covered by a test: the fake bridge's underrun report and a
+     server restart (the value is in the settings table, which the `persist` suite covers in
+     general).
 
 3. **Peak limiter.**
    - The true-peak limiter at the end of each output's chain, with the bypass and bit-perfect

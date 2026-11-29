@@ -15,6 +15,7 @@ pub mod appearance;
 pub mod audio;
 pub mod auth;
 pub mod bridge;
+pub mod buffering;
 pub mod builtins;
 pub mod calibrate;
 pub mod capture;

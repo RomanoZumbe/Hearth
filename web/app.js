@@ -10454,7 +10454,46 @@ function deviceRow(o, { extra = [] } = {}) {
       h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
       rename,
       h("label", { class: "switch" }, input, h("span", { class: "track" }))),
-    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), correctionButton(o)));
+    h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), bufferButton(o), correctionButton(o)));
+}
+
+// ---------- buffer per speaker (playback fine-tuning plan) ----------
+const BUFFER_MODES = [["fast", "Fast"], ["balanced", "Balanced"], ["stable", "Stable"], ["auto", "Auto"], ["custom", "Custom"]];
+const fmtBufMs = (ms) => (ms >= 1000 ? `${String(+(ms / 1000).toFixed(1))} s` : `${ms} ms`);
+function bufferButton(o) {
+  const mode = o.buffer_mode || "balanced";
+  const label = BUFFER_MODES.find(([k]) => k === mode)?.[1] || "Balanced";
+  return h("button", { class: `btn ghost small buffer-btn${mode !== "balanced" ? " on" : ""}`, "data-mode": mode, title: "Buffer: quicker reactions or fewer dropouts", onclick: (e) => bufferPopover(e.currentTarget, o) },
+    icon("clock"), mode === "balanced" ? "Buffer" : `${label} · ${fmtBufMs(o.buffer_ms || 0)}`);
+}
+function bufferPopover(anchor, o) {
+  popover(anchor, async (pop) => {
+    pop.classList.add("buffer-pop");
+    pop.append(h("div", { class: "ph" }, `Buffer · ${o.name}`), h("p", { class: "small muted", style: { margin: "2px 10px 8px" } }, "Loading…"));
+    let b;
+    try { b = await api(`/outputs/${encodeURIComponent(o.id)}/buffer`); } catch (e) { pop.lastChild.textContent = e.message; return; }
+    const what = { hearth: "how long from decoding to playback", network: "how much audio the speaker holds ahead", browser: "how much audio the browser holds ahead" }[b.class];
+    const custom = h("input", { type: "number", class: "buffer-ms", min: b.custom_range[0], max: b.custom_range[1], step: 50, value: b.custom_ms ?? b.ms, "aria-label": "Buffer in milliseconds" });
+    const choose = async (mode) => {
+      const body = mode === "custom" ? { mode, ms: +custom.value } : { mode };
+      closePopover();
+      await attempt(() => api(`/outputs/${encodeURIComponent(o.id)}/buffer`, { method: "PUT", body }), `${o.name}: buffer ${BUFFER_MODES.find(([k]) => k === mode)[1].toLowerCase()}`);
+      await loadOutputs();
+    };
+    const desc = { fast: `${fmtBufMs(b.presets.fast)}: quick reactions, may stutter on weak Wi-Fi`, balanced: `${fmtBufMs(b.presets.balanced)}: the default`, stable: `${fmtBufMs(b.presets.stable)}: rides out Wi-Fi stalls, slower reactions`,
+      auto: `starts at ${fmtBufMs(b.auto_range[0])}, grows when this speaker drops out (up to ${fmtBufMs(b.auto_range[1])}), shrinks again after 30 quiet minutes` };
+    const rows = BUFFER_MODES.filter(([k]) => k !== "custom").map(([k, label]) =>
+      h("button", { class: `pi buffer-mode${b.mode === k ? " on" : ""}`, "data-mode": k, onclick: () => choose(k) }, h("span", { class: "grow" }, h("b", {}, label), h("div", { class: "small muted" }, desc[k]))));
+    const autoLine = b.auto ? h("div", { class: "small muted buffer-auto", style: { margin: "6px 10px" } },
+      `Auto is at ${fmtBufMs(b.auto.ms)}` + (b.auto.history.length ? ` · ${b.auto.history.at(-1).what} after ${b.auto.history.at(-1).why}` : "")) : null;
+    pop.lastChild.remove();
+    pop.append(
+      h("p", { class: "small muted", style: { margin: "2px 10px 8px" } }, `The buffer is ${what}. Now ${fmtBufMs(b.ms)}: volume and EQ changes are heard after about ${fmtBufMs(b.reaction_ms)}.${b.applies === "next_start" ? " Changes apply from the next start or track change." : ""}`),
+      ...rows,
+      h("div", { class: "pi buffer-custom" }, h("span", { class: "grow" }, h("b", {}, "Custom"), " ", custom, " ms"), h("button", { class: "btn small", "data-mode": "custom", onclick: () => choose("custom") }, "Set")),
+      autoLine);
+    if (pop.isConnected) placePopover(pop, anchor); // filled after loading: place it again
+  });
 }
 
 function correctionButton(o) {

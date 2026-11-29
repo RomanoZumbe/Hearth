@@ -61,7 +61,7 @@ check("FLAC on a virtual output: lossless", p and p["quality"] == "lossless", p)
 src = p["source"][0]
 check("source step", src["kind"] == "source" and src["label"] == "FLAC" and "44.1 kHz · 16-bit · mono" in src["detail"], src)
 o = p["outputs"][0]
-check("output step names the device", kinds(o["steps"]) == ["output"] and o["steps"][0]["label"] == "Virtual Output 1", o["steps"])
+check("output step names the device, after its buffer setting", kinds(o["steps"]) == ["buffer", "output"] and o["steps"][-1]["label"] == "Virtual Output 1" and "Balanced: 400 ms" in o["steps"][0]["detail"], o["steps"])
 
 # software volume → high; EQ → enhanced; both → high
 api(f"/api/outputs/{null1}/volume", {"volume": 50})
