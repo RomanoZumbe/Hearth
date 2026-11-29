@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phase 5 done (2026-11-29): CI on GitHub Actions; phases 6–8 planned
+Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phase 5 done (2026-11-29): CI on GitHub Actions; phase 6 done (2026-11-29): the release workflow, first pre-release v0.9.0-rc.1; phases 7–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -491,6 +491,38 @@ You want:
      attestations, the release with notes.
    - **A dry run** on a test tag (`v0.9.0-rc.1`, a pre-release that can be deleted). **Needs
      your OK:** it creates a public release and pushes an image.
+   - **Done, as built (2026-11-29):**
+     - **`.github/workflows/release.yml`.** A tag `v*` publishes. A push to the branch
+       `release-dry-run`, or **Run workflow**, builds and tests everything without publishing.
+       Jobs:
+       - **Version:** `check_versions.sh <tag>`.
+       - **Archives:** both arches built on ubuntu-latest (`build_release.sh`, cached), the
+         x86-64 install test, then the **arm64 install test natively** on `ubuntu-24.04-arm`
+         (the gap from phase 4 is closed).
+       - **Docker:** the amd64 image smoke-tested (`docker_smoke.sh`), then the server and
+         bridge images multi-arch (buildx + qemu for the arm64 runtime stage), pushed to
+         `ghcr.io/romanozumbe/hearth` and `…/hearth-bridge` with the version tag (`latest`
+         only for releases), plus provenance attestations.
+       - **Android:** `assembleRelease`, signed with the release key when the four
+         `ANDROID_*` secrets exist, else `hearth-<version>-debug.apk`.
+       - **HACS:** `hearth-ha.zip`, a fixed name as HACS's `zip_release` needs (`hacs.json`:
+         `zip_release`, `filename`).
+       - **Release:** the downloads, `SHA256SUMS`, attestations, the notes from the version's
+         CHANGELOG section, `gh release create`, a pre-release for versions with `-`.
+       - **Pi image:** natively on `ubuntu-24.04-arm` (pi-gen about 10 min, no qemu) from the
+         release archive's arm64 binaries (`HEARTH_PI_BINARIES`), `check.py` (now mtools on the
+         host, exit 1 on failures), the image and its `.sha256` added to the release.
+         `continue-on-error`, so a failed image doesn't hold the release back.
+     - **Release candidates:** `X.Y.Z-rc.N` in Cargo.toml, tag `vX.Y.Z-rc.N`. The Android
+       versionCode counts candidates: (major·10000 + minor·100 + patch)·100 + N, or 99 for the
+       release (0.9.0 → 90099).
+     - **Android release keystore:** made for you outside the repo
+       (`~/.config/hearth-release/`, with a README on adding the secrets).
+     - **Dry runs:** five on `release-dry-run` until green. Fixes along the way: ffmpeg for
+       the smoke test's music, image tags without `+`, no build-record artifacts, mtools for
+       the check. The last dry run took about 26 minutes in total: archives 8, Docker 16, Pi
+       image 10 after the release job.
+     - **CI flake fixed on the way:** `flac` with 3-second test tracks on slow runners.
 
 7. **Updates and server-side bridge builds from releases.**
    - The update notice (GitHub releases API, can be switched off).
