@@ -2,9 +2,11 @@
 
 ## Setting up
 
-- [Installing](install.md): Docker (the quickest way), and the other ways to install.
-- [Getting started](getting-started.md): build from source, configure, first start, first
-  account, running as a service, HTTPS.
+- [Installing](install.md): Docker (the quickest way), the release archives, the Pi image, and
+  the downloads on each release.
+- [Versions and releases](releases.md): version numbers, release candidates, verifying downloads.
+- [Getting started](getting-started.md): install with Docker, the first-run setup, accounts,
+  first music, HTTPS, updating, building from source.
 - [Configuration](configuration.md): environment variables, every option in `hearth.toml`
   (optional), the first-run setup.
 - [Settings](settings.md): a map of the web app's settings tabs.

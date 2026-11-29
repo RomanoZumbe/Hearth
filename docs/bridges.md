@@ -9,16 +9,19 @@ Bridges play in sample-accurate sync with each other and with the server's own s
 
 ## Installing
 
-The bridge is built along with the server (`cargo build --release` →
-`target/release/hearth-bridge`). For other machines:
-
-| Script | Builds |
-|---|---|
-| `tools/build_bridge_portable.sh` | an x86-64 bridge that runs on most Linux distributions |
-| `tools/build_arm64.sh` | Raspberry Pi 3/4/5 (64-bit) builds of the server and the bridge, in a Docker container, into `target/arm64/dist/` |
-
-Copy the binary over and run it, or flash the [Raspberry Pi image](pi-image.md), which has the
-bridge built in.
+- **Docker:** the `ghcr.io/romanozumbe/hearth-bridge` image, for example with the commented
+  `hearth-bridge` service in [`docker-compose.yml`](../docker-compose.yml). Pass the sound
+  cards in with `devices: [/dev/snd]`; its flags go into `command:`
+  ([installing](install.md#a-bridge-in-docker)).
+- **Release archive:** unpack `hearth-<version>-linux-x86_64.tar.gz` (or `…-aarch64` for a
+  Pi or another arm64 board) and run `sudo ./install.sh --bridge --bridge-args "--name Kitchen"`.
+  It installs the bridge as a system service; its flags live in `/etc/default/hearth-bridge`
+  ([installing](install.md#release-archives-linux)).
+- **Raspberry Pi:** flash the [Pi image](pi-image.md), which has the bridge built in.
+- **From source:** the bridge is built along with the server (`cargo build --release` →
+  `target/release/hearth-bridge`). `tools/build_bridge_portable.sh` makes an x86-64 bridge that
+  runs on most distributions; `tools/build_arm64.sh` makes arm64 builds in a Docker container,
+  into `target/arm64/dist/`.
 
 ## Running
 
@@ -32,7 +35,8 @@ The bridge finds the server on its own (UDP broadcast on port 9332), connects, a
 **Settings → Devices** under its name. Its sound cards then become speakers in Hearth: system
 sound and cards on, audio inputs off until you switch them on.
 
-As a service:
+As a user service, for a source build (the archive's `install.sh` already set up a system
+service):
 
 ```sh
 contrib/systemd/install.sh bridge "--name Kitchen"

@@ -70,41 +70,52 @@ subscription.
 
 ## Getting started
 
-You need a Linux machine, Rust 1.85 or newer and the ALSA development files
-(`libasound2-dev` and `pkg-config` on Debian/Ubuntu).
+The quickest way is **Docker** with the Compose plugin, on any Linux machine (x86-64 or arm64,
+including a Raspberry Pi 4/5 or a NAS that runs containers).
 
-```sh
-git clone https://github.com/RomanoZumbe/Hearth.git
-cd Hearth
-cargo build --release
+1. Make a folder for Hearth and put [`docker-compose.yml`](docker-compose.yml) in it.
+2. In that file, replace `/path/to/your/music` with your music folder.
+3. Start it:
 
-cp hearth.example.toml hearth.toml     # set music_dirs to your music folders
-./target/release/hearth
-```
+   ```sh
+   docker compose up -d
+   ```
 
-Open **http://&lt;server&gt;:9330** in a browser. Hearth scans your music, finds the speakers on
-your network and is ready to play. To set up accounts, create the first admin in
-**Settings → Users**.
+4. Open **http://&lt;that machine&gt;:9330**. The setup asks for the rest: an admin account,
+   your music folders and the server's name. Hearth then scans your music and finds the
+   speakers on your network.
 
-[Getting started](docs/getting-started.md) covers it step by step, including running Hearth as
-a service and HTTPS. [Configuration](docs/configuration.md) explains every option.
+Until the first stable release, use the release candidate's tag: in the compose file, replace
+`latest` with `0.9.0-rc.1`.
+
+**Other ways** ([installing](docs/install.md)):
+- **Release archives** for Linux x86-64 and arm64, installed as a system service with one
+  script: `sudo ./install.sh --server`.
+- **The Raspberry Pi image**, flashed to a card: a Pi as a speaker or as the server.
+- **From source** with Rust ([getting started](docs/getting-started.md#building-from-source)).
+
+Everything is on the [releases page](https://github.com/RomanoZumbe/Hearth/releases): the
+archives, the Pi image, the Android app and the Home Assistant integration, with checksums.
+[Getting started](docs/getting-started.md) walks through the first steps, and
+[configuration](docs/configuration.md) explains every option.
 
 ### More speakers
 
 - **Sonos, UPnP, MPD and Google Cast** speakers on your network appear by themselves.
-- **Another Linux machine** with speakers: run the bridge there.
+- **Another Linux machine** with speakers: run the bridge there. It finds the server by
+  itself. Use the `hearth-bridge` service in `docker-compose.yml`, or the release archive:
 
   ```sh
-  ./target/release/hearth-bridge --name "Kitchen"     # finds the server by itself
-  contrib/systemd/install.sh bridge "--name Kitchen"  # or as a service
+  sudo ./install.sh --bridge --bridge-args "--name Kitchen"
   ```
 
   Then switch its sound cards on in Settings → Devices ([bridges](docs/bridges.md)).
-- **A Raspberry Pi 3/4/5:** build the card image with `tools/pi-image/build.sh`, flash it, and
-  set the name (and optionally the DAC, screen and buttons) in `hearth.txt` on the card
+- **A Raspberry Pi 3/4/5:** flash `hearth-pi-<version>-arm64.img.xz` from the releases page,
+  and set the name (and optionally the DAC, screen and buttons) in `hearth.txt` on the card
   ([Pi image](docs/pi-image.md)).
-- **An Android phone:** install the app from `android/` for media controls, the phone as a
-  speaker and sharing its audio ([Android app](docs/android.md)).
+- **An Android phone:** install the APK from the releases page for media controls, the phone
+  as a speaker and sharing its audio ([Android app](docs/android.md)).
+- **Home Assistant:** install the integration through HACS ([Home Assistant](docs/home-assistant.md)).
 - **Any browser:** Settings → This Browser → *Use this browser as a speaker*.
 
 ## Using it

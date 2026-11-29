@@ -22,7 +22,9 @@ The integration lives in this repository (`custom_components/hearth/`) and insta
    shows **Hearth discovered**. Otherwise add it by hand with **Add integration → Hearth** and
    Hearth's address (e.g. `http://192.168.1.10:9330`).
 
-Without HACS, copy `custom_components/hearth` into Home Assistant's `config/custom_components/`
+HACS installs from the integration's zip (`hearth-ha.zip`) on each GitHub release. Without
+HACS, unpack `hearth-ha.zip` from the [releases page](https://github.com/RomanoZumbe/Hearth/releases)
+(or copy `custom_components/hearth` from the repository) into Home Assistant's `config/custom_components/`
 folder and restart. Tested with Home Assistant 2026.10.
 
 ## Linking

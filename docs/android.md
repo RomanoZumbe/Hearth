@@ -29,6 +29,14 @@ server.
 
 ## Installing
 
+Download `hearth-<version>.apk` from the
+[releases page](https://github.com/RomanoZumbe/Hearth/releases), copy it to the phone and open
+it (allow installing from that source). Release candidates may carry a debug build
+(`…-debug.apk`); moving between a debug and a signed build means uninstalling the app first.
+Put the APK in the server's `app_dir` and the app's update check finds new versions there.
+
+### Building it yourself
+
 Build the APK (needs the Android SDK with platform 35 and build-tools 35, and JDK 17; the
 Gradle wrapper brings its own Gradle):
 

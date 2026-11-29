@@ -10,7 +10,8 @@ Every [GitHub release](https://github.com/RomanoZumbe/Hearth/releases) carries t
 Android app, the Home Assistant integration (`hearth-ha.zip`) and the Pi image, with checksums.
 The Docker images are `ghcr.io/romanozumbe/hearth:<version>` and
 `ghcr.io/romanozumbe/hearth-bridge:<version>`; `latest` is the newest release, not a release
-candidate. Download links follow one pattern:
+candidate. Until the first stable release there is no `latest` yet: use the release candidate's
+tag, e.g. `ghcr.io/romanozumbe/hearth:0.9.0-rc.1`. Download links follow one pattern:
 `https://github.com/RomanoZumbe/Hearth/releases/download/v<version>/hearth-<version>-linux-x86_64.tar.gz`.
 [Versions and releases](releases.md) explains the numbers, release candidates and how to verify a
 download. `tools/build_release.sh` builds an archive yourself.
@@ -21,7 +22,8 @@ You need Docker with the Compose plugin on a Linux machine: a desktop, a home se
 that runs containers, or a Raspberry Pi 4/5. The image works on x86-64 and arm64 machines.
 
 1. Make a folder for Hearth and put [`docker-compose.yml`](../docker-compose.yml) in it.
-2. In that file, replace `/path/to/your/music` with your music folder.
+2. In that file, replace `/path/to/your/music` with your music folder (and, until the first
+   stable release, `latest` with `0.9.0-rc.1`).
 3. Start it:
    ```sh
    docker compose up -d

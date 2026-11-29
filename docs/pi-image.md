@@ -8,7 +8,13 @@ pulling the plug can't damage it.
 The full reference is [`tools/pi-image/README.md`](../tools/pi-image/README.md). This page is the
 short version.
 
-## Building the image
+## Getting the image
+
+Download `hearth-pi-<version>-arm64.img.xz` from the
+[releases page](https://github.com/RomanoZumbe/Hearth/releases) and check it against its
+`.sha256`. Raspberry Pi Imager flashes the `.xz` directly.
+
+### Building it yourself
 
 ```sh
 tools/pi-image/build.sh                      # → target/pi-image/hearth-pi-<version>-arm64.img.xz
