@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **phase 2 done** (2026-11-29): zero-config start and the setup wizard; phase 3 (Docker) in progress; phase 1 (versions) by another branch; phases 4–8 planned
+Status: **phases 2–3 done** (2026-11-29): zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); phase 1 (versions) on another branch; phases 4–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -303,6 +303,56 @@ You want:
    - `docs/install.md` (Docker part).
    - **Tests:** a local smoke test script (`tools/docker_smoke.sh`), later run by CI: build,
      start, status, scan of test music, plugins listed.
+
+   **Done, as built (2026-11-29):**
+   - **`Dockerfile`:**
+     - **Build stage:** Debian bookworm on the *build* platform, Rust 1.98.1 with the wasm32
+       and aarch64 targets. It cross-compiles `hearth` and `hearth-bridge` for `TARGETARCH`
+       (amd64 natively, arm64 with gcc-aarch64-linux-gnu, the same setup as
+       `tools/build_arm64.sh`) and strips them.
+     - **Plugins:** it builds the WASM backends of `plugins/knob` and `plugins/roomcorrection`
+       and collects the server's `web/`, `themes/` and the three bundled plugins.
+     - **`runtime`** (bookworm-slim): ca-certificates, curl, libasound2, pulseaudio-utils,
+       pipewire-bin, and the user `hearth` (uid/gid 1000, group audio).
+     - **Target `bridge`:** `hearth-bridge --state /data/state.json`, run as `hearth`.
+     - **Target `server`** (the default): plus libchromaprint-tools, libcdio-utils, cd-paranoia
+       and eject.
+       - Layout: `/opt/hearth`, with `HEARTH_DATA=/data`, `HEARTH_MUSIC=/music`,
+         `HEARTH_BROWSE_ROOTS=/music`, and plugins, themes, app and bridge builds below
+         `/data`.
+       - Ports 9330 and 9443, and a healthcheck on `/api/status`.
+     - **Plain `docker build`:** works without BuildKit/buildx, through `ARG BUILDPLATFORM`
+       and `TARGETARCH` defaults. With buildx, `--platform linux/amd64,linux/arm64` builds
+       both.
+   - **`contrib/docker/entrypoint.sh`:**
+     - copies the bundled plugins and themes into `/data` on each start; ones added or made
+       stay;
+     - gives a fresh `/data` to `hearth`;
+     - adds groups for passed-in `/dev/snd` and `/dev/sr*`;
+     - then runs the server as `hearth` with `setpriv`. With `user:` it runs as that user
+       directly.
+   - **`docker-compose.yml`:** host network (and why), `./data:/data`, music read-only at
+       `/music`, TZ, a commented https, devices and bridge service.
+   - **`.dockerignore`:** keeps out target/, .git/, your data, `hearth.toml`, built
+     `.wasm`, android/ and hardware/.
+   - **`docs/install.md`:** the Docker part, linked from docs/README.md.
+   - **Tests:** `tools/docker_smoke.sh`, all 11 checks passing:
+     - it builds unless an image is given, then runs the image with a mapped port (no host
+       network) and every device search and online lookup off, against generated test music;
+     - the server answers, 14 tracks are scanned, the three plugins are listed (two with WASM
+       backends), the web app is served, setup counts as done;
+     - "no config file", data folder `/data`, no ERROR lines in the log;
+     - it runs as `hearth` and owns its data, and the healthcheck turns healthy.
+   - **Image size:** server 355 MB. Most of that is pipewire-bin and libchromaprint-tools
+     with its FFmpeg libraries (the AcoustID/CD layer alone is 190 MB). The bridge image is
+     118 MB.
+   - **Not done here:**
+     - **arm64 image:** not built locally, because this machine has no buildx and no arm64
+       binfmt. The cross-compile path is the one `build_arm64.sh` already uses; CI (phase
+       5–6) builds it with buildx.
+     - **Spotify devices:** they need Chromium + Widevine and aren't in the image (noted in the
+       docs).
+     - **Knob firmware:** it's only bundled when built before the image (a CI step in phase 6).
 
 4. **Release archives.**
    - `tools/build_release.sh <arch>`: the bookworm build, plugins, the archive layout,
