@@ -70,9 +70,12 @@ for fmt in ("f32", "s16", "flac"):
     time.sleep(4)
     rate = (px.down - start) / (time.time() - t0)
     z = api(f"/api/zones/{zone}")
-    # playing and moving on (a slow machine may start a second or two late: measure the advance)
+    # playing and moving on (a slow machine may start a second or two late: measure the advance).
+    # The test tracks are short: reaching the track's end or the next track counts as moving on.
     p1 = z["position_ms"]; time.sleep(1.5); z2 = api(f"/api/zones/{zone}")
-    check(f"{fmt}: plays", z["state"] == "playing" and p1 > 1000 and z2["position_ms"] - p1 > 1000, (z["state"], p1, z2["position_ms"]))
+    dur = (z.get("now_playing") or {}).get("duration_ms") or 0
+    moved = z2["position_ms"] - p1 > 1000 or (dur and z2["position_ms"] >= dur - 250) or z2.get("index") != z.get("index")
+    check(f"{fmt}: plays", z["state"] == "playing" and p1 > 1000 and moved, (z["state"], p1, z2["position_ms"], dur))
     api(f"/api/zones/{zone}/control", {"action": "stop"})
     ep.terminate(); ep.wait(); log.close()
     text = open(f"{LOG}.{fmt}").read()
