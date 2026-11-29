@@ -1,6 +1,6 @@
 # Plan: playback fine-tuning (delay per speaker, loudness-matched EQ)
 
-Status: **phases 1–4 done** (2026-11-29); phase 5 next
+Status: **done** (2026-11-29), phases 1–5
 
 ## Context
 From your list of ideas (cluster B), two things:
@@ -293,6 +293,12 @@ From your list of ideas (cluster B), two things:
 5. **Documentation.** docs/playback.md (buffers, Auto, reaction time), docs/eq.md (loudness
    matching, modes), docs/room-correction.md (matched headroom, limiter), docs/speakers.md;
    docs-after-plans.
+
+   **Done, as built:** docs/speakers.md (Buffer per speaker), docs/playback.md (signal path
+   steps), docs/eq.md (Level modes, the peak limiter), docs/room-correction.md (Level),
+   docs/configuration.md and hearth.example.toml (the config values are the Balanced presets).
+   plan/finalization.md has a "Playback fine-tuning" section with the suites and the manual
+   checks.
 
 ## Critical files
 - **New:** `src/buffering.rs` (per-output settings, Auto), `src/correction/limiter.rs`,

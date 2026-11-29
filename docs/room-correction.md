@@ -18,7 +18,7 @@ keeps every setting. Changes, the switch included, fade over 10 ms, so they don'
 **Remove all** deletes the speaker's correction.
 
 The status line under the switch shows:
-- the headroom the chain applies;
+- the level the chain applies (see [below](#level));
 - how much delay it adds;
 - how often the speaker clipped since Hearth started (the signal went over full scale after
   the whole chain).
@@ -28,11 +28,23 @@ on.
 
 ![Settings → Correction](images/settings-correction.png)
 
-## Headroom
+## Level
 
-Boosts can clip. **Automatic** headroom lowers the level before the chain by its largest
-boost: the highest point of the parametric EQ, the convolution filter's peak, and the highest
-level trim. **Manual** sets a fixed value between −24 and 0 dB.
+The level before the chain, so switching the correction on and off is a fair comparison:
+
+- **Equally loud (with peak limiter)**, the default: the parametric EQ and the convolution
+  filter are compensated for how much louder or quieter they make typical music, measured like
+  hearing (K-weighted, like a loudness meter), averaged over both channels. Level trims in the
+  speaker setup are deliberate and stay as set. The rare peaks over full scale are caught by
+  the peak limiter at the end of the chain (see [EQ → the peak limiter](eq.md#the-peak-limiter)).
+- **Safe**: lowers the level by the chain's largest boost (the highest point of the
+  parametric EQ, the convolution filter's peak and the highest level trim). Never over full
+  scale, but quieter.
+- **Manual**: a fixed value between −24 and 0 dB.
+
+Corrections saved before this choice existed: automatic headroom became **Equally loud**,
+manual stayed **Manual**. The API keeps `headroom.auto` and adds `headroom.mode`
+(`matched`, `safe`, `manual`).
 
 ## Parametric EQ
 

@@ -207,3 +207,36 @@ Before new features (playback fine-tuning, automatic playlists, AI/MCP), you wan
   or not applicable, with the test or the manual result noted.
 - **Silent only:** automated tests stay silent and on fake devices.
 - **Manual:** checks use your real devices at your volume, and only when you run them.
+
+### Added by later plans
+
+#### Playback fine-tuning
+From `plan/playback-tuning.md` (buffer per speaker, Auto, the peak limiter, loudness-matched EQ
+and correction).
+
+- **Automated suites** (silent, virtual outputs and the fake renderer):
+  - `buffering`: buffer modes per speaker class, custom values and refusals, the zone lead from
+    its Hearth outputs (largest in a group, applied from the next start), the fake renderer's
+    write-ahead on Fast and Stable, Auto growing on `/drop` at most once a minute and shrinking
+    after accelerated stable time.
+  - `leveling`: pink noise through an EQ on/off within ±0.5 dB K-weighted (matched), Safe
+    quieter, Preamp-only louder; peaks never over −1 dBTP at the virtual output; the "Peak
+    limiter" step only while it can work; old saved EQs read as matched; correction A/B equally
+    loud and the Safe mode.
+  - Unchanged suites that cover the touched code: `netbuffer`, `signalpath`, `groupsync`,
+    `zones`, `permissions`, `eq`, `eqapi`, `eqown`, `eqassign`, `eqpresets`, `correction`,
+    `correctiongui`, `speakersetup`, `fir`, `announce`, `roomcorrection`, `signalpathgui`,
+    `eqpresetsgui` (several of these were updated for the new defaults: the Buffer step, the
+    limiter instead of clipping, the safe level where a test means the old headroom).
+  - Unit tests: `buffering::tests`, `correction::limiter::tests` (ceiling on sines, squares
+    and inter-sample peaks, bit-exact when unarmed or quiet, smooth release, latency),
+    `loudness::tests`, and the matched/safe/manual cases in `eq` and `correction`.
+- **Manual checks (yours, at your volume):**
+  - [ ] A Wi-Fi Sonos on **Auto**: plays without dropouts over an evening; the Buffer popover
+    shows Auto raising after a dropout and coming back down after quiet time.
+  - [ ] A wired bridge on **Fast**: volume and EQ changes heard after about 0.7 s, no
+    dropouts; switch back to Balanced from the next start.
+  - [ ] An EQ preset (e.g. Bass boost) switched on and off by ear: equally loud; the same for
+    Correction on/off with a measured correction.
+  - [ ] The signal path shows "Peak limiter" while a boosted EQ plays and not with the EQ off
+    (bit-perfect again).
