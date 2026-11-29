@@ -655,7 +655,10 @@ impl Card {
     pub fn setup_output(&self, o: &crate::output::Output) {
         o.set_volume_control(self.volume_control.clone());
         if self.device_volume {
-            attach(o, &self.bridge_conn, &self.dev, self.level);
+            // the level as known now: the bridge's report may have come in after the card's Hello
+            // was admitted (it arrives on the control connection, the Hello on the card's own)
+            let now = with(|r| Ok(r.online.get(&self.key).and_then(|on| on.levels.get(&self.dev).copied()))).ok().flatten();
+            attach(o, &self.bridge_conn, &self.dev, now.or(self.level));
         }
     }
 }
@@ -713,18 +716,30 @@ fn rename_cards(r: &Registry, key: &str, zones: &ZoneManager) {
 }
 
 /// A card connection started playing (remembered so it can be closed on changes).
-pub fn card_connected(card: &Card, conn: &Arc<EndpointConn>) {
-    let _ = with(|r| {
+pub fn card_connected(card: &Card, conn: &Arc<EndpointConn>, output: &crate::output::Output) {
+    let level = with(|r| {
+        let mut level = None;
         if let Some(on) = r.online.get_mut(&card.key) {
             if let Some(old) = on.cards.insert(card.dev.clone(), conn.clone()) {
                 if !Arc::ptr_eq(&old, conn) {
                     old.alive.store(false, Ordering::Relaxed);
                 }
             }
+            level = on.levels.get(&card.dev).copied();
         }
         notify(r);
-        Ok(())
-    });
+        Ok(level)
+    })
+    .ok()
+    .flatten();
+    // A level report that came in while the output was being set up (before it was registered)
+    // was only stored: apply it now, so the slider shows the card's real level.
+    if let Some((v, m)) = level.filter(|_| output.has_device_volume()) {
+        if (v, m) != (output.volume(), output.muted()) {
+            output.note_device_level(v, m);
+            crate::output::volume_changed(&card.output_id);
+        }
+    }
 }
 
 pub fn card_gone(card: &Card, conn: &Arc<EndpointConn>) {

@@ -284,6 +284,9 @@ fn like_pattern(q: &str) -> String {
 impl Library {
     pub fn open(db: &Path, music_dirs: Vec<PathBuf>) -> Result<Self> {
         let conn = Connection::open(db)?;
+        // settings, plugins and the history share the file through their own connections: wait
+        // for another's write instead of failing at once with "database is locked"
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;

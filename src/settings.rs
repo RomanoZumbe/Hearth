@@ -23,6 +23,9 @@ pub struct Settings {
 impl Settings {
     pub fn open(db: &Path) -> Result<Self> {
         let conn = Connection::open(db)?;
+        // the library has its own connection to the same file: wait for the other's write
+        // instead of failing at once with "database is locked"
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              CREATE TABLE IF NOT EXISTS output_settings (

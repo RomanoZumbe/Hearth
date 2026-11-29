@@ -1888,7 +1888,10 @@ async function loadPlays(reset = false, older = false) {
   if (f.medium) q.set("medium", f.medium);
   if (whoseParam()) q.set("user", whoseParam());
   if (older && PLAYS.list.length) q.set("before", PLAYS.list[PLAYS.list.length - 1].started);
+  // filters changed quickly: only the newest request's answer counts (an older one may arrive last)
+  const mine = (PLAYS.seq = (PLAYS.seq || 0) + 1);
   const got = await api(`/plays?${q}`).catch(() => []);
+  if (mine !== PLAYS.seq) return;
   PLAYS.list = older ? [...PLAYS.list, ...got] : got;
   PLAYS.more = got.length >= 60;
   drawPlays();
