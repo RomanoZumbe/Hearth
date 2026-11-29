@@ -1,0 +1,23 @@
+[package]
+name = "roomcorrection"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+hearth-plugin = { path = "../../crates/hearth-plugin" }
+rc-dsp = { path = "dsp" }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+
+# its own workspace (built by tools/build_wasm_plugins.sh), with the signal processing crate
+[workspace]
+members = ["dsp"]

@@ -94,9 +94,58 @@ pub fn pink(frames: usize, level_db: f64, seed: u32) -> Vec<f32> {
 }
 
 fn wav_file(r: &Request, mask: (bool, bool)) -> Result<PathBuf> {
-    let path = std::env::temp_dir().join(format!("hearth-testtone-{}-{}-{}-{}.wav", std::process::id(), r.channel, (r.level_db * 10.0) as i64, r.seconds));
     let frames = (RATE * r.seconds) as usize;
     let noise = pink(frames, r.level_db, 0x9e37_79b9);
+    write_wav(&format!("{}-{}-{}", r.channel, (r.level_db * 10.0) as i64, r.seconds), &noise, mask)
+}
+
+/// A plugin's own test signal (a measuring sweep, `outputs.test_signal`) made safe: scaled so
+/// its RMS is `level_db` (never above [`MAX_LEVEL_DB`]), with 10 ms fades at both ends, at
+/// most [`MAX_SECONDS`] long. Mono samples at 48 kHz.
+pub fn shape_signal(samples: &[f32], level_db: f64) -> Result<Vec<f32>> {
+    if samples.is_empty() {
+        bail!("the test signal is empty");
+    }
+    if samples.len() > (RATE * MAX_SECONDS) as usize {
+        bail!("the test signal lasts at most {MAX_SECONDS} seconds");
+    }
+    let rms = (samples.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / samples.len() as f64).sqrt();
+    if !rms.is_finite() || rms < 1e-6 {
+        bail!("the test signal is silent");
+    }
+    let gain = 10f64.powf(level_db.min(MAX_LEVEL_DB) / 20.0) / rms;
+    let fade = (0.01 * RATE as f64) as usize;
+    let n = samples.len();
+    Ok(samples
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut g = gain;
+            if i < fade {
+                g *= i as f64 / fade as f64;
+            }
+            if n - i <= fade {
+                g *= (n - i - 1) as f64 / fade as f64;
+            }
+            ((*v as f64 * g) as f32).clamp(-1.0, 1.0)
+        })
+        .collect())
+}
+
+/// Play a plugin's test signal on `output_id`, under every limit of [`start`]: confirmed,
+/// at most −20 dBFS RMS, at most 30 s, a speaker alone in an idle zone. Returns its length (s).
+pub fn start_signal(zones: &ZoneManager, output_id: &str, r: &Request, samples: &[f32]) -> Result<f64> {
+    let check_req = Request { seconds: ((samples.len() as f64 / RATE as f64).ceil() as u32).max(1), channel: r.channel.clone(), level_db: r.level_db, confirm: r.confirm };
+    let mask = check(&check_req)?;
+    let shaped = shape_signal(samples, r.level_db)?;
+    let path = write_wav(&format!("signal-{}-{}", r.channel, shaped.len()), &shaped, mask)?;
+    play(zones, output_id, path, shaped.len() as i64 * 1000 / RATE as i64, "Measuring sweep")?;
+    Ok(shaped.len() as f64 / RATE as f64)
+}
+
+fn write_wav(tag: &str, noise: &[f32], mask: (bool, bool)) -> Result<PathBuf> {
+    let path = std::env::temp_dir().join(format!("hearth-testtone-{}-{tag}.wav", std::process::id()));
+    let frames = noise.len();
     let data_len = (frames * 4) as u32;
     let mut wav = Vec::with_capacity(44 + frames * 4);
     wav.extend(b"RIFF");
@@ -123,6 +172,11 @@ fn wav_file(r: &Request, mask: (bool, bool)) -> Result<PathBuf> {
 /// Start the test signal on `output_id`, after checking every limit.
 pub fn start(zones: &ZoneManager, output_id: &str, r: &Request) -> Result<()> {
     let mask = check(r)?;
+    play(zones, output_id, wav_file(r, mask)?, r.seconds as i64 * 1000, &format!("Test signal ({})", r.channel))
+}
+
+/// Play a prepared test signal file, if the speaker is alone and idle.
+fn play(zones: &ZoneManager, output_id: &str, path: PathBuf, duration_ms: i64, title: &str) -> Result<()> {
     let zone = zones.zone_of_output(output_id).ok_or_else(|| anyhow!("this speaker has no zone (hidden?)"))?;
     let snap = zones.snapshot(&zone).ok_or_else(|| anyhow!("no zone"))?;
     if snap.outputs.len() > 1 {
@@ -134,12 +188,12 @@ pub fn start(zones: &ZoneManager, output_id: &str, r: &Request) -> Result<()> {
     }
     let item = QueueItem {
         track_id: 0,
-        title: format!("Test signal ({})", r.channel),
+        title: title.to_string(),
         artist: "Hearth".into(),
         album: "Speaker setup".into(),
         album_id: 0,
-        duration_ms: r.seconds as i64 * 1000,
-        path: wav_file(r, mask)?,
+        duration_ms,
+        path,
         art_url: None,
         source: Some("testtone".into()),
         replaygain: None,
@@ -181,6 +235,18 @@ mod tests {
         assert!(check(&Request { seconds: 31, ..req(-30.0, true) }).is_err());
         assert!(check(&Request { channel: "sub".into(), ..req(-30.0, true) }).is_err());
         assert_eq!(check(&req(-20.0, true)).unwrap(), (true, false));
+    }
+
+    #[test]
+    fn a_plugins_signal_is_capped_faded_and_limited_in_length() {
+        let sweep: Vec<f32> = (0..RATE as usize).map(|i| (i as f32 * 0.05).sin()).collect();
+        let s = shape_signal(&sweep, 0.0).unwrap();
+        let rms = (s.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
+        assert!(20.0 * rms.log10() < MAX_LEVEL_DB + 0.1, "asked for 0 dBFS, got {}", 20.0 * rms.log10());
+        assert_eq!(s[0], 0.0);
+        assert!(s[s.len() - 1].abs() < 1e-6);
+        assert!(shape_signal(&vec![0.5; (RATE * 31) as usize], -30.0).is_err(), "too long");
+        assert!(shape_signal(&vec![0.0; 100], -30.0).is_err(), "silent");
     }
 
     #[test]

@@ -10508,7 +10508,9 @@ function settingsCorrection() {
   box.append(
     h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } },
       "Room correction and speaker setup for one speaker. They apply after the album, track and speaker EQ, to everything this speaker plays. Switching correction off keeps the settings, so you can compare."),
-    h("div", { class: "corr-pick" }, h("span", {}, "Speaker"), pick),
+    h("div", { class: "corr-pick" }, h("span", {}, "Speaker"), pick,
+      // a plugin that measures (room correction plan, part B) adds its "Measure" here
+      Plugins.hasSlot("correction.actions") ? h("span", { class: "corr-plugin-actions" }, Plugins.slot("correction.actions", { output: corrSel })) : null),
     body);
   fillCorrection(body, corrSel);
   return box;

@@ -229,7 +229,7 @@ async fn main() -> Result<()> {
     #[cfg(feature = "plugins")]
     if let Some(p) = &plugins {
         let data_dir = cfg.database.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-        hearth::wasmhost::start(p.clone(), events.clone(), data_dir, lib.clone());
+        hearth::wasmhost::start(p.clone(), events.clone(), data_dir, lib.clone(), zones.clone());
     }
     hearth::announcements::configure(cfg.announce_max_volume, cfg.announce_allow_public);
     if cfg.mdns_announce {

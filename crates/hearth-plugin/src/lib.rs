@@ -593,3 +593,89 @@ pub mod db {
         Ok(serde_json::from_str(&s)?)
     }
 }
+
+// ---------- measuring speakers (room correction plan, part B) ----------
+
+#[host_fn("extism:host/user")]
+extern "ExtismHost" {
+    fn hearth_test_signal(output: String, request: String, samples: String) -> String;
+    fn hearth_test_signal_stop(output: String) -> String;
+    fn hearth_capture(input: String, seconds: String) -> String;
+    fn hearth_capture_take(handle: String) -> String;
+    fn hearth_correction(output: String, action: String, body: String) -> String;
+}
+
+fn pcm16(samples: &[f32]) -> String {
+    let mut b = Vec::with_capacity(samples.len() * 2);
+    for v in samples {
+        b.extend(((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    b64::encode(&b)
+}
+
+/// Mono 16-bit base64 back to samples.
+pub fn pcm16_decode(data: &str) -> Option<Vec<f32>> {
+    Some(b64::decode(data)?.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect())
+}
+
+/// Test signals on a speaker (`outputs.test_signal`). Hearth enforces the limits: the person
+/// confirmed, at most −20 dBFS RMS (the signal is scaled to `level_db`), at most 30 s, on a
+/// speaker alone in an idle zone.
+pub mod test_signal {
+    use super::*;
+
+    /// Play `samples` (mono, 48 kHz) on `output`'s `channel` ("left", "right", "both").
+    /// Answers how long it plays (s).
+    pub fn play(output: &str, channel: &str, level_db: f64, confirm: bool, samples: &[f32]) -> Result<f64, Error> {
+        let req = serde_json::json!({ "channel": channel, "level_db": level_db, "confirm": confirm });
+        let s = checked(unsafe { hearth_test_signal(output.into(), req.to_string(), pcm16(samples)) }?)?;
+        let v: Value = serde_json::from_str(&s)?;
+        Ok(v["seconds"].as_f64().unwrap_or(0.0))
+    }
+
+    pub fn stop(output: &str) -> Result<(), Error> {
+        checked(unsafe { hearth_test_signal_stop(output.into()) }?).map(|_| ())
+    }
+}
+
+/// Short recordings from a live input (`audio.capture`): at most 40 s, mono.
+pub mod capture {
+    use super::*;
+
+    pub fn start(input: &str, seconds: f64) -> Result<u32, Error> {
+        let s = checked(unsafe { hearth_capture(input.into(), seconds.to_string()) }?)?;
+        s.trim().parse().map_err(|_| Error::msg("bad recording handle"))
+    }
+
+    /// `None` while it records; then (rate, samples). Taking it forgets it.
+    pub fn take(handle: u32) -> Result<Option<(u32, Vec<f32>)>, Error> {
+        let s = checked(unsafe { hearth_capture_take(handle.to_string()) }?)?;
+        let v: Value = serde_json::from_str(&s)?;
+        if v["state"] != "done" {
+            return Ok(None);
+        }
+        let samples = pcm16_decode(v["samples"].as_str().unwrap_or("")).ok_or_else(|| Error::msg("bad recording data"))?;
+        Ok(Some((v["rate"].as_u64().unwrap_or(48_000) as u32, samples)))
+    }
+}
+
+/// A speaker's room correction (`outputs.correction`).
+pub mod correction {
+    use super::*;
+
+    /// `{"correction": …, "active", "headroom_db", …}`.
+    pub fn get(output: &str) -> Result<Value, Error> {
+        Ok(serde_json::from_str(&checked(unsafe { hearth_correction(output.into(), "get".into(), String::new()) }?)?)?)
+    }
+
+    /// Replace the correction (as `/api/outputs/<id>/correction` takes it; its filter stays).
+    pub fn put(output: &str, correction: &Value) -> Result<Value, Error> {
+        Ok(serde_json::from_str(&checked(unsafe { hearth_correction(output.into(), "put".into(), correction.to_string()) }?)?)?)
+    }
+
+    /// Install an impulse response (WAV or FLAC bytes) as the speaker's filter.
+    pub fn fir(output: &str, name: &str, wav: &[u8]) -> Result<Value, Error> {
+        let body = serde_json::json!({ "name": name, "wav": b64::encode(wav) });
+        Ok(serde_json::from_str(&checked(unsafe { hearth_correction(output.into(), "fir".into(), body.to_string()) }?)?)?)
+    }
+}

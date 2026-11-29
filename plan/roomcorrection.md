@@ -1,6 +1,6 @@
 # Plan: room correction and speaker setup
 
-Status: **part A done** (2026-11-28): phases 1–3 built (the correction chain, speaker setup, convolution). Part B (the built-in plugin: measuring, targets, importers) planned. (Restructured 2026-11-28 for the plugin system: part A core, part B built-in plugin.)
+Status: **done** (2026-11-29): part A (phases 1–3, the core chain) and part B (phases 4–7 and 9, the Room correction plugin) built; phase 8 (generated FIR) and the Android microphone left for later. (Restructured 2026-11-28 for the plugin system: part A core, part B plugin.)
 
 ## Goal
 - **Measure** a speaker in its room and **correct** it towards a target curve.
@@ -342,6 +342,55 @@ processing stages and importers").
    only) for the convolution stage.
 
 9. **Documentation.** `docs/room-correction.md` and docs/README.md updated (docs-after-plans).
+
+**Part B, done as built (2026-11-29):**
+- **A real plugin, not a compiled-in one** (the user prefers real plugins for new features):
+  `plugins/roomcorrection/` with a WASM backend, its own database (`migrations/`) and a web
+  part. The heading above still says "built-in plugin"; the plugin system had grown WASM
+  backends, databases and host functions by the time part B was built, so nothing needed to
+  be compiled into Hearth except the core's limits.
+- **Core (phase 4, `3d44312`):** `outputs.test_signal` (`testtone::start_signal`: the plugin's
+  samples scaled to at most −20 dBFS RMS, 10 ms fades, ≤ 30 s, confirmed, a speaker alone in
+  an idle zone), `audio.capture` (`correction::record`: ≤ 40 s, mono, one per plugin, never a
+  protected input, collected once), and a new `outputs.correction` permission (read/replace a
+  speaker's correction, install an impulse response through `correction::fir::install`, the
+  same checks as the API). Host functions `hearth_test_signal(_stop)`, `hearth_capture(_take)`,
+  `hearth_correction`, SDK modules `test_signal`, `capture`, `correction`. A
+  `correction.actions` slot on the Correction page.
+- **Engine (phase 4) and fitting (phase 6), `rc-dsp`** (plain Rust, unit tested natively):
+  exponential sweep 20 Hz–20 kHz (8 s default, at most 9 s) and Farina inverse; deconvolution
+  by FFT (rustfft, f32, both signals packed into one complex transform, the recording cropped to
+  the sweep, so it fits the plugin's 64 MB at 2^20 points); the impulse's peak gives the delay; response at 48 points per octave with a
+  frequency-dependent window (15 cycles, 5–500 ms) whose fade-in covers only the 1 ms before
+  the impulse; fractional-octave smoothing; calibration files (UMIK style, `Sens Factor`);
+  power averaging with spread. Targets flat / tilt / Harman-like (approximate) / own points,
+  bass lift and treble cut; fitting aligns the level on 200 Hz–2 kHz (median), places peaking
+  bands at the worst error with Q from its width, refines them by a short local search, keeps
+  cuts ≤ 15 dB and boosts ≤ the limit (3 dB default, 6 max), and finds nulls (6 dB below the
+  ±1/3-octave average) up front so no boost is centred there.
+- **Microphones and the wizard (phase 5):** the browser's microphone (getUserMedia with echo
+  cancellation, noise suppression and gain control off, 48 kHz, uploaded in 4 s pieces) or a
+  live input recorded by the core. The wizard: speaker, channel, mic, level (confirmed every
+  time), positions, then a list of measurements with their curves, then target and fitting
+  with the preview chart and the bands, Apply (replaces that channel's bands; "both" replaces
+  all; source "measured"). **Deferred:** the Android app's microphone (the browser path works
+  on a phone over HTTPS).
+- **Importers (phase 7):** Equalizer APO / REW / AutoEQ text (PK, LS/LSC, HS/HSC, LP, HP,
+  `Channel:` lines, `Preamp` shown) with a preview of their response; WAV impulse responses,
+  a zip per rate (48 kHz, else the closest) and straight `.cfg` matrices (cross-feeding ones
+  are refused), uploaded in parts and installed as the speaker's filter. There is no separate
+  importer registry: the importers live in the plugin, which is the only one that needs them
+  so far.
+- **Phase 8 (generated FIR): not built**, bands only.
+- **Tests:** rc-dsp unit tests (a simulated room within ±0.5 dB, the inverse flat within
+  ±0.5 dB, fitting halves the error and keeps the limits and stays out of a null, targets,
+  calibration parsing, averaging, every importer); core unit tests (the signal's cap, fades
+  and length; recording limits); API suite `roomcorrection` (the core's limits (louder than −20 dBFS is refused, not capped), the level at
+  the virtual speaker, a simulated room through the browser path within ±0.5 dB, fitting and
+  applying, two channels, deleting, a live input recorded by the core, calibration used,
+  importing text and a WAV filter, switching off keeps the corrections); UI suite
+  `roomcorrectiongui` (the Measure button on the Correction page, the confirmation, a
+  simulated mic, the list and chart, fitting and applying, importing).
 
 ## Ground rules
 - **Silent tests:** virtual and null outputs only. Measurements in tests use simulated rooms, never

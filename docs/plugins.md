@@ -330,6 +330,23 @@ The example [`examples/plugins/listenbrainz`](../examples/plugins/listenbrainz) 
 to ListenBrainz: a server part (events, each person's token from their own stored value, HTTP,
 a retry schedule) and a web part (a Settings tab where each person enters their token).
 
+### Measuring speakers
+
+Three permissions let a plugin measure and correct speakers; Hearth's core keeps the limits,
+whatever the plugin asks:
+
+| SDK (Rust) | host function | permission | does |
+|---|---|---|---|
+| `test_signal::play(output, channel, level_db, confirm, samples)` | `hearth_test_signal` | `outputs.test_signal` | play the plugin's signal (mono, 48 kHz) on one speaker: only confirmed, scaled to at most −20 dBFS RMS, faded, at most 30 s, on a speaker alone in an idle zone |
+| `test_signal::stop(output)` | `hearth_test_signal_stop` | `outputs.test_signal` | stop it |
+| `capture::start(input, seconds)`, `capture::take(handle)` | `hearth_capture`, `hearth_capture_take` | `audio.capture` | record a live input (at most 40 s, mono, one at a time, never a protected input) |
+| `correction::get/put/fir(output, …)` | `hearth_correction` | `outputs.correction` | read or replace a speaker's correction, install an impulse response |
+
+A plugin can also add a button to the Correction page with the `correction.actions` slot (it
+gets `{output}`). The Room correction plugin ([`plugins/roomcorrection`](../plugins/roomcorrection),
+see [measuring](room-correction.md#measuring-and-correcting-the-room-correction-plugin)) uses
+all of this; its signal processing is a plain Rust crate (`plugins/roomcorrection/dsp`).
+
 ## Milkdrop
 
 Milkdrop draws Winamp's Milkdrop presets in Now Playing. It comes with Hearth, in
