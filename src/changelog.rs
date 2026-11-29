@@ -201,6 +201,8 @@ struct Ctx<'a> {
     params: HashMap<String, String>,
     qs: HashMap<String, String>,
     body: Value,
+    /// The speaker's name before the request (a rename changes it).
+    out_name: Option<String>,
 }
 
 impl Ctx<'_> {
@@ -494,7 +496,7 @@ fn describe(c: &Ctx<'_>, method: &Method, matched: &str, snap: Snap, before: &Va
 fn sent_summary(c: &Ctx<'_>, m: &str, matched: &str) -> Option<String> {
     let s = c.s;
     let del = m == "DELETE";
-    let out = || c.params.get("id").map(|o| output_name(s, o)).unwrap_or_else(|| "a speaker".into());
+    let out = || c.out_name.clone().or_else(|| c.params.get("id").map(|o| output_name(s, o))).unwrap_or_else(|| "a speaker".into());
     let bridge = || c.params.get("id").map(|b| crate::bridge::name_of(b)).unwrap_or_else(|| "a bridge".into());
     let input = || c.params.get("id").map(|i| crate::capture::get(i).map(|x| x.name.clone()).unwrap_or_else(|| i.clone())).unwrap_or_else(|| "an input".into());
     let on = |k: &str| c.body[k].as_bool();
@@ -625,7 +627,9 @@ pub async fn layer(State(s): State<AppState>, req: Request, next: Next) -> Respo
     };
     let json_body: Value =
         if parts.headers.get("content-type").is_some_and(|v| v.to_str().unwrap_or("").starts_with("application/json")) { serde_json::from_slice(&bytes).unwrap_or(Value::Null) } else { Value::Null };
-    let ctx = Ctx { s: &s, who: &who, params: path_params(&matched, &path), qs: query_params(query.as_deref()), path, query, body: json_body };
+    let params = path_params(&matched, &path);
+    let out_name = if matched.starts_with("/api/outputs/{id}") { params.get("id").map(|o| output_name(&s, o)) } else { None };
+    let ctx = Ctx { s: &s, who: &who, params, qs: query_params(query.as_deref()), path, query, body: json_body, out_name };
     // the EQ: only the household's (someone's own EQ is theirs)
     if rc.snap == Snap::EqAssign && !ctx.eq_household() {
         return next.run(Request::from_parts(parts, Body::from(bytes))).await;
