@@ -169,6 +169,10 @@ pub fn start(s: AppState) {
         .name("alarms".into())
         .spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
+            // switched off in Settings → Plugins: no alarm fires (they stay saved)
+            if !crate::builtins::on("core.alarms") {
+                continue;
+            }
             let now = Local::now();
             let mut all = list(&s);
             let mut changed = false;

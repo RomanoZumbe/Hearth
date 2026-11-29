@@ -157,6 +157,9 @@ fn fair_among(p: &Party, present: Option<&std::collections::HashSet<String>>) ->
 
 /// The zone's party for its snapshot (None: party mode is off).
 pub fn info(zone: &str) -> Option<Info> {
+    if !crate::builtins::on("core.party") {
+        return None;
+    }
     let g = parties().lock();
     let p = g.get(zone)?;
     let by_id: HashMap<u64, &Request> = p.requests.iter().map(|r| (r.id, r)).collect();
@@ -181,6 +184,10 @@ fn role(who: &Who) -> Option<Role> {
 
 /// Whether what `who` adds to this zone becomes a request.
 pub fn requests_from(zone: &str, who: &Who) -> bool {
+    // party mode switched off in Settings → Plugins: everything goes straight to the queue
+    if !crate::builtins::on("core.party") {
+        return false;
+    }
     let g = parties().lock();
     let Some(p) = g.get(zone) else { return false };
     match role(who) {

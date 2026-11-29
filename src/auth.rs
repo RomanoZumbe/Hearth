@@ -290,6 +290,10 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
         let msg = if users { "please log in" } else { "access key required" };
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg, "auth": true, "users": users }))).into_response();
     }
+    // a built-in plugin switched off in Settings → Plugins: its routes are gone
+    if let Some(b) = crate::builtins::blocked_by(path) {
+        return (StatusCode::CONFLICT, Json(json!({ "error": format!("{} is switched off (Settings → Plugins)", b.name), "builtin": b.id }))).into_response();
+    }
     // what the route needs (by its pattern; see crate::permissions)
     if let Some(mp) = req.extensions().get::<axum::extract::MatchedPath>() {
         if let crate::permissions::Need::Cap(cap) = crate::permissions::route_need(req.method(), mp.as_str()) {

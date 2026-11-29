@@ -250,7 +250,8 @@ function npColorsControl() {
 // The views come from the visualizer registry (web/plugins.js): the two built-in ones first,
 // then those plugins add ("<plugin>:<id>").
 Plugins.addVisualizer("core", { id: "cover", name: "Now Playing", builtin: true });
-Plugins.addVisualizer("core", { id: "vu", name: "VU meter", builtin: true });
+const addVuView = () => Plugins.addVisualizer("core.vu", { id: "vu", name: "VU meter", builtin: true });
+addVuView();
 const npDisplays = () => Plugins.visualizers().map((v) => [v.id, v.name]);
 function npDisplay() {
   if (KIOSK?.view) return KIOSK.view; // a screen with its own view
@@ -1755,6 +1756,8 @@ function paintRecSlot(el) {
   const name = input?.name || "this input";
   // protected inputs (Spotify) are only listened to, never recorded
   if (input?.protected && !r) { el.replaceChildren(); return; }
+  // recording switched off in Settings → Plugins
+  if (!featureOn("core.recording") && !r) { el.replaceChildren(); return; }
   if (r) {
     const stop = async (e) => {
       e.stopPropagation();
@@ -1919,7 +1922,7 @@ function speakerSelect(value, onChange, label = "All speakers") {
 function refreshSpeakerSelects() { for (const s of document.querySelectorAll(".speaker-filter")) s.fill?.(); }
 async function renderHistory(arg, token) {
   const [first, sub] = (arg || "").split("/");
-  const tab = HIST_TABS.some(([k]) => k === first) ? first : "played";
+  const tab = HIST_TABS.some(([k]) => k === first) && (first === "played" || featureOn("core.reports")) ? first : "played";
   if (tab === "year") return renderYear(sub, token);
   if (first === "people") return renderPeople(token);
   if (tab !== "played") return renderReports(tab, token);
@@ -1953,7 +1956,7 @@ async function renderHistory(arg, token) {
 }
 
 function historyTabs(active) {
-  const tabs = [...HIST_TABS, ...(ME.mode === "users" && ME.admin && meUser() ? [["people", "People"]] : [])];
+  const tabs = [...HIST_TABS, ...(ME.mode === "users" && ME.admin && meUser() ? [["people", "People"]] : [])].filter(([k]) => k === "played" || featureOn("core.reports"));
   return h("nav", { class: "tabs history-tabs", role: "tablist" }, tabs.map(([k, l]) =>
     h("a", { href: `#/history/${k}`, role: "tab", class: k === active ? "active" : "", "aria-selected": String(k === active) }, l)));
 }
@@ -6738,7 +6741,7 @@ function multiEditModal(ids) {
         tool("number", "Number the tracks", h("div", { class: "te-row" }, h("span", { class: "small" }, "Start at"), numStart, h("label", { class: "small" }, numDisc, " Start again on each disc"), h("span", { class: "spacer" }), h("button", { class: "btn small", onclick: number }, "Number"))),
         tool("case", "Capitalisation", h("div", { class: "te-row" }, capField, capMode, h("span", { class: "spacer" }), h("button", { class: "btn small", onclick: capitalise }, "Apply"))),
         tool("filename", "From the file names", h("div", { class: "te-row" }, fnPat, h("button", { class: "btn small", onclick: fromFile }, "Fill in")), h("div", { class: "small muted" }, "%n track · %d disc · %t title · %a artist · %A album · %y year; for example “%n - %a - %t”.")),
-        tool("musicbrainz", "Fill from MusicBrainz", h("div", { class: "te-row" }, mbArtist, mbAlbum, h("button", { class: "btn small", onclick: mbSearch }, icon("search"), "Search")), mbList)),
+        !featureOn("core.metadata") ? null : tool("musicbrainz", "Fill from MusicBrainz", h("div", { class: "te-row" }, mbArtist, mbAlbum, h("button", { class: "btn small", onclick: mbSearch }, icon("search"), "Search")), mbList)),
       note,
       preview,
       h("div", { class: "cv-actions" },
@@ -8008,7 +8011,7 @@ function renderQueue(fromEvent = false) {
   const head = h("div", { class: "view-head" },
     h("h1", {}, "Queue"), h("span", { class: "muted queue-zone" }, zoneIcon(z), zoneLabel(z)), h("span", { class: "spacer" }),
     z.queue.some((q) => q.track_id > 0) ? h("button", { class: "btn ghost small", "data-need": "playlists", "data-action": "save-queue", onclick: (e) => saveQueuePicker(e.currentTarget, z) }, icon("list"), "Save as playlist") : null,
-    !z.external && !z.party && can("replace") ? h("button", { class: "btn ghost small", "data-action": "party-on", title: "What listeners add becomes a request; requests take turns", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true } }), "Party mode on") }, icon("users"), "Party mode") : null,
+    !z.external && !z.party && can("replace") && featureOn("core.party") ? h("button", { class: "btn ghost small", "data-action": "party-on", title: "What listeners add becomes a request; requests take turns", onclick: () => attempt(() => api(`/zones/${z.id}/party`, { method: "PUT", body: { on: true } }), "Party mode on") }, icon("users"), "Party mode") : null,
     Plugins.slot("queue.actions", { zone: z }),
     z.queue.length && (can("replace") || (z.state === "stopped" && can("reorder"))) ? h("button", { class: "btn ghost small", onclick: () => attempt(() => api(`/zones/${z.id}/queue`, { method: "DELETE" })) }, "Clear") : null);
   const party = z.party ? partyPanel(z) : null;
@@ -8284,7 +8287,7 @@ function renderSettings() {
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])));
+  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id));
   const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
   const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
@@ -9634,7 +9637,13 @@ function navOrder() {
   if (order.includes("radio") && !order.includes("inputs")) order.splice(order.indexOf("radio") + 1, 0, "inputs");
   return [...order, ...NAV_ITEMS.map(([id]) => id).filter((id) => !order.includes(id))];
 }
-const navHidden = () => new Set((layoutData().nav?.hidden || []).filter((id) => id !== "settings"));
+const navHidden = () => {
+  const s = new Set((layoutData().nav?.hidden || []).filter((id) => id !== "settings"));
+  // pages of built-in plugins switched off in Settings → Plugins
+  if (!featureOn("core.radio")) s.add("radio");
+  if (!featureOn("core.recording")) s.add("review");
+  return s;
+};
 function startPage() { const s = layoutData().start; return START_PAGES.some(([k]) => k === s) ? s : "albums"; }
 
 /** Apply the layout to the persistent parts (sidebar, phone bar, player); views read it when
@@ -10904,6 +10913,26 @@ function deactivatePlugin(owner) {
 
 /** Safe mode (`#/?noplugins`, or `?noplugins`): no plugins in this tab, to switch off one
  *  that breaks the app. */
+/** Built-in plugins switched off in Settings → Plugins (plugins plan, phase 7): their pages,
+ *  tabs and buttons are hidden. Filled from /api/plugins/active. */
+const BUILTINS = { off: new Set() };
+function featureOn(id) { return !BUILTINS.off.has(id); }
+function settingsTabOn(id) {
+  if (id === "alarms") return featureOn("core.alarms");
+  if (id === "import") return featureOn("core.recording");
+  if (id === "homeassistant") return featureOn("core.homeassistant");
+  if (id === "sonos") return featureOn("core.upnp");
+  if (id === "streaming") return featureOn("core.tidal") || featureOn("core.spotify");
+  return true;
+}
+/** Take in which built-ins are off; when that changed, redraw what depends on it. */
+function setBuiltinsOff(list) {
+  const off = new Set(list || []);
+  if (off.size === BUILTINS.off.size && [...off].every((x) => BUILTINS.off.has(x))) return;
+  BUILTINS.off = off;
+  if (featureOn("core.vu")) { if (!Plugins.visualizer("vu")) addVuView(); } else Plugins.removeOwner("core.vu");
+  try { applyLayout(true); } catch { /* before the layout exists */ }
+}
 const PLUG = { loaded: new Map(), mods: new Map(), queue: Promise.resolve(), safe: (() => {
   const asked = /[?&#/]noplugins\b/.test(`${location.search}${location.hash}`);
   try {
@@ -10987,7 +11016,9 @@ async function loadPluginsNow() {
   try {
     const r = await fetch("/api/plugins/active");
     if (!r.ok) return;
-    list = (await r.json()).plugins || [];
+    const j = await r.json();
+    list = j.plugins || [];
+    setBuiltinsOff(j.builtins_off);
   } catch { return; }
   const want = new Map(list.map((p) => [p.id, p]));
   const stop = (id) => {
@@ -11033,7 +11064,11 @@ function settingsPlugins() {
       h("div", { class: "actions", style: { marginBottom: "12px" } },
         h("button", { class: "btn small", "data-action": "upload-plugin", onclick: () => file.click() }, icon("plus"), "Upload .zip"), file,
         PLUG.safe ? h("span", { class: "muted small plugins-safe" }, "Safe mode: plugins are off in this tab.") : null),
-      ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]));
+      ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]),
+      r.builtins?.length ? h("div", { class: "section-title", style: { marginTop: "18px" } }, "Built into Hearth") : null,
+      r.builtins?.length ? h("p", { class: "muted small", style: { maxWidth: "680px", margin: "-6px 0 12px" } },
+        "Parts of Hearth you can switch off when you don't use them. Their pages and buttons disappear and their background work stops; what they saved stays.") : null,
+      ...(r.builtins || []).map((b) => builtinRow(b, draw)));
   };
   const draw = async () => {
     try { PLUG.admin = await api("/plugins"); } catch (e) { box.replaceChildren(h("p", { class: "muted" }, e.message)); return; }
@@ -11042,6 +11077,21 @@ function settingsPlugins() {
   if (PLUG.admin) paint(PLUG.admin);
   draw();
   return box;
+}
+
+function builtinRow(b, redraw) {
+  const sw = h("input", { type: "checkbox", checked: !!b.enabled, "aria-label": `${b.name}: on` });
+  sw.addEventListener("change", async () => {
+    const r = await attempt(() => api(`/plugins/${b.id}`, { method: "PUT", body: { enabled: sw.checked } }),
+      `${b.name} switched ${sw.checked ? "on" : "off"}${b.restart ? ": fully after Hearth restarts" : ""}`);
+    if (!r) sw.checked = !sw.checked;
+    redraw();
+  });
+  return h("div", { class: "device-row plugin-row builtin-row", "data-plugin": b.id },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, b.name),
+      h("div", { class: "small muted" }, b.description, b.restart ? " Some of it starts with Hearth: switching takes full effect after a restart." : "")),
+    h("label", { class: "switch", title: b.enabled ? "On" : "Off" }, sw, h("span", { class: "track" })));
 }
 
 function pluginRow(p, redraw) {
