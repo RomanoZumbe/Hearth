@@ -1,0 +1,362 @@
+# Release workflow (release plan, phase 6). A tag v<version> builds every artifact, tests the
+# archives (x86-64 and arm64, natively) and the Docker image, and publishes:
+#   - the GitHub release (notes: the version's CHANGELOG section; a pre-release for -rc/-beta)
+#   - hearth-<version>-linux-{x86_64,aarch64}.tar.gz, SHA256SUMS, signed provenance
+#   - ghcr.io/romanozumbe/hearth and hearth-bridge (multi-arch; `latest` only for releases)
+#   - the Android app, hearth-ha.zip for HACS, and the Raspberry Pi image
+# Run by hand (Actions → Release → Run workflow) it builds and tests everything without
+# publishing (dry run). Nothing personal or secret is in this file: the Android release key
+# comes from repository secrets (docs/releases.md), the rest uses GITHUB_TOKEN.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    # a push to this branch is a dry run too: everything is built and tested, nothing published
+    branches: [release-dry-run]
+  workflow_dispatch:
+    inputs:
+      pi_image:
+        description: "Also build the Raspberry Pi image (about an hour)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      publish: ${{ steps.v.outputs.publish }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          base=$(tools/version.sh --base)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tools/check_versions.sh "$GITHUB_REF_NAME"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "version=$base" >> "$GITHUB_OUTPUT"
+          else
+            tools/check_versions.sh
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "version=$(tools/version.sh)" >> "$GITHUB_OUTPUT"
+          fi
+          case "$base" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+          echo "build=$(tools/build_id.sh)" >> "$GITHUB_OUTPUT"
+
+  archives:
+    name: Archives (build)
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release-build
+            target/wasm
+          key: release-build-${{ hashFiles('Cargo.lock', 'tools/release/Dockerfile', 'plugins/*/Cargo.lock') }}
+          restore-keys: release-build-
+      - name: Build x86-64 and arm64
+        env:
+          HEARTH_RELEASE: ${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+        run: |
+          tools/build_release.sh x86_64
+          tools/build_release.sh aarch64
+          ls -l target/release-dist/*.tar.gz
+      - name: Install test (x86-64)
+        run: tools/test_install.sh x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archives
+          path: target/release-dist/hearth-*.tar.gz
+          if-no-files-found: error
+
+  arm64-test:
+    name: Archives (arm64 install test)
+    needs: archives
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: target/release-dist
+      - name: Install test (arm64, native)
+        run: tools/test_install.sh aarch64
+
+  docker:
+    name: Docker images
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      SERVER: ghcr.io/romanozumbe/hearth
+      BRIDGE: ghcr.io/romanozumbe/hearth-bridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build amd64 for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: hearth-ci:smoke
+          build-args: |
+            HEARTH_BUILD=${{ needs.meta.outputs.build }}
+            HEARTH_RELEASE=${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=server
+      - name: Smoke test
+        run: tools/docker_smoke.sh hearth-ci:smoke
+      - name: Tags
+        id: tags
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          s="$SERVER:$v"; b="$BRIDGE:$v"
+          if [ "${{ needs.meta.outputs.prerelease }}" = false ]; then s="$s,$SERVER:latest"; b="$b,$BRIDGE:latest"; fi
+          echo "server=$s" >> "$GITHUB_OUTPUT"; echo "bridge=$b" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Server image (amd64, arm64)
+        id: server
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.meta.outputs.publish == 'true' }}
+          tags: ${{ steps.tags.outputs.server }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+          build-args: |
+            HEARTH_BUILD=${{ needs.meta.outputs.build }}
+            HEARTH_RELEASE=${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=server
+      - name: Bridge image (amd64, arm64)
+        id: bridge
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: bridge
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.meta.outputs.publish == 'true' }}
+          tags: ${{ steps.tags.outputs.bridge }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+          build-args: |
+            HEARTH_BUILD=${{ needs.meta.outputs.build }}
+            HEARTH_RELEASE=${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=bridge
+      - uses: actions/attest-build-provenance@v2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-name: ${{ env.SERVER }}
+          subject-digest: ${{ steps.server.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@v2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-name: ${{ env.BRIDGE }}
+          subject-digest: ${{ steps.bridge.outputs.digest }}
+          push-to-registry: true
+
+  android:
+    name: Android app
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Release key (from the repository secrets)
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hearth.jks"
+      - name: Build
+        working-directory: android
+        env:
+          HEARTH_KEYSTORE: ${{ env.HAS_KEY == 'true' && format('{0}/hearth.jks', runner.temp) || '' }}
+          HEARTH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          HEARTH_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          HEARTH_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Name it
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          mkdir -p out
+          if [ "$HAS_KEY" = true ]; then n="hearth-$v.apk"; else n="hearth-$v-debug.apk"; fi
+          cp android/app/build/outputs/apk/release/app-release.apk "out/$n"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*.apk
+          if-no-files-found: error
+
+  homeassistant:
+    name: Home Assistant integration
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip for HACS (hacs.json zip_release; the integration's files at the zip's root)
+        run: |
+          mkdir -p out
+          (cd custom_components/hearth && zip -qr "$GITHUB_WORKSPACE/out/hearth-ha.zip" . -x '__pycache__/*' '*.pyc')
+          unzip -l out/hearth-ha.zip | tail -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homeassistant
+          path: out/hearth-ha.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: [meta, archives, arm64-test, docker, android, homeassistant]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.apk
+            dist/hearth-ha.zip
+      - name: Release notes (the version's CHANGELOG section)
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          awk -v v="$v" 'index($0, "## [" v "]")==1 {p=1; next} p && /^## \[/ {exit} p' CHANGELOG.md | sed '/^<!-- summary/d' > notes.md
+          [ -s notes.md ] || echo "Hearth $v." > notes.md
+          {
+            echo
+            echo "**Install:** see [docs/install.md](https://github.com/${{ github.repository }}/blob/v$v/docs/install.md). Docker: \`ghcr.io/romanozumbe/hearth:$v\`."
+            if ls dist/*-debug.apk > /dev/null 2>&1; then echo; echo "The Android app in this release is signed with a debug key (no release key configured yet)."; fi
+            echo; echo "Verify downloads with \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> -R ${{ github.repository }}\`."
+          } >> notes.md
+          wc -l notes.md
+      - name: Create the release
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          pre=""; [ "${{ needs.meta.outputs.prerelease }}" = true ] && pre="--prerelease"
+          gh release create "v$v" dist/* --title "Hearth $v" --notes-file notes.md $pre --verify-tag
+      - name: Dry run (nothing published)
+        if: needs.meta.outputs.publish != 'true'
+        run: ls -l dist
+
+  pi-image:
+    name: Raspberry Pi image
+    needs: [meta, archives, release]
+    if: needs.meta.outputs.publish == 'true' || inputs.pi_image || github.ref == 'refs/heads/release-dry-run'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    # the image is big and slow to build: a failure here doesn't hold back the release, and the
+    # image is added to it when ready
+    continue-on-error: true
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Free disk space (pi-gen needs about 15 GB)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - uses: actions/download-artifact@v4
+        with:
+          name: archives
+          path: archives
+      - name: The arm64 binaries from the release archive
+        run: |
+          mkdir -p pi-bin
+          tar -xzf archives/hearth-*-linux-aarch64.tar.gz -C pi-bin --strip-components=1
+          ls -l pi-bin/hearth pi-bin/hearth-bridge
+      - name: Build the image (pi-gen, privileged Docker)
+        env:
+          HEARTH_PI_BINARIES: ${{ github.workspace }}/pi-bin
+          HEARTH_RELEASE: ${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+        run: tools/pi-image/build.sh
+      - name: Check it
+        run: |
+          sudo apt-get install -y -q e2fsprogs fdisk xz-utils > /dev/null
+          python3 tools/pi-image/check.py target/pi-image/hearth-pi-*-arm64.img.xz
+      - uses: actions/attest-build-provenance@v2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-path: target/pi-image/hearth-pi-*-arm64.img.xz
+      - name: Add it to the release
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=${{ needs.meta.outputs.version }}
+          cd target/pi-image
+          img=$(ls hearth-pi-*-arm64.img.xz | head -1)
+          sha256sum "$img" > "$img.sha256"
+          gh release upload "v$v" "$img" "$img.sha256" --clobber
+      - uses: actions/upload-artifact@v4
+        if: needs.meta.outputs.publish != 'true'
+        with:
+          name: pi-image
+          path: target/pi-image/hearth-pi-*-arm64.img.xz
+          retention-days: 3

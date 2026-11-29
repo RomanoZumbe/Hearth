@@ -12,7 +12,10 @@ set -e
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
 PG=target/pi-image/pi-gen
-tools/build_arm64.sh
+# HEARTH_PI_BINARIES=<dir>: use hearth and hearth-bridge (arm64) from there, e.g. a release
+# archive CI built already; otherwise build them (tools/build_arm64.sh)
+BIN=${HEARTH_PI_BINARIES:-target/arm64/dist}
+[ -n "$HEARTH_PI_BINARIES" ] || tools/build_arm64.sh
 [ -d "$PG" ] || git clone --depth 1 --branch arm64 https://github.com/RPI-Distro/pi-gen.git "$PG"
 
 # our stage and settings inside the pi-gen tree (build-docker.sh copies only that tree)
@@ -20,11 +23,12 @@ mkdir -p "$PG/stage-hearth"
 cp -a tools/pi-image/stage-hearth/. "$PG/stage-hearth/"
 F="$PG/stage-hearth/01-hearth/files"
 mkdir -p "$F/bin"
-cp target/arm64/dist/hearth target/arm64/dist/hearth-bridge "$F/bin/"
+cp "$BIN/hearth" "$BIN/hearth-bridge" "$F/bin/"
 # the web app and the bundled themes for the server role (only files in git: no own themes)
 mkdir -p "$F/share"
 git ls-files -z web themes | xargs -0 cp --parents -t "$F/share/"
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)+$(git rev-parse --short HEAD)"
+# the version as the binaries report it: plain for a release (HEARTH_RELEASE=1), else -dev+<build>
+VERSION="$(tools/version.sh)"
 echo "$VERSION" > "$F/VERSION"
 chmod +x "$PG/stage-hearth/prerun.sh" "$PG"/stage-hearth/*/*.sh
 cp tools/pi-image/config "$PG/config"

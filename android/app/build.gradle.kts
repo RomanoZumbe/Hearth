@@ -5,15 +5,28 @@ plugins {
 
 // One version for all of Hearth (release plan): read from the workspace Cargo.toml
 // ([workspace.package] version, set with tools/bump_version.sh). versionCode must grow with
-// every release: major·10000 + minor·100 + patch (0.9.0 → 900).
+// every release, release candidates included: (major·10000 + minor·100 + patch)·100, plus the
+// candidate's number (0.9.0-rc.1 → 90001) or 99 for the release itself (0.9.0 → 90099).
 val hearthVersion: String = run {
     val toml = rootProject.file("../Cargo.toml").readText()
     val section = toml.substringAfter("[workspace.package]", "").substringBefore("\n[")
     Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(section)?.groupValues?.get(1)
         ?: error("no [workspace.package] version in ../Cargo.toml")
 }
-val hearthVersionCode: Int = hearthVersion.substringBefore('-').split('.').map { it.toInt() }
-    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+val hearthVersionCode: Int = run {
+    val plain = hearthVersion.substringBefore('+')
+    val base = plain.substringBefore('-').split('.').map { it.toInt() }
+        .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+    val pre = plain.substringAfter('-', "")
+    // a release candidate ("rc.2", "beta.1"): its number (1–98); any other pre-release: 0
+    val step = if (pre.isEmpty()) 99 else (pre.substringAfterLast('.').toIntOrNull()?.coerceIn(1, 98) ?: 0)
+    base * 100 + step
+}
+
+// Release signing (CI): a keystore given through the environment (HEARTH_KEYSTORE: its file,
+// HEARTH_KEYSTORE_PASSWORD, HEARTH_KEY_ALIAS, HEARTH_KEY_PASSWORD). Without them the release
+// build is signed with the debug key, so the APK still installs by sideloading.
+val releaseKeystore: String? = System.getenv("HEARTH_KEYSTORE")?.takeIf { it.isNotBlank() && File(it).exists() }
 
 android {
     namespace = "local.hearth.android"
@@ -28,11 +41,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = File(releaseKeystore)
+                storePassword = System.getenv("HEARTH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("HEARTH_KEY_ALIAS")
+                keyPassword = System.getenv("HEARTH_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the APK installs without extra setup (sideloading).
-            signingConfig = signingConfigs.getByName("debug")
+            // The release key when CI has one, else the debug key (installs by sideloading).
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
     compileOptions {

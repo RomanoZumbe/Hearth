@@ -2,6 +2,7 @@
 # Set a new version for all of Hearth and prepare its release (docs/releases.md):
 #   tools/bump_version.sh 0.10.0          set it, add its CHANGELOG section, commit "Release 0.10.0"
 #   tools/bump_version.sh 0.10.0 --tag    ...and tag v0.10.0 here (pushing is up to you)
+#   tools/bump_version.sh 0.10.0-rc.1     a release candidate (a GitHub pre-release)
 # Sets: Cargo.toml ([workspace.package] version), Cargo.lock, the Home Assistant manifest.
 # The Android app reads the number from Cargo.toml. The CHANGELOG section comes from git-cliff
 # (Docker image, pinned below); write its short summary by hand before tagging (the script
@@ -15,7 +16,7 @@ tag=false
 [ "$2" = "--tag" ] && tag=true
 case "$new" in
     [0-9]*.[0-9]*.[0-9]*) ;;
-    *) echo "usage: tools/bump_version.sh X.Y.Z [--tag]" >&2; exit 2 ;;
+    *) echo "usage: tools/bump_version.sh X.Y.Z[-rc.N] [--tag]" >&2; exit 2 ;;
 esac
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     echo "bump_version: commit or set aside your changes first" >&2; exit 1

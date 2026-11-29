@@ -6,9 +6,14 @@ The quickest way is **Docker**. Other ways:
 - [build from source](getting-started.md);
 - [the Raspberry Pi image](pi-image.md), for a Pi as a speaker or a server.
 
-The archives, the Docker images, the Pi image and the Android app will be on every GitHub
-release once the release workflow is in (release plan, phases 5–6). Until then,
-`tools/build_release.sh` builds an archive.
+Every [GitHub release](https://github.com/RomanoZumbe/Hearth/releases) carries the archives, the
+Android app, the Home Assistant integration (`hearth-ha.zip`) and the Pi image, with checksums.
+The Docker images are `ghcr.io/romanozumbe/hearth:<version>` and
+`ghcr.io/romanozumbe/hearth-bridge:<version>`; `latest` is the newest release, not a release
+candidate. Download links follow one pattern:
+`https://github.com/RomanoZumbe/Hearth/releases/download/v<version>/hearth-<version>-linux-x86_64.tar.gz`.
+[Versions and releases](releases.md) explains the numbers, release candidates and how to verify a
+download. `tools/build_release.sh` builds an archive yourself.
 
 ## Docker
 

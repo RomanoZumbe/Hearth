@@ -79,8 +79,69 @@ commits are left out.
 3. Tag and push: `git tag -a v0.10.0 -m "Hearth 0.10.0" && git push origin main v0.10.0`.
 
    `bump_version.sh 0.10.0 --tag` tags straight away, if the summary can wait.
-4. The release workflow builds everything for the tag and publishes it (release plan,
-   phases 5–6).
+4. The release workflow (`.github/workflows/release.yml`) builds everything for the tag and
+   publishes it. See [What a release contains](#what-a-release-contains).
+
+### Release candidates
+
+A release candidate is a pre-release version: `tools/bump_version.sh 0.10.0-rc.1`, tag
+`v0.10.0-rc.1`. SemVer orders it before the release (`0.10.0-rc.1 < 0.10.0-rc.2 < 0.10.0`),
+and bridges update along that order.
+- **On GitHub:** marked **pre-release**. Its Docker images get only the version tag, never
+  `latest`.
+- **Android:** the app's versionCode counts candidates too: (major·10000 + minor·100 + patch)·100
+  plus the candidate's number, or 99 for the release itself (`0.10.0-rc.1` → 100001,
+  `0.10.0` → 100099). So a candidate updates to the release.
+
+### Trying the workflow without publishing
+
+- **Branch:** push to the branch `release-dry-run`, or start **Actions → Release → Run
+  workflow**. Everything is built and tested (the install tests on x86-64 and arm64, the Docker
+  smoke test, the app, the HACS zip, the Pi image on request), but nothing is published. The
+  files stay as workflow artifacts for a few days.
+
+### What a release contains
+
+| File | What |
+|---|---|
+| `hearth-<version>-linux-x86_64.tar.gz` | server and bridge for PCs and servers ([install](install.md#release-archives-linux)) |
+| `hearth-<version>-linux-aarch64.tar.gz` | the same for Raspberry Pi 3/4/5 (64-bit) and other arm64 boards |
+| `hearth-<version>.apk` | the Android app (`…-debug.apk` while no release key is configured) |
+| `hearth-ha.zip` | the Home Assistant integration, as HACS installs it (`hacs.json`: `zip_release`) |
+| `hearth-pi-<version>-arm64.img.xz` (+ `.sha256`) | the Raspberry Pi image, added when its slower build is done |
+| `SHA256SUMS` | checksums of the files above (the Pi image has its own `.sha256`) |
+| `ghcr.io/romanozumbe/hearth:<version>` | the server image (amd64, arm64); `latest` = the newest release |
+| `ghcr.io/romanozumbe/hearth-bridge:<version>` | the bridge image |
+
+Every file and both images carry **signed build provenance** (GitHub artifact attestations):
+proof that they were built by this repository's workflow from the tagged commit.
+
+### Verifying a download
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify hearth-0.10.0-linux-x86_64.tar.gz -R RomanoZumbe/Hearth
+gh attestation verify oci://ghcr.io/romanozumbe/hearth:0.10.0 -R RomanoZumbe/Hearth
+```
+
+### The Android release key
+
+The workflow signs the app with a release key when the repository has these secrets:
+- `ANDROID_KEYSTORE_B64` (the keystore, base64);
+- `ANDROID_KEYSTORE_PASSWORD`;
+- `ANDROID_KEY_ALIAS`;
+- `ANDROID_KEY_PASSWORD`.
+
+Without them it attaches a debug-signed `…-debug.apk` and says so in the release notes. The app
+switches between the two keys only by uninstalling: Android refuses an update signed with
+another key. Locally the same build signs with the key when `HEARTH_KEYSTORE` (the file),
+`HEARTH_KEYSTORE_PASSWORD`, `HEARTH_KEY_ALIAS` and `HEARTH_KEY_PASSWORD` are set.
+
+### The Docker images' visibility
+
+New packages on GitHub's container registry start **private**. Once, after the first release:
+the repository's **Packages** → `hearth` (and `hearth-bridge`) → Package settings → Change
+visibility → Public. Then `docker pull` works without logging in.
 
 `tools/check_versions.sh` checks that every part carries the same number. With a tag
 (`tools/check_versions.sh v0.10.0`), it also checks that the tag matches and that the
@@ -103,7 +164,8 @@ type: `target/release-dist/hearth-<version>-linux-<arch>.tar.gz`.
 - it installs the server with a music folder, starts it and checks the version and a scan;
 - it installs over it (data kept), installs a bridge, then uninstalls and purges.
 
-The arm64 archive is checked the same way on GitHub's arm64 runners by CI (release plan,
-phases 5–6). Locally that would need qemu registered for Docker, which takes privileged Docker.
+The release workflow checks the arm64 archive the same way, natively on GitHub's arm64 runners
+(`tools/test_install.sh aarch64`). Locally that would need qemu registered for Docker, which takes
+privileged Docker.
 
 Installing from an archive is described in [Installing Hearth](install.md#release-archives-linux).
