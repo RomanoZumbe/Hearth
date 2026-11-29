@@ -72,8 +72,11 @@ check("switching off removes it", gone && w.localStorage.getItem("hearth.endpoin
 
 // inside the Android app the app's own speaker setting applies
 w.HearthApp = {};
-await go("#/settings/browser"); await sleep(300);
-check("in the app: a note instead of the switch", !$('input[aria-label="Use this browser as a speaker"]') && text($(".settings-group")).includes("Settings → App"));
+// (already on this tab: setting the same address redraws nothing, so go elsewhere and back)
+await go("#/settings/appearance"); await go("#/settings/browser");
+const inApp = () => !$('input[aria-label="Use this browser as a speaker"]') && text($(".settings-group")).includes("Settings → App");
+for (let i = 0; i < 20 && !inApp(); i++) await sleep(100);
+check("in the app: a note instead of the switch", inApp());
 delete w.HearthApp;
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
