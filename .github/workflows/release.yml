@@ -142,7 +142,8 @@ jobs:
       - name: Tags
         id: tags
         run: |
-          v=${{ needs.meta.outputs.version }}
+          # an image tag can't hold "+" (dry runs: 0.9.0-dev+abc1234 → 0.9.0-dev-abc1234)
+          v=$(echo "${{ needs.meta.outputs.version }}" | tr '+' '-')
           s="$SERVER:$v"; b="$BRIDGE:$v"
           if [ "${{ needs.meta.outputs.prerelease }}" = false ]; then s="$s,$SERVER:latest"; b="$b,$BRIDGE:latest"; fi
           echo "server=$s" >> "$GITHUB_OUTPUT"; echo "bridge=$b" >> "$GITHUB_OUTPUT"
