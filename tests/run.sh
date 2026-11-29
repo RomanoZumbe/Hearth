@@ -22,7 +22,8 @@ set -u
 LIST_ONLY=""
 [ "${1:-}" = "--list" ] && { LIST_ONLY=1; shift; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK=${HEARTH_TEST_DIR:-${TMPDIR:-/tmp}/hearth-tests}
+# test servers, databases and fakes: on disk by default (/tmp is often a RAM disk that full runs can fill)
+WORK=${HEARTH_TEST_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hearth-tests/default}
 BIN="$ROOT/target/release/hearth"
 mkdir -p "$WORK/logs"
 cd "$ROOT"
