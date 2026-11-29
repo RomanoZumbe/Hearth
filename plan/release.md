@@ -1,0 +1,324 @@
+# Plan: easy setup, releases and versioning
+
+Status: **planned** (2026-11-29)
+
+## Context
+Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
+a `hearth.toml` by hand and run the binary yourself. The plugin `.wasm` files and the Pi image
+have to be built separately, and there are no downloads and no clear versions.
+
+You want:
+- **an easy way to install**, e.g. Docker;
+- **ready-made artifacts** on the repo (GitHub releases);
+- **a clear versioning strategy.**
+
+**Your decisions (2026-11-29):**
+- **Ways to install** (each one a release artifact built automatically):
+  - a **Docker image + docker-compose**;
+  - **prebuilt binaries** (server and bridge, Linux x86-64 and arm64) with systemd units and an
+    install script;
+  - the **Pi image, the Android APK and the Home Assistant integration** on every release.
+  - No Debian packages for now.
+- **CI: GitHub Actions.**
+  - Every push builds and runs the fast tests.
+  - A version tag (`v1.2.3`) builds every artifact and creates the GitHub release.
+  - Slow and hardware suites stay local.
+- **Versions: one SemVer for everything:** server, bridge, web app, Android app and HA
+  integration. It starts at 0.9.0, and 1.0.0 comes once setup is easy. Protocols and the
+  plugin API keep their own numbers. The CHANGELOG is generated from commit messages.
+
+**Where things stand:**
+- **Versions are scattered:**
+  - the Cargo workspace says `0.1.0`;
+  - the bridge stamps `0.1.0+<git>` (`tools/build_id.sh`), and bridge updates are offered for
+    "any other version";
+  - the Android app says `0.9.0` (versionCode 9);
+  - the HA integration says `0.1.0`;
+  - plugins have their own `version`;
+  - the plugin API is `hearth = 1`, and HEP has its own protocol version.
+- **`hearth.toml` is required:** `Config::load` fails without one, and the music folders exist
+  only there. First-run setup in the web app only creates the admin account (`/api/setup`).
+- **Builds:**
+  - `tools/build_arm64.sh` (Debian container, cross-compiled);
+  - `tools/build_bridge_portable.sh`;
+  - `tools/build_wasm_plugins.sh` (Docker);
+  - `tools/pi-image/` (pi-gen, privileged Docker);
+  - `tools/publish_bridge.sh` (bridge builds offered as updates);
+  - the Android app built with Gradle.
+- **Services:** `contrib/systemd/*.service.in` and `contrib/systemd/install.sh` exist.
+- **Tests:** `tests/run.sh` (about 170 suites, about 40 minutes, some need Docker, qemu or fakes
+  on fixed ports). There is no CI.
+
+## Design
+
+### Versions
+- **One number** in the workspace `Cargo.toml` (`[workspace.package] version`), which the crates
+  inherit. Everything else reads it:
+  - the Android app (`versionName`, and `versionCode` = major·10000 + minor·100 + patch);
+  - the HA integration's `manifest.json`;
+  - the Docker image tag;
+  - archive and image names.
+- **`tools/bump_version.sh 0.10.0`** sets it everywhere, adds the CHANGELOG section, commits
+  and tags. A CI check fails if the numbers disagree.
+- **Build stamp:**
+  - **A release build** is `0.9.0`.
+  - **Any other build** is `0.9.0-dev+<git>[.dirty]`: SemVer with build metadata, replacing
+    `build_id.sh`'s scheme.
+  - Shown in `/api/status`, Settings → About and the log at start.
+- **Bridge updates compare SemVer:** a bridge is offered an update only when the server's
+  version is newer, with dev builds handled as today.
+- **Kept separate, each documented in `docs/releases.md` with a compatibility table:**
+  - the HEP protocol version (bridges);
+  - the plugin API version (`hearth = 1`);
+  - the database schema (migrations).
+
+  The rule: a minor release never breaks a bridge or plugin of the same major version.
+- **SemVer meaning for Hearth:**
+  - **major:** breaking changes to config, API, plugins, or bridges that need updating first;
+  - **minor:** features;
+  - **patch:** fixes.
+
+  Before 1.0, minor releases may still break, but the CHANGELOG says so.
+- **CHANGELOG.md:**
+  - **Generator:** git-cliff (MIT), grouping commits by their existing "Area: summary" style
+    (Spotify:, Knob:, Plugins:, …), plus a hand-written "Highlights" paragraph per release.
+  - **Left out:** merge commits and "Tests:" commits.
+  - **Release notes:** taken from the matching CHANGELOG section.
+
+### Zero-config start (needed for Docker and binaries alike)
+- **`hearth.toml` becomes optional.** Every key has a default, and environment variables
+  override them. The important ones:
+  - `HEARTH_MUSIC` (folders, `:`-separated);
+  - `HEARTH_DATA` (database, caches, certificates, plugin data);
+  - `HEARTH_PORT`;
+  - `HEARTH_NAME`;
+  - `HEARTH_PLUGINS`.
+
+  Hearth prints which file and which variables it used.
+- **One data folder** (default `./data`, `/data` in Docker, `/var/lib/hearth` with the install
+  script) holds:
+  - `hearth.db`;
+  - covers and caches;
+  - `tls/`;
+  - `plugin-data/`;
+  - `plugin-cache/`;
+  - optionally `hearth.toml`.
+
+  Existing setups keep working: their paths still apply when set.
+- **Music folders become editable in the web app** (Settings → Library). They're stored in the
+  settings database. Config or env values are the starting list and are marked "from the
+  config".
+- **A first-run wizard in the web app:**
+  1. create the admin account (exists);
+  2. pick the music folders: a folder browser of the server's filesystem, limited to mounted
+     volumes in Docker;
+  3. name the server;
+  4. show the speakers Hearth found, with test buttons that play nothing loud (a short
+     identify blink or name only, never sound);
+  5. optional: https for phones and Spotify, and the Android app link;
+  6. done, and the library scan starts.
+
+  It can be skipped and reopened from Settings → About.
+- **Start-up message:** the server prints its address (`Open http://<ip>:9330 to set up
+  Hearth`).
+
+### Docker
+- **The image:** `ghcr.io/romanozumbe/hearth:<version>` and `:latest`, multi-arch (amd64,
+  arm64), built from a multi-stage `Dockerfile`:
+  - **build stage:** Rust, wasm32, and the plugins;
+  - **runtime stage:** Debian slim with `libasound2`, `pipewire-bin`/`pulseaudio-utils` for
+    capture, `libchromaprint-tools` (fpcalc), CA certificates, and `cdparanoia`-style tools
+    only if ripping needs them.
+- **Contents:** the server, `web/`, `themes/` and the built plugins.
+- **Runs as a non-root user** in the `audio` group, with a healthcheck on `/api/status`.
+- **`docker-compose.yml`:**
+  - **`network_mode: host`:** speaker discovery (mDNS, SSDP, UDP 9332) and Sonos fetching
+    streams need it;
+  - **volumes:** `./data:/data` and `/path/to/music:/music:ro`;
+  - **optional:** `devices: [/dev/snd]` for local sound cards, and `/dev/sr0` for CD ripping;
+  - a commented example for Spotify devices (Chromium in the image would be large, so
+    phase 1 of the Spotify plan decides whether that's a separate `-spotify` image variant).
+- **A bridge image** (`ghcr.io/romanozumbe/hearth-bridge`) for x86 machines that run Docker.
+  Pis keep the Pi image.
+- **Tested** by a CI smoke test: build, start with a test music folder, `/api/status` and a
+  scan answer, no errors in the log.
+
+### Prebuilt binaries
+- **Per release, for x86-64 and aarch64:** `hearth-<version>-linux-<arch>.tar.gz` containing:
+  - `hearth` and `hearth-bridge`;
+  - `web/`, `themes/` and `plugins/` (with built `.wasm`);
+  - `hearth.example.toml`;
+  - `contrib/systemd/` units;
+  - `install.sh`, `uninstall.sh` and a short `README`.
+- **Built** in a Debian bookworm container, so they run on any glibc ≥ 2.36 (Pi OS, Debian 12+,
+  Ubuntu 22.10+).
+- **`install.sh`:**
+  - creates the `hearth` user, `/opt/hearth` and `/var/lib/hearth`;
+  - installs and enables the service (server or bridge, asked or by flag);
+  - prints the URL.
+  - Updating means running the new archive's `install.sh`; data is kept.
+- **Checksums and signatures:** `SHA256SUMS` on every release, plus GitHub artifact
+  attestations (signed provenance) for the archives and the Docker image.
+
+### Pi image, Android app, HA integration on releases
+- **Pi image:**
+  - `hearth-pi-<version>-arm64.img.xz`, built by CI (pi-gen in privileged Docker works on
+    GitHub's runners), with `tools/pi-image/check.py` run on it.
+  - It takes about an hour, so it's a separate job that only runs on tags.
+  - It includes the CD-ripping packages (the ripping plan's open item).
+- **Android:**
+  - `hearth-<version>.apk`, signed with a release key kept in GitHub's secrets.
+  - **Needs you, once:** make the keystore, or let me make one locally and you add it as a
+    secret.
+  - Until then, CI builds a debug-signed APK and says so.
+- **HA integration:**
+  - The release carries `hearth-ha-<version>.zip`. HACS installs from release tags once
+    `manifest.json`'s version matches.
+  - `hacs.json` gets `zip_release` and `filename`, so HACS takes the zip instead of the whole
+    repo.
+- **The server offers matching bridge builds** from the release it belongs to, so `publish_bridge.sh`
+  isn't needed for released versions.
+
+### GitHub Actions
+- **On every push and pull request** (`ci.yml`):
+  - `cargo fmt --check` and `clippy` (warnings shown, not failing at first);
+  - unit tests;
+  - the web JS syntax check;
+  - the fast API and jsdom UI suites, split into a few parallel jobs. The suites that need
+    qemu, the HA venv, Docker-in-Docker or long timing runs stay local, as the `local` group
+    in `tests/run.sh`.
+  - Cargo caching keeps it within about 10–15 minutes.
+- **On a `v*` tag** (`release.yml`):
+  1. check that the version numbers agree;
+  2. build:
+     - the binaries (x86-64 natively; arm64 on GitHub's free arm64 runners, or cross with
+       `build_arm64.sh`);
+     - the plugins;
+     - the Docker images, pushed to GHCR;
+     - the APK and the HA zip;
+     - the Pi image;
+  3. checksums and attestations;
+  4. create the GitHub release with the CHANGELOG section as notes, the artifacts attached and
+     "pre-release" for 0.x versions if you want.
+- **Secrets:** only `GITHUB_TOKEN` (GHCR, releases) and the Android keystore. Nothing personal
+  goes into the workflow files.
+
+### Keeping up to date
+- **Update notice:** Settings → About shows "Hearth 0.10.0 is available" with the release notes.
+  - It's a daily check of the GitHub releases API, which sends no data beyond the request.
+  - It can be switched off, and it's off by default in tests.
+- **How to update,** shown per install type:
+  - Docker: `docker compose pull && docker compose up -d`;
+  - binaries: the new `install.sh`;
+  - Pi image: the existing server-driven bridge update, now from the release.
+
+### Docs
+- **README:** a **Quick start** at the top, three lines of docker compose. The current build-from-source
+  steps move to `docs/development.md`.
+- **`docs/install.md`:** Docker, binaries, the Pi image, bridges, the Android app, HA, and
+  upgrading.
+- **`docs/releases.md`:** the versioning policy, the compatibility table, the release process
+  (`bump_version.sh`, tag, CI), and how to verify checksums and attestations.
+
+## Phases (each committed when you say so)
+
+0. **Housekeeping.** Save this plan as `plan/release.md`.
+
+1. **Versions.**
+   - The workspace version 0.9.0 inherited by all crates.
+   - The version stamp (release / dev+git) in place of `build_id.sh`.
+   - SemVer comparison for bridge updates.
+   - The Android and HA versions from the same number.
+   - `tools/bump_version.sh` and the CI-style consistency check (`tools/check_versions.sh`).
+   - git-cliff config and a first `CHANGELOG.md`, from history up to now, grouped by area.
+   - `docs/releases.md`.
+   - **Tests:**
+     - unit tests (version parsing and comparison, the stamp);
+     - the bridge update suites (offered only when newer; dev builds);
+     - `check_versions.sh` on the tree.
+
+2. **Zero-config start and the setup wizard.**
+   - Optional `hearth.toml`, env variables, the data folder, music folders in Settings →
+     Library (settings DB), the startup message.
+   - The first-run wizard (admin, folders with a folder browser, name, speakers, https/app),
+     reopenable from Settings → About.
+   - **Tests:**
+     - a server started with no config and only env vars;
+     - folders added in the UI get scanned;
+     - the wizard's UI suite;
+     - existing `hearth.toml` setups unchanged (all suites).
+
+3. **Docker.**
+   - `Dockerfile` (multi-stage, multi-arch), `docker-compose.yml`, `.dockerignore`, the bridge
+     image, healthcheck, non-root.
+   - `docs/install.md` (Docker part).
+   - **Tests:** a local smoke test script (`tools/docker_smoke.sh`), later run by CI: build,
+     start, status, scan of test music, plugins listed.
+
+4. **Release archives.**
+   - `tools/build_release.sh <arch>`: the bookworm build, plugins, the archive layout,
+     `install.sh`/`uninstall.sh`, `SHA256SUMS`.
+   - **Tests:** the install script run in a throwaway Debian container (installs, starts,
+     answers, uninstalls), for both arches (arm64 under qemu).
+
+5. **GitHub Actions: CI.**
+   - `ci.yml` with the fast suites split into jobs.
+   - The `local` suite group in `run.sh`.
+   - Caching.
+   - The first green run on GitHub, after your OK to push the workflow.
+
+6. **GitHub Actions: releases.**
+   - `release.yml`: binaries, plugins, Docker images (GHCR), APK (debug-signed until the key
+     exists), the HA zip, `hacs.json` with `zip_release`, the Pi image job, checksums,
+     attestations, the release with notes.
+   - **A dry run** on a test tag (`v0.9.0-rc.1`, a pre-release that can be deleted). **Needs
+     your OK:** it creates a public release and pushes an image.
+
+7. **Updates and server-side bridge builds from releases.**
+   - The update notice (GitHub releases API, can be switched off).
+   - Update instructions per install type.
+   - The server fetches the matching bridge build from its release.
+   - **Tests:** a fake release API server; the notice shown and switched off; the bridge build
+     fetched and offered.
+
+8. **Docs and 1.0 readiness.**
+   - The README quick start, `docs/install.md` complete, `docs/development.md` with the
+     source build, upgrade notes.
+   - A last check that a fresh machine gets from zero to music with only docker compose and
+     the wizard, done by the agent in a throwaway VM/container and by you on a real machine.
+   - Then the decision on 1.0.0.
+
+## Critical files
+- **New:**
+  - `Dockerfile`, `docker-compose.yml`, `.dockerignore`;
+  - `.github/workflows/{ci,release}.yml`;
+  - `cliff.toml`, `CHANGELOG.md`;
+  - `tools/{bump_version,check_versions,build_release,docker_smoke}.sh`;
+  - `contrib/install/{install,uninstall}.sh`;
+  - `docs/{install,releases}.md`;
+  - `src/version.rs`, `src/setup.rs` (wizard API), `src/updates.rs`.
+- **Changed:**
+  - `Cargo.toml` (workspace version), `crates/*/Cargo.toml`;
+  - `src/config.rs` (optional file, env, data folder);
+  - `src/library/` (folders from settings);
+  - `src/bridge.rs` / `crates/hearth-bridge` (SemVer updates);
+  - `web/app.js` (wizard, Settings → Library folders, About);
+  - `android/app/build.gradle.kts`;
+  - `custom_components/hearth/manifest.json`, `hacs.json`;
+  - `tools/pi-image`, `tools/build_id.sh` (replaced);
+  - `tests/run.sh` (suite groups);
+  - `README.md`.
+
+## Verification
+- **Tests:**
+  - unit and suite tests per phase, plus the full local `tests/run.sh` after each phase;
+  - CI green on GitHub from phase 5;
+  - the release dry run in phase 6;
+  - the fresh-machine check in phase 8.
+- **Real devices:** nothing in CI touches real devices or networks beyond GitHub. Docker smoke
+  tests use silent virtual outputs only.
+- **Needs you:**
+  - pushing workflows and the first tag;
+  - the Android release key;
+  - making the GHCR package public;
+  - a real-machine install.
