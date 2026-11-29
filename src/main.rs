@@ -27,12 +27,33 @@ struct Args {
     /// List detected outputs and exit.
     #[arg(long)]
     list_outputs: bool,
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(clap::Subcommand)]
+enum Cmd {
+    /// A stdio proxy to Hearth's MCP endpoint, for AI tools that only start local servers
+    /// (e.g. Claude Desktop): one JSON-RPC message per line in and out.
+    McpStdio {
+        /// Hearth's MCP address, e.g. http://hearth.local:9330/api/plugins/mcp/r/mcp
+        #[arg(long)]
+        url: String,
+        /// A file holding your Hearth API token (or set HEARTH_TOKEN).
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))).init();
     let args = Args::parse();
+    // the MCP proxy: stdout belongs to the protocol, so no logging set up at all
+    if let Some(Cmd::McpStdio { url, token_file }) = &args.cmd {
+        let (url, token_file) = (url.clone(), token_file.clone());
+        return tokio::task::spawn_blocking(move || hearth::mcpstdio::run(&url, token_file.as_deref())).await?;
+    }
+    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))).init();
     tracing::info!("Hearth {}", hearth::version::full());
     let loaded = config::Config::resolve(args.config.as_deref())?;
     let mut cfg = loaded.cfg;
