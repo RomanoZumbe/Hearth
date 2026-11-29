@@ -1,6 +1,6 @@
 # Plan: automatic playlists
 
-Status: **planned** (2026-11-29)
+Status: **planned** (2026-11-29; split into core + the `plugins/mixes` plugin the same day)
 
 ## Context
 From your list of ideas (cluster C): playlists that make and update themselves.
@@ -16,6 +16,11 @@ From your list of ideas (cluster C): playlists that make and update themselves.
 - **Everything lives on For You** (the start page), not in the Playlists page.
   - A mix or smart list can still be **saved as a normal playlist** by an explicit "Keep as
     playlist". That makes a fixed copy, so the Playlists page stays yours.
+- **Core and plugin, decided 2026-11-29:**
+  - the sound features and a "For You" slot for plugins are core;
+  - smart playlists, mixes, moods and radio are one real plugin, `plugins/mixes`.
+
+  See "Core and plugin" below.
 
 **Already in place:**
 - **The search language** (`src/library/query.rs`, about 30 functions): artist, album, genre,
@@ -36,6 +41,34 @@ From your list of ideas (cluster C): playlists that make and update themselves.
 - **Queues and zones:** playing a list of track ids on a zone, with the queue modes.
 - **Where For You already reaches:** the HA integration's media browser has a "For you" node,
   and the knob menu can get a "For you" entry.
+
+## Core and plugin
+- **Core**, because it needs the decoded audio or is library data everything uses:
+  - **Sound features:** analysis version 3 in the existing background analysis, plus the
+    search fields (`bpm:`, `energy:`, `key:`, `camelot:`, `dance:`) and track details. Plugins
+    have no access to decoded audio, and streaming whole files through the WASM boundary would
+    be slow.
+  - **Moods as data:** library-relative percentile thresholds and `mood:` in search. These are
+    computed with the features so search can use them. The mood *mixes* belong to the plugin.
+  - **A `foryou.rows` slot** in the plugin API (frontend), so plugins can add rows to the start
+    page. Also a `for_you` read path, so HA's For You node and the knob menu can list what
+    plugins put there. Plugins describe their rows through a backend route.
+- **Plugin `plugins/mixes`** (WASM backend, its own database, a web part), everything else:
+  - **Smart playlists:** saved searches, sort and limit, kept in its own database, evaluated
+    through `hearth_get` search, with the rule editor in its web part.
+  - **Mixes and mood mixes:** a nightly `schedule`. It reads `plays` and the library through
+    its read-only `hearth` schema (permissions `history.read`, `library.read`) and stores the
+    results in its own database.
+  - **Radio:** follows `track_start` events, tops up the queue with `hearth_zone`, and computes
+    similarity from library data and the sound features.
+  - **"Keep as playlist":** through `library.write`.
+  - **Generated covers:** in its web part, as canvas mosaics.
+  - **Its routes** (start radio, list mixes, create smart playlist) are what the MCP plugin
+    calls, through the cross-plugin route calls of `plan/ai-mcp.md`.
+- **What this means:**
+  - Everything goes through Hearth's normal API, so permissions, zone limits, party mode and
+    shared listening apply.
+  - The plugin can be switched off without losing the sound features or search.
 
 ## Design
 
@@ -147,73 +180,68 @@ From your list of ideas (cluster C): playlists that make and update themselves.
 
 ## Phases (each committed when you say so)
 
-0. **Housekeeping.** Save this plan as `plan/autoplaylists.md`.
+0. **Housekeeping.** Save this plan as `plan/autoplaylists.md`, with the core/plugin split.
 
-1. **Sound features.**
-   - Analysis version 3 with tempo, energy, danceability, brightness summary, key/mode/Camelot
-     and the acousticness hint.
+1. **Core: sound features and moods as data.**
+   - Analysis version 3: tempo, energy, danceability, brightness summary, key/mode/Camelot,
+     the acousticness hint.
    - Background re-analysis with throttling.
-   - The search fields, and track details.
+   - Library-relative mood thresholds.
+   - The search fields (`bpm:`, `energy:`, `key:`, `camelot:`, `dance:`, `mood:`) and track
+     details.
    - **Tests:**
      - **Unit:** generated click tracks at 80/120/174 BPM within ±2 BPM; tones and chords in
-       known keys give the right key; energy ordering on synthetic loud and quiet material;
-       loudness-normalised energy.
+       known keys; energy ordering; loudness-normalised energy; percentile moods.
      - **API:** the fields are stored and searchable.
      - **Re-analysis:** resumes after a restart.
 
-2. **Smart playlists.**
-   - Saved searches with sort and limit, the rule editor that writes search text, owner and
-     visibility, evaluation on open/play, "Keep as playlist".
-   - The For You row.
-   - **Tests:** API (create, evaluate, limits, visibility per role) and the UI suite (editor,
-     playing, keeping).
+2. **Core: the For You slot.**
+   - `foryou.rows` in web/plugins.js, rows from plugins on the start page.
+   - A `for_you` read path listing plugin rows, for HA's For You node and the knob menu.
+   - Plugin read access to the sound features in the `hearth` schema whitelist.
+   - **Tests:** the plugin points suite (a test plugin adds a row; switching the plugin off
+     removes it); the HA browse suite and the knob suite list plugin rows.
 
-3. **Mixes from your listening and mood mixes.**
+3. **Plugin `plugins/mixes`: smart playlists.**
+   - The package (manifest with `library.read`, `history.read`, `library.write`,
+     `zones.control`, `events`, `storage`, routes for users).
+   - Smart playlists in its own database, the rule editor, evaluation, play, "Keep as
+     playlist", its For You row.
+   - **Tests:** API (create, evaluate, limits, visibility per role) and the UI suite.
+
+4. **Plugin: mixes and mood mixes.**
    - The nightly per-person generation of On repeat, Forgotten favourites, Discover, Daily
-     mixes 1–3 and mood mixes.
-   - Moods derived from features, with library percentiles.
-   - Variety rules, generated covers, the For You rows.
-   - **Tests:**
-     - a seeded history gives the expected membership (on repeat, forgotten);
-     - variety rules hold;
-     - mood thresholds by percentile;
-     - per-person separation;
-     - the UI suite.
+     mixes 1–3 and mood mixes, with the variety rules, generated covers and For You rows.
+   - **Tests:** a seeded history gives the expected membership; variety rules hold; per-person
+     separation; the nightly schedule runs (accelerated in tests); the UI suite.
 
-4. **More like this.**
-   - The similarity score, radio from track/album/artist, top-up while playing, the drift,
-     more/less like this, skips steering away.
+5. **Plugin: radio.**
+   - Similarity, start radio from track/album/artist (track menu, album and artist actions,
+     Now Playing), top-up on `track_start`, drift, more/less like this, skips steering.
    - It respects party mode and shared listening.
-   - **Tests:**
-     - similarity ordering on a synthetic library (same artist > same genre and era > far
-       away);
-     - no repeats;
-     - top-up keeps the queue filled on silent fake devices;
-     - skips steer;
-     - party rules.
+   - **Tests:** similarity ordering on a synthetic library; no repeats; top-up keeps the queue
+     filled on silent fake devices; skips steer; party rules.
 
-5. **Elsewhere and docs.**
-   - The For You node in HA (mixes and smart lists).
-   - The knob menu's For You entry.
-   - The Android start page if it already shows For You.
-   - Plugin read access to the features.
-   - Docs: `docs/for-you.md` (new; mixes, smart playlists, radio, moods, the search fields),
-     plus updates to docs/search.md, docs/library.md and docs/README (docs-after-plans).
+6. **Documentation.** `docs/for-you.md` (mixes, smart playlists, radio, moods, the search
+   fields; that they come from the Mixes plugin), docs/search.md, docs/library.md,
+   docs/plugins (the new slot and read paths), README (docs-after-plans).
 
 ## Critical files
-- **New:**
-  - `src/library/smartlists.rs`, `src/library/mixes.rs`, `src/library/radio.rs`,
-    `src/library/moods.rs`;
+- **New, core:**
   - `src/features.rs` (tempo, energy, key: the DSP);
-  - `tests/api/smartlists.py`, `tests/api/mixes.py`, `tests/api/radio.py`,
-    `tests/ui/foryoumixes.mjs`.
+  - `src/library/moods.rs` (percentile thresholds).
+- **New, plugin:**
+  - `plugins/mixes/` (`plugin.toml`, `migrations/`, Rust backend for smart lists, mixes,
+    radio, similarity; `web/` for For You rows, the rule editor, start radio, covers);
+  - `tests/api/mixes.py`, `tests/api/radio.py`, `tests/ui/mixes.mjs`.
 - **Changed:**
-  - `src/analysis.rs` (version 3, the features), `src/library/analysis.rs` (storage);
+  - `src/analysis.rs` (version 3), `src/library/analysis.rs` (storage);
   - `src/library/query.rs` (the new fields);
-  - `src/library/foryou.rs`, `src/api.rs`, `src/zone/*` (radio top-up);
-  - `web/app.js` (For You rows, the rule editor, start radio, track details);
-  - `custom_components/hearth/browse_media.py`, `plugins/knob/src/lib.rs` (For You entries);
-  - `src/plugins.rs` / `src/wasmhost.rs` (feature read access whitelist).
+  - `web/plugins.js` (`foryou.rows`), `web/app.js` (For You rendering of plugin rows, track
+    details);
+  - `src/plugins.rs` / `src/wasmhost.rs` (the `for_you` read path, the feature whitelist);
+  - `custom_components/hearth/browse_media.py` and `plugins/knob/src/lib.rs` (list plugin
+    rows).
 
 ## Verification
 - **Tests:** unit and suite tests per phase as listed, plus the full `tests/run.sh` after each
