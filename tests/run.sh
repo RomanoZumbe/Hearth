@@ -563,6 +563,28 @@ suite_knob() {
     server basic "null_outputs = 1" "endpoint_port = 19389" "plugins_dir = \"$d\""
     HEARTH_EP_PORT=19389 run python3 tests/api/knob.py "$WORK"
 }
+# room correction plan, part B: the room correction plugin (plugins/roomcorrection, a WASM
+# backend): silent virtual outputs that record their levels, a test tone as the server's live
+# input (the "USB mic"), a database folder of its own for the plugin's measurements
+rc_plugin_dir() {
+    "$ROOT/tools/build_wasm_plugins.sh" plugins/roomcorrection > "$WORK/logs/$SUITE-build.log" 2>&1 || return 1
+    d="$WORK/plugins-rc-$$-$SUITE"; mkdir -p "$d/roomcorrection"
+    cp "$ROOT/plugins/roomcorrection/plugin.toml" "$ROOT/plugins/roomcorrection/plugin.wasm" "$d/roomcorrection/"
+    cp -r "$ROOT/plugins/roomcorrection/web" "$ROOT/plugins/roomcorrection/migrations" "$d/roomcorrection/"
+    echo "$d"
+}
+suite_roomcorrection() {
+    d=$(rc_plugin_dir) || { FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return; }
+    data="$WORK/rc-data-$$"; mkdir -p "$data"
+    HEARTH_TEST_LEVELS=1 HEARTH_CAPTURE_CMD=$TONE server long "null_outputs = 2" "capture = true" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    run python3 tests/api/roomcorrection.py
+}
+suite_roomcorrectiongui() {
+    d=$(rc_plugin_dir) || { FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return; }
+    data="$WORK/rcgui-data-$$"; mkdir -p "$data"
+    server basic "null_outputs = 1" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    run node tests/ui/roomcorrection.mjs web
+}
 # knob plan, phase 5: the knob driving a bridge's screen (the plugin's web part on a kiosk page;
 # its backend's messages sent by a test-only route)
 suite_knobnavgui() {
@@ -729,7 +751,7 @@ suite_localmedia() {
 ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
-docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins wasmhooks knob knobnavgui"
+docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"
 SUITES=${*:-$ALL}
 
 say "unit tests"
