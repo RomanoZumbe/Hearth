@@ -135,7 +135,10 @@ jobs:
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
       - name: Smoke test
-        run: tools/docker_smoke.sh hearth-ci:smoke
+        run: |
+          # its test music is generated with ffmpeg (tests/gen_music.sh)
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac > /dev/null
+          tools/docker_smoke.sh hearth-ci:smoke
       - name: Tags
         id: tags
         run: |
