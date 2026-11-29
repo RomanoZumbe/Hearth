@@ -353,7 +353,7 @@ jobs:
         run: tools/pi-image/build.sh
       - name: Check it
         run: |
-          sudo apt-get install -y -q e2fsprogs fdisk xz-utils > /dev/null
+          sudo apt-get install -y -q e2fsprogs fdisk xz-utils mtools > /dev/null
           python3 tools/pi-image/check.py target/pi-image/hearth-pi-*-arm64.img.xz
       - uses: actions/attest-build-provenance@v2
         if: needs.meta.outputs.publish == 'true'

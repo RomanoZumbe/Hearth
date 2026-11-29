@@ -6,7 +6,7 @@ the boot partition (mtools in a small container), and checks what the image must
 Leaves the unpacked image, the boot files (kernel, device trees) for a QEMU smoke boot and a
 report in target/pi-image/check/. Prints PASS/FAIL lines and a JSON summary at the end.
 """
-import json, os, subprocess, sys
+import json, os, shutil, subprocess, sys
 
 img_xz = sys.argv[1]
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -93,8 +93,13 @@ subprocess.run(["dd", f"if={img}", f"of={bootimg}", "bs=1M", f"skip={boot['start
                 "iflag=skip_bytes,count_bytes", "status=none"], check=True)
 boot_dir = os.path.join(OUT, "boot")
 os.makedirs(boot_dir, exist_ok=True)
-r = sh("docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-v", f"{OUT}:/w", "hearth-arm64-build",
-       "sh", "-c", "mcopy -n -o -i /w/boot.vfat ::hearth.txt ::hearth-remote.toml ::cmdline.txt ::config.txt ::kernel8.img ::bcm2710-rpi-3-b.dtb ::bcm2711-rpi-4-b.dtb ::bcm2712-rpi-5-b.dtb /w/boot/ 2>&1; mdir -b -i /w/boot.vfat ::/ | head -200")
+mtools = "mcopy -n -o -i {w}/boot.vfat ::hearth.txt ::hearth-remote.toml ::cmdline.txt ::config.txt ::kernel8.img ::bcm2710-rpi-3-b.dtb ::bcm2711-rpi-4-b.dtb ::bcm2712-rpi-5-b.dtb {w}/boot/ 2>&1; mdir -b -i {w}/boot.vfat ::/ | head -200"
+if shutil.which("mcopy"):
+    # mtools installed here (CI installs them): no container needed
+    r = sh("sh", "-c", mtools.format(w=OUT))
+else:
+    # else the arm64 build container has them (tools/build_arm64.sh builds it)
+    r = sh("docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}", "-v", f"{OUT}:/w", "hearth-arm64-build", "sh", "-c", mtools.format(w="/w"))
 listing = r.stdout
 check("boot partition readable", r.returncode == 0 and "kernel8.img" in listing, r.stdout[-500:] + r.stderr[-500:])
 rd = lambda n: open(os.path.join(boot_dir, n)).read() if os.path.exists(os.path.join(boot_dir, n)) else ""
@@ -108,3 +113,4 @@ check("an initramfs (overlayroot needs it)", "initramfs8" in listing or "initram
 size_gb = os.path.getsize(img) / 1e9
 print(f"image: {size_gb:.2f} GB unpacked, {os.path.getsize(img_xz) / 1e9:.2f} GB compressed")
 print(json.dumps({"failures": fails}, separators=(",", ":")))
+sys.exit(1 if fails else 0)
