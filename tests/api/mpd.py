@@ -10,7 +10,8 @@ def api(path, body=None, method=None):
     r = urllib.request.urlopen(req, timeout=10); t = r.read()
     return json.loads(t) if t else None
 def fake(): return json.load(open(LOG))
-def evs(kind, since=0): return [e for e in fake()["events"] if e["ev"] == kind and e["t"] >= since]
+# (the fake rounds its times to the millisecond: an event right after `since` may read as a hair before)
+def evs(kind, since=0): return [e for e in fake()["events"] if e["ev"] == kind and e["t"] >= since - 0.002]
 def wait(cond, timeout=10):
     end = time.time() + timeout
     while time.time() < end:
