@@ -581,6 +581,9 @@ pub struct Request {
     pub user: Value,
     /// "admin", "user", "listener", "device".
     pub role: String,
+    /// A few request headers, lowercased (`mcp-session-id`, `mcp-protocol-version`, `accept`,
+    /// `user-agent`, `last-event-id`).
+    pub headers: Value,
 }
 
 impl Request {
@@ -595,6 +598,10 @@ impl Request {
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
+    /// A request header (lowercase name), when it was sent.
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.headers[name].as_str().map(str::to_string)
+    }
     /// One query parameter (as given, not decoded).
     pub fn param(&self, key: &str) -> Option<String> {
         self.query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.to_string()))
@@ -604,6 +611,13 @@ impl Request {
 /// A route's answer: JSON with a status.
 pub fn respond(status: u16, body: &Value) -> String {
     serde_json::json!({ "status": status, "content_type": "application/json", "body": body.to_string() }).to_string()
+}
+
+/// A route's answer with response headers (only `mcp-session-id`, `allow` and `cache-control`
+/// get through). `body` None: an empty body (e.g. 202 Accepted).
+pub fn respond_with(status: u16, body: Option<&Value>, headers: &[(&str, &str)]) -> String {
+    let h: serde_json::Map<String, Value> = headers.iter().map(|(k, v)| ((*k).to_string(), Value::String((*v).to_string()))).collect();
+    serde_json::json!({ "status": status, "content_type": "application/json", "body": body.map(|b| b.to_string()).unwrap_or_default(), "headers": h }).to_string()
 }
 
 /// A route's answer as plain text.
@@ -738,4 +752,27 @@ pub mod correction {
         let body = serde_json::json!({ "name": name, "wav": b64::encode(wav) });
         Ok(serde_json::from_str(&checked(unsafe { hearth_correction(output.into(), "fir".into(), body.to_string()) }?)?)?)
     }
+}
+
+// ---------- acting for the person asking; suggestions (AI plan) ----------
+
+#[host_fn("extism:host/user")]
+extern "ExtismHost" {
+    fn hearth_act_via(tool: String) -> String;
+    fn hearth_suggest(body: String) -> String;
+}
+
+/// During a route call of a plugin with `[backend] act_as_caller = true`: name the tool the
+/// person uses (e.g. "Claude Desktop"), so what they change shows as "<person> via <tool>" in
+/// the activity feed and the change log.
+pub fn act_via(tool: &str) -> Result<(), Error> {
+    checked(unsafe { hearth_act_via(tool.into()) }?).map(|_| ())
+}
+
+/// File a suggestion into Review (`suggest`): nothing changes until someone accepts it there.
+/// `{"kind": "metadata", "target": {"kind": "track"|"album", "ids": [..]}, "changes": {"set": {..}}, "reason": "…"}`
+/// or `{"kind": "correction", "target": {"output": id}, "changes": {correction config}, "reason": "…"}`.
+/// Returns the stored suggestion.
+pub fn suggest(suggestion: &Value) -> Result<Value, Error> {
+    Ok(serde_json::from_str(&checked(unsafe { hearth_suggest(suggestion.to_string()) }?)?)?)
 }

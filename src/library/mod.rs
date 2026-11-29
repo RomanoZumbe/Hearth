@@ -13,6 +13,7 @@ pub mod plays;
 pub mod query;
 pub mod reports;
 mod scan;
+pub mod suggestions;
 pub mod tags;
 pub mod writeback;
 

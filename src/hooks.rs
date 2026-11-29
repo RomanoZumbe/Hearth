@@ -84,14 +84,14 @@ pub fn notify(hook: &str, input: &Value) {
 
 /// A plugin route: the request as JSON to its `http` export; its answer
 /// (`{"status", "content_type", "body"}`).
-pub async fn route(plugin: &str, req: Value) -> Result<Value, String> {
+pub async fn route(plugin: &str, req: Value, caller: Option<crate::auth::Who>) -> Result<Value, String> {
     #[cfg(feature = "plugins")]
     if let Some(h) = crate::wasmhost::host() {
         let plugin = plugin.to_string();
-        let out = tokio::task::spawn_blocking(move || h.request(&plugin, "http", req.to_string(), ROUTE_TIMEOUT)).await.map_err(|e| e.to_string())??;
+        let out = tokio::task::spawn_blocking(move || h.request_as(&plugin, "http", req.to_string(), ROUTE_TIMEOUT, caller)).await.map_err(|e| e.to_string())??;
         return serde_json::from_str(&out).map_err(|_| "its answer isn't JSON".to_string());
     }
-    let _ = (plugin, req);
+    let _ = (plugin, req, caller);
     Err("plugin backends aren't part of this Hearth".into())
 }
 

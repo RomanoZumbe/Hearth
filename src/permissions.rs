@@ -235,6 +235,11 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     {
         return Dynamic;
     }
+    // suggestions (AI plan): filing them is open to anyone logged in, reading and deciding
+    // needs the metadata ability (the handlers check)
+    if path.starts_with("/api/suggestions") {
+        return Dynamic;
+    }
     // the review inbox: reading too (recordings may be private)
     if path.starts_with("/api/drafts") {
         return Need::Cap(Import);

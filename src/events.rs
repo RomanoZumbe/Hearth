@@ -90,6 +90,10 @@ pub enum Event {
     },
     /// A CD drive's state changed (disc in or out, a rip's progress): clients read `/api/rips`.
     RipsChanged,
+    /// A suggestion was filed, accepted or rejected (Review → Suggestions; `count`: how many wait).
+    SuggestionsChanged {
+        count: i64,
+    },
     /// A USB serial device on a bridge came or went, was opened or closed, or a flash moved on:
     /// Settings → Plugins reads `/api/serial`.
     SerialChanged,
