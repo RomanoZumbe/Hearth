@@ -1,18 +1,65 @@
 # Configuration
 
-Hearth reads one TOML file at start: `hearth.toml` in the current folder, or the file given
-with `-c`/`--config`. `hearth.example.toml` is a commented starting point. Relative paths are
-relative to the folder Hearth is started in.
+**A config file is optional.** Without one, Hearth starts with the defaults, keeps its data
+in `./data`, and the web app's [setup](#first-run-setup) asks for your music folders. When
+you want one, Hearth reads a TOML file at start:
+- the file given with `-c`/`--config`, which must exist;
+- else `$HEARTH_CONFIG`;
+- else `hearth.toml` in the current folder;
+- else `$HEARTH_DATA/hearth.toml`.
+
+`hearth.example.toml` is a commented starting point. Relative paths are relative to the folder
+Hearth is started in.
 
 Most day-to-day choices are made in the web app's [Settings](settings.md) and saved in the
 database. The file holds what the server needs before it starts: folders, ports, and which
 kinds of devices to look for.
 
 ```sh
+hearth                             # no file needed: defaults, ./data, set up in the web app
 hearth -c /path/to/hearth.toml     # another config file
 hearth --list-outputs              # list the sound cards and speakers found, then exit
 hearth --scan-only                 # scan the library, print counts, then exit
 ```
+
+At start, Hearth logs which file and which variables it used. It also logs where to open the
+web app: `Open http://192.168.1.20:9330 to set up Hearth` on a fresh server.
+
+## Environment variables
+
+They override the file. That's handy for Docker and service files.
+
+| Variable | What it does |
+|---|---|
+| `HEARTH_DATA` | The data folder: the database, caches, certificates, plugin data. Default `./data` when there's no config file; with a file, its `database` setting, else `hearth.db` in the current folder. |
+| `HEARTH_MUSIC` | Music folders, separated by `:`, e.g. `/music:/mnt/nas/music`. More can be added in the web app. |
+| `HEARTH_PORT` | The web app's port (default 9330). |
+| `HEARTH_NAME` | The server's name. |
+| `HEARTH_PLUGINS` | The plugins folder. |
+| `HEARTH_CONFIG` | The config file to read. |
+| `HEARTH_BROWSE_ROOTS` | The folders the setup's folder browser may show, separated by `:` (default `/`). The Docker image says `/music`. |
+| `HEARTH_<KEY>` | **Any key below**, e.g. `HEARTH_LOCAL_OUTPUTS=false`, `HEARTH_NULL_OUTPUTS=2`, `HEARTH_UPNP_DEVICES=["http://10.0.5.20:1400/xml/device_description.xml"]`. The value is read as TOML, or taken as text when it isn't valid TOML. |
+
+## First-run setup
+
+On a fresh server (no setup finished, no music, and no config file with `music_dirs`), the web
+app opens **Set up Hearth** for admins:
+1. **Admin account:** create one, or keep Hearth open for everyone on your network.
+2. **Music:** pick folders with a browser of the server's folders.
+3. **Name:** the server's name.
+4. **Speakers:** the speakers found so far, listed by name. Nothing plays.
+5. **Phones & apps:** the address to open, https, the Android app, Home Assistant.
+6. **Done:** the library scan is already running.
+
+"Skip setup" closes it, and **Settings → About** opens it again. Music folders are managed
+later in **Settings → Library**:
+- **Folders added there** are kept in the database.
+- **Folders from the config file or `HEARTH_MUSIC`** are marked "from the config" and changed
+  there.
+
+Adding or removing a folder starts a scan; a removed folder's tracks leave the library, and the
+files stay. A folder added in the web app is watched for changes from the next start; until
+then the periodic rescan covers it.
 
 ## Server and web app
 
@@ -31,8 +78,8 @@ hearth --scan-only                 # scan the library, print counts, then exit
 
 | Option | Default | What it does |
 |---|---|---|
-| `music_dirs` | – | Your music folders, e.g. `["/home/you/Music", "/mnt/nas/music"]`. Imports from Review go to the folder chosen in Settings → Import (the first writable one when none is chosen). |
-| `database` | `"hearth.db"` | The SQLite database: library, settings, history, accounts. |
+| `music_dirs` | – | Your music folders, e.g. `["/home/you/Music", "/mnt/nas/music"]`. More can be added in Settings → Library. Imports from Review go to the folder chosen in Settings → Import (the first writable one when none is chosen). |
+| `database` | `"hearth.db"` (`data/hearth.db` without a config file) | The SQLite database: library, settings, history, accounts. |
 | `rescan_minutes` | `60` | Rescan every this many minutes. Local folders are also watched for changes (inotify, 5 s delay); network shares don't report changes, so they need the periodic rescan. `0` switches it off. |
 | `audio_analysis` | `true` | Analyse every track once in the background (about 0.5 s per track): waveform seek bar, loudness, peaks, silence, and measured ReplayGain for files without ReplayGain tags. |
 | `staging_dir` | `staging` next to the database | Where recordings and rips wait in [Review](recording-and-ripping.md) before they are imported. |

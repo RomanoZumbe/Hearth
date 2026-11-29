@@ -2,9 +2,11 @@
 
 ## Setting up
 
-- [Getting started](getting-started.md): build, configure, first start, first account,
-  running as a service, HTTPS.
-- [Configuration](configuration.md): every option in `hearth.toml`.
+- [Installing](install.md): Docker (the quickest way), and the other ways to install.
+- [Getting started](getting-started.md): build from source, configure, first start, first
+  account, running as a service, HTTPS.
+- [Configuration](configuration.md): environment variables, every option in `hearth.toml`
+  (optional), the first-run setup.
 - [Settings](settings.md): a map of the web app's settings tabs.
 - [Plugins](plugins.md): installing plugins, the parts built into Hearth you can switch off,
   Milkdrop, safe mode.

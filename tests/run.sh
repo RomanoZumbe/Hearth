@@ -65,6 +65,28 @@ server() {
     sleep 1 # let the first scan finish
 }
 
+# server_noconf DIR [VAR=value...]: a server with no config file at all, set up only by
+# environment variables (release plan phase 2), started in DIR so it can't find a hearth.toml
+# here. Silent like `server`: every device kind and online lookup is switched off by variables.
+server_noconf() {
+    dir=$1; shift
+    PORT=$((PORT + 1))
+    while port_taken "$PORT"; do PORT=$((PORT + 1)); done
+    URL="http://127.0.0.1:$PORT"
+    mkdir -p "$dir"
+    (cd "$dir" && exec env HEARTH_LISTEN="\"127.0.0.1:$PORT\"" HEARTH_WEB_ROOT="$ROOT/web" HEARTH_THEMES_DIR="$ROOT/themes" \
+        HEARTH_LOCAL_OUTPUTS=false HEARTH_UPNP=false HEARTH_MPD=false HEARTH_CAST=false HEARTH_CAPTURE=false HEARTH_INPUTS=false \
+        HEARTH_ONLINE_ARTWORK=false HEARTH_ONLINE_INFO=false HEARTH_ONLINE_GENRES=false HEARTH_AUDIO_ANALYSIS=false \
+        HEARTH_ENDPOINT_PORT=0 HEARTH_SNAPCAST_ANNOUNCE=false HEARTH_MDNS_ANNOUNCE=false HEARTH_ARTIST_NEWS=false \
+        HEARTH_BRIDGE_BUILDS="$WORK/no-bridge-builds" HEARTH_PLUGINS_DIR="$WORK/no-plugins" "$@" "$BIN") > "$WORK/logs/$SUITE-server.log" 2>&1 &
+    SERVER_PID=$!
+    for _ in $(seq 1 50); do
+        curl -sf "$URL/api/status" > /dev/null 2>&1 && break
+        sleep 0.2
+    done
+    sleep 1
+}
+
 fake() { "$@" > "$WORK/logs/$SUITE-fake-$(basename "$2" .py).log" 2>&1 & FAKE_PIDS="$FAKE_PIDS $!"; sleep 0.5; }
 
 cleanup() {
@@ -383,6 +405,18 @@ suite_pluginsafegui() { d=$(plugins_dir safe); server basic "null_outputs = 1" "
 suite_milkdropgui() { d="$WORK/plugins-md-$$"; mkdir -p "$d"; cp -r "$ROOT/plugins/milkdrop" "$d/"; server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/milkdrop.mjs web "$ROOT"; }
 # Settings → Plugins with the plugins that come with Hearth (Milkdrop, the knob) switched on: the
 # other settings tabs stay reachable
+# Release plan phase 2: a server with no config file (only HEARTH_* variables), the setup API,
+# music folders added at run time, the folder browser; and the setup wizard in the web app
+suite_setup() {
+    d="$WORK/noconf-$$"; mkdir -p "$d/browse/a/b" "$d/browse/.hidden" "$d/run"
+    server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=1 HEARTH_BROWSE_ROOTS="$d/browse:$WORK/music"
+    run python3 tests/api/setup.py "$d" "$WORK/music/basic" "$WORK/logs/$SUITE-server.log" "$PORT"
+}
+suite_setupgui() {
+    d="$WORK/noconf-gui-$$"; mkdir -p "$d/run"
+    server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=1 HEARTH_BROWSE_ROOTS="$WORK/music"
+    run node tests/ui/setup.mjs web "$WORK/music"
+}
 suite_pluginstabsgui() { d="$WORK/plugins-tabs-$$"; mkdir -p "$d"; cp -r "$ROOT/plugins/milkdrop" "$ROOT/plugins/knob" "$d/"; server basic "null_outputs = 1" "plugins_dir = \"$d\""; run node tests/ui/pluginstabs.mjs web; }
 # Plugins plan, phase 7: Hearth's own optional features as built-in plugins, switched off and on
 suite_builtins() { server basic "null_outputs = 1"; run python3 tests/api/builtins.py; }
@@ -751,7 +785,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce library tags tagsgui query searchgui librarygui timers timersgui calibrate cast netbuffer signalpath signalpathgui health analysis analysisgui flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 docker info > /dev/null 2>&1 && ALL="$ALL layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"

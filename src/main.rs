@@ -16,9 +16,11 @@ use hearth::{config, endpoint, output, upnp};
 #[derive(Parser)]
 #[command(name = "hearth", version = hearth::version::full(), about = "Hearth local music server")]
 struct Args {
-    /// Config file (TOML).
-    #[arg(short, long, default_value = "hearth.toml")]
-    config: PathBuf,
+    /// Config file (TOML). Optional: without one, Hearth uses ./hearth.toml or
+    /// $HEARTH_DATA/hearth.toml when there, else the defaults and the HEARTH_* environment
+    /// variables (HEARTH_DATA, HEARTH_MUSIC, HEARTH_PORT, HEARTH_NAME, HEARTH_PLUGINS).
+    #[arg(short, long)]
+    config: Option<PathBuf>,
     /// Scan the library, print stats and exit.
     #[arg(long)]
     scan_only: bool,
@@ -34,7 +36,20 @@ async fn main() -> Result<()> {
         .init();
     let args = Args::parse();
     tracing::info!("Hearth {}", hearth::version::full());
-    let cfg = config::Config::load(&args.config)?;
+    let loaded = config::Config::resolve(args.config.as_deref())?;
+    let mut cfg = loaded.cfg;
+    match &loaded.file {
+        Some(f) => tracing::info!("config: {}", f.display()),
+        None => tracing::info!("config: no file, the defaults"),
+    }
+    if !loaded.env.is_empty() {
+        tracing::info!("from the environment: {}", loaded.env.join(", "));
+    }
+    if let Some(d) = &loaded.data_dir {
+        std::fs::create_dir_all(d).map_err(|e| anyhow::anyhow!("can't create the data folder {}: {e}", d.display()))?;
+        tracing::info!("data folder: {}", d.display());
+    }
+    hearth::setup::set_configured(loaded.file.is_some() && !cfg.music_dirs.is_empty());
 
     if args.list_outputs {
         for o in output::discover(cfg.local_outputs, cfg.all_alsa_devices, cfg.null_outputs) {
@@ -44,6 +59,17 @@ async fn main() -> Result<()> {
     }
 
     let lib = Arc::new(Library::open(&cfg.database, cfg.music_dirs.clone())?);
+    // folders added in the web app, and a name given there, are in the settings table
+    {
+        let settings = hearth::settings::Settings::open(&cfg.database)?;
+        lib.set_added_dirs(hearth::setup::added_dirs(&settings));
+        if let Some(n) = settings.kv("server_name").filter(|n| !n.trim().is_empty()) {
+            cfg.name = n;
+        }
+    }
+    if lib.music_dirs().is_empty() {
+        tracing::info!("no music folder yet: add one in the web app (setup or Settings → Library), or set HEARTH_MUSIC");
+    }
     hearth::drafts::init(cfg.staging_dir.clone().unwrap_or_else(|| cfg.database.parent().map(|p| p.join("staging")).unwrap_or_else(|| "staging".into())));
     if args.scan_only {
         let st = lib.scan(|n| eprint!("\rscanned {n} files"))?;
@@ -247,7 +273,7 @@ async fn main() -> Result<()> {
         }));
     }
     hearth::alarms::start(state.clone());
-    hearth::watch::start(state.clone(), cfg.music_dirs.clone(), cfg.rescan_minutes, tokio::runtime::Handle::current());
+    hearth::watch::start(state.clone(), state.lib.music_dirs(), cfg.rescan_minutes, tokio::runtime::Handle::current());
 
     // Web files are revalidated on every load (cheap: ETag → 304), so an updated web app shows up
     // without a forced reload; API responses set their own caching.
@@ -256,6 +282,7 @@ async fn main() -> Result<()> {
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-cache"),
     );
+    let fresh_setup = !hearth::setup::done(&state);
     let app = api::router(state).fallback_service(web);
     if let Some((listen, tc, source, _)) = tls {
         let how = match &source {
@@ -272,6 +299,14 @@ async fn main() -> Result<()> {
     }
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
     tracing::info!("listening on http://{}", cfg.listen);
+    {
+        let host = match cfg.listen.rsplit_once(':').map(|(h, _)| h) {
+            Some("0.0.0.0") | Some("[::]") | None => config::lan_ip().map(|ip| ip.to_string()).unwrap_or_else(|| "localhost".into()),
+            Some(h) => h.to_string(),
+        };
+        let fresh = fresh_setup;
+        tracing::info!("{} http://{host}:{http_port}{}", if fresh { "Open" } else { "Hearth is at" }, if fresh { " to set up Hearth" } else { "" });
+    }
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
             // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.

@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: phase 1 done (2026-11-29); phases 2–8 planned
+Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phases 5–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -294,12 +294,111 @@ You want:
      - the wizard's UI suite;
      - existing `hearth.toml` setups unchanged (all suites).
 
+   **Done, as built (2026-11-29):**
+   - **Config (`src/config.rs`):** `Config::resolve`.
+     - **Where the file comes from:** `--config` must exist; else `$HEARTH_CONFIG`,
+       `./hearth.toml` or `$HEARTH_DATA/hearth.toml`; else the defaults.
+     - **Every key also as `HEARTH_<KEY>`:** the value is parsed as TOML, else taken as text.
+       A unit test keeps the key list in step with the struct, and no existing `HEARTH_*`
+       variable collides.
+     - **The special variables:** `HEARTH_DATA` (data folder), `HEARTH_MUSIC` (`:`-separated),
+       `HEARTH_PORT`, `HEARTH_PLUGINS`.
+     - **The data folder:** `$HEARTH_DATA`, or `./data` when there's no file. A file keeps its
+       own `database` unless `HEARTH_DATA` is set, and a file without `database` keeps
+       `hearth.db`, so existing setups don't change.
+   - **The log at start:** the file, the variables used, the data folder, and "Open
+     http://<LAN ip>:<port> to set up Hearth" (or "Hearth is at …"). The LAN address comes from
+     a UDP socket's route; no packet is sent.
+   - **Music folders:** `Library` keeps the config folders plus the folders added in the app
+     (settings table `music_dirs_added`), and `music_dirs()` is their union for the scanner,
+     write-back and import.
+   - **`src/setup.rs`:**
+     - `GET /api/setup/state`;
+     - `POST /api/setup/done`;
+     - `PUT /api/setup/name` (settings `server_name`, used from the next start);
+     - `GET/PUT/DELETE /api/library/folders`: adding or removing scans now, or right after a
+       running scan;
+     - `GET /api/library/browse`: admins only, directory names only, below
+       `HEARTH_BROWSE_ROOTS` (default `/`), without hidden folders, `/proc`, `/sys`, `/dev` or
+       `/run`, with no `..` and absolute paths only.
+   - **When the wizard shows:** "done" means finished or skipped, or a config file with
+     `music_dirs` (existing installs and test servers), or a library with tracks.
+   - **Web app:**
+     - the wizard (`#/setup`: admin, music, name, speakers by name with nothing played, phones &
+       apps, done) opens by itself for admins on a fresh server, not in the kiosk or the
+       Android app;
+     - Settings → **Library** (folders, browser, scan now) and a minimal Settings → **About**
+       (version, open the setup).
+   - **Tests:**
+     - `setup` (31 checks): a no-config server started only with variables, from an empty
+       folder so it never sees the repo's `hearth.toml`, and silent through
+       `HEARTH_LOCAL_OUTPUTS=false` and the like;
+     - `setupgui` (21 checks);
+     - 3 config unit tests;
+     - `zones.mjs` updated for the two new tabs.
+   - **Decisions:**
+     - **The name applies from the next start:** network announcements use it.
+     - **A folder added in the app is watched for changes from the next start;** the periodic
+       rescan covers it until then.
+     - **The browser may show the whole filesystem by default (admins only).** The Docker image
+       limits it to `/music`.
+
 3. **Docker.**
    - `Dockerfile` (multi-stage, multi-arch), `docker-compose.yml`, `.dockerignore`, the bridge
      image, healthcheck, non-root.
    - `docs/install.md` (Docker part).
    - **Tests:** a local smoke test script (`tools/docker_smoke.sh`), later run by CI: build,
      start, status, scan of test music, plugins listed.
+
+   **Done, as built (2026-11-29):**
+   - **`Dockerfile`:**
+     - **Build stage:** Debian bookworm on the *build* platform, Rust 1.98.1 with the wasm32
+       and aarch64 targets. It cross-compiles `hearth` and `hearth-bridge` for `TARGETARCH`
+       (amd64 natively, arm64 with gcc-aarch64-linux-gnu, the same setup as
+       `tools/build_arm64.sh`) and strips them.
+     - **Plugins:** it builds the WASM backends of `plugins/knob` and `plugins/roomcorrection`
+       and collects the server's `web/`, `themes/` and the three bundled plugins.
+     - **`runtime`** (bookworm-slim): ca-certificates, curl, libasound2, pulseaudio-utils,
+       pipewire-bin, and the user `hearth` (uid/gid 1000, group audio).
+     - **Target `bridge`:** `hearth-bridge --state /data/state.json`, run as `hearth`.
+     - **Target `server`** (the default): plus libchromaprint-tools, libcdio-utils, cd-paranoia
+       and eject.
+       - Layout: `/opt/hearth`, with `HEARTH_DATA=/data`, `HEARTH_MUSIC=/music`,
+         `HEARTH_BROWSE_ROOTS=/music`, and plugins, themes, app and bridge builds below
+         `/data`.
+       - Ports 9330 and 9443, and a healthcheck on `/api/status`.
+     - **Plain `docker build`:** works without BuildKit/buildx, through `ARG BUILDPLATFORM`
+       and `TARGETARCH` defaults. With buildx, `--platform linux/amd64,linux/arm64` builds
+       both.
+   - **`contrib/docker/entrypoint.sh`:**
+     - copies the bundled plugins and themes into `/data` on each start; ones added or made
+       stay;
+     - gives a fresh `/data` to `hearth`;
+     - adds groups for passed-in `/dev/snd` and `/dev/sr*`;
+     - then runs the server as `hearth` with `setpriv`. With `user:` it runs as that user
+       directly.
+   - **`docker-compose.yml`:** host network (and why), `./data:/data`, music read-only at
+       `/music`, TZ, a commented https, devices and bridge service.
+   - **`.dockerignore`:** keeps out target/, .git/, your data, `hearth.toml`, built
+     `.wasm`, android/ and hardware/.
+   - **`docs/install.md`:** the Docker part, linked from docs/README.md.
+   - **Tests:** `tools/docker_smoke.sh`, all 11 checks passing:
+     - it builds unless an image is given, then runs the image with a mapped port (no host
+       network) and every device search and online lookup off, against generated test music;
+     - the server answers, 14 tracks are scanned, the three plugins are listed (two with WASM
+       backends), the web app is served, setup counts as done;
+     - "no config file", data folder `/data`, no ERROR lines in the log;
+     - it runs as `hearth` and owns its data, and the healthcheck turns healthy.
+   - **Image size:** server 355 MB. Most of that is pipewire-bin and libchromaprint-tools
+     with its FFmpeg libraries (the AcoustID/CD layer alone is 190 MB). The bridge image is
+     118 MB.
+   - **Not done here:**
+     - **arm64 image:** not built locally, because this machine has no buildx and no arm64
+       binfmt. The cross-compile path is the one `build_arm64.sh` already uses; CI (phase
+       5–6) builds it with buildx.
+     - **Spotify devices:** they need Chromium + Widevine and aren't in the image (noted in the
+       docs).
+     - **Knob firmware:** it's only bundled when built before the image (a CI step in phase 6).
 
 4. **Release archives.**
    - `tools/build_release.sh <arch>`: the bookworm build, plugins, the archive layout,

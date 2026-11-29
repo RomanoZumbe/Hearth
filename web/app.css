@@ -1890,3 +1890,27 @@ html.np-expanded .np-viz { padding: 0; }
 .ha-form input { width: 100%; }
 .ha-status { margin-top: 6px; }
 .ha-native { color: var(--text-2); margin-top: 2px; }
+
+/* release plan, phase 2: the first-run setup and the music folders */
+.setup-view { max-width: 820px; }
+.setup-view .view-head { display: flex; align-items: center; gap: 12px; }
+.setup-flame { width: 34px; height: 34px; fill: var(--accent); }
+.setup-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 4px 0 18px; counter-reset: step; }
+.setup-steps li { counter-increment: step; padding: 5px 12px; border-radius: var(--radius-pill); border: 1px solid var(--line); color: var(--text-3); font-size: calc(12.5px * var(--font-scale)); }
+.setup-steps li::before { content: counter(step) ". "; }
+.setup-steps li.past { color: var(--text-2); }
+.setup-steps li.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.setup-body { min-height: 240px; }
+.setup-body h2 { margin: 0 0 6px; }
+.setup-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.setup-form .rename-input { max-width: 280px; }
+.setup-err { color: var(--danger); min-height: 1.4em; }
+.setup-nav { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+.setup-list { line-height: 1.7; }
+.folder-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.folder-browser { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; max-width: 640px; background: var(--bg-raised); }
+.folder-here { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.folder-dirs { display: flex; flex-direction: column; max-height: 300px; overflow: auto; }
+.folder-dir { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: var(--radius-sm); cursor: pointer; }
+.folder-dir:hover { background: var(--bg-hover); }
+.folder-dir svg { width: 14px; height: 14px; color: var(--text-3); transform: rotate(-90deg); flex: none; }

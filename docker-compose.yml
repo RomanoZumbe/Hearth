@@ -1,0 +1,37 @@
+# Hearth with Docker Compose: `docker compose up -d`, then open http://<this machine>:9330.
+# The setup in the web app asks the rest (admin, name, …). See docs/install.md.
+services:
+  hearth:
+    image: ghcr.io/romanozumbe/hearth:latest
+    # or build it from this folder:
+    # build: .
+    container_name: hearth
+    # Speakers are found and reached on the local network (mDNS, SSDP, UDP broadcast) and Sonos
+    # speakers fetch their stream from Hearth: that needs the host's network.
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      # Hearth's data: database, covers, settings, plugins, certificates
+      - ./data:/data
+      # your music, read-only (subfolders are fine; more folders: mount them below /music)
+      - /path/to/your/music:/music:ro
+    environment:
+      - TZ=Europe/Berlin
+      # - HEARTH_NAME=Living room
+      # - HEARTH_PORT=9330
+      # - HEARTH_HTTPS_LISTEN=0.0.0.0:9443   # https for phones, this browser as a speaker, Spotify login
+    # Sound cards of this machine as speakers, and a CD drive for ripping:
+    # devices:
+    #   - /dev/snd
+    #   - /dev/sr0
+
+  # Optional: another machine's (or this one's) sound cards as a Hearth bridge.
+  # hearth-bridge:
+  #   image: ghcr.io/romanozumbe/hearth-bridge:latest
+  #   network_mode: host
+  #   restart: unless-stopped
+  #   devices:
+  #     - /dev/snd
+  #   volumes:
+  #     - ./bridge-data:/data
+  #   command: ["--name", "Kitchen"]

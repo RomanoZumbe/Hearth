@@ -1,0 +1,25 @@
+# What a Docker build doesn't need (and must not see: your data, your config)
+target/
+.git/
+.claude/
+**/node_modules/
+data/
+hearth.db
+hearth.db-*
+hearth.toml
+hearth.log*
+staging/
+tls/
+themes/custom-*
+plugin-data/
+plugin-cache/
+android/
+hardware/
+tests/ha/.venv/
+plugins/*/plugin.wasm
+examples/plugins/*/plugin.wasm
+tests/plugins/*/plugin.wasm
+plugins/knob/firmware/build/
+docs/images/
+*.img
+*.img.xz
