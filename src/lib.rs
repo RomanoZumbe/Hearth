@@ -31,6 +31,7 @@ pub mod endpoint;
 pub mod eq;
 pub mod eqassign;
 pub mod events;
+pub mod features;
 pub mod genres;
 pub mod homeassistant;
 pub mod hooks;

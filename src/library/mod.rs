@@ -8,6 +8,7 @@ pub mod drafts;
 pub mod edits;
 pub mod foryou;
 pub mod history;
+pub mod moods;
 pub mod origins;
 pub mod plays;
 pub mod query;
@@ -286,6 +287,7 @@ impl Library {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;
+        analysis::migrate(&conn)?;
         conn.execute_batch(drafts::SCHEMA)?;
         conn.execute_batch(origins::SCHEMA)?;
         for col in ["start_sample INTEGER", "end_sample INTEGER"] {

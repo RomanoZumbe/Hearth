@@ -162,6 +162,26 @@ Before new features (playback fine-tuning, automatic playlists, AI/MCP), you wan
   - **1.0.0:** if setup is easy enough by then; the release plan's phase 8 decision.
 - Tag it, then let the release workflow publish.
 
+### Added by later plans
+Plans built after this one was written append their checks here, and phase 1 folds them into
+`plan/acceptance.md`.
+
+#### Automatic playlists: sound features
+- **Automated:**
+  - unit tests `features::tests`, `moods::tests`, `library::query::tests`;
+  - the `soundfeatures` API suite: generated click tracks and chords, every search field,
+    re-analysis of older versions;
+  - `analysis`, `analysisgui`, `query`, `searchgui` unchanged.
+- **Manual (you):**
+  - after the background re-analysis (Settings → Library → Sound analysis shows "All … tracks
+    analysed"), open track details for 5–10 tracks whose tempo and key you know: are BPM and
+    key right? Note any half/double tempo errors.
+  - **Searches:** try `mood:calm`, `mood:energetic`, `mood:party`, `mood:melancholic` and
+    `energy:>80%`. Do the results feel right for your library?
+  - **Speed:** playback stays smooth on the server while the re-analysis runs.
+  - **A Pi server:** if you run one, the re-analysis there is slow but doesn't disturb
+    playback.
+
 ## Phases (each committed when you say so)
 
 0. **Housekeeping.** Save this plan as `plan/finalization.md`.
