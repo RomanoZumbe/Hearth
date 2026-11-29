@@ -104,8 +104,9 @@ check("…the title was never touched", meta(t1)["title"] == title1)
 # album metadata
 code, s2, _ = req("/api/suggestions", "POST", {"kind": "metadata", "target": {"kind": "album", "ids": [album["id"]]}, "changes": {"set": {"year": 1987}}}, cookie=uma)
 check("an album suggestion", code == 200, s2)
-code, b, _ = req(f"/api/suggestions/{s2['id']}/accept", "POST", cookie=uma)
-check("…a user with metadata rights accepts it: the album changes", code == 200 and wait(lambda: req(f"/api/albums/{album['id']}")[1].get("year") == 1987), (code, b))
+check("…a user without metadata rights may not accept it", req(f"/api/suggestions/{s2['id']}/accept", "POST", cookie=uma)[0] == 403)
+code, b, _ = req(f"/api/suggestions/{s2['id']}/accept", "POST", cookie=admin)
+check("…an admin accepts it: the album's tracks change (the album may get a new id)", code == 200 and wait(lambda: str(meta(t1).get("year")) == "1987"), (code, b, meta(t1)))
 
 # reject
 code, s3, _ = req("/api/suggestions", "POST", {"kind": "metadata", "target": {"kind": "track", "ids": [t1]}, "changes": {"set": {"title": "Nope"}}}, cookie=uma)

@@ -223,8 +223,8 @@ def login(name):
 
 uma, leo = login("Uma"), login("Leo")
 running(admin)
-status, _, _ = McpClient(URL).request("ping")
-check("with accounts: no token, no MCP (401)", status == 401, status)
+status, hdr, _ = McpClient(URL).request("ping")
+check("with accounts: no token, no MCP: 401 with a Bearer challenge", status == 401 and (hdr.get("www-authenticate") or "").startswith("Bearer"), (status, dict(hdr or {})))
 tok_uma = req("/api/me/tokens", "POST", {"label": "AI: Test"}, cookie=uma)[1]["token"]
 tok_leo = req("/api/me/tokens", "POST", {"label": "AI: Test"}, cookie=leo)[1]["token"]
 cu, cl = McpClient(URL, tok_uma, "Claude Test"), McpClient(URL, tok_leo, "Claude Test")
@@ -235,7 +235,7 @@ upl = r["structuredContent"]["playlist"] if not r["isError"] else {}
 owner = req(f"/api/playlists/{upl.get('id')}", cookie=uma)[1] if upl else None
 check("a tool acts as the token's person: Uma's playlist is hers", owner and (owner.get("owner") == ids["Uma"] or owner.get("playlist", {}).get("owner") == ids["Uma"]), (r, owner))
 r = cl.tool("play", {"zone": zone["id"], "query": "Tone"})
-check("…a listener's refusal comes back as the tool's error", r["isError"] and ("may not" in text_of(r) or "403" in text_of(r)), r)
+check("…a listener (not allowed to use the plugin by default) is refused at the door", r["isError"] and r.get("http") == 403 and "may not use the plugin" in json.dumps(r.get("body")), r)
 cu.tool("play", {"zone": zone["id"], "query": "Tone", "mode": "add"})
 act = json.dumps(req("/api/activity", cookie=admin)[1])
 check("…what Uma does shows as \"Uma via Claude Test\"", "Uma via Claude Test" in act, act[:400])
@@ -245,9 +245,9 @@ check("…a suggestion names its source", src == "Uma via Claude Test", src)
 outs = req("/api/outputs", cookie=admin)[1]
 o1 = next(o for o in outs if o["id"] == out)
 req("/api/zone-limits", "PUT", {"rules": [{"who": "role:user", "output": o1["id"], "max_volume": 30}]}, cookie=admin)
-r = cu.tool("set_volume", {"zone": zone["id"], "volume": 50})
+r = cu.tool("set_volume", {"zone": zone["id"], "volume": 55})
 check("…zone limits apply to the person (most 30)", r["isError"] and "30" in text_of(r), r)
 check("…within the limit: fine", not cu.tool("set_volume", {"zone": zone["id"], "volume": 25})["isError"])
-check("a guest-like call without a person is refused by the plugin", McpClient(URL, "not-a-token").request("ping")[0] in (401, 403))
+check("a wrong token: 401", McpClient(URL, "not-a-token").request("ping")[0] == 401)
 
 print(json.dumps({"ok": ok, "fail": fail}))

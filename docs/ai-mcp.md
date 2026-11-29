@@ -80,7 +80,9 @@ AI conversation agent for Assist use the Hearth tools.
 
 Hearth speaks MCP's Streamable HTTP transport (protocol revision 2025-06-18; 2025-03-26 is also
 accepted): POST one JSON-RPC message per request with `Authorization: Bearer <token>`. Answers
-are plain JSON; there are no server-sent event streams, so `GET` answers 405.
+are plain JSON; there are no server-sent event streams, so `GET` answers 405. Without a token,
+or with a wrong one, Hearth answers 401 with `WWW-Authenticate: Bearer`; a person whose role
+may not use the plugin (Users → Permissions) gets 403.
 
 ## Who the AI acts as
 

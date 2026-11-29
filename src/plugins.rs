@@ -952,6 +952,11 @@ impl Plugins {
 
     /// Whether `who` may call a plugin's routes: it is on, has routes, `who` may use it, and has
     /// the role its manifest asks for. Err: the status and why.
+    /// Whether a usable plugin's routes act as the person asking (`act_as_caller`).
+    pub fn acts_as_caller(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|f| Self::usable(&f, &self.row(id)).is_some_and(|m| m.act_as_caller))
+    }
+
     pub fn route_allowed(&self, id: &str, who: &Who) -> Result<(), (StatusCode, String)> {
         let nf = || (StatusCode::NOT_FOUND, format!("no plugin {id} with routes"));
         let f = self.get(id).ok_or_else(nf)?;
@@ -1177,6 +1182,13 @@ async fn plugin_route(
 ) -> Response {
     let fail = |code: StatusCode, msg: String| (code, Json(json!({ "error": msg }))).into_response();
     let Some(p) = s.plugins.as_ref() else { return fail(StatusCode::NOT_FOUND, "plugins are off".into()) };
+    // a plugin acting as the caller needs a person: without a login (or with a wrong token),
+    // 401 with a Bearer challenge, so API clients (MCP) know to ask for a token
+    if matches!(who, Who::Nobody | Who::Guest) && p.acts_as_caller(&id) {
+        let mut res = fail(StatusCode::UNAUTHORIZED, "log in with a person's Hearth API token (Authorization: Bearer)".into());
+        res.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, axum::http::HeaderValue::from_static("Bearer realm=\"Hearth\""));
+        return res;
+    }
     if let Err((code, msg)) = p.route_allowed(&id, &who) {
         return fail(code, msg);
     }
