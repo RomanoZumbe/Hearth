@@ -1,0 +1,209 @@
+# Plan: finalization of the current phase (check everything, fix, then the docs)
+
+Status: **planned** (2026-11-29)
+
+## Context
+A lot was built in a short time:
+- multi-user;
+- Spotify Connect;
+- the plugin system with Milkdrop, the knob and room correction;
+- Home Assistant;
+- announcements;
+- release tooling, Docker, CI;
+- many smaller things.
+
+Before new features (playback fine-tuning, automatic playlists, AI/MCP), you want to:
+1. **check as many features as possible**: automatically where possible, by hand where
+   not;
+2. go through them **one by one**;
+3. **fix** what's wrong;
+4. **then check that the docs are correct and up to date.**
+
+**Already in place to build on:**
+- **Tests:** `tests/run.sh` with ~175 API and jsdom UI suites against test servers with silent
+  fake devices, plus unit tests, plus a `local` group (arm64 under qemu, `groupsync`, `cast`).
+- **CI on GitHub:** the fast suites in 5 shards plus Docker suites on every push.
+- **Docker and install checks:** `tools/docker_smoke.sh`, `tools/test_install.sh`.
+- **Hardware and app checks:**
+  - the knob's `tools/knob/test_device.py` (needs the knob on this PC);
+  - the Android unit tests, plus instrumented tests on the **emulator** only;
+  - the HA test harness suites.
+- **Docs:** 22 user guides + `docs/plugins/` author guides + README; a link checker script
+  used by the docs agents.
+- **Your real setup:**
+  - the server on this PC;
+  - three Sonos S1 speakers (Esszimmer, Esszimmer 2, Wohnzimmer);
+  - the KellerHifi Pi bridge with a HiFiBerry and the knob;
+  - the blade bridge (PC, system audio);
+  - a second account (Benny);
+  - the Android phone;
+  - the music share.
+
+**Ground rules for this plan:**
+- **Silent automated tests.** Real speakers are only used in manual checks that **you** run,
+  at a volume you choose; I never play on or change the volume of the Sonos speakers.
+- **adb only against the emulator.** The phone is checked by you.
+- **Nothing on KellerHifi or blade changes without your OK.**
+
+## Design
+
+### The checklist (one place, one line per feature)
+- **`plan/acceptance.md`** lists every feature, grouped by area (library, search, playback,
+  zones/grouping, speakers by kind, bridges, Pi image and kiosk, Android, browser speaker,
+  inputs/recording/ripping/Review, metadata/covers/tags, history/reports, EQ, room
+  correction, users and permissions, party/sessions/activity/change log, themes/layout,
+  plugins (system, Milkdrop, knob, room correction plugin, built-ins), Spotify, Home
+  Assistant, announcements, setup/Docker/install/releases/updates, API/config).
+- **Each line:**
+  - **How it's checked:** an automated suite name, a new automated check, or a manual step
+    list.
+  - **Status:** open / passed / failed → fix / passed after fix / not applicable for you.
+  - **Notes:** the commit that fixed it, the regression test added.
+- **Built from:** the docs (every section is a feature), the plans' "Done, as built" notes and
+  the route list in `src/api.rs`, so nothing is forgotten.
+- **Optional:** if you like, the same checklist as an interactive page to tick off on your
+  phone while you test. Its state lives in the page, and I copy results back into the file.
+
+### Automated where possible
+- **The full local run,** everything including the `local` group:
+  - arm64 suites under qemu, if they run (the hang seen earlier is investigated);
+  - `groupsync`, `cast`;
+  - the HA suites with their venv;
+  - the knob protocol tests, Docker smoke, the install test, Android unit tests.
+  - CI must be green on main.
+- **New automated checks for gaps:**
+  - **Every page and tab renders:** a crawler in a real headless browser (the `layoutshots`
+    Docker browser) opens every route and every Settings tab, for an admin, a user, a listener
+    and a guest. It fails on JS errors, failed requests, or a page that shows the error
+    screen. jsdom suites can't catch real-browser problems.
+  - **Main flows end to end in the real browser:**
+    1. first-run wizard;
+    2. log in;
+    3. browse;
+    4. play an album on a virtual speaker;
+    5. group two speakers;
+    6. change EQ;
+    7. create a playlist;
+    8. open Review;
+    9. switch a plugin on;
+    10. log out.
+  - **API and docs agree:** a script compares `docs/api.md` rows with the routes registered in
+    `src/api.rs` and the plugin routes, and `docs/configuration.md` with the config keys and
+    `HEARTH_*` variables. It runs in CI.
+  - **Permissions matrix:** every route is called as each role, and the result is compared with
+    the permission table: allowed, refused, or limited.
+  - **Upgrade path:** start the previous release's database (taken from the `0.9.0-rc.1` build or
+    a git tag) with the new server. Migrations run, nothing is lost, and old settings still
+    apply.
+  - **Long run:** a 2–4 hour soak test on virtual outputs with grouping changes, skips, EQ
+    changes, plugin events and the knob fake. It watches memory, threads, file handles and
+    dropouts for leaks.
+  - **Release artifacts:** download the rc's assets, verify the checksums and attestations,
+    install the archive in a clean container, pull and run the image.
+
+### Manual where needed (one by one, guided)
+- **Each manual check is a short guided session:**
+  1. I give exact steps and the expected result;
+  2. you do it;
+  3. you tell me what happened;
+  4. I look at the logs meanwhile;
+  5. if something's off, I fix it with a regression test, and we re-check.
+- **Proposed order,** most-used first:
+  1. **Everyday listening:** browse and play on Sonos (one, then grouped), the Sonos watchdog
+     during Wi-Fi trouble, volume and EQ by ear (at your volume), queue editing.
+  2. **The bridges:** KellerHifi (HiFiBerry playback, updates from the server, screen if
+     attached) and blade (system audio capture with the playing title).
+  3. **The knob on KellerHifi:** volume, VU, now playing, menus, kiosk navigation if a screen is
+     attached, the firmware update button (only if a newer firmware exists).
+  4. **Android:** the app on your phone (zones, now playing, notification, widget, "your song is
+     up next" in a shared zone, phone as a speaker).
+  5. **Multi-user with Benny:** logins, permissions, zone limits, party mode, listening together,
+     activity, change log with undo.
+  6. **Inputs, recording, CD ripping, Review:** if you have a CD drive and a line-in source.
+  7. **Room correction:** a real measurement with your phone's browser mic or a USB mic, then
+     apply and hear the difference. Optional.
+  8. **Milkdrop:** rendering on your screen, as a view and as the Now Playing background, with
+     the community presets.
+  9. **Home Assistant:** only if you use it: the integration via HACS, players, the media
+     browser, announcements via TTS, HA players as outputs.
+  10. **Spotify:** the real-account check (Spotify plan phase 1), if you want to do it now.
+  11. **Installing fresh:** Docker on another machine, or a VM, from the README alone. Plus the
+      release downloads.
+  12. **Kiosk and Pi image:** only if you want to flash a card now. Otherwise it stays "covered
+      by automated checks".
+- **Not applicable:** areas you don't use (e.g. HA, CD) are marked "not applicable", not
+  failed.
+
+### Fixing
+- **Every failure gets:** a line in the checklist, a fix commit, a regression test (automated
+  where possible) and a re-check.
+- **Small fixes** happen straight away. Bigger ones get a short note in the checklist with a
+  proposal, and wait for your decision.
+- **CI stays green** after every fix. A full local run happens after each area.
+
+### Docs (after everything is tested)
+- **Walk through every doc page as a user** against the now-verified behaviour:
+  - steps work as written;
+  - screenshots match the current UI, retaken from a throwaway server with demo data where
+    they're stale (no private data);
+  - options, defaults and limits are correct;
+  - "Not built yet" is accurate.
+- **Automated doc checks** (in CI): links and anchors, every image used, the API and config
+  parity script from above.
+- **README:** the quick start is tried on a fresh machine (Docker), feature list and docs table
+  checked.
+- **CHANGELOG:** the "Unreleased" section reviewed into readable release notes for the next
+  version.
+
+### Finish
+- **When the checklist is green** (or "not applicable"/accepted) and the docs pass: decide the
+  version.
+  - **0.9.0:** the first real release.
+  - **1.0.0:** if setup is easy enough by then; the release plan's phase 8 decision.
+- Tag it, then let the release workflow publish.
+
+## Phases (each committed when you say so)
+
+0. **Housekeeping.** Save this plan as `plan/finalization.md`.
+
+1. **Inventory.**
+   - `plan/acceptance.md` with every feature, grouped by area, mapped to existing suites, and
+     marked automated / needs a new check / manual.
+   - Optional: the interactive checklist page.
+
+2. **Automated sweep.**
+   - The full local run including the `local` group (arm64 hang investigated).
+   - The HA, knob protocol, Docker, install and Android unit checks. CI green.
+   - Results recorded per line; failures fixed with regression tests.
+
+3. **New automated checks.**
+   - The real-browser crawler (every page and tab, four roles) and main-flow tests.
+   - API and config parity in CI, the permissions matrix, the upgrade path, the release
+     artifact check.
+   - The soak test (run once, results recorded; not in CI).
+   - Everything they find gets fixed.
+
+4. **Manual checks, one by one with you,** in the order above. Fixes and re-checks as they
+   come. This phase takes as long as it takes: one area per session.
+
+5. **Docs pass.** Every page walked through, stale screenshots retaken, automated doc checks
+   in CI, the README quick start on a fresh machine, CHANGELOG release notes.
+
+6. **Release decision.** The checklist reviewed, the version chosen, tagged, published
+   (release plan phase 8 folds in here).
+
+## Critical files
+- **New:**
+  - `plan/acceptance.md`;
+  - `tests/e2e/` (real-browser crawler and flows, run like `layoutshots`);
+  - `tools/check_api_docs.py`, `tools/check_config_docs.py`, `tools/soak.sh`,
+    `tools/check_release.sh`;
+  - `tests/api/permmatrix.py`, `tests/api/upgrade.py`.
+- **Changed:** whatever the checks find; `docs/*`; `CHANGELOG.md`; `.github/workflows/ci.yml`
+  (the parity checks, the crawler if it fits in CI time).
+
+## Verification
+- **Automated:** the checklist itself is the record. Every line ends passed, passed after fix,
+  or not applicable, with the test or the manual result noted.
+- **Silent only:** automated tests stay silent and on fake devices.
+- **Manual:** checks use your real devices at your volume, and only when you run them.
