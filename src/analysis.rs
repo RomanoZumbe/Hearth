@@ -8,6 +8,8 @@
 //!   range per EBU Tech 3342 (3 s short-term windows, −20 LU relative gate, 10th–95th
 //!   percentile). Sample peak and true peak (4× oversampling, windowed-sinc interpolation).
 //! * Leading/trailing silence: first/last frame above −60 dBFS.
+//! * Sound features (version 3): tempo, energy, danceability, brightness, key, acousticness
+//!   (`crate::features`), from the mono mix.
 //!
 //! The analyzer is streaming (`push` decoded chunks, then `finish`), so it never holds a whole
 //! track in memory beyond small per-block summaries.
@@ -17,8 +19,12 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-/// 2: loudness (RMS) per point instead of the peak, which sits near 0 dBFS in most modern masters.
-pub const VERSION: u8 = 2;
+/// The analysis version: tracks analysed with an older one are analysed again in the
+/// background. 2: waveform loudness (RMS) per point; 3: sound features.
+pub const VERSION: u8 = 3;
+/// The waveform blob's own format version (its first byte): 2 = loudness (RMS) per point
+/// instead of the peak, which sits near 0 dBFS in most modern masters.
+pub const WAVEFORM_VERSION: u8 = 2;
 pub const POINTS: usize = 1000;
 const SILENCE: f32 = 0.001; // −60 dBFS
 
@@ -38,6 +44,8 @@ pub struct Analysis {
     pub silence_start_ms: i64,
     pub silence_end_ms: i64,
     pub duration_ms: i64,
+    /// Tempo, energy, key …; `None` for very short or silent tracks.
+    pub features: Option<crate::features::Features>,
 }
 
 /// Biquad (direct form I) used for the K-weighting stages.
@@ -155,6 +163,7 @@ pub struct Analyzer {
     frames: u64,
     first_loud: Option<u64>,
     last_loud: Option<u64>,
+    features: crate::features::FeatureExtractor,
 }
 
 impl Analyzer {
@@ -186,6 +195,7 @@ impl Analyzer {
             frames: 0,
             first_loud: None,
             last_loud: None,
+            features: crate::features::FeatureExtractor::new(rate),
         }
     }
 
@@ -205,6 +215,7 @@ impl Analyzer {
                 self.true_peak.push(c, v);
             }
             mono /= ch as f32;
+            self.features.push(mono);
             self.peak = self.peak.max(fpeak);
             if fpeak > SILENCE {
                 self.first_loud.get_or_insert(self.frames);
@@ -263,7 +274,9 @@ impl Analyzer {
             pct(0.95) - pct(0.10)
         });
         let waveform = waveform_bytes(&self.wf, self.wf_len);
-        let ms = |f: u64| (f as f64 * 1000.0 / self.rate as f64).round() as i64;
+        let rate = self.rate;
+        let ms = |f: u64| (f as f64 * 1000.0 / rate as f64).round() as i64;
+        let features = self.features.finish();
         Analysis {
             waveform,
             lufs,
@@ -273,6 +286,7 @@ impl Analyzer {
             silence_start_ms: self.first_loud.map_or(0, ms),
             silence_end_ms: self.last_loud.map_or(0, |f| ms(f + 1)),
             duration_ms: ms(self.frames),
+            features,
         }
     }
 }
@@ -282,7 +296,7 @@ impl Analyzer {
 /// (clients scale it per track for contrast); brightness is the share of energy above ~4 kHz.
 fn waveform_bytes(blocks: &[(f32, f64, f64)], block_len: usize) -> Vec<u8> {
     let mut out = vec![0u8; 1 + 2 * POINTS];
-    out[0] = VERSION;
+    out[0] = WAVEFORM_VERSION;
     if blocks.is_empty() {
         return out;
     }
@@ -312,7 +326,17 @@ pub fn analyze_file(path: &Path) -> Result<Analysis> {
         let a = an.get_or_insert_with(|| Analyzer::new(chunk.format.rate, chunk.format.channels as usize));
         a.push(chunk.samples);
     }
-    Ok(an.map(Analyzer::finish).unwrap_or(Analysis { waveform: waveform_bytes(&[], 1), lufs: None, lra: None, peak: 0.0, true_peak: 0.0, silence_start_ms: 0, silence_end_ms: 0, duration_ms: 0 }))
+    Ok(an.map(Analyzer::finish).unwrap_or(Analysis {
+        waveform: waveform_bytes(&[], 1),
+        lufs: None,
+        lra: None,
+        peak: 0.0,
+        true_peak: 0.0,
+        silence_start_ms: 0,
+        silence_end_ms: 0,
+        duration_ms: 0,
+        features: None,
+    }))
 }
 
 /// Background worker: analyses tracks without a current analysis, one at a time, paced.
@@ -320,9 +344,16 @@ pub fn start(lib: std::sync::Arc<crate::library::Library>, events: crate::events
     std::thread::Builder::new()
         .name("analysis".into())
         .spawn(move || {
-            // Let the startup scan and lookups go first.
-            std::thread::sleep(std::time::Duration::from_secs(10));
+            // Let the startup scan and lookups go first (tests: HEARTH_ANALYSIS_IDLE_SECS).
+            let first = std::env::var("HEARTH_ANALYSIS_IDLE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(10u64).min(10);
+            std::thread::sleep(std::time::Duration::from_secs(first));
             let mut announced = false;
+            // moods are relative to the library: refresh them for what's already analysed
+            if let Err(e) = lib.recompute_moods() {
+                tracing::warn!("moods: {e:#}");
+            }
+            // On small machines (a Pi) analysis takes at most about half of one core.
+            let small = std::thread::available_parallelism().map_or(true, |n| n.get() <= 4);
             loop {
                 let tasks = lib.tracks_needing_analysis(20).unwrap_or_default();
                 if tasks.is_empty() {
@@ -330,7 +361,9 @@ pub fn start(lib: std::sync::Arc<crate::library::Library>, events: crate::events
                         tracing::info!("audio analysis: library complete");
                         announced = false;
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(60));
+                    // (tests shorten the idle wait with HEARTH_ANALYSIS_IDLE_SECS)
+                    let idle = std::env::var("HEARTH_ANALYSIS_IDLE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+                    std::thread::sleep(std::time::Duration::from_secs(idle));
                     continue;
                 }
                 if !announced {
@@ -340,6 +373,7 @@ pub fn start(lib: std::sync::Arc<crate::library::Library>, events: crate::events
                     announced = true;
                 }
                 for t in tasks {
+                    let started = std::time::Instant::now();
                     let result = analyze_file(&t.path);
                     if let Err(e) = &result {
                         tracing::debug!("analysis of {} failed: {e:#}", t.path.display());
@@ -351,7 +385,11 @@ pub fn start(lib: std::sync::Arc<crate::library::Library>, events: crate::events
                         Err(e) => tracing::warn!("storing analysis failed: {e:#}"),
                     }
                     // Stay in the background: playback and the UI come first.
-                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    let pause = if small { started.elapsed().max(std::time::Duration::from_millis(30)) } else { std::time::Duration::from_millis(30) };
+                    std::thread::sleep(pause);
+                }
+                if let Err(e) = lib.recompute_moods() {
+                    tracing::warn!("moods: {e:#}");
                 }
             }
         })
@@ -448,7 +486,7 @@ mod tests {
         let mut a = Analyzer::new(rate, 2);
         a.push(&v);
         let w = a.finish().waveform;
-        assert_eq!((w.len(), w[0]), (2001, VERSION));
+        assert_eq!((w.len(), w[0]), (2001, WAVEFORM_VERSION));
         let (peak, bright) = (&w[1..1001], &w[1001..]);
         // A sine's RMS is 3 dB below its peak: (60−27)/60·255 = 140, (60−6)/60·255 = 230.
         assert!((peak[250] as i32 - 140).abs() <= 3, "−24 dB peak → {}", peak[250]);
@@ -463,6 +501,12 @@ mod tests {
         for p in std::env::var("HEARTH_ANALYSIS_BENCH").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
             let t = std::time::Instant::now();
             let r = analyze_file(std::path::Path::new(p)).unwrap();
+            if let Some(f) = &r.features {
+                println!(
+                    "  features: {:?} BPM ({:.2}), key {:?} ({:.2}), energy {:.2}, dance {:.2}, bright {:.2}, acoustic {:.2}",
+                    f.bpm, f.bpm_confidence, f.key_name, f.key_confidence, f.energy, f.danceability, f.brightness, f.acousticness
+                );
+            }
             println!(
                 "{:.2}s for {:.0}s audio: {:.1} LUFS, LRA {:.1}, peak {:.3}, true peak {:.3}, silence {}..{} ms | {}",
                 t.elapsed().as_secs_f64(),

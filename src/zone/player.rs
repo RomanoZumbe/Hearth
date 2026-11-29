@@ -18,32 +18,14 @@ use crate::output::{Output, Sink};
 /// How far ahead of its play time audio may be sent to sinks, beyond the lead time.
 const AHEAD_NS: i64 = 500_000_000;
 
-/// Write-ahead for zones made only of network speakers that buffer on their own (UPnP/Sonos,
-/// MPD, Cast): they then hold this much audio and ride out Wi-Fi stalls (`network_buffer_ms`).
-static DEVICE_AHEAD_NS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8_000_000_000);
-
-pub fn set_network_buffer_ms(ms: u64) {
-    DEVICE_AHEAD_NS.store((ms.min(60_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Write-ahead for zones made only of browsers (`browser_buffer_ms`): a background tab gets
-/// less time, so it holds more audio.
-static BROWSER_AHEAD_NS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(3_000_000_000);
-
-pub fn set_browser_buffer_ms(ms: u64) {
-    BROWSER_AHEAD_NS.store((ms.min(30_000) as i64 * 1_000_000).max(AHEAD_NS), std::sync::atomic::Ordering::Relaxed);
-}
-
-/// How far ahead of play time an output takes audio: network speakers that buffer on their
-/// own as much as `network_buffer_ms`, browsers `browser_buffer_ms`, everything else 0.5 s.
+/// How far ahead of play time an output takes audio: network speakers and browsers as much as
+/// their buffer setting says (`crate::buffering`; "balanced" is `network_buffer_ms` /
+/// `browser_buffer_ms`), Hearth's own outputs 0.5 s beyond the zone's lead.
 fn output_ahead_ns(o: &Output) -> i64 {
-    use std::sync::atomic::Ordering::Relaxed;
-    if !o.synced {
-        DEVICE_AHEAD_NS.load(Relaxed)
-    } else if o.kind == crate::output::OutputKind::Browser {
-        BROWSER_AHEAD_NS.load(Relaxed)
-    } else {
-        AHEAD_NS
+    match crate::buffering::class_of(o) {
+        crate::buffering::Class::Hearth => AHEAD_NS,
+        crate::buffering::Class::Network => (crate::buffering::buffer_ms(o).min(60_000) as i64 * 1_000_000).max(AHEAD_NS),
+        crate::buffering::Class::Browser => (crate::buffering::buffer_ms(o).min(30_000) as i64 * 1_000_000).max(AHEAD_NS),
     }
 }
 
@@ -82,6 +64,23 @@ struct OpenSink {
     /// The announcement this output is mixing in: (clip id, its start on this output). A
     /// buffering device that got the request late starts it later than Hearth's own outputs.
     ann: Option<(u64, i64)>,
+    /// The peak limiter at the end of the chain (`crate::correction::limiter`) with the rate and
+    /// channels it was made for. Its 2 ms lookahead is a delay every output has, so a group's
+    /// speakers stay in step.
+    limiter: Option<(u32, usize, crate::correction::limiter::Limiter)>,
+    /// Whether something before the limiter can exceed full scale (only then it works), and
+    /// the EQ/correction versions that was worked out for.
+    armed: (bool, (u64, bool, u64, u64)),
+    /// What the limiter did since the stream started: (frames, frames limited, deepest dB).
+    lim_stats: (f64, f64, f64),
+}
+
+/// Can the chain before the limiter make a peak louder than full scale? Its EQs' and the
+/// correction's largest gain (preamp or headroom plus the largest boost) above 0 dB.
+fn chain_can_exceed(speaker: Option<&crate::eq::EqSettings>, item: Option<&crate::eq::EqSettings>, corr: Option<&crate::correction::Correction>, rate: f64) -> bool {
+    let eq = |e: Option<&crate::eq::EqSettings>| e.filter(|e| e.is_active()).map_or(0.0, |e| e.max_gain_db(rate));
+    let c = corr.filter(|c| c.is_active()).map_or(0.0, |c| c.max_gain_db(rate));
+    eq(speaker) + eq(item) + c > 0.01
 }
 
 /// The filters before an album/track EQ change, faded out over `left` frames so it doesn't click.
@@ -255,8 +254,23 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
     let eq_changed = was != (s.eq.active(), s.item_eq.active()) || s.chain.version() != corr_version;
     let corr = s.output.correction();
     s.chain.update(corr_version, corr.as_deref(), fmt.rate, ch);
+    // the limiter: armed only while something before it can exceed full scale
+    let akey = (key.0, replace, key.2, corr_version);
+    if s.armed.1 != akey {
+        s.armed = (chain_can_exceed(speaker_eq.as_deref(), ie.map(|e| &e.eq), corr.as_deref(), fmt.rate as f64), akey);
+    }
+    let armed = s.armed.0 || ann.is_some();
+    if s.limiter.as_ref().is_none_or(|(r, c, _)| *r != fmt.rate || *c != ch) {
+        s.limiter = Some((fmt.rate, ch, crate::correction::limiter::Limiter::new(fmt.rate, ch)));
+    }
     let (clipped, res) = if gain == 1.0 && !s.eq.active() && !s.item_eq.active() && s.xfade.is_none() && !s.chain.active() && ann.is_none() {
-        (pcm.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, pcm))
+        // nothing changes the samples: only the limiter's delay (unarmed, bit-exact)
+        scaled.clear();
+        scaled.extend_from_slice(pcm);
+        if let Some((_, _, l)) = s.limiter.as_mut() {
+            l.process(scaled, false);
+        }
+        (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     } else {
         scaled.clear();
         scaled.extend(pcm.iter().map(|x| x * gain));
@@ -290,8 +304,12 @@ fn write_to(s: &mut OpenSink, play_at: i64, delay: i64, pcm: &[f32], fmt: Format
         if let Some((c, start, g)) = ann {
             crate::announcements::mix(c, start, ref_at, fmt.rate, ch, scaled, g);
         }
-        // the room correction and speaker setup, then clipping is judged on what the device gets
+        // the room correction and speaker setup, then the peak limiter; clipping is judged on
+        // what the device gets
         s.chain.process(scaled);
+        if let Some((_, _, l)) = s.limiter.as_mut() {
+            l.process(scaled, armed);
+        }
         (scaled.iter().any(|x| x.abs() > 1.0), s.sink.write(play_at, scaled))
     };
     if clipped {
@@ -389,6 +407,8 @@ pub(super) struct Player {
     path_emitted: Instant,
     /// Playback (re)started: reset the outputs' dropout totals.
     health_reset: bool,
+    /// When the outputs' counters were last read while playing (Auto buffers count stable time).
+    health_tick: Option<Instant>,
     /// The queue changed after later tracks were already decoded: at this clock time (the end
     /// of the last still-valid track, as heard), start a fresh stream at the given index
     /// (`None`: the queue ends there).
@@ -453,6 +473,7 @@ impl Player {
             path_checked: Instant::now(),
             path_emitted: Instant::now(),
             health_reset: false,
+            health_tick: None,
             last_emit: Instant::now(),
             priming: None,
             sync_lock: None,
@@ -560,6 +581,9 @@ impl Player {
                     chain: crate::correction::Chain::new(),
                     health: Default::default(),
                     held: VecDeque::new(),
+                    limiter: None,
+                    armed: (false, (u64::MAX, false, u64::MAX, u64::MAX)),
+                    lim_stats: (0.0, 0.0, 0.0),
                     base_delay: None,
                     slip: 0,
                     ann: None,
@@ -910,8 +934,11 @@ impl Player {
     }
 
     fn reset_stream(&mut self) {
+        self.health_tick = None;
         for s in &mut self.sinks {
             s.held.clear();
+            s.limiter = None;
+            s.lim_stats = (0.0, 0.0, 0.0);
             s.base_delay = None;
             s.slip = 0;
             s.sink.flush();
@@ -1087,6 +1114,9 @@ impl Player {
     fn update_health(&mut self) {
         let now = Instant::now();
         let reset = std::mem::take(&mut self.health_reset);
+        // wall-clock playing time since the last look, for Auto buffers (crate::buffering)
+        let played_s = self.health_tick.map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(5.0));
+        self.health_tick = Some(now);
         for s in &mut self.sinks {
             let st = s.sink.stats();
             let h = &mut s.health;
@@ -1107,8 +1137,20 @@ impl Player {
             h.acc.dropouts += dd;
             h.acc.dropout_ms += dms;
             h.acc.interruptions += di;
+            if let Some((_, _, l)) = s.limiter.as_mut() {
+                let (f, lim, db) = l.take_stats();
+                s.lim_stats.0 += f as f64;
+                s.lim_stats.1 += lim as f64;
+                if lim > 0 {
+                    s.lim_stats.2 = s.lim_stats.2.min(db);
+                }
+            }
+            let h = &mut s.health;
             if dd > 0 || di > 0 {
                 h.window.push_back((now, dd, di));
+                crate::buffering::note_dropouts(&s.output, (dd + di).min(u32::MAX as u64) as u32);
+            } else if played_s > 0.0 {
+                crate::buffering::note_stable(&s.output, played_s);
             }
             while h.window.front().is_some_and(|(t, _, _)| now.duration_since(*t) > Duration::from_secs(30)) {
                 h.window.pop_front();
@@ -1310,9 +1352,23 @@ impl Player {
             }
             let browser = o.kind == crate::output::OutputKind::Browser;
             let ahead = output_ahead_ns(o).min(ahead);
+            // the peak limiter at the end of the chain, when it is armed
+            if s.armed.0 {
+                let (frames, limited, db) = s.lim_stats;
+                let detail = if limited > 0.0 && frames > 0.0 {
+                    format!("caught peaks {:.1} % of the time, at most {db:.1} dB", 100.0 * limited / frames)
+                } else {
+                    "ready: nothing over −1 dBTP so far".to_string()
+                };
+                steps.push(Step::new("limiter", None, "Peak limiter").detail(detail));
+            }
+            // the buffer setting (crate::buffering): its mode and how late volume and EQ changes
+            // are heard
             if (!o.synced || browser) && ahead > AHEAD_NS {
                 let why = if browser { "so the browser keeps playing when its tab is in the background" } else { "the speaker's buffer rides out Wi-Fi hiccups" };
-                steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail(why));
+                steps.push(Step::new("buffer", None, format!("Sent up to {:.0} s ahead", ahead as f64 / 1e9)).detail(format!("{why} · {}", crate::buffering::path_detail(o))));
+            } else if o.synced && !browser {
+                steps.push(Step::new("buffer", None, "Buffer").detail(crate::buffering::path_detail(o)));
             }
             let kind = match o.kind {
                 crate::output::OutputKind::Local => "Sound card",
@@ -1486,6 +1542,23 @@ impl Player {
 
     fn play_time(&self, frame: u64) -> Option<i64> {
         Some(self.stream_start? + clock::frames_to_ns(frame, self.format?.rate))
+    }
+
+    /// The zone's lead (decode to playback) for the stream that starts now: the largest buffer
+    /// setting among its Hearth outputs (`crate::buffering`), else the config's `lead_ms`. Only
+    /// changed when a stream starts, so a playing stream never shifts.
+    fn refresh_lead(&mut self) {
+        let lead_ms = self
+            .sinks
+            .iter()
+            .filter(|s| !s.failed && crate::buffering::class_of(&s.output) == crate::buffering::Class::Hearth)
+            .map(|s| crate::buffering::buffer_ms(&s.output))
+            .max()
+            .unwrap_or_else(|| crate::buffering::balanced_ms(crate::buffering::Class::Hearth));
+        self.lead_ns = lead_ms as i64 * 1_000_000;
+        if let Some(st) = self.state.lock().stream.as_mut() {
+            st.lead_ms = lead_ms;
+        }
     }
 
     /// How far ahead of play time the zone decodes: as far as its most patient output wants
@@ -1714,6 +1787,7 @@ impl Player {
             }
             self.format = Some(fmt);
         }
+        self.refresh_lead();
         let start = clock::now_ns() + self.lead_ns;
         self.stream_start = Some(start);
         self.written = 0;
@@ -2049,16 +2123,17 @@ impl Player {
             }
             self.segments.clear();
             let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
-            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
+            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect, lead_ms: (self.lead_ns / 1_000_000) as u64 });
             self.emit_zone();
         } else if self.state.lock().stream.is_none() {
             // Playing again after a stop in the same format: the outputs are still set up, but
             // the stop cleared what the zone reports (the player bar's quality chain needs it).
             let bit_perfect = self.sinks.iter().filter(|s| !s.failed).all(|s| s.sink.bit_perfect() && !s.eq.active());
-            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect });
+            self.state.lock().stream = Some(StreamInfo { sample_rate: fmt.rate, channels: fmt.channels, bit_perfect, lead_ms: (self.lead_ns / 1_000_000) as u64 });
             self.emit_zone();
         }
         if self.stream_start.is_none() {
+            self.refresh_lead();
             self.stream_start = Some(clock::now_ns() + self.lead_ns);
             self.sync_lock = None;
             self.priming = self.wants_priming().then(|| Prime { deadline: clock::now_ns() + PRIME_TIMEOUT_NS });

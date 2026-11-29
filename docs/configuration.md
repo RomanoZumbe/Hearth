@@ -159,9 +159,9 @@ browser whose sound Hearth captures.
 | Option | Default | What it does |
 |---|---|---|
 | `endpoint_port` | `9331` | TCP port for [bridges](bridges.md), the Android app and browser speakers. Discovery answers on UDP 9332. `0` switches both off. |
-| `lead_ms` | `400` | Time from decoding to playing. Raise it if bridges on Wi-Fi drop out. |
-| `network_buffer_ms` | `8000` | Zones of network speakers only (Sonos/UPnP, MPD, Cast) get this much audio ahead, so the speakers' own buffers ride out Wi-Fi stalls. EQ changes on them are heard this much later. |
-| `browser_buffer_ms` | `3000` | Zones of browsers only get this much audio ahead, so a background tab doesn't run dry. |
+| `lead_ms` | `400` | Time from decoding to playing for Hearth's own outputs: their "Balanced" buffer. Each speaker can choose another in Settings → Devices ([buffer per speaker](speakers.md#buffer-per-speaker)). |
+| `network_buffer_ms` | `8000` | The "Balanced" buffer of network speakers (Sonos/UPnP, MPD, Cast): this much audio ahead, so their own buffers ride out Wi-Fi stalls. EQ changes on them are heard this much later. |
+| `browser_buffer_ms` | `3000` | The "Balanced" buffer of browsers, so a background tab doesn't run dry. |
 | `bridge_builds` | `"target/bridge-builds"` | Folder with bridge builds offered as updates ([bridges](bridges.md#updates)). `tools/publish_bridge.sh` fills it. |
 | `app_dir` | `"android/app/build/outputs/apk/debug"` | Folder with the Android APK the app's update check offers ([Android app](android.md)). |
 

@@ -1,6 +1,6 @@
 # Plan: playback fine-tuning (delay per speaker, loudness-matched EQ)
 
-Status: **planned** (2026-11-29)
+Status: **done** (2026-11-29), phases 1–5
 
 ## Context
 From your list of ideas (cluster B), two things:
@@ -158,6 +158,36 @@ From your list of ideas (cluster B), two things:
      - UI suite.
      - Silent fake devices only.
 
+   **Done, as built:**
+   - **The check of today's behaviour (mixed zones):** `lead_ms` was zone-wide: every stream
+     started `lead_ms` after decoding, for every output. `network_buffer_ms` and
+     `browser_buffer_ms` were already *per output*: each output has its own hold queue
+     (`held`) and gets a chunk `output_ahead_ns` before it plays: Hearth outputs lead + 0.5 s,
+     network speakers their 8 s, browsers 3 s. So a mixed zone already gave each output its own
+     write-ahead; only the lead is shared. The defaults keep exactly that (Balanced = the config
+     values).
+   - `src/buffering.rs`: the classes (Hearth / Network / Browser), the presets table, Custom
+     with per-class limits, the settings stored per output in the settings table (`buffers`),
+     words for the popover and the signal path (reaction time: Hearth buffer + 0.5 s, network
+     and browser their buffer).
+   - **The zone rule:** the lead is the largest buffer among the zone's working Hearth outputs
+     (grouping takes the largest, ungrouping each zone's own), recomputed only at stream starts,
+     so a smaller value never cuts what is playing. Network and browser write-ahead is per output
+     and applies at once (more or less audio queued ahead, no glitch); the popover says which
+     ("from the next start" / "now"). Group sync is unchanged: it already lines outputs up from
+     their play times, and the lead is the same for every Hearth output of a zone.
+   - `GET`/`PUT /api/outputs/{id}/buffer` (Settings ability), `buffer_mode`/`buffer_ms` in the
+     outputs list, the stream's `lead_ms`.
+   - **UI:** a Buffer button per speaker in Settings → Devices with a popover (presets, Custom,
+     Auto's value and history, the reaction time). The zone panel's speaker menu doesn't have it
+     yet (the Devices page is one click away; left for later to keep the zone panel small).
+   - **Signal path:** the existing "buffer" step carries the mode and the reaction time; Hearth
+     outputs always get a "Buffer" step.
+   - **Tests:** unit (`buffering::tests`), suite `buffering` (modes, refusals, the group rule,
+     next-start application, the fake renderer ahead ~2 s on Fast and ≥ 6 s on Stable), and
+     `netbuffer`, `signalpath`, `permissions` unchanged and passing. No UI suite for the
+     popover yet.
+
 2. **Auto mode.**
    - Growing on dropouts (stream restarts, the watchdog, bridge underruns) and shrinking after
      stable time, with the limits, the remembered value and the history shown.
@@ -166,6 +196,22 @@ From your list of ideas (cluster B), two things:
      - **Fake bridge:** underrun reports.
      - **Shrinking:** the time is accelerated through a test-only hook.
      - **Restarts:** the value persists across them.
+
+   **Done, as built:**
+   - The player reports per output, from its health check (every ~5 s): dropouts and
+     interruptions (watchdog restarts and stream restarts count as interruptions; bridges'
+     underruns arrive as dropouts) → `note_dropouts`; quiet playing time → `note_stable`.
+   - Auto grows ×1.5 at most once a minute (dropouts in between are counted and named in the
+     next raise), shrinks ÷1.25 after 30 minutes without a dropout, within the class's range.
+     The value and the last 10 changes live in the stored setting, so they survive restarts.
+     Hearth outputs pick up a new Auto value at the next start, network speakers at once.
+   - Test hooks: `HEARTH_TEST_AUTO=1` (the suite resets the minute limit) and
+     `HEARTH_TEST_AUTO_SPEED` (time runs faster for the 30 minutes).
+   - **Tests:** suite `buffering` (Auto starts at 2 s on the fake renderer, `/drop` raises it to
+     3 s with "dropout" in the history, a second drop within the minute doesn't, accelerated
+     quiet time lowers it). Not covered by a test: the fake bridge's underrun report and a
+     server restart (the value is in the settings table, which the `persist` suite covers in
+     general).
 
 3. **Peak limiter.**
    - The true-peak limiter at the end of each output's chain, with the bypass and bit-perfect
@@ -176,6 +222,32 @@ From your list of ideas (cluster B), two things:
        discontinuities); the latency is reported.
      - **Suite:** a boosted EQ on a virtual output never exceeds −1 dBTP, and the stats show
        up.
+
+   **Done, as built:**
+   - `src/correction/limiter.rs`: 4× polyphase (windowed-sinc) true-peak detection, ceiling
+     −1 dBTP, 2 ms lookahead with the gain reaching its target within it, ~80 ms one-pole
+     release snapping back to exactly 1.0, stereo-linked (one gain for all channels), f64 inside.
+   - **At the end of every output's chain** (after the EQs, announcements, correction and
+     speaker setup; before the sink). It runs always, as a delay line, so every output has the
+     same 2 ms + 4 frames of delay: grouped speakers stay in step without extra bookkeeping in
+     `delay_plan` (the "latency into group sync" requirement is met by making it equal
+     everywhere rather than reporting it per output).
+   - **Armed** only when something before it can go over full scale: the speaker EQ's, the
+     album/track EQ's and the correction's largest gain (effective preamp or headroom plus the
+     largest boost) summed above 0 dB, or an announcement playing. Worked out once per EQ /
+     correction version. Unarmed it is a pure delay: **bit-exact**, and the signal path keeps
+     "lossless".
+   - The stats (how often, how deep) are collected in the health check and shown as a
+     **Peak limiter** step while it is armed. The clip counter stays (it counts what still goes
+     over after the limiter, e.g. a device's own gain).
+   - Known limits: the last 2 ms of a stream stay in the delay line at a stop (inaudible, it's
+     after the music ends); switching from armed to unarmed mid-stream snaps the gain back to 1
+     at once (only when the EQ changes, which crossfades anyway).
+   - **Tests:** unit (pure delay when unarmed, bit-exact below the ceiling, the ceiling held on
+     loud sines, square bursts and inter-sample peaks, smooth release, latency at 44.1 and
+     48 kHz); suite `leveling` (peaks ≤ −1 dBTP at the virtual output with a boosted EQ, the
+     step shown only while it can work); `signalpath` and `signalpathgui` now expect the limiter
+     step instead of clipping at +24 dB preamp.
 
 4. **Loudness-matched EQ.**
    - ΔL against the K-weighted reference spectrum for EQ curves and the correction chain.
@@ -189,9 +261,44 @@ From your list of ideas (cluster B), two things:
      - **Correction:** A/B is equally loud too.
      - **Migration:** of old settings.
 
+   **Done, as built:**
+   - `src/loudness.rs`: the K-weighting's power response (BS.1770 at 48 kHz), the reference
+     spectrum (pink, −3 dB/oct more above 1 kHz), 400 log-spaced points 20 Hz–20 kHz, ΔL as
+     designed. Also `KMeter`, a running K-weighted power meter used by the test recording.
+   - **EQ:** `level: matched | safe | manual` next to the old `auto_preamp` (kept, and kept in
+     step, so older clients still work). Without `level`: `auto_preamp: true` → matched,
+     `false` → manual. Nothing is rewritten in storage; old EQs are read that way.
+   - **Correction:** `headroom.mode` the same way (`auto: true` → matched). Matched compensates
+     the parametric bands and the FIR (its magnitude from an FFT of the loaded filter, cached
+     per filter), averaged over both channels by power. Speaker-setup level trims are not
+     compensated: they are deliberate. Safe is the old automatic headroom.
+   - **UI:** the EQ window's checkbox became a Level select; the preamp shows the compensation
+     and its tooltip "−1.4 dB to stay equally loud". Settings → Correction: the Headroom section
+     became Level with the same three modes; the status line shows the level and its mode. The
+     web app computes the same ΔL for the live display.
+   - **Tests:** unit (`loudness::tests`: flat 0, constant gains exact, shelf/peak/notch ranges,
+     cut ≈ −boost; the matched/safe/manual and migration cases in `eq` and `correction`); suite
+     `leveling` (pink noise EQ on/off within ±0.5 dB K-weighted for a boost and a cut, Safe
+     quieter, Preamp-only louder, correction A/B within ±0.5 dB, Safe correction, migration);
+     `eqapi` now checks Safe for the old "cancels the boost" behaviour and matched in between.
+   - **Deviation:** the plan's unit target was "known shelves within 0.2 dB"; there is no
+     external reference value for this exact reference spectrum, so the unit tests check ranges
+     and symmetry, and the 0.5 dB suite check against the measured output is the accuracy test.
+     The suite plays noise shaped like the reference spectrum (ffmpeg pink noise through a
+     −3 dB/oct tilt above 1 kHz): with plain pink noise the measured change differed from the
+     prediction by 0.8–1.0 dB for its curves, exactly the tilt's share, so the test signal
+     follows the reference rather than loosening the tolerance.
+   - Compensation changes ride on the existing EQ/correction crossfades (10 ms).
+
 5. **Documentation.** docs/playback.md (buffers, Auto, reaction time), docs/eq.md (loudness
    matching, modes), docs/room-correction.md (matched headroom, limiter), docs/speakers.md;
    docs-after-plans.
+
+   **Done, as built:** docs/speakers.md (Buffer per speaker), docs/playback.md (signal path
+   steps), docs/eq.md (Level modes, the peak limiter), docs/room-correction.md (Level),
+   docs/configuration.md and hearth.example.toml (the config values are the Balanced presets).
+   plan/finalization.md has a "Playback fine-tuning" section with the suites and the manual
+   checks.
 
 ## Critical files
 - **New:** `src/buffering.rs` (per-output settings, Auto), `src/correction/limiter.rs`,

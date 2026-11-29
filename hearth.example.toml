@@ -22,13 +22,15 @@ name = "Hearth"
 # guest_networks = ["192.168.178.0/24", "127.0.0.0/8"]
 # hearth-bridge, Android and browser endpoint connections (0 disables). Discovery answers on UDP 9332.
 endpoint_port = 9331
-# Delay from decode to playback. Raise it on Wi-Fi for endpoints.
+# The "Balanced" buffer of each speaker kind; each speaker can choose Fast, Stable, Auto or a
+# custom value in Settings → Devices (docs/speakers.md, "Buffer per speaker").
+# Hearth's own outputs (sound card, bridges, endpoints): delay from decode to playback.
 lead_ms = 400
-# Zones of network speakers only (Sonos/UPnP, MPD, Cast) get this much audio ahead, so the
-# speakers' own buffer covers Wi-Fi stalls. EQ changes on them are heard this much later.
+# Network speakers (Sonos/UPnP, MPD, Cast) get this much audio ahead, so their own buffer
+# covers Wi-Fi stalls. EQ changes on them are heard this much later.
 network_buffer_ms = 8000
-# Zones of browsers only (the web app's "This Browser" speaker) get this much audio ahead,
-# so a background tab that gets less time doesn't run dry.
+# Browsers (the web app's "This Browser" speaker) get this much audio ahead, so a background
+# tab that gets less time doesn't run dry.
 browser_buffer_ms = 3000
 
 # Download missing album covers / artist pictures (sends album and artist names to

@@ -340,7 +340,7 @@ mod tests {
     use crate::correction::{Chain, Headroom};
 
     fn cfg(s: Speakers) -> Correction {
-        Correction { speakers: s, headroom: Headroom { auto: false, db: 0.0 }, ..Default::default() }
+        Correction { speakers: s, headroom: Headroom { auto: false, db: 0.0, mode: None }, ..Default::default() }
     }
 
     #[test]
@@ -439,7 +439,15 @@ mod tests {
         let mut bad = Speakers { crossover: Crossover { freq: 80.0, order: 3 }, ..Default::default() };
         assert!(bad.validate().is_err());
         // a +3 dB level trim needs 3 dB of automatic headroom
-        let c = Correction { speakers: Speakers { channels: vec![ChannelSetup { level_db: 3.0, ..Default::default() }], ..Default::default() }, ..Default::default() };
+        let c = Correction {
+            speakers: Speakers { channels: vec![ChannelSetup { level_db: 3.0, ..Default::default() }], ..Default::default() },
+            headroom: Headroom { auto: true, db: 0.0, mode: Some(crate::eq::Level::Safe) },
+            ..Default::default()
+        };
         assert!((c.headroom_db(48_000.0) + 3.0).abs() < 1e-9);
+        // matched: level trims are deliberate (no compensation); the limiter catches peaks
+        let m = Correction { speakers: c.speakers.clone(), ..Default::default() };
+        assert_eq!(m.headroom_db(48_000.0), 0.0);
+        assert!(m.max_gain_db(48_000.0) > 2.9);
     }
 }

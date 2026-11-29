@@ -12,7 +12,7 @@ ONLINE=1 tests/run.sh        # adds suites that query MusicBrainz/Wikipedia (pub
 ```
 
 Needs cargo, node (jsdom is installed into `tests/ui/node_modules` on the first run), python3
-and ffmpeg. Logs and generated music go to `$HEARTH_TEST_DIR` (default `$TMPDIR/hearth-tests`).
+and ffmpeg. Logs and generated music go to `$HEARTH_TEST_DIR` (default `~/.cache/hearth-tests/default`, on disk: `/tmp` is often a RAM disk that full runs can fill).
 
 - `ui/*.mjs`: the real web client (`web/app.js`) in jsdom; shared helpers in `ui/lib.mjs`
   (`HEARTH_URL` selects the server).

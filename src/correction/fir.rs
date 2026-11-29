@@ -143,6 +143,29 @@ pub fn peak_gain_db(h: &[f64]) -> f64 {
     10.0 * peak.max(1e-30).log10()
 }
 
+/// The FIR's loudness change on channel `c` (dB, K-weighted, on typical music; see
+/// `crate::loudness`), worked out once per loaded filter.
+pub fn loudness_db(d: &Arc<FirData>, c: usize, rate: u32) -> f64 {
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<(usize, usize), f64>>> = std::sync::OnceLock::new();
+    let key = (Arc::as_ptr(d) as usize, c);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(v) = cache.lock().get(&key) {
+        return *v;
+    }
+    let Some(h) = d.channels.get(c).or_else(|| d.channels.first()) else { return 0.0 };
+    let n = (h.len() * 2).next_power_of_two().max(1024);
+    let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
+    re[..h.len()].copy_from_slice(h);
+    fft(&mut re, &mut im, false);
+    let v = crate::loudness::delta_db(|f| {
+        let bin = ((f / rate as f64) * n as f64).round() as usize;
+        let bin = bin.min(n / 2);
+        10.0 * (re[bin] * re[bin] + im[bin] * im[bin]).max(1e-30).log10()
+    });
+    cache.lock().insert(key, v);
+    v
+}
+
 // ---------- resampling ----------
 
 /// Resample a filter from `from` to `to` Hz, band-limited (windowed sinc), keeping its gain.

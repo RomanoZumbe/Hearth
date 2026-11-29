@@ -37,11 +37,12 @@ check("…its frequency, gain and channel are saved as they change", await until
 check("…the curve: a line per channel, left dips, right stays flat", $$(".corr-curve path").length === 2 && $(".corr-curve path.left").getAttribute("d") !== $(".corr-curve path.right").getAttribute("d"));
 check("…the status says it's on", /^On/.test(text($(".corr-status"))), text($(".corr-status")));
 
-// manual headroom
-const auto = $('input[aria-label="Automatic headroom"]');
-auto.checked = false; auto.dispatchEvent(new w.Event("change", { bubbles: true }));
+// the level: equally loud by default (playback fine-tuning plan), then manual
+const level = $('select[aria-label="Level"].corr-level');
+check("level mode: equally loud by default, manual value disabled", level?.value === "matched" && $('input[aria-label="Headroom in dB"]').disabled, level?.value);
+change(level, "manual");
 change($('input[aria-label="Headroom in dB"]'), "-4");
-check("manual headroom −4 dB: saved and shown", await until(async () => { const c = (await corr(second.id)); return c.correction?.headroom?.auto === false && c.headroom_db === -4; }) && await until(() => /headroom -4\.0 dB/.test(text($(".corr-status")))), text($(".corr-status")));
+check("manual level −4 dB: saved and shown", await until(async () => { const c = (await corr(second.id)); return c.correction?.headroom?.auto === false && c.correction?.headroom?.mode === "manual" && c.headroom_db === -4; }) && await until(() => /level -4\.0 dB/.test(text($(".corr-status")))), text($(".corr-status")));
 
 // A/B
 const sw = $('input[aria-label="Correction on"]');

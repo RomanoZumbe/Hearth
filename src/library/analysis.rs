@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS track_analysis (
     silence_end_ms   INTEGER,
     duration_ms      INTEGER,
     analyzed_at      INTEGER NOT NULL
+    -- sound features (version 3) are added as columns by `migrate`
 );
 CREATE TABLE IF NOT EXISTS album_loudness (
     album_key TEXT PRIMARY KEY,
@@ -32,6 +33,31 @@ CREATE TABLE IF NOT EXISTS album_loudness (
     peak      REAL NOT NULL
 );
 "#;
+
+/// Sound feature columns of `track_analysis` (analysis version 3), and the moods derived from
+/// them relative to the whole library (`crate::library::moods`).
+const FEATURE_COLUMNS: &[&str] = &[
+    "bpm REAL",
+    "bpm_confidence REAL",
+    "energy REAL",
+    "danceability REAL",
+    "brightness REAL",
+    "key_name TEXT",
+    "camelot TEXT",
+    "key_confidence REAL",
+    "acousticness REAL",
+    "energy_pct REAL",
+    "dance_pct REAL",
+    "moods TEXT",
+];
+
+/// Add the feature columns to databases from before analysis version 3.
+pub fn migrate(conn: &rusqlite::Connection) -> Result<()> {
+    for col in FEATURE_COLUMNS {
+        let _ = conn.execute(&format!("ALTER TABLE track_analysis ADD COLUMN {col}"), []);
+    }
+    Ok(())
+}
 
 /// A track waiting for analysis.
 #[derive(Debug, Clone)]
@@ -53,6 +79,16 @@ pub struct TrackAnalysis {
     /// Measured ReplayGain (−18 LUFS reference) for tracks without tags.
     pub measured_gain_db: Option<f64>,
     pub album_lufs: Option<f64>,
+    /// Sound features (analysis version 3); `None` until the track has been (re)analysed.
+    pub bpm: Option<f64>,
+    pub energy: Option<f64>,
+    pub danceability: Option<f64>,
+    pub brightness: Option<f64>,
+    pub key: Option<String>,
+    pub camelot: Option<String>,
+    pub acousticness: Option<f64>,
+    /// Moods relative to this library ("calm", "focus", "energetic", "party", "melancholic").
+    pub moods: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -72,7 +108,7 @@ impl Library {
         let mut st = c.prepare(
             "SELECT t.id, t.path, t.mtime FROM tracks t LEFT JOIN track_analysis a ON a.path = t.path
               WHERE a.path IS NULL OR a.mtime != t.mtime OR a.version < ?1
-              ORDER BY t.album_id, t.disc_no, t.track_no LIMIT ?2",
+              ORDER BY (a.path IS NULL OR a.mtime != t.mtime) DESC, t.album_id, t.disc_no, t.track_no LIMIT ?2",
         )?;
         let r = st.query_map(params![VERSION, limit as i64], |r| Ok(AnalysisTask { track_id: r.get(0)?, path: PathBuf::from(r.get::<_, String>(1)?), mtime: r.get(2)? }))?;
         Ok(r.collect::<rusqlite::Result<_>>()?)
@@ -84,12 +120,38 @@ impl Library {
         let c = self.conn.lock();
         let path = task.path.to_string_lossy().to_string();
         match result {
-            Ok(a) => c.execute(
-                "INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, waveform, lufs, lra, peak, true_peak,
-                    silence_start_ms, silence_end_ms, duration_ms, analyzed_at)
-                 VALUES (?1, ?2, ?3, 'ok', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![path, task.mtime, VERSION, a.waveform, a.lufs, a.lra, a.peak, a.true_peak, a.silence_start_ms, a.silence_end_ms, a.duration_ms, now_secs()],
-            )?,
+            Ok(a) => {
+                let f = a.features.as_ref();
+                c.execute(
+                    "INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, waveform, lufs, lra, peak, true_peak,
+                        silence_start_ms, silence_end_ms, duration_ms, analyzed_at,
+                        bpm, bpm_confidence, energy, danceability, brightness, key_name, camelot, key_confidence, acousticness)
+                     VALUES (?1, ?2, ?3, 'ok', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+                    params![
+                        path,
+                        task.mtime,
+                        VERSION,
+                        a.waveform,
+                        a.lufs,
+                        a.lra,
+                        a.peak,
+                        a.true_peak,
+                        a.silence_start_ms,
+                        a.silence_end_ms,
+                        a.duration_ms,
+                        now_secs(),
+                        f.and_then(|f| f.bpm),
+                        f.map(|f| f.bpm_confidence),
+                        f.map(|f| f.energy),
+                        f.map(|f| f.danceability),
+                        f.map(|f| f.brightness),
+                        f.and_then(|f| f.key_name.clone()),
+                        f.and_then(|f| f.camelot.clone()),
+                        f.map(|f| f.key_confidence),
+                        f.map(|f| f.acousticness),
+                    ],
+                )?
+            }
             Err(_) => c.execute("INSERT OR REPLACE INTO track_analysis(path, mtime, version, status, analyzed_at) VALUES (?1, ?2, ?3, 'error', ?4)", params![path, task.mtime, VERSION, now_secs()])?,
         };
         // Album loudness from all its tracks (only once every track has a result).
@@ -145,7 +207,8 @@ impl Library {
     pub fn track_analysis(&self, track_id: i64) -> Result<Option<TrackAnalysis>> {
         let c = self.conn.lock();
         Ok(c.query_row(
-            "SELECT a.lufs, a.lra, a.peak, a.true_peak, a.silence_start_ms, a.silence_end_ms, alo.lufs
+            "SELECT a.lufs, a.lra, a.peak, a.true_peak, a.silence_start_ms, a.silence_end_ms, alo.lufs,
+                    a.bpm, a.energy, a.danceability, a.brightness, a.key_name, a.camelot, a.acousticness, a.moods
                FROM tracks t JOIN track_analysis a ON a.path = t.path AND a.mtime = t.mtime AND a.status = 'ok'
                LEFT JOIN album_keys ak ON ak.album_id = t.album_id LEFT JOIN album_loudness alo ON alo.album_key = ak.key
               WHERE t.id = ?1",
@@ -162,6 +225,14 @@ impl Library {
                     silence_end_ms: r.get(5)?,
                     measured_gain_db: round(lufs.map(|l| crate::analysis::RG_TARGET_LUFS - l)),
                     album_lufs: round(r.get(6)?),
+                    bpm: r.get(7)?,
+                    energy: r.get(8)?,
+                    danceability: r.get(9)?,
+                    brightness: r.get(10)?,
+                    key: r.get(11)?,
+                    camelot: r.get(12)?,
+                    acousticness: r.get(13)?,
+                    moods: r.get::<_, Option<String>>(14)?.map(|m| m.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
                 })
             },
         )
