@@ -155,6 +155,8 @@ enum Job {
         export: &'static str,
         input: String,
         reply: SyncSender<Reply>,
+        /// The person a route call comes from (for backends whose routes act as the caller).
+        caller: Option<Who>,
     },
     Stop,
 }
@@ -239,6 +241,7 @@ impl Host {
                 zones: self.zones.clone(),
                 rt: self.rt.clone(),
                 jobs: tx.clone(),
+                caller: Arc::new(Mutex::new(CallerSlot::default())),
             };
             let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events, hooks: spec.hooks.clone() };
             let id = spec.id.clone();
@@ -261,11 +264,17 @@ impl Host {
     /// Call `export` of a plugin's backend and wait for its answer, at most `timeout`. A backend
     /// that is busy (its queue full) or slower counts as no answer; the call itself still runs.
     pub fn request(&self, plugin: &str, export: &'static str, input: String, timeout: Duration) -> Reply {
+        self.request_as(plugin, export, input, timeout, None)
+    }
+
+    /// As [`Host::request`], made for `caller` (a route call): a backend with
+    /// `act_as_caller` then reaches zones, library and suggestions with that person's rights.
+    pub fn request_as(&self, plugin: &str, export: &'static str, input: String, timeout: Duration, caller: Option<Who>) -> Reply {
         let (reply, answer) = sync_channel(1);
         {
             let runners = self.runners.lock();
             let r = runners.get(plugin).ok_or("its backend isn't running")?;
-            match r.tx.try_send(Job::Request { export, input, reply }) {
+            match r.tx.try_send(Job::Request { export, input, reply, caller }) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => return Err("its backend is busy".into()),
                 Err(TrySendError::Disconnected(_)) => return Err("its backend stopped".into()),
@@ -326,6 +335,16 @@ struct Worker {
     rt: tokio::runtime::Handle,
     /// The backend's own queue, for pushed calls (serial data, levels).
     jobs: SyncSender<Job>,
+    /// Who the current route call comes from (`act_as_caller`), shared with the instance.
+    caller: Arc<Mutex<CallerSlot>>,
+}
+
+/// The person a route call comes from, while that call runs, and the tool they use
+/// (`hearth_act_via`, e.g. "Claude Desktop"), which names them in the activity and change log.
+#[derive(Default)]
+struct CallerSlot {
+    who: Option<Who>,
+    via: Option<String>,
 }
 
 /// What the host functions of one backend instance share.
@@ -347,6 +366,8 @@ struct Ctx {
     levels: Option<(String, Arc<AtomicBool>)>,
     /// Its own database (phase 6), opened when the instance starts.
     db: Option<rusqlite::Connection>,
+    /// The person the current route call comes from (`act_as_caller` backends only).
+    caller: Arc<Mutex<CallerSlot>>,
 }
 
 impl Ctx {
@@ -354,15 +375,30 @@ impl Ctx {
         self.permissions.iter().any(|x| x == p)
     }
 
-    /// Who the plugin is to Hearth's API: a device, so it follows the users' rules and limits.
+    /// Who the plugin is to Hearth's API: a device, so it follows the users' rules and limits;
+    /// during a route call of an `act_as_caller` backend, the person asking (named "… via
+    /// <tool>" once the plugin said which tool).
     fn who(&self) -> Who {
-        Who::Device { id: None, label: format!("plugin {}", self.id) }
+        self.caller_who().unwrap_or_else(|| Who::Device { id: None, label: format!("plugin {}", self.id) })
+    }
+
+    fn caller_who(&self) -> Option<Who> {
+        let slot = self.caller.lock();
+        let mut w = slot.who.clone()?;
+        if let (Some(via), Who::User { user, .. }) = (&slot.via, &mut w) {
+            user.name = format!("{} via {via}", user.name);
+        }
+        Some(w)
     }
 
     /// Who library writes (`library.write`) act as: the household (user 0) with an admin's
     /// rights, named after the plugin. An admin approved the permission, and `WRITE_ROUTES`
     /// limits what it reaches; playlists and favourites it makes are the household's.
     fn library_who(&self) -> Who {
+        // a route call that acts as the caller: their own rights (a listener can't tag)
+        if let Some(w) = self.caller_who() {
+            return w;
+        }
         Who::User {
             user: crate::users::User {
                 id: 0,
@@ -484,10 +520,15 @@ impl Worker {
                             Ok(())
                         }
                     }
-                    Some(Job::Request { export, input, reply }) => {
+                    Some(Job::Request { export, input, reply, caller }) => {
                         if plugin.function_exists(export) {
                             calls += 1;
-                            match plugin.call::<&str, String>(export, &input) {
+                            if self.spec.act_as_caller && export == "http" {
+                                *self.caller.lock() = CallerSlot { who: caller, via: None };
+                            }
+                            let out = plugin.call::<&str, String>(export, &input);
+                            *self.caller.lock() = CallerSlot::default();
+                            match out {
                                 Ok(out) => {
                                     let _ = reply.send(Ok(out));
                                     Ok(())
@@ -592,6 +633,7 @@ impl Worker {
             alive: Arc::new(AtomicBool::new(true)),
             ports: HashMap::new(),
             levels: None,
+            caller: self.caller.clone(),
         };
         let mut b = PluginBuilder::new(manifest).with_wasi(false).with_functions(host_functions(ctx));
         b = match &self.cache {
@@ -657,6 +699,8 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_capture", 2, &data, hearth_capture),
         func("hearth_capture_take", 1, &data, hearth_capture_take),
         func("hearth_correction", 3, &data, hearth_correction),
+        func("hearth_act_via", 1, &data, hearth_act_via),
+        func("hearth_suggest", 1, &data, hearth_suggest),
     ]
 }
 
@@ -880,6 +924,9 @@ const READ_PATHS: &[(&str, &str)] = &[
     ("/api/radio", "library.read"),
     ("/api/tags", "library.read"),
     ("/api/foryou", "library.read"),
+    ("/api/library/stats", "library.read"),
+    ("/api/reports", "history.read"),
+    ("/api/suggestions", "suggest"),
 ];
 
 /// The permission a read needs, or None when the path isn't one plugins may read.
@@ -894,7 +941,7 @@ fn read_permission(path: &str) -> Option<&'static str> {
 }
 
 /// What `hearth_zone` may post to, under `/api/zones/<zone>/`.
-const ZONE_ACTIONS: &[&str] = &["control", "queue", "radio", "input", "url"];
+const ZONE_ACTIONS: &[&str] = &["control", "queue", "radio", "input", "url", "group", "ungroup"];
 
 /// What `hearth_library` may change (`library.write`): tags on items, playlists and favourites,
 /// through Hearth's own API for the household with an admin's rights (see `Ctx::library_who`).
@@ -930,12 +977,29 @@ fn api_answer(c: &Ctx, method: axum::http::Method, uri: &str, body: Option<&Valu
 }
 
 fn api_answer_as(c: &Ctx, who: &Who, method: axum::http::Method, uri: &str, body: Option<&Value>) -> String {
-    let (status, v) = c.rt.block_on(crate::changelog::call(who, method, uri, body));
+    // changes are logged in the change log (as the plugin, or as "<person> via <tool>")
+    let (status, v) =
+        if method == axum::http::Method::GET { c.rt.block_on(crate::changelog::call(who, method, uri, body)) } else { c.rt.block_on(crate::changelog::call_logged(who, method, uri, body)) };
     json!({ "status": status.as_u16(), "body": v }).to_string()
 }
 
 host_fn!(hearth_get(data: Ctx; path: String) -> String {
     with_ctx(&data, |c| {
+        // another plugin's route (`plugins.read`), as whoever this plugin acts for
+        if let Some(rest) = path.strip_prefix("/api/plugins/") {
+            let other = rest.split('/').next().unwrap_or("");
+            let ok_path = rest.strip_prefix(other).is_some_and(|t| t.starts_with("/r/") || t == "/r") && !path.contains("..") && !path.chars().any(|ch| ch.is_whitespace() || ch.is_control());
+            if !ok_path || other.is_empty() {
+                return format!("error: plugins can't read {path}");
+            }
+            if other == c.id {
+                return "error: a plugin can't call its own routes".into();
+            }
+            if !c.may("plugins.read") {
+                return "error: needs the plugins.read permission".into();
+            }
+            return api_answer(c, axum::http::Method::GET, &path, None);
+        }
         let Some(perm) = read_permission(&path) else {
             return format!("error: plugins can't read {path}");
         };
@@ -1753,3 +1817,38 @@ mod tests {
         assert_eq!(short_error("init: out of fuel"), "init: out of fuel");
     }
 }
+
+// ---------- AI plan: acting for the person asking, suggestions ----------
+
+host_fn!(hearth_act_via(data: Ctx; tool: String) -> String {
+    with_ctx(&data, |c| {
+        let tool: String = tool.chars().filter(|ch| !ch.is_control()).take(60).collect::<String>().trim().to_string();
+        let mut slot = c.caller.lock();
+        if slot.who.is_none() {
+            return "error: only during a route call of a plugin that acts as the caller".to_string();
+        }
+        slot.via = (!tool.is_empty()).then_some(tool);
+        "ok".to_string()
+    })
+});
+
+host_fn!(hearth_suggest(data: Ctx; body: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("suggest") {
+            return "error: needs the suggest permission".into();
+        }
+        let n: crate::suggestions::NewSuggestion = match serde_json::from_str(&body) {
+            Ok(n) => n,
+            Err(e) => return format!("error: not a suggestion: {e}"),
+        };
+        let who = c.who();
+        if matches!(who, Who::Nobody | Who::Guest) {
+            return "error: log in to make suggestions".into();
+        }
+        let source = crate::activity::name_of(&who);
+        match crate::suggestions::file(&c.lib, &c.events, &who, &source, &n) {
+            Ok(sug) => json!(sug).to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});

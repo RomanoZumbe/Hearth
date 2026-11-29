@@ -61,11 +61,18 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("outputs.test_signal", "Play test signals on a speaker (under Hearth's volume cap)"),
     ("outputs.correction", "Change a speaker's room correction (its EQ bands and filter)"),
     ("devices.serial", "Use the USB devices it names on bridges (and update their firmware)"),
+    ("suggest", "File suggestions into Review (nothing changes until someone accepts them)"),
+    ("plugins.read", "Read other plugins' pages (their routes), as the person asking"),
 ];
 
 /// The synchronous hooks a backend may handle (`[backend] hooks`): each is an export
 /// `hook_<name>`. `track_start` / `track_end` only tell (they can't stop anything).
 pub const HOOKS: &[&str] = &["queue_add", "track_start", "track_end", "import", "scan_track", "search"];
+
+/// Request headers passed to a plugin's routes (`headers`, lowercased), and the response
+/// headers it may set. Kept short: a plugin can't set cookies or security headers.
+pub const ROUTE_REQUEST_HEADERS: &[&str] = &["mcp-session-id", "mcp-protocol-version", "accept", "user-agent", "last-event-id"];
+pub const ROUTE_RESPONSE_HEADERS: &[&str] = &["mcp-session-id", "allow", "cache-control"];
 
 /// Who may call a plugin's routes (`[backend] routes`).
 pub const ROUTE_ROLES: &[&str] = &["any", "user", "admin"];
@@ -128,6 +135,10 @@ struct RawBackend {
     /// It answers `/api/plugins/<id>/r/…` (its `http` export): who may call them, "any" (anyone
     /// who may use the plugin), "user" (users and admins) or "admin".
     routes: Option<String>,
+    /// Its routes act as the person asking (AI plan): during a route call, zone, library and
+    /// suggestion calls run with that person's rights and limits instead of the plugin's own.
+    #[serde(default)]
+    act_as_caller: bool,
 }
 
 /// One typed setting: the web app builds its form from these.
@@ -170,6 +181,8 @@ pub struct Manifest {
     pub hooks: Vec<String>,
     /// Who may call its routes (`[backend] routes`), None: it has none.
     pub routes: Option<String>,
+    /// Its routes act as the person asking (`[backend] act_as_caller`).
+    pub act_as_caller: bool,
     /// Who may write its shared storage through the API (`[storage] shared_writes`): "admin"
     /// (the default) or "user" (users and admins).
     pub shared_writes: String,
@@ -291,7 +304,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         }
         None => None,
     };
-    let (wasm, hosts, hooks, routes) = match raw.backend {
+    let (wasm, hosts, hooks, routes, act_as_caller) = match raw.backend {
         Some(b) => {
             if let Some(w) = &b.wasm {
                 if !safe_rel(w) || !w.ends_with(".wasm") {
@@ -323,9 +336,12 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
             if b.wasm.is_none() && (!hooks.is_empty() || b.routes.is_some()) {
                 bail!("backend: hooks and routes need a wasm module");
             }
-            (b.wasm, b.hosts, hooks, b.routes)
+            if b.act_as_caller && b.routes.is_none() {
+                bail!("backend.act_as_caller: only with routes");
+            }
+            (b.wasm, b.hosts, hooks, b.routes, b.act_as_caller)
         }
-        None => (None, vec![], vec![], None),
+        None => (None, vec![], vec![], None, false),
     };
     let mut serial: Vec<String> = Vec::new();
     for p in raw.devices.map(|d| d.serial).unwrap_or_default() {
@@ -367,6 +383,7 @@ pub fn parse_manifest(text: &str, dir: Option<&Path>) -> Result<Manifest> {
         serial,
         hooks,
         routes,
+        act_as_caller,
         shared_writes,
         settings,
     })
@@ -536,6 +553,7 @@ pub struct BackendSpec {
     pub wasm: PathBuf,
     pub hooks: Vec<String>,
     pub routes: Option<String>,
+    pub act_as_caller: bool,
     /// Its own database file (with `storage`), and Hearth's to attach read-only.
     pub db: Option<PathBuf>,
     pub hearth_db: Option<PathBuf>,
@@ -916,6 +934,7 @@ impl Plugins {
                     wasm,
                     hooks: m.hooks.clone(),
                     routes: m.routes.clone(),
+                    act_as_caller: m.act_as_caller,
                     db,
                     hearth_db,
                     permissions: m.permissions.clone(),
@@ -933,6 +952,11 @@ impl Plugins {
 
     /// Whether `who` may call a plugin's routes: it is on, has routes, `who` may use it, and has
     /// the role its manifest asks for. Err: the status and why.
+    /// Whether a usable plugin's routes act as the person asking (`act_as_caller`).
+    pub fn acts_as_caller(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|f| Self::usable(&f, &self.row(id)).is_some_and(|m| m.act_as_caller))
+    }
+
     pub fn route_allowed(&self, id: &str, who: &Who) -> Result<(), (StatusCode, String)> {
         let nf = || (StatusCode::NOT_FOUND, format!("no plugin {id} with routes"));
         let f = self.get(id).ok_or_else(nf)?;
@@ -1158,6 +1182,13 @@ async fn plugin_route(
 ) -> Response {
     let fail = |code: StatusCode, msg: String| (code, Json(json!({ "error": msg }))).into_response();
     let Some(p) = s.plugins.as_ref() else { return fail(StatusCode::NOT_FOUND, "plugins are off".into()) };
+    // a plugin acting as the caller needs a person: without a login (or with a wrong token),
+    // 401 with a Bearer challenge, so API clients (MCP) know to ask for a token
+    if matches!(who, Who::Nobody | Who::Guest) && p.acts_as_caller(&id) {
+        let mut res = fail(StatusCode::UNAUTHORIZED, "log in with a person's Hearth API token (Authorization: Bearer)".into());
+        res.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, axum::http::HeaderValue::from_static("Bearer realm=\"Hearth\""));
+        return res;
+    }
     if let Err((code, msg)) = p.route_allowed(&id, &who) {
         return fail(code, msg);
     }
@@ -1171,6 +1202,13 @@ async fn plugin_route(
         Who::Device { label, .. } => (json!({ "device": label }), json!("device")),
         Who::Nobody => (Value::Null, Value::Null),
     };
+    // a few request headers a plugin may need (MCP sessions and versions), lowercased
+    let mut hdrs = serde_json::Map::new();
+    for name in ROUTE_REQUEST_HEADERS {
+        if let Some(v) = headers.get(*name).and_then(|v| v.to_str().ok()) {
+            hdrs.insert((*name).to_string(), Value::String(v.chars().take(500).collect()));
+        }
+    }
     let req = json!({
         "method": method.as_str(),
         "path": format!("/{rest}"),
@@ -1179,8 +1217,9 @@ async fn plugin_route(
         "body": String::from_utf8_lossy(&body),
         "user": user,
         "role": role,
+        "headers": hdrs,
     });
-    match crate::hooks::route(&id, req).await {
+    match crate::hooks::route(&id, req, Some(who.clone())).await {
         Err(e) => fail(StatusCode::BAD_GATEWAY, format!("the plugin didn't answer: {e}")),
         Ok(v) => {
             let status = v["status"].as_u64().and_then(|c| StatusCode::from_u16(c as u16).ok()).unwrap_or(StatusCode::OK);
@@ -1192,7 +1231,19 @@ async fn plugin_route(
                 Value::Null => String::new(),
                 other => other.to_string(),
             };
-            (status, [(header::CONTENT_TYPE, ct), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string())], body).into_response()
+            let mut res = (status, [(header::CONTENT_TYPE, ct), (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string())], body).into_response();
+            // response headers from a short list only (MCP's session id, Allow on 405)
+            if let Some(h) = v["headers"].as_object() {
+                for (k, val) in h {
+                    let k = k.to_ascii_lowercase();
+                    if let (true, Some(val)) = (ROUTE_RESPONSE_HEADERS.contains(&k.as_str()), val.as_str()) {
+                        if let (Ok(n), Ok(hv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(&val.chars().take(200).collect::<String>())) {
+                            res.headers_mut().insert(n, hv);
+                        }
+                    }
+                }
+            }
+            res
         }
     }
 }

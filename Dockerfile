@@ -48,7 +48,7 @@ RUN set -e; \
     $STRIP /out/bin/hearth /out/bin/hearth-bridge
 # plugins that come with Hearth: their WASM backends (Milkdrop has none)
 RUN set -e; \
-    for p in plugins/knob plugins/roomcorrection; do \
+    for p in plugins/knob plugins/roomcorrection plugins/mcp; do \
       name=$(sed -n 's/^name = "\(.*\)"/\1/p' "$p/Cargo.toml" | head -1); \
       cargo build --release --target wasm32-unknown-unknown --manifest-path "$p/Cargo.toml" --target-dir /src/target/wasm; \
       cp "target/wasm/wasm32-unknown-unknown/release/$(echo "$name" | tr - _).wasm" "$p/plugin.wasm"; \
@@ -56,7 +56,7 @@ RUN set -e; \
     mkdir -p /out/share; \
     cp -r web themes /out/share/; \
     mkdir -p /out/share/plugins; \
-    for p in milkdrop knob roomcorrection; do \
+    for p in milkdrop knob roomcorrection mcp; do \
       mkdir -p "/out/share/plugins/$p"; \
       cp plugins/$p/plugin.toml "/out/share/plugins/$p/"; \
       for f in web plugin.wasm migrations README.md; do [ -e "plugins/$p/$f" ] && cp -r "plugins/$p/$f" "/out/share/plugins/$p/"; done; \

@@ -72,7 +72,16 @@ anything below them, or with a query) can be read; everything else is refused:
 | Paths | Permission |
 |---|---|
 | `/api/zones`, `/api/outputs`, `/api/inputs`, `/api/bridges` | `zones.read` |
-| `/api/albums`, `/api/artists`, `/api/tracks`, `/api/search`, `/api/query`, `/api/playlists`, `/api/favorites`, `/api/radio`, `/api/tags`, `/api/foryou` | `library.read` |
+| `/api/albums`, `/api/artists`, `/api/tracks`, `/api/search`, `/api/query`, `/api/playlists`, `/api/favorites`, `/api/radio`, `/api/tags`, `/api/foryou`, `/api/library/stats` | `library.read` |
+| `/api/reports` | `history.read` |
+| `/api/suggestions` | `suggest` |
+| `/api/plugins/<other>/r/…` (another plugin's routes, GET; never its own) | `plugins.read` |
+
+`suggest(&json)` (`hearth_suggest`, `suggest`) files a suggestion into Review → Suggestions:
+`{"kind": "metadata", "target": {"kind": "track"|"album", "ids": [...]}, "changes": {"set":
+{field: value}}, "reason"}` or `{"kind": "correction", "target": {"output"}, "changes": <the
+speaker's correction config>}`. `act_via(name)` (`hearth_act_via`): with `act_as_caller`, names
+the tool in "<person> via <name>" for the rest of the route call.
 
 Zone and library calls go through Hearth's own API **as the plugin**: a device called
 `plugin <id>`, which follows the rules for users. Permissions, zone limits, party mode and
@@ -150,6 +159,10 @@ pub fn http(input: String) -> FnResult<String> {
   `listener` or `device`. `req.param("key")` reads the query, `req.json()` the body.
 - Answers: `respond(status, &json)` or `respond_text(status, text)`. Only JSON and plain text
   go out, never pages that would run as Hearth.
+- Headers: `req.header("name")` reads these request headers: `Mcp-Session-Id`,
+  `MCP-Protocol-Version`, `Accept`, `User-Agent`, `Last-Event-ID`.
+  `respond_with(status, Some(&json), &[("allow", "POST")])` sets these response headers:
+  `Mcp-Session-Id`, `Allow`, `Cache-Control`. Others are dropped.
 - The request body is at most 1 MB; a route has 6 seconds.
 
 ## USB serial devices on bridges

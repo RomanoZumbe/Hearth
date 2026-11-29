@@ -1,0 +1,29 @@
+# AI tools (MCP): Hearth as a Model Context Protocol server (plan/ai-mcp.md). An AI tool of
+# your choice (Claude Desktop, Claude Code, Home Assistant's Assist, …) connects to
+# /api/plugins/mcp/r/mcp with a Hearth API token and can then play, search, make playlists and
+# file suggestions. Hearth itself calls no AI service. Everything runs as the person whose token
+# the tool uses (act_as_caller), so their permissions and zone limits apply. Library tidying and
+# room correction advice only ever land in Review → Suggestions; nothing changes until someone
+# accepts them there.
+id = "mcp"
+name = "AI tools (MCP)"
+version = "1.0.0"
+hearth = 1
+description = "Lets AI tools such as Claude Desktop, Claude Code or Home Assistant's Assist use Hearth over MCP: play, search, playlists, and suggestions you review."
+permissions = ["zones.read", "zones.control", "library.read", "history.read", "library.write", "suggest", "plugins.read"]
+
+[frontend]
+entry = "web/main.js"
+
+[backend]
+wasm = "plugin.wasm"
+routes = "any"
+act_as_caller = true
+
+[settings]
+control = { kind = "bool", label = "Listening and control (play, pause, skip, volume, grouping)", default = true }
+library = { kind = "bool", label = "Library and search (also listening reports)", default = true }
+playlists = { kind = "bool", label = "Make and fill playlists", default = true }
+suggestions = { kind = "bool", label = "Suggestions into Review (library tidying, room correction advice)", default = true }
+volume_cap = { kind = "num", label = "Highest volume an AI tool may set (%)", min = 0, max = 100, default = 60 }
+rate_per_minute = { kind = "num", label = "Tool calls per person and minute", min = 5, max = 600, default = 60 }

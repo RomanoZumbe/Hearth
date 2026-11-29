@@ -1487,6 +1487,9 @@ function onEvent(m) {
         else api("/links").then((r) => { if (r.pending.length > (onEvent.linksWaiting || 0)) toast(`${r.pending.at(-1).app} asks to be linked: Settings → Users → Linked apps`); onEvent.linksWaiting = r.pending.length; }).catch(() => {});
       }
       break;
+    case "suggestions_changed":
+      if (route().name === "review" && (!route().arg || route().arg === "suggestions")) render();
+      break;
     case "drafts_changed":
       setDraftBadge(m.count);
       if (RECS.size) loadRecordings();
@@ -6990,8 +6993,14 @@ function draftWhen(ms) {
 
 async function renderReview(arg, token) {
   REVIEW.changed = null;
+  if (arg === "suggestions") return renderSuggestions(token);
   if (arg) return renderDraft(+arg, token);
-  if (!can("import")) return show(h("div", { class: "empty" }, h("h2", {}, "Review"), "Your role may not review recordings and rips."));
+  const sug = can("metadata") ? await api("/suggestions").catch(() => null) : null;
+  if (stale(token)) return;
+  if (!can("import")) {
+    if (sug) return renderSuggestions(token);
+    return show(h("div", { class: "empty" }, h("h2", {}, "Review"), "Your role may not review recordings and rips."));
+  }
   const r = await api("/drafts");
   if (stale(token)) return;
   setDraftBadge(r.drafts.length);
@@ -7009,10 +7018,61 @@ async function renderReview(arg, token) {
     h("div", { class: "view-head" }, h("h1", {}, "Review")),
     h("p", { class: "muted small", style: { maxWidth: "680px", marginTop: 0 } },
       "Recordings and CDs Hearth isn't sure about wait here. Check the names and the cover, then import them into your music folder."),
+    sug && sug.open ? h("a", { class: "rv-sug-link", href: "#/review/suggestions", "data-open": sug.open },
+      icon("list"), ` ${sug.open} suggestion${sug.open === 1 ? "" : "s"} waiting (library fixes, room correction)`) : null,
     ripCards(),
     r.drafts.length ? h("div", { class: "rv-list" }, r.drafts.map(card))
       : h("div", { class: "empty rv-empty" }, h("h2", {}, "Nothing to review"), "New recordings and rips show up here."),
     r.free != null ? h("p", { class: "small muted rv-space" }, `${(r.free / 2 ** 30).toFixed(1)} GB free for drafts`) : null);
+}
+
+// ---------- Review → Suggestions (AI plan): proposed fixes that change nothing until accepted ----------
+const SUG = { status: "open" };
+const SUG_FIELD = { title: "Title", artist: "Artist", album: "Album", album_artist: "Album artist", track_no: "Track", disc_no: "Disc", year: "Year", genre: "Genre" };
+async function renderSuggestions(token) {
+  if (!can("metadata")) return show(h("div", { class: "empty" }, h("h2", {}, "Suggestions"), "Your role may not change metadata, so it can't decide suggestions."));
+  let r;
+  try { r = await api(`/suggestions?status=${SUG.status}`); } catch (e) { if (!stale(token)) show(h("div", { class: "empty" }, h("h2", {}, "Suggestions"), e.message)); return; }
+  if (stale(token)) return;
+  const decide = async (s, how, btn) => {
+    btn.disabled = true;
+    const ok = await attempt(() => api(`/suggestions/${s.id}/${how}`, { method: "POST" }), how === "accept" ? "Accepted: changed (undo in Settings → Change log)" : "Rejected");
+    if (!ok) btn.disabled = false;
+    render();
+  };
+  const val = (v) => (v == null || v === "" ? "—" : String(v));
+  const body = (s) => {
+    if (s.kind === "metadata") {
+      const set = s.changes?.set || {};
+      const fields = Object.keys(set);
+      const rows = (Array.isArray(s.before) ? s.before : []).map((b) => h("tr", { "data-id": b.id },
+        h("td", {}, h("a", { href: s.target.kind === "album" ? `#/album/${b.id}` : `#/search/${encodeURIComponent(`id:${b.id}`)}` }, `${s.target.kind === "album" ? "Album" : "Track"} ${b.id}`)),
+        ...fields.map((f) => h("td", {}, b.missing ? "(gone)" : val(b[f]), h("span", { class: "muted" }, " → "), h("b", {}, val(set[f]))))));
+      return h("table", { class: "sug-table small" },
+        h("thead", {}, h("tr", {}, h("th", {}, ""), ...fields.map((f) => h("th", {}, SUG_FIELD[f] || f)))),
+        h("tbody", {}, rows));
+    }
+    return h("div", { class: "small" }, "Room correction for ", h("code", {}, s.target.output), ": ",
+      h("pre", { class: "sug-json small" }, JSON.stringify(s.changes, null, 2)));
+  };
+  const card = (s) => h("div", { class: "sug-card", "data-suggestion": s.id, "data-kind": s.kind },
+    h("div", { class: "sug-head" },
+      h("b", {}, s.kind === "metadata" ? "Library fix" : "Room correction"),
+      h("span", { class: "small muted" }, ` · ${s.source || "Someone"} · ${draftWhen(s.created_at)}`),
+      s.status !== "open" ? h("span", { class: `badge sug-${s.status}` }, s.status === "accepted" ? `accepted by ${s.decided_by || "?"}` : `rejected by ${s.decided_by || "?"}`) : null),
+    s.reason ? h("div", { class: "small sug-reason" }, s.reason) : null,
+    body(s),
+    s.status === "open" ? h("div", { class: "actions" },
+      h("button", { class: "btn small", "data-action": "accept", onclick: (e) => decide(s, "accept", e.currentTarget) }, "Accept"),
+      h("button", { class: "btn small ghost", "data-action": "reject", onclick: (e) => decide(s, "reject", e.currentTarget) }, "Reject")) : null);
+  const tab = (id, label) => h("a", { href: "#/review/suggestions", class: SUG.status === id ? "active" : "", onclick: (e) => { e.preventDefault(); SUG.status = id; render(); } }, label);
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Suggestions"), h("span", { class: "spacer" }), can("import") ? h("a", { class: "btn ghost small", href: "#/review" }, "Back to Review") : null),
+    h("p", { class: "muted small", style: { maxWidth: "680px", marginTop: 0 } },
+      "Fixes proposed by AI tools (or people) wait here. Nothing changes until you accept one; accepting is a normal edit, so it's written to the files and can be undone in Settings → Change log."),
+    h("nav", { class: "tabs" }, tab("open", `Waiting (${r.open})`), tab("all", "All")),
+    r.suggestions.length ? h("div", { class: "sug-list" }, r.suggestions.map(card))
+      : h("div", { class: "empty sug-empty" }, h("h2", {}, "Nothing waiting"), "Suggestions from AI tools show up here."));
 }
 
 async function renderDraft(id, token) {

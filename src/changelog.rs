@@ -41,11 +41,29 @@ pub fn set_router(r: axum::Router) {
     let _ = ROUTER.set(r);
 }
 
-/// Make a request through the API as `who`. Returns the status and the JSON answer.
+/// An internal request that the change log does log, as `who` (an accepted suggestion, a
+/// plugin acting for the person asking): unlike undo, it's a change of its own.
+#[derive(Clone)]
+struct Logged;
+
+/// Make a request through the API as `who`. Returns the status and the JSON answer. Not logged
+/// in the change log (undo uses it).
 pub async fn call(who: &Who, method: Method, uri: &str, body: Option<&Value>) -> (StatusCode, Value) {
+    call_inner(who, method, uri, body, false).await
+}
+
+/// Like `call`, but the change is logged in the change log under `who`, with undo.
+pub async fn call_logged(who: &Who, method: Method, uri: &str, body: Option<&Value>) -> (StatusCode, Value) {
+    call_inner(who, method, uri, body, true).await
+}
+
+async fn call_inner(who: &Who, method: Method, uri: &str, body: Option<&Value>, logged: bool) -> (StatusCode, Value) {
     let Some(r) = ROUTER.get().cloned() else { return (StatusCode::SERVICE_UNAVAILABLE, Value::Null) };
     let mut req = Request::builder().method(method).uri(uri).header("content-type", "application/json").body(Body::from(body.map(|b| b.to_string()).unwrap_or_default())).expect("a request");
     req.extensions_mut().insert(Internal(who.clone()));
+    if logged {
+        req.extensions_mut().insert(Logged);
+    }
     let res = match tower::ServiceExt::oneshot(r, req).await {
         Ok(r) => r,
         Err(e) => match e {},
@@ -608,7 +626,7 @@ fn is_undoable(snap: Snap, before: &Value) -> bool {
 /// The middleware: logs what it knows about (writes by people let in, that succeeded).
 pub async fn layer(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let method = req.method().clone();
-    if method == Method::GET || method == Method::HEAD || req.extensions().get::<Internal>().is_some() {
+    if method == Method::GET || method == Method::HEAD || (req.extensions().get::<Internal>().is_some() && req.extensions().get::<Logged>().is_none()) {
         return next.run(req).await;
     }
     let Some(matched) = req.extensions().get::<axum::extract::MatchedPath>().map(|m| m.as_str().to_string()) else { return next.run(req).await };
