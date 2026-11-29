@@ -296,11 +296,17 @@ impl Config {
     }
 
     pub fn resolve_with(explicit: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Result<Loaded> {
+        Self::resolve_in(explicit, env, Path::new("."))
+    }
+
+    /// As [`Config::resolve_with`], looking for the default `hearth.toml` in `dir` (the working
+    /// directory; tests pass a folder of their own).
+    fn resolve_in(explicit: Option<&Path>, env: &dyn Fn(&str) -> Option<String>, dir: &Path) -> Result<Loaded> {
         let data_env = env("HEARTH_DATA").map(PathBuf::from);
         let config_env = env("HEARTH_CONFIG").map(PathBuf::from);
         let file = match explicit.map(Path::to_path_buf).or_else(|| config_env.clone()) {
             Some(p) => Some(p),
-            None => [Some(PathBuf::from("hearth.toml")), data_env.as_ref().map(|d| d.join("hearth.toml"))]
+            None => [Some(dir.join("hearth.toml")), data_env.as_ref().map(|d| d.join("hearth.toml"))]
                 .into_iter()
                 .flatten()
                 .find(|p| p.is_file()),
@@ -378,6 +384,14 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    /// Resolve with these variables and no config file: the default file is looked for in an
+    /// empty folder of the test's own (the working directory may hold a real hearth.toml).
+    fn resolve_env(e: &dyn Fn(&str) -> Option<String>) -> Result<Loaded> {
+        let dir = std::env::temp_dir().join(format!("hearth-cfg-empty-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        Config::resolve_in(None, e, &dir)
+    }
+
     fn env(m: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let m: HashMap<String, String> = m.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         move |k| m.get(k).cloned()
@@ -389,7 +403,8 @@ mod tests {
         let _ = std::fs::create_dir_all(&base);
         // a missing explicit file is an error; no file at all is fine
         assert!(Config::resolve_with(Some(&base.join("missing.toml")), &env(&[])).is_err());
-        let l = Config::resolve_with(None, &env(&[("HEARTH_DATA", base.to_str().unwrap()), ("HEARTH_MUSIC", "/a:/b :"), ("HEARTH_PORT", "9400"), ("HEARTH_NAME", "Den")])).unwrap();
+        // (looked for in an empty folder: the working directory may hold a real hearth.toml)
+        let l = Config::resolve_in(None, &env(&[("HEARTH_DATA", base.to_str().unwrap()), ("HEARTH_MUSIC", "/a:/b :"), ("HEARTH_PORT", "9400"), ("HEARTH_NAME", "Den")]), &base).unwrap();
         assert!(l.file.is_none());
         assert_eq!(l.cfg.database, base.join("hearth.db"));
         assert_eq!(l.cfg.music_dirs, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
@@ -398,7 +413,7 @@ mod tests {
         let mut used = l.env.clone();
         used.sort();
         assert_eq!(used, vec!["HEARTH_DATA", "HEARTH_MUSIC", "HEARTH_NAME", "HEARTH_PORT"]);
-        assert!(Config::resolve_with(None, &env(&[("HEARTH_PORT", "x")])).is_err());
+        assert!(resolve_env(&env(&[("HEARTH_PORT", "x")])).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -410,12 +425,12 @@ mod tests {
         let body = &body[..body.find("\n}\n").unwrap()];
         let fields: Vec<&str> = body.lines().filter_map(|l| l.strip_prefix("    pub ")).filter_map(|l| l.split(':').next()).collect();
         assert_eq!(fields, KEYS);
-        let l = Config::resolve_with(None, &env(&[("HEARTH_LOCAL_OUTPUTS", "false"), ("HEARTH_UPNP_DEVICES", "[\"http://a/d.xml\"]"), ("HEARTH_METADATA_CONTACT", "me@example.org"), ("HEARTH_NULL_OUTPUTS", "2")])).unwrap();
+        let l = resolve_env(&env(&[("HEARTH_LOCAL_OUTPUTS", "false"), ("HEARTH_UPNP_DEVICES", "[\"http://a/d.xml\"]"), ("HEARTH_METADATA_CONTACT", "me@example.org"), ("HEARTH_NULL_OUTPUTS", "2")])).unwrap();
         assert!(!l.cfg.local_outputs);
         assert_eq!(l.cfg.upnp_devices, vec!["http://a/d.xml".to_string()]);
         assert_eq!(l.cfg.metadata_contact.as_deref(), Some("me@example.org"));
         assert_eq!(l.cfg.null_outputs, 2);
-        assert!(Config::resolve_with(None, &env(&[("HEARTH_NULL_OUTPUTS", "lots")])).is_err());
+        assert!(resolve_env(&env(&[("HEARTH_NULL_OUTPUTS", "lots")])).is_err());
     }
 
     #[test]
