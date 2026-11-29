@@ -625,6 +625,39 @@ suite_knob() {
     server basic "null_outputs = 1" "endpoint_port = 19389" "plugins_dir = \"$d\""
     HEARTH_EP_PORT=19389 run python3 tests/api/knob.py "$WORK"
 }
+# automatic playlists, phases 2–5: the Mixes plugin (plugins/mixes, a WASM backend) on the
+# "mixes" library (six artists in six genres), plays seeded into a database of its own; the
+# radio tops up a silent virtual output
+mixes_plugin_dir() {
+    "$ROOT/tools/build_wasm_plugins.sh" plugins/mixes > "$WORK/logs/$SUITE-build.log" 2>&1 || return 1
+    d="$WORK/plugins-mixes-$$-$SUITE"; mkdir -p "$d/mixes"
+    cp "$ROOT/plugins/mixes/plugin.toml" "$ROOT/plugins/mixes/plugin.wasm" "$d/mixes/"; cp -r "$ROOT/plugins/mixes/web" "$ROOT/plugins/mixes/migrations" "$d/mixes/"
+}
+suite_mixes() {
+    if ! mixes_plugin_dir; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return
+    fi
+    data="$WORK/mixes-data-$$-$SUITE"; mkdir -p "$data"
+    server mixes "null_outputs = 1" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    HEARTH_DB="$data/hearth.db" run python3 tests/api/mixes.py
+}
+suite_mixesgui() {
+    if ! mixes_plugin_dir; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return
+    fi
+    data="$WORK/mixes-data-$$-$SUITE"; mkdir -p "$data"
+    server mixes "null_outputs = 1" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    HEARTH_DB="$data/hearth.db" run node tests/ui/mixes.mjs web
+}
+# For you's plugin rows in Home Assistant's media browser and on the knob
+suite_mixesha() {
+    if ! mixes_plugin_dir; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return
+    fi
+    data="$WORK/mixes-data-$$-$SUITE"; mkdir -p "$data"
+    server mixes "null_outputs = 1" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    run python3 tests/ha/run.py test_mixes.py
+}
 # room correction plan, part B: the room correction plugin (plugins/roomcorrection, a WASM
 # backend): silent virtual outputs that record their levels, a test tone as the server's live
 # input (the "USB mic"), a database folder of its own for the plugin's measurements
@@ -816,7 +849,7 @@ ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themea
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
-DOCKER_SUITES="layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui"
+DOCKER_SUITES="layoutshots wasmplugins wasmhooks knob knobnavgui roomcorrection roomcorrectiongui mixes mixesgui mixesha"
 case "${HEARTH_DOCKER:-auto}" in
     0) ;;
     only) ALL="$DOCKER_SUITES" ;;

@@ -1,0 +1,26 @@
+# Mixes (autoplaylists plan, phases 3–5): smart playlists, mixes from your listening, mood mixes
+# and "more like this" radio, all on "For you". A real plugin: its backend (plugin.wasm, built with
+# tools/build_wasm_plugins.sh plugins/mixes) reads the library and the listening history through
+# its read-only `hearth` database schema, keeps smart playlists and the generated mixes in its own
+# database, and tops up a radio's queue through Hearth's API (zone limits and party mode apply).
+# Playing a mix from "For you" changes the queue with your own rights (Hearth's
+# `/api/foryou/plugins/…/play`). Comes with Hearth, switched off until an admin approves it.
+id = "mixes"
+name = "Mixes"
+version = "1.0.0"
+hearth = 1
+description = "Smart playlists, daily mixes and mood mixes from your listening, and \"more like this\" radio, on For you."
+permissions = ["storage", "library.read", "history.read", "zones.read", "zones.control", "events"]
+
+[frontend]
+entry = "web/main.js"
+
+[backend]
+wasm = "plugin.wasm"
+routes = "any"
+foryou = true
+
+[settings]
+mix_size = { kind = "num", label = "Tracks per mix", min = 10, max = 200, default = 50 }
+moods = { kind = "bool", label = "Mood mixes (Calm, Focus, Energetic, Party)", default = true }
+radio_batch = { kind = "num", label = "Radio: tracks added at a time", min = 3, max = 30, default = 10 }

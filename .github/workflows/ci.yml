@@ -76,7 +76,7 @@ jobs:
       - name: rustfmt
         run: |
           cargo fmt --all --check
-          for d in plugins/knob plugins/roomcorrection examples/plugins/listenbrainz examples/plugins/ratings tests/plugins/wasmtest tests/plugins/hooktest; do
+          for d in plugins/knob plugins/roomcorrection plugins/mixes examples/plugins/listenbrainz examples/plugins/ratings tests/plugins/wasmtest tests/plugins/hooktest; do
             (cd "$d" && cargo fmt --check)
           done
       - name: clippy (report only)
