@@ -53,8 +53,8 @@ Upload an **impulse response** made by a room correction tool, as a WAV or FLAC 
 The convolution adds about 5 ms of delay, and group sync counts it. You can switch the filter
 off on its own, replace it, or remove it.
 
-Other import formats (REW and Equalizer APO filter text, AutoEQ, `.cfg` matrix files) and
-measuring rooms are planned, see [`plan/roomcorrection.md`](../plan/roomcorrection.md).
+Measuring a room, target curves and importing filters from other tools come with the **Room
+correction** plugin, see [Measuring and correcting](#measuring-and-correcting-the-room-correction-plugin).
 
 ## Speaker setup
 
@@ -97,6 +97,71 @@ an SPL meter. Its limits:
 It goes through the whole chain, so the levels you set are what you measure. Turn your
 amplifier down before the first start.
 
+## Measuring and correcting (the Room correction plugin)
+
+The **Room correction** plugin comes with Hearth, off: switch it on in **Settings → Plugins**
+and approve its permissions. It plays a measuring sweep (under Hearth's own limits), records
+a microphone, keeps its measurements in its own database, and writes what it finds into the
+speaker's correction above. Switching the plugin off keeps the corrections it made.
+
+Open it with **Measure…** on the Correction page (it opens on that speaker) or in **Settings →
+Room correction**.
+
+### Measuring
+
+1. Pick the **speaker**, the **channel** (left, right, or both together) and the
+   **microphone**:
+   - **this browser's microphone:** a phone or laptop in the listening seat. It records with
+     echo cancellation, noise suppression and automatic gain switched off, which needs HTTPS
+     (or localhost) and a browser that records at 48 kHz. Phone microphones aren't flat; a
+     calibration file helps;
+   - **a live input of Hearth:** a USB measurement microphone (a UMIK-1 and the like) on the
+     server or on a bridge, switched on under Inputs. Hearth records it itself; the most
+     accurate.
+2. Set the **level** (dBFS RMS of the sweep). Hearth never plays a test signal above −20 dBFS,
+   whatever you ask for. Turn the amplifier down first, tick the confirmation, and press
+   **Measure**. A sweep from 20 Hz to 20 kHz plays (8 s by default) on that speaker alone: it
+   must not be grouped or playing anything else.
+3. The result says when the direct sound arrived and how far above the noise the measurement
+   is; it warns when the recording clipped or was too quiet.
+4. Move the microphone a little and measure again: 3 to 9 positions around the seat, each with
+   its own number. Measurements are listed per speaker; tick the ones to use.
+
+**Calibration:** load the microphone's calibration file (the usual text format, lines of
+frequency and dB, an optional `Sens Factor` line). It's used for every measurement after that.
+
+How it's measured: the recording is deconvolved with the sweep's inverse filter into an
+impulse response; its frequency response uses a window that is long in the bass (the room's
+modes count there) and short in the treble (reflections don't); then smoothing (1/12 octave by
+default, a setting) and the calibration. Several positions are averaged by power.
+
+### Correcting towards a target
+
+- **Targets:** flat; a room curve (a gentle fall, in dB per decade); a Harman-like in-room
+  curve (approximate: a bass shelf and a gentle treble fall); or your own points. A bass lift
+  and a treble cut can go on top.
+- **Calculate correction** fits up to 10 parametric bands (a setting, up to 20) to the
+  difference, from 20 to 500 Hz by default (the room's modes; widen it if you like). Cuts go
+  to −15 dB; boosts stay small (+3 dB by default, at most +6) and never go into a deep, narrow
+  dip: that's a cancellation in the room, which a boost can't fill.
+- The chart shows the measurement, the target and the predicted result, with the error before
+  and after. Remove bands you don't want.
+- **Apply** puts the bands into the speaker's correction for that channel (replacing that
+  channel's bands; "both" replaces all), marked as measured. Measure again to check it.
+
+### Importing filters
+
+- **Parametric EQ** from REW, Equalizer APO or AutoEQ (`ParametricEQ.txt`): paste it or load the
+  `.txt`. `Filter N: ON PK/LS/HS/LP/HP …` lines, `Channel: L/R` lines for left and right. Hearth
+  sets its own headroom, so `Preamp` is shown but not needed.
+- **Impulse responses** for convolution: a WAV, a zip with one WAV per sample rate (48 kHz is
+  taken, else the closest), or a zip with a convolver `.cfg` matrix and the files it names
+  (straight left→left and right→right only). It becomes the speaker's filter, as an upload
+  above would.
+
+Not in the plugin yet: measuring with the Android app's microphone, and generating a FIR
+correction (bands only).
+
 ## API
 
 | Route | What it does |
@@ -110,3 +175,6 @@ amplifier down before the first start.
 | `DELETE /api/outputs/{id}/test-tone` | stop it |
 
 Changing these needs the *settings* ability (admins by default).
+
+The plugin's own routes are under `/api/plugins/roomcorrection/r/` (admins only); they're
+listed in `plugins/roomcorrection/src/lib.rs`.
