@@ -452,7 +452,7 @@ pub(super) fn scan(lib: &Library, mut progress: impl FnMut(u64)) -> Result<ScanS
     // is skipped entirely (an unmounted share looks exactly like that); its tracks are kept.
     let mut walked: Vec<(PathBuf, Walked)> = Vec::new();
     let mut keep_under: Vec<PathBuf> = Vec::new();
-    for root in &lib.music_dirs {
+    for root in &lib.music_dirs() {
         if !root_readable(root) {
             tracing::warn!("music folder {} can't be read (not mounted?): skipped, its tracks are kept", root.display());
             stats.unavailable.push(root.display().to_string());

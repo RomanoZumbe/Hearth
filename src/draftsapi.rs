@@ -262,7 +262,7 @@ async fn settings_get(State(s): State<AppState>) -> ApiResult<Value> {
         "music_dir": drafts::music_dir(&s.lib, &set).ok(),
         "settings": set,
         "default_pattern": drafts::DEFAULT_PATTERN,
-        "music_dirs": s.lib.music_dirs,
+        "music_dirs": s.lib.music_dirs(),
         "staging": drafts::staging(),
         "free": drafts::free_bytes(&drafts::staging()),
     })))

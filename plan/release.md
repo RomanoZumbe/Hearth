@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **planned** (2026-11-29)
+Status: **phase 2 done** (2026-11-29): zero-config start and the setup wizard; phase 3 (Docker) in progress; phase 1 (versions) by another branch; phases 4–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -247,6 +247,55 @@ You want:
      - folders added in the UI get scanned;
      - the wizard's UI suite;
      - existing `hearth.toml` setups unchanged (all suites).
+
+   **Done, as built (2026-11-29):**
+   - **Config (`src/config.rs`):** `Config::resolve`.
+     - **Where the file comes from:** `--config` must exist; else `$HEARTH_CONFIG`,
+       `./hearth.toml` or `$HEARTH_DATA/hearth.toml`; else the defaults.
+     - **Every key also as `HEARTH_<KEY>`:** the value is parsed as TOML, else taken as text.
+       A unit test keeps the key list in step with the struct, and no existing `HEARTH_*`
+       variable collides.
+     - **The special variables:** `HEARTH_DATA` (data folder), `HEARTH_MUSIC` (`:`-separated),
+       `HEARTH_PORT`, `HEARTH_PLUGINS`.
+     - **The data folder:** `$HEARTH_DATA`, or `./data` when there's no file. A file keeps its
+       own `database` unless `HEARTH_DATA` is set, and a file without `database` keeps
+       `hearth.db`, so existing setups don't change.
+   - **The log at start:** the file, the variables used, the data folder, and "Open
+     http://<LAN ip>:<port> to set up Hearth" (or "Hearth is at …"). The LAN address comes from
+     a UDP socket's route; no packet is sent.
+   - **Music folders:** `Library` keeps the config folders plus the folders added in the app
+     (settings table `music_dirs_added`), and `music_dirs()` is their union for the scanner,
+     write-back and import.
+   - **`src/setup.rs`:**
+     - `GET /api/setup/state`;
+     - `POST /api/setup/done`;
+     - `PUT /api/setup/name` (settings `server_name`, used from the next start);
+     - `GET/PUT/DELETE /api/library/folders`: adding or removing scans now, or right after a
+       running scan;
+     - `GET /api/library/browse`: admins only, directory names only, below
+       `HEARTH_BROWSE_ROOTS` (default `/`), without hidden folders, `/proc`, `/sys`, `/dev` or
+       `/run`, with no `..` and absolute paths only.
+   - **When the wizard shows:** "done" means finished or skipped, or a config file with
+     `music_dirs` (existing installs and test servers), or a library with tracks.
+   - **Web app:**
+     - the wizard (`#/setup`: admin, music, name, speakers by name with nothing played, phones &
+       apps, done) opens by itself for admins on a fresh server, not in the kiosk or the
+       Android app;
+     - Settings → **Library** (folders, browser, scan now) and a minimal Settings → **About**
+       (version, open the setup).
+   - **Tests:**
+     - `setup` (31 checks): a no-config server started only with variables, from an empty
+       folder so it never sees the repo's `hearth.toml`, and silent through
+       `HEARTH_LOCAL_OUTPUTS=false` and the like;
+     - `setupgui` (21 checks);
+     - 3 config unit tests;
+     - `zones.mjs` updated for the two new tabs.
+   - **Decisions:**
+     - **The name applies from the next start:** network announcements use it.
+     - **A folder added in the app is watched for changes from the next start;** the periodic
+       rescan covers it until then.
+     - **The browser may show the whole filesystem by default (admins only).** The Docker image
+       limits it to `/music`.
 
 3. **Docker.**
    - `Dockerfile` (multi-stage, multi-arch), `docker-compose.yml`, `.dockerignore`, the bridge

@@ -53,6 +53,7 @@ pub mod wasmhost;
 pub mod plays;
 pub mod replaygain;
 pub mod serial;
+pub mod setup;
 pub mod services;
 pub mod sessions;
 pub mod settings;
