@@ -5455,6 +5455,11 @@ function analysisRows(a, rg) {
     ["Album loudness", a.album_lufs != null ? `${a.album_lufs.toFixed(1)} LUFS` : null],
     ["Measured gain", a.measured_gain_db != null ? `${dB(a.measured_gain_db)}${hasTags ? " (the file's ReplayGain tags are used)" : " (used as ReplayGain: the file has no tags)"}` : null],
     ["Sound starts / ends", a.silence_start_ms != null ? `${fmtTime(a.silence_start_ms)} / ${fmtTime(a.silence_end_ms)}` : null],
+    ["Tempo", a.bpm != null ? `${Math.round(a.bpm)} BPM` : null],
+    ["Key", a.key ? `${a.key} (${a.camelot})` : null],
+    ["Energy", a.energy != null ? `${Math.round(a.energy * 100)} %` : null],
+    ["Danceability", a.danceability != null ? `${Math.round(a.danceability * 100)} %` : null],
+    ["Moods", a.moods?.length ? a.moods.join(", ") : null],
   ]);
 }
 
@@ -11671,7 +11676,28 @@ function settingsLibrary() {
   return [h("div", { class: "section-title" }, "Music folders"),
     h("p", { class: "muted small", style: { maxWidth: "720px" } }, "Hearth reads these folders and watches them for changes. Folders from the config file or HEARTH_MUSIC are changed there; the others here."),
     musicFolders(),
-    h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now"))];
+    h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now")),
+    h("div", { class: "section-title" }, "Sound analysis"),
+    analysisProgress()];
+}
+
+/** How far the background audio analysis (loudness, waveform, tempo, key, energy, moods) has
+ *  got; refreshed while the tab is open. */
+function analysisProgress() {
+  const box = h("p", { class: "small muted analysis-progress", style: { maxWidth: "720px" } }, "…");
+  const paint = () => api("/status").then((st) => {
+    const a = st.analysis || { analysed: 0, total: 0 };
+    const done = a.total > 0 && a.analysed >= a.total;
+    box.textContent = a.total === 0
+      ? "No tracks yet."
+      : done
+        ? `All ${a.total} tracks analysed: loudness, waveform, tempo, key, energy and moods.`
+        : `${a.analysed} of ${a.total} tracks analysed. Hearth works through the rest in the background, without disturbing playback (tempo, key, energy and moods become searchable as it goes).`;
+    box.dataset.done = done ? "1" : "0";
+    if (!done && box.isConnected !== false) setTimeout(() => { if (box.isConnected) paint(); }, 10_000);
+  }).catch(() => {});
+  paint();
+  return box;
 }
 
 /** Settings → About (release plan, phases 1–2): which Hearth this is (release builds show the
