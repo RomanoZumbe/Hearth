@@ -30,6 +30,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
+  # docker/build-push-action: no build-record artifacts (the release job downloads ours only)
+  DOCKER_BUILD_RECORD_UPLOAD: false
+  DOCKER_BUILD_SUMMARY: false
 
 jobs:
   meta:
@@ -269,8 +272,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: archives
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: homeassistant
+          path: dist
       - name: Checksums
         run: |
           cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
