@@ -9,7 +9,7 @@ set -e
 cd "$(dirname "$0")/.."
 IMAGE=${1:-hearth-local:smoke}
 if [ -z "$1" ]; then
-    docker build -t "$IMAGE" .
+    docker build --build-arg HEARTH_BUILD="$(tools/build_id.sh)" -t "$IMAGE" .
 fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/hearth-smoke.XXXXXX")
 sh tests/gen_music.sh "$WORK/music" > /dev/null

@@ -405,6 +405,55 @@ You want:
      `install.sh`/`uninstall.sh`, `SHA256SUMS`.
    - **Tests:** the install script run in a throwaway Debian container (installs, starts,
      answers, uninstalls), for both arches (arm64 under qemu).
+   - **Done, as built (2026-11-29):**
+     - **`tools/build_release.sh x86_64|aarch64`:**
+       - builds in `tools/release/Dockerfile` (Debian 12, Rust 1.98.1, arm64 cross);
+       - builds the plugins with `tools/build_wasm_plugins.sh`;
+       - stages and packs `target/release-dist/hearth-<version>-linux-<arch>.tar.gz`, about
+         21 MB for x86-64 and 19 MB for arm64;
+       - updates `SHA256SUMS`.
+     - **The archive:** `hearth` and `hearth-bridge` (stripped), `web/`, `themes/` (not
+       `custom-*`), `plugins/` (each plugin's manifest, `plugin.wasm`, `web/`, `migrations/`,
+       readme; no source), `hearth.example.toml`, `systemd/` (`hearth.service`,
+       `hearth-bridge.service`), `hearth-server`, `install.sh`, `uninstall.sh`, `README.txt`,
+       `VERSION`, `LICENSE`, `CHANGELOG.md`.
+       - Both binaries need only ALSA and glibc ≥ 2.34 (checked with objdump for both arches):
+         Raspberry Pi OS, Debian 12+, Ubuntu 22.04+.
+     - **`install.sh`, simplified with phase 2:**
+       - `--server` / `--bridge` (or it asks), `--music DIR` (repeatable), `--port`,
+         `--bridge-args`, `--no-start`;
+       - creates the `hearth` system user (groups audio, cdrom, dialout), `/opt/hearth` (the
+         program, replaced as a whole) and `/var/lib/hearth` (data);
+       - refreshes the themes and plugins that come with Hearth there, while custom themes and
+         uploaded plugins stay;
+       - installs missing libraries with apt (`ldd` check: ALSA);
+       - writes **no `hearth.toml`**: the settings go once into `/etc/default/hearth`
+         (`HEARTH_MUSIC`, `HEARTH_PORT`, kept on updates);
+       - installs and starts the systemd unit, or without systemd prints how to start it;
+       - prints the URL.
+     - **`hearth-server`:** a small start script, run by the service and for manual starts. It
+       reads `/etc/default/hearth` and sets `HEARTH_DATA`, `HEARTH_WEB_ROOT`,
+       `HEARTH_THEMES_DIR`, `HEARTH_PLUGINS` and `HEARTH_BRIDGE_BUILDS` to the install paths.
+       An older install's `/var/lib/hearth/hearth.toml` still works (`$HEARTH_DATA/hearth.toml`).
+     - **The bridge service:** runs `hearth-bridge --state /var/lib/hearth/bridge-state.json
+       $HEARTH_BRIDGE_ARGS` (from `/etc/default/hearth-bridge`).
+     - **`uninstall.sh`:** removes the program, services and bridge flags and keeps the data;
+       `--purge` also removes `/var/lib/hearth`, `/etc/default/hearth` and the user.
+     - **`tools/test_install.sh x86_64`** (23 checks, all passing) in a throwaway
+       `debian:bookworm` container:
+       - install with `--music`, user, paths, settings, no config file, the start script,
+         ownership;
+       - started via `hearth-server`, `/api/status` with the archive's version, a 1-track scan,
+         the database in the data folder;
+       - reinstall keeps settings, database and custom themes;
+       - `--bridge` with flags, the bridge reports the version;
+       - uninstall keeps the data, `--purge` removes it.
+     - **Docker:** the image build now takes `--build-arg HEARTH_BUILD` / `HEARTH_RELEASE`, so
+       images report the proper version (`tools/docker_smoke.sh` passes the build id).
+     - **Not done here, for CI:** the arm64 archive is built but not test-installed. Running
+       arm64 containers needs qemu registered with binfmt (privileged Docker), and running the
+       binaries under qemu-user hung. It gets tested on GitHub's native arm64 runners in
+       phases 5–6.
 
 5. **GitHub Actions: CI.**
    - `ci.yml` with the fast suites split into jobs.

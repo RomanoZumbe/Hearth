@@ -92,29 +92,18 @@ for the version files of bridge builds offered as updates (`tools/publish_bridge
 ## Release archives
 
 `tools/build_release.sh x86_64` (or `aarch64`) builds the release archive for that machine
-type: `target/release-dist/hearth-<version>-linux-<arch>.tar.gz`. It contains:
-- the server and the bridge;
-- the web app, themes and the plugins (built);
-- the example config;
-- the systemd units;
-- `install.sh` and `uninstall.sh`.
+type: `target/release-dist/hearth-<version>-linux-<arch>.tar.gz`.
+- **Contents:** the server and the bridge (stripped); the web app, themes and plugins (built);
+  the example config; the systemd units; the start script `hearth-server`; `install.sh` and
+  `uninstall.sh`; a README.
+- **Built in a Debian 12 container,** so it needs glibc 2.34 or newer.
+- **Checksums:** `SHA256SUMS` lists the archives built so far.
 
-It's built in a Debian 12 container, so it runs on any Linux with glibc 2.36 or newer
-(Raspberry Pi OS, Debian 12+, Ubuntu 22.10+). A `SHA256SUMS` file lists the archives'
-checksums.
+`tools/test_install.sh x86_64` checks an archive in a throwaway Debian container:
+- it installs the server with a music folder, starts it and checks the version and a scan;
+- it installs over it (data kept), installs a bridge, then uninstalls and purges.
 
-To install from an archive:
+The arm64 archive is checked the same way on GitHub's arm64 runners by CI (release plan,
+phases 5–6). Locally that would need qemu registered for Docker, which takes privileged Docker.
 
-```sh
-tar xf hearth-0.9.0-linux-x86_64.tar.gz
-cd hearth-0.9.0-linux-x86_64
-sudo ./install.sh --server          # or --bridge
-```
-
-`install.sh`:
-- creates the `hearth` user, `/opt/hearth` (the program) and `/var/lib/hearth` (your data:
-  database, settings, plugin data, certificates);
-- installs the systemd service and starts it.
-
-To update, run the new archive's `install.sh`: your data stays. `sudo ./uninstall.sh` removes
-the program and keeps your data, and `--purge` removes the data too.
+Installing from an archive is described in [Installing Hearth](install.md#release-archives-linux).

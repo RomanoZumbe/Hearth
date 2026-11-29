@@ -1,10 +1,14 @@
 # Installing Hearth
 
 The quickest way is **Docker**. Other ways:
+- [the release archives](#release-archives-linux): server and bridge for Linux x86-64 and arm64,
+  installed as a system service;
 - [build from source](getting-started.md);
 - [the Raspberry Pi image](pi-image.md), for a Pi as a speaker or a server.
 
-Prebuilt downloads and the Android app on GitHub releases are on the way (release plan).
+The archives, the Docker images, the Pi image and the Android app will be on every GitHub
+release once the release workflow is in (release plan, phases 5–6). Until then,
+`tools/build_release.sh` builds an archive.
 
 ## Docker
 
@@ -94,3 +98,56 @@ checks it: it starts, scans test music, lists its plugins, logs no errors and is
   outside Docker for those, at least for now.
 - **The rotary knob's firmware** is only bundled when it was built before the image. Updating
   the knob from the image's knob plugin needs that build (see [the knob](knob.md)).
+
+## Release archives (Linux)
+
+One archive per machine type: `hearth-<version>-linux-x86_64.tar.gz` for PCs and servers,
+`…-linux-aarch64.tar.gz` for Raspberry Pi 3/4/5 (64-bit) and other arm64 boards. They run on any
+Linux with glibc 2.34 or newer: Raspberry Pi OS, Debian 12+, Ubuntu 22.04+. Each archive holds:
+- the server and the bridge;
+- the web app, themes and plugins;
+- the services and the install scripts.
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing     # check the download
+tar xf hearth-0.9.0-linux-x86_64.tar.gz
+cd hearth-0.9.0-linux-x86_64
+sudo ./install.sh --server --music /srv/music    # the server
+sudo ./install.sh --bridge                       # or: this machine as a speaker for a server
+```
+
+`install.sh`:
+- creates the `hearth` user (with access to sound cards, CD drives and USB serial devices);
+- puts the program in `/opt/hearth` and your data in `/var/lib/hearth`;
+- installs ALSA with apt if it's missing;
+- sets up the systemd service and starts it, then prints the address to open.
+
+The server needs no config file. On first start the setup in the web app asks for the music
+folders, unless you gave `--music`.
+
+**Settings** live in `/etc/default/hearth` as `HEARTH_*` variables, for example:
+- `HEARTH_MUSIC=/srv/music:/mnt/nas/music`
+- `HEARTH_PORT=9330`
+- `HEARTH_NAME=Living room`
+
+Every key of `hearth.example.toml` works as `HEARTH_<KEY>`. A `/var/lib/hearth/hearth.toml` works
+too; the variables win. Restart after changes: `sudo systemctl restart hearth`.
+
+**A bridge's flags** (`--server host`, `--name Kitchen`) go into `/etc/default/hearth-bridge` as
+`HEARTH_BRIDGE_ARGS="…"`, or `install.sh --bridge --bridge-args "…"`.
+
+**Without systemd** (e.g. in a container), `install.sh` installs everything and prints how to start
+it by hand: `sudo -u hearth /opt/hearth/hearth-server`.
+
+**Optional extras** (Debian/Ubuntu packages) for some features:
+- `pipewire-bin` or `pulseaudio-utils`: system sound as a source;
+- `libchromaprint-tools`: recognising what plays on inputs;
+- `libcdio-utils` and `eject`: ripping CDs;
+- `chromium`: Spotify devices.
+
+**Updating:** unpack the newer archive and run its `install.sh` again. Your data and settings stay.
+The themes and plugins that come with Hearth are refreshed; themes you made and plugins you
+uploaded stay.
+
+**Removing:** `sudo /opt/hearth/uninstall.sh` removes the program and keeps your data.
+`--purge` removes the data, the settings and the `hearth` user too.

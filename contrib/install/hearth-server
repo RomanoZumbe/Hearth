@@ -1,0 +1,19 @@
+#!/bin/sh
+# Start the Hearth server the way install.sh set it up: the program in /opt/hearth, the data in
+# /var/lib/hearth. The service (hearth.service) runs this; on a machine without systemd, run it
+# as the hearth user:  sudo -u hearth /opt/hearth/hearth-server
+#
+# Your settings go into /etc/default/hearth as HEARTH_* variables (HEARTH_MUSIC=/music:/more,
+# HEARTH_PORT=9330, HEARTH_NAME=…; every key of hearth.example.toml works as HEARTH_<KEY>), or
+# into /var/lib/hearth/hearth.toml. Music folders can also be added in the web app (Settings →
+# Library). Variables win over the file.
+set -a
+if [ -f /etc/default/hearth ]; then . /etc/default/hearth; fi
+: "${HEARTH_DATA:=/var/lib/hearth}"
+: "${HEARTH_WEB_ROOT:=/opt/hearth/web}"
+: "${HEARTH_THEMES_DIR:=$HEARTH_DATA/themes}"
+: "${HEARTH_PLUGINS:=$HEARTH_DATA/plugins}"
+: "${HEARTH_BRIDGE_BUILDS:=$HEARTH_DATA/bridge-builds}"
+set +a
+cd "$HEARTH_DATA" || exit 1
+exec /opt/hearth/hearth "$@"

@@ -16,6 +16,12 @@ ARG RUST_VERSION=1.98.1
 FROM --platform=$BUILDPLATFORM debian:bookworm AS build
 ARG TARGETARCH=amd64
 ARG RUST_VERSION
+# the version the binaries report (release plan, phase 1; docs/releases.md): HEARTH_RELEASE=1
+# for a release (0.9.0), else HEARTH_BUILD is the build id (0.9.0-dev+<id>; the build context
+# has no .git, so pass it: --build-arg HEARTH_BUILD=$(tools/build_id.sh))
+ARG HEARTH_BUILD=
+ARG HEARTH_RELEASE=
+ENV HEARTH_BUILD=$HEARTH_BUILD HEARTH_RELEASE=$HEARTH_RELEASE
 RUN dpkg --add-architecture arm64 \
  && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkgconf libasound2-dev \
