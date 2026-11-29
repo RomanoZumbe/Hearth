@@ -390,6 +390,8 @@ struct ListQuery {
     q: Option<String>,
     artist_id: Option<i64>,
     limit: Option<u32>,
+    /// `/api/search`: only the plugins' results.
+    plugins_only: Option<bool>,
 }
 
 async fn artists(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
@@ -1886,14 +1888,25 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
     if text.trim().is_empty() {
         return Ok(Json(json!({ "artists": [], "albums": [], "tracks": [] })));
     }
-    let mut v = json!({
-        "artists": s.lib.artists(Some(&text))?,
-        "albums": s.lib.albums(None, Some(&text))?,
-        "tracks": s.lib.search_tracks(&text, q.limit.unwrap_or(100))?,
-    });
-    // plugins (phase 5) add results of their own
+    // `plugins_only=1`: just the plugins' results (the web app's search page has the library's
+    // from `/api/query` already)
+    let mut v = if q.plugins_only.unwrap_or(false) {
+        json!({ "artists": [], "albums": [], "tracks": [], "plugins": [] })
+    } else {
+        json!({
+            "artists": s.lib.artists(Some(&text))?,
+            "albums": s.lib.albums(None, Some(&text))?,
+            "tracks": s.lib.search_tracks(&text, q.limit.unwrap_or(100))?,
+        })
+    };
+    // plugins (phase 5) add results of their own, under their names
     if crate::hooks::has("search") {
         let query = text.clone();
+        let names: std::collections::HashMap<String, String> = s
+            .plugins
+            .as_ref()
+            .map(|p| p.list().into_iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect())
+            .unwrap_or_default();
         let extra = tokio::task::spawn_blocking(move || {
             crate::hooks::plugins_with("search")
                 .into_iter()
@@ -1912,7 +1925,8 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
                         })
                         .filter(|r| !r["title"].as_str().unwrap_or("").is_empty())
                         .collect();
-                    (!results.is_empty()).then(|| json!({ "plugin": p, "results": results }))
+                    let name = names.get(&p).cloned().unwrap_or_else(|| p.clone());
+                    (!results.is_empty()).then(|| json!({ "plugin": p, "name": name, "results": results }))
                 })
                 .collect::<Vec<_>>()
         })

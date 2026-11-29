@@ -4368,6 +4368,8 @@ async function renderSearch(q, token) {
             h("button", { class: "icon-btn sm", title: "Add to queue", onclick: (e) => { e.stopPropagation(); addToQueue({ track_ids: [t.id] }); } }, icon("plus"))),
           h("td", { class: "dur" }, fmtTime(t.duration_ms)))))));
   }
+  // plugins' own results (their `search` hook), each under the plugin's name
+  nodes.push(pluginSearchSection(q, token));
   // Streaming services and radio only understand plain words.
   if (res.plain) {
     for (const svc of configuredServices()) nodes.push(streamingSection(svc, q, token));
@@ -4413,6 +4415,26 @@ function radioSection(q, token) {
     if (stale(token) || !stations.length) return;
     box.replaceChildren(...[h("div", { class: "section-title" }, "Radio stations"), stationList(stations.slice(0, 6)),
       stations.length > 6 ? h("a", { href: `#/radio/${encodeURIComponent(q)}`, class: "small", style: { color: "var(--accent)" } }, `All ${stations.length} stations`) : null].filter(Boolean));
+  }).catch(() => {});
+  return box;
+}
+
+/// Results plugins add to a search (their `search` hook): a section per plugin, under its name;
+/// a result links to a web page (new tab) or a page of the app, or is plain text.
+function pluginSearchSection(q, token) {
+  const box = h("div", { class: "plugin-search" });
+  api(`/search?q=${encodeURIComponent(q)}&plugins_only=true`).then((r) => {
+    if (stale(token) || !r.plugins?.length) return;
+    box.replaceChildren(...r.plugins.flatMap((p) => [
+      h("div", { class: "section-title", "data-plugin": p.plugin }, p.name || p.plugin),
+      h("div", { class: "device-list plugin-results" }, p.results.map((x) => {
+        const inner = [h("div", { class: "ellipsis", style: { fontWeight: 600 } }, x.title), x.subtitle ? h("div", { class: "small muted ellipsis" }, x.subtitle) : null].filter(Boolean);
+        const web = /^https?:\/\//.test(x.url || "");
+        return x.url
+          ? h("a", { class: "device-row plugin-result", href: x.url, ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }, h("div", { class: "grow", style: { minWidth: 0 } }, ...inner), web ? icon("link") : null)
+          : h("div", { class: "device-row plugin-result" }, h("div", { class: "grow", style: { minWidth: 0 } }, ...inner));
+      })),
+    ]));
   }).catch(() => {});
   return box;
 }

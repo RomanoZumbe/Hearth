@@ -106,7 +106,7 @@ With the `hooks` permission and `hooks = [...]` in `[backend]`, a plugin steps i
 | `track_start`, `track_end` | the play, as in `play_started` / `play_ended` | nothing; Hearth doesn't wait |
 | `import` | `{draft}` before a Review draft is filed | a veto, or changes like a draft edit: `{"album", "album_artist", "year", "genre", "tracks": [{"id", "title", "artist"}]}` |
 | `scan_track` | `{track, path}` for each track a scan added or changed | `hooks::tags(&["name"])`: tags for the track |
-| `search` | `{query}` | `hooks::results(&[(title, subtitle, url)])`: added to `/api/search` as `plugins` |
+| `search` | `{query}` | `hooks::results(&[(title, subtitle, url)])`: added to `/api/search` as `plugins` (with the plugin's name) and shown on the search page under the plugin's name; `url` is `https://…`, `http://…` or an app page `#/…` (else the result is plain text) |
 
 ```rust
 #[plugin_fn]

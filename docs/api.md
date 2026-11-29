@@ -48,7 +48,7 @@ version 0 and may change.
 | GET / POST / DELETE | `/api/radio/stations[/{uuid}]` | favourite stations |
 | POST | `/api/zones/{id}/radio` | station object: plays through Hearth on any zone |
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
-| GET | `/api/search?q=` | |
+| GET | `/api/search?q=` | `&plugins_only=true`: only the results plugins add (their `search` hook) |
 | GET | `/api/outputs` | all devices incl. hidden ones (`enabled`, `zone_id`) |
 | POST | `/api/outputs/{id}/enabled` | `{enabled}`: hide/show a device (persisted) |
 | POST | `/api/outputs/{id}/volume` | `{volume}` \| `{delta}` \| `{muted}` |

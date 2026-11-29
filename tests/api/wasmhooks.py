@@ -129,6 +129,9 @@ r = get("/api/search?q=Tone")
 pl = r.get("plugins") or []
 check("search: a plugin adds its results", pl and pl[0]["plugin"] == "hooktest" and pl[0]["results"][0]["title"] == "Hooked: Tone" and pl[0]["results"][0]["url"] == "#/search", pl)
 check("…next to the library's own", len(r["tracks"]) > 0, len(r["tracks"]))
+check("…under the plugin's name", bool(pl) and pl[0].get("name") == "Hook test", pl and pl[0].get("name"))
+r = get("/api/search?q=Tone&plugins_only=true")
+check("plugins_only: just the plugins' results", r["tracks"] == [] and r["albums"] == [] and (r.get("plugins") or [{}])[0].get("plugin") == "hooktest", {k: len(v) for k, v in r.items()})
 
 # ---- 3b. scan_track
 settings(tag="hooked")
