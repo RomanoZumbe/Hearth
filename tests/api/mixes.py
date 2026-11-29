@@ -100,15 +100,15 @@ jazz1, calm1, rock1, house1 = by_album("Blue Hour 1"), by_album("Calm Waters 1")
 for i, t in enumerate(jazz1):          # Uma: jazz a lot this week
     for k in range(3):
         play(t, now - (k + 1) * DAY - i * 60_000, uid, "Uma")
-for i, t in enumerate(calm1):          # …ambient twice
+for i, t in enumerate(calm1):          # …ambient twice, in other sessions
     for k in range(2):
-        play(t, now - (k + 2) * DAY - i * 60_000, uid, "Uma")
+        play(t, now - (k + 2) * DAY - 6 * 3600_000 - i * 60_000, uid, "Uma")
 for i, t in enumerate(rock1):          # …rock a lot, but four months ago
     for k in range(4):
         play(t, now - (120 + k) * DAY - i * 60_000, uid, "Uma")
-for i, t in enumerate(house1):         # Admin: house this week
+for i, t in enumerate(house1):         # Admin: house this week, at other times
     for k in range(3):
-        play(t, now - (k + 1) * DAY - i * 60_000, aid, "Admin")
+        play(t, now - (k + 1) * DAY - 12 * 3600_000 - i * 60_000, aid, "Admin")
 # sound features (as Hearth's analysis stores them; analysis itself is off in tests): the
 # classical quartet's second album analysed as energetic, with tempos
 q9 = by_album("Quartet Nine 2")
@@ -165,6 +165,7 @@ Z = req("/api/zones", cookie=admin)[1][0]["id"]
 code, r, _ = req(f"/api/foryou/plugins/mixes/mix-onrepeat/play", "POST", {"zone": Z}, cookie=uma)
 q = lambda: req(f"/api/zones/{Z}", cookie=admin)[1]
 check("playing a mix queues its tracks in the zone", code == 200 and [x["track_id"] for x in q()["queue"]] == tr("mix-onrepeat"), (code, r))
+req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)  # (users may not replace what plays)
 code, r, _ = req(f"/api/foryou/plugins/mixes/mix-onrepeat/play", "POST", {"zone": Z, "shuffle": True}, cookie=uma)
 got = sorted(x["track_id"] for x in q()["queue"])
 check("…shuffled, the same tracks", code == 200 and got == sorted(tr("mix-onrepeat")), (code, r, got, sorted(tr("mix-onrepeat"))))
@@ -237,7 +238,7 @@ check("…more like this (and not both)", code == 200 and cur_track in st["liked
 check("…listeners don't steer or keep a radio going", req("/api/plugins/mixes/r/radio/steer", "POST", {"zone": Z, "track": cur_track, "more": True}, cookie=leo)[0] == 403
       and req("/api/plugins/mixes/r/radio/follow", "POST", {"zone": Z, "seed": {"kind": "track", "id": seed}, "tracks": []}, cookie=leo)[0] == 403)
 # something else plays: the radio stops following
-req(f"/api/zones/{Z}/queue", "POST", {"album_id": albums["Quartet Nine 1"]["id"], "mode": "replace"}, cookie=uma)
+req(f"/api/zones/{Z}/queue", "POST", {"album_id": albums["Quartet Nine 1"]["id"], "mode": "replace"}, cookie=admin)
 check("playing something else stops the radio", wait(lambda: not req(f"/api/plugins/mixes/r/radio/{Z}", cookie=uma)[1]["active"], 15))
 req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
 

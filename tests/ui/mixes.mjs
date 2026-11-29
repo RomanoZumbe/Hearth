@@ -87,7 +87,7 @@ check("…saved, it's on For you", await until(() => !!row("smart")?.querySelect
 await go(`#/album/${albums["Night Floor 1"].id}`); await sleep(800);
 check("an album page has Radio", await until(() => !!$(".mx-radio-album")));
 $(".mx-radio-album").click();
-check("…which starts a radio in the zone", await until(async () => (await queue()).length === 11));
+check("…which starts a radio in the zone (ten tracks like the album)", await until(async () => (await queue()).length === 10), await queue());
 check("…that follows the zone", (await call(`/plugins/mixes/r/radio/${zoneId}`, { cookie: `hearth_session=${jar.hearth_session}` })).json.active === true);
 await go("#/now"); await sleep(1000);
 check("Now Playing offers More / Less like this while a radio plays", await until(() => !!$(".mx-steer .mx-more") && !!$(".mx-steer .mx-less"), 25000));

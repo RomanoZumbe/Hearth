@@ -794,29 +794,18 @@ fn radio_pick(seed: &Value, recent: &[i64], liked: &[i64], disliked: &[i64], n: 
             })
             .collect();
         scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-        // variety: not the same artist as the two before (counting what it played last)
+        // variety: no artist three times running (counting what it played last)
         let artist = |t: &i64| tr(t).map(|x| x.artist.to_lowercase()).unwrap_or_default();
         let mut tail: Vec<String> = recent.iter().rev().take(2).map(artist).collect();
+        // each time the best one left that the rule allows (only that artist left: it gives way)
+        let mut pending: Vec<i64> = scored.iter().take(n * 20).map(|x| x.0).collect();
         let mut out = Vec::new();
-        for (t, _) in scored.iter().take(n * 20) {
-            if out.len() >= n {
-                break;
-            }
-            let a = artist(t);
-            if tail.iter().take(2).any(|x| *x == a) {
-                continue;
-            }
-            out.push(*t);
-            tail.insert(0, a);
-        }
-        // a small library: relax the artist rule rather than stop
-        for (t, _) in &scored {
-            if out.len() >= n {
-                break;
-            }
-            if !out.contains(t) {
-                out.push(*t);
-            }
+        while out.len() < n && !pending.is_empty() {
+            let blocked = |t: &i64| tail.len() >= 2 && tail[0] == tail[1] && artist(t) == tail[0];
+            let i = pending.iter().position(|t| !blocked(t)).unwrap_or(0);
+            let t = pending.remove(i);
+            tail.insert(0, artist(&t));
+            out.push(t);
         }
         out
     })
@@ -840,15 +829,12 @@ fn top_up(zone: &Value) -> Result<(), Error> {
     let Some((seed, recent, liked, disliked, _)) = radio_get(zid)? else { return Ok(()) };
     let queue = zone["queue"].as_array().cloned().unwrap_or_default();
     let idx = zone["index"].as_u64();
-    // someone played something else: the radio stops following
-    let current = idx.and_then(|i| queue.get(i as usize)).and_then(|q| q["track_id"].as_i64());
-    match current {
-        Some(t) if !recent.contains(&t) => {
-            db::exec("DELETE FROM radios WHERE zone = ?1", &[json!(zid)])?;
-            return Ok(());
-        }
-        None if queue.is_empty() => return Ok(()),
-        _ => {}
+    // someone played something else (the queue was replaced or cleared, so the radio's last
+    // track is gone from it): the radio stops following. Adding to the queue keeps it going.
+    let in_queue = |t: i64| queue.iter().any(|q| q["track_id"].as_i64() == Some(t));
+    if recent.last().is_some_and(|&t| !in_queue(t)) {
+        db::exec("DELETE FROM radios WHERE zone = ?1", &[json!(zid)])?;
+        return Ok(());
     }
     let left = idx.map(|i| queue.len().saturating_sub(i as usize + 1)).unwrap_or(queue.len());
     if left >= 5 || zone["state"].as_str() == Some("stopped") {
@@ -1149,7 +1135,8 @@ pub fn on_event(input: String) -> FnResult<()> {
         Event::PlayEnded { play } => {
             // a skip early in a radio track steers the radio away from it
             if let (Some(z), Some(t)) = (play.zone_id.as_deref(), play.track_id) {
-                if play.counted == Some(false) && play.heard_ms.unwrap_or(0) < 30_000 {
+                let heard = play.heard_ms.unwrap_or(0);
+                if play.counted == Some(false) && heard < 30_000 && heard * 2 < play.duration_ms.unwrap_or(i64::MAX) {
                     if let Some((_, recent, liked, disliked, _)) = radio_get(z)? {
                         if recent.contains(&t) && !disliked.contains(&t) && !liked.contains(&t) {
                             let mut d = disliked;
