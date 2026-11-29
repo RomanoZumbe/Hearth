@@ -20,7 +20,7 @@ const pop = () => $(".popover.sp-pop");
 check("popover opens", !!pop() && text(pop().querySelector(".sp-title")) === "Signal path");
 check("overall badge", text(pop().querySelector(".sp-badge")) === "Lossless");
 const labels = () => [...pop().querySelectorAll(".sp-label")].map(text);
-check("chain: source then output", labels().join("|") === "FLAC|Virtual Output 1", labels().join("|"));
+check("chain: source, the speaker's buffer, then output", labels().join("|") === "FLAC|Buffer|Virtual Output 1", labels().join("|"));
 check("legend", [...pop().querySelectorAll(".sp-legend > span")].map(text).join(",") === "Lossless,Enhanced,High quality,Low quality,information");
 
 // live update while open: EQ → Enhanced
@@ -30,10 +30,11 @@ check("popover updates live", !!pop() && text(pop().querySelector(".sp-badge")) 
 check("indicator follows", fmt.classList.contains("sp-enhanced"));
 await nativeFetch(BASE + "/api/outputs/null-1/eq", { method: "DELETE", headers: authHeaders });
 
-// clipping warning
+// a +24 dB preamp
 await post(`/outputs/null-1/eq`, { enabled: true, preamp_db: 24, auto_preamp: false, bands: [] }, "PUT");
 await sleep(2500);
-check("clipping warning in the popover", !!pop()?.querySelector(".sp-clipping") && !!fmt.querySelector(".sp-clip-mini"));
+// the peak limiter catches it (playback fine-tuning plan, phase 3): its step instead of clipping
+check("peak limiter step in the popover, no clipping", labels().includes("Peak limiter") && !pop()?.querySelector(".sp-clipping"), pop() && labels().join("|"));
 await nativeFetch(BASE + "/api/outputs/null-1/eq", { method: "DELETE", headers: authHeaders });
 w.document.querySelector(".backdrop")?.click(); await sleep(200);
 

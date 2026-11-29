@@ -20,6 +20,7 @@
 //!   the acoustic delay of the farthest speaker), so group sync can count it before playback.
 
 pub mod fir;
+pub mod limiter;
 pub mod peq;
 pub mod record;
 pub mod speakers;
@@ -118,11 +119,22 @@ pub struct Headroom {
     /// Manual headroom (dB, ≤ 0), used when `auto` is off.
     #[serde(default)]
     pub db: f64,
+    /// The level mode (playback fine-tuning plan): matched loudness with the peak limiter, safe
+    /// (lower by the largest boost) or manual. Saved corrections without it: automatic headroom
+    /// reads as "matched", manual as "manual".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::eq::Level>,
+}
+
+impl Headroom {
+    pub fn mode(&self) -> crate::eq::Level {
+        self.mode.unwrap_or(if self.auto { crate::eq::Level::Matched } else { crate::eq::Level::Manual })
+    }
 }
 
 impl Default for Headroom {
     fn default() -> Self {
-        Self { auto: true, db: 0.0 }
+        Self { auto: true, db: 0.0, mode: None }
     }
 }
 
@@ -212,9 +224,36 @@ impl Correction {
         self.enabled && (STAGES.iter().any(|d| (d.build)(self, 48_000, 2).is_some()) || self.headroom_db(48_000.0) != 0.0)
     }
 
-    /// The headroom applied before the stages (dB, ≤ 0).
+    /// The largest gain the chain can apply at any frequency (dB): headroom plus every
+    /// stage's largest boost. Above 0 the peak limiter is armed.
+    pub fn max_gain_db(&self, rate: f64) -> f64 {
+        self.headroom_db(rate) + STAGES.iter().map(|d| (d.max_boost_db)(self, rate)).sum::<f64>()
+    }
+
+    /// The gain applied before the stages (dB): matched compensates the room correction's
+    /// loudness change (its parametric bands and FIR; speaker levels are deliberate and stay),
+    /// safe lowers by the chain's largest boost, manual is the value set.
     pub fn headroom_db(&self, rate: f64) -> f64 {
-        if self.headroom.auto { -STAGES.iter().map(|d| (d.max_boost_db)(self, rate)).sum::<f64>().max(0.0) } else { self.headroom.db }
+        match self.headroom.mode() {
+            crate::eq::Level::Manual => self.headroom.db,
+            crate::eq::Level::Safe => -STAGES.iter().map(|d| (d.max_boost_db)(self, rate)).sum::<f64>().max(0.0),
+            crate::eq::Level::Matched => -self.loudness_db(rate),
+        }
+    }
+
+    /// How much louder (dB, K-weighted) the room correction makes typical music: its bands per
+    /// channel plus the FIR, averaged over the two channels by power.
+    pub fn loudness_db(&self, rate: f64) -> f64 {
+        let fir = self.fir.as_ref().filter(|f| f.enabled).and_then(|f| f.data.as_ref().map(|d| (f, d)));
+        let per: Vec<f64> = (0..2)
+            .map(|c| {
+                let peq = crate::loudness::delta_db(|f| peq::response_db(self, c, f.min(rate * 0.49), rate));
+                let fir_db = fir.map_or(0.0, |(f, d)| fir::loudness_db(d, c, f.rate));
+                peq + fir_db
+            })
+            .collect();
+        let d = 10.0 * (per.iter().map(|d| 10f64.powf(d / 10.0)).sum::<f64>() / per.len() as f64).log10();
+        if d.abs() < 1e-6 { 0.0 } else { d }
     }
 
     /// Latency (ns) of the whole chain, known from the config: DSP latency plus the acoustic
@@ -391,7 +430,7 @@ mod tests {
 
     #[test]
     fn per_channel_bands_only_touch_their_channel() {
-        let cfg = Correction { peq: vec![peak(1000.0, -12.0, Channel::Left)], headroom: Headroom { auto: false, db: 0.0 }, ..Default::default() };
+        let cfg = Correction { peq: vec![peak(1000.0, -12.0, Channel::Left)], headroom: Headroom { auto: false, db: 0.0, mode: None }, ..Default::default() };
         let mut c = Chain::new();
         c.update(1, Some(&cfg), 48_000, 2);
         let input = noise(4800);
@@ -404,19 +443,28 @@ mod tests {
 
     #[test]
     fn automatic_headroom_takes_the_largest_boost() {
-        let cfg = Correction { peq: vec![peak(60.0, 4.0, Channel::Both), peak(2000.0, -8.0, Channel::Both)], ..Default::default() };
+        let safe = || Headroom { auto: true, db: 0.0, mode: Some(crate::eq::Level::Safe) };
+        let cfg = Correction { peq: vec![peak(60.0, 4.0, Channel::Both), peak(2000.0, -8.0, Channel::Both)], headroom: safe(), ..Default::default() };
         let h = cfg.headroom_db(48_000.0);
         assert!((h + 4.0).abs() < 0.2, "{h}");
-        let cuts = Correction { peq: vec![peak(60.0, -4.0, Channel::Both)], ..Default::default() };
+        let cuts = Correction { peq: vec![peak(60.0, -4.0, Channel::Both)], headroom: safe(), ..Default::default() };
         assert_eq!(cuts.headroom_db(48_000.0), 0.0);
-        let manual = Correction { headroom: Headroom { auto: false, db: -3.0 }, ..Default::default() };
+        // matched (the default): compensates the loudness change; a cut is made up, a boost costs
+        // far less than its peak
+        let matched_cut = Correction { peq: vec![peak(1000.0, -6.0, Channel::Both)], ..Default::default() };
+        assert!(matched_cut.headroom_db(48_000.0) > 0.0, "a cut is compensated upwards");
+        let matched_boost = Correction { peq: vec![peak(60.0, 4.0, Channel::Both)], ..Default::default() };
+        let hb = matched_boost.headroom_db(48_000.0);
+        assert!(hb < 0.0 && hb > -2.0, "{hb}");
+        assert!(matched_boost.max_gain_db(48_000.0) > 0.0, "peaks can exceed full scale: the limiter is armed");
+        let manual = Correction { headroom: Headroom { auto: false, db: -3.0, mode: None }, ..Default::default() };
         assert_eq!(manual.headroom_db(48_000.0), -3.0);
         assert!(manual.is_active(), "manual headroom alone changes the sound");
     }
 
     #[test]
     fn a_change_fades_instead_of_jumping() {
-        let on = Correction { peq: vec![peak(1000.0, -12.0, Channel::Both)], headroom: Headroom { auto: false, db: 0.0 }, ..Default::default() };
+        let on = Correction { peq: vec![peak(1000.0, -12.0, Channel::Both)], headroom: Headroom { auto: false, db: 0.0, mode: None }, ..Default::default() };
         let mut c = Chain::new();
         c.update(1, Some(&on), 48_000, 2);
         let tone: Vec<f32> = (0..9600)
@@ -446,7 +494,7 @@ mod tests {
         assert!(too_many.validate().is_err());
         let mut ok = Correction {
             peq: (0..20).map(|i| peak(100.0 + i as f64, -1.0, Channel::Left)).chain((0..20).map(|_| peak(80.0, -1.0, Channel::Right))).collect(),
-            headroom: Headroom { auto: false, db: 5.0 },
+            headroom: Headroom { auto: false, db: 5.0, mode: None },
             ..Default::default()
         };
         ok.validate().unwrap();

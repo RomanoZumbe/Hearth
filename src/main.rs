@@ -107,8 +107,9 @@ async fn main() -> Result<()> {
     if let Some(rg) = settings.kv("replaygain").and_then(|j| serde_json::from_str(&j).ok()) {
         hearth::replaygain::set(rg);
     }
-    hearth::zone::player::set_network_buffer_ms(cfg.network_buffer_ms);
-    hearth::zone::player::set_browser_buffer_ms(cfg.browser_buffer_ms);
+    // per-speaker buffers (playback fine-tuning): "balanced" is what the config says
+    hearth::buffering::set_balanced(cfg.lead_ms, cfg.network_buffer_ms, cfg.browser_buffer_ms);
+    hearth::buffering::init(settings.clone());
     let zones = ZoneManager::new(outputs, events.clone(), cfg.lead_ms, settings.clone());
     hearth::capture::set_events(events.clone());
     hearth::bridge::init(settings.clone(), events.clone());
