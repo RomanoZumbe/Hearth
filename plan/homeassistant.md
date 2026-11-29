@@ -1,6 +1,6 @@
 # Plan: Home Assistant integration
 
-Status: **all phases done** (1–6, 2026-11-28); the built-in plugin registration waits for plugins phase 7
+Status: **all phases done** (1–6, 2026-11-28); the built-in plugin registration came with plugins phase 7 (2026-11-29)
 
 ## Context
 You want Hearth and Home Assistant (HA) to work together. You postponed this earlier and are

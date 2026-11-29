@@ -28,6 +28,9 @@ subscription.
   seek bar, analog VU meters, a full-window mode for wall screens.
 - **Sound quality you can see:** a signal path from file to speaker, ReplayGain (measured when
   the files have none), parametric EQ per speaker and per album or track.
+- **Room correction and speaker setup:** measure a room with a microphone, fit a correction
+  towards a target curve or import filters (REW, Equalizer APO, AutoEQ, impulse responses),
+  set up subwoofers with crossovers, levels, distances and polarity per speaker.
 - **Live inputs:** turntables, line ins, a computer's or phone's sound, playable in any zone,
   with the track recognised (media players, phones, AcoustID).
 - **Recording and CD ripping:** record a record side and cut it into named tracks, or rip CDs
@@ -36,7 +39,9 @@ subscription.
   optional write-back to the files.
 - **History and reports:** what you played, top lists, when you listen, a year in review.
 - **People:** accounts with roles and permissions, guests, PIN login for shared screens,
-  per-person favourites and history, party mode with fair requests and votes.
+  per-person favourites, history and EQ, party mode with fair requests and votes, limits per
+  speaker (highest volume, quiet hours), listening together, an activity feed and a change log
+  with undo.
 - **Make it yours:** about 30 themes, a theme editor, layout presets, icon sets, wave themes,
   appearance profiles per device.
 - **Radio and streaming:** internet radio on every zone; TIDAL and Spotify catalogues. TIDAL
@@ -49,7 +54,8 @@ subscription.
   Hearth speakers.
 - **Plugins:** add pages, buttons, Now Playing visualizers (Milkdrop, with the community
   presets, also as the Now Playing background) and server parts in WebAssembly, with
-  permissions an admin approves.
+  permissions an admin approves; parts of Hearth you don't use can be switched off
+  ([plugins](docs/plugins.md), [writing plugins](docs/plugins/README.md)).
 - **A rotary knob with a screen:** the CrowPanel 1.46" display on a bridge's USB port shows the
   volume, a VU meter and what plays, controls its zone, and can drive the bridge's screen
   (a plugin; see [the knob](docs/knob.md)).
@@ -124,12 +130,12 @@ The full documentation is in [`docs/`](docs/README.md):
 
 | | |
 |---|---|
-| **Setting up** | [Getting started](docs/getting-started.md) · [Configuration](docs/configuration.md) · [Settings](docs/settings.md) |
+| **Setting up** | [Getting started](docs/getting-started.md) · [Configuration](docs/configuration.md) · [Settings](docs/settings.md) · [Plugins](docs/plugins.md) |
 | **Listening** | [Library](docs/library.md) · [Search](docs/search.md) · [Tags](docs/tags.md) · [Playback](docs/playback.md) · [Zones](docs/zones.md) · [EQ](docs/eq.md) · [History](docs/history.md) · [Streaming and radio](docs/streaming-and-radio.md) |
-| **Devices** | [Speakers](docs/speakers.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) · [Home Assistant](docs/home-assistant.md) |
+| **Devices** | [Speakers](docs/speakers.md) · [Correction and speaker setup](docs/room-correction.md) · [Bridges](docs/bridges.md) · [Android app](docs/android.md) · [Raspberry Pi image](docs/pi-image.md) · [Rotary knob](docs/knob.md) · [Home Assistant](docs/home-assistant.md) |
 | **Bringing music in** | [Live inputs](docs/inputs.md) · [Recording and ripping](docs/recording-and-ripping.md) · [Covers and metadata](docs/metadata.md) |
 | **Look and people** | [Appearance](docs/appearance.md) · [Users and roles](docs/users.md) |
-| **Under the hood** | [How Hearth works](docs/architecture.md) · [HTTP API](docs/api.md) · [Development](docs/development.md) |
+| **Under the hood** | [How Hearth works](docs/architecture.md) · [HTTP API](docs/api.md) · [Development](docs/development.md) · [Writing plugins](docs/plugins/README.md) |
 
 ## Development
 

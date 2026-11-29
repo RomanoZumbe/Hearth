@@ -157,8 +157,10 @@ Limits:
   `https://`; self-signed certificates aren't accepted. Use `http://` on your home network
   instead.
 
-## Later
+## Switching it off
 
-The Hearth side of this (Settings → Home Assistant, the `ha` speakers, linked apps) will become
-a built-in plugin that can be switched off, once the plugin system has built-in plugins
-([plugins](plugins.md)).
+Home Assistant's players as Hearth speakers are a part of Hearth you can switch off: Settings →
+Plugins → *Built into Hearth* → **Home Assistant players**. Off, the Settings tab disappears
+and, from the next start, Hearth doesn't connect to Home Assistant
+([plugins](plugins.md#built-into-hearth)). The integration in Home Assistant and linked apps
+keep working, since they only use Hearth's API.

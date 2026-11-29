@@ -363,9 +363,39 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       artists into the collection (badged). TIDAL plays on Sonos zones via the speakers' own
       linked account (queue URIs follow the conventions documented by the SoCo project), with
       Hearth mirroring and controlling it; TIDAL offers no full streams to self-built apps.
-- [ ] Spotify Connect (`plan/spotify-connect.md`): zones as devices in the Spotify app through
-      the official Web Playback SDK in a hidden browser, captured into a protected live input
-      (login and devices built; metadata, controls and playing from Hearth to come).
+- [x] Spotify Connect (`plan/spotify-connect.md`, phases 2–5): speakers as devices in the
+      Spotify app through the official Web Playback SDK in a hidden browser, captured into a
+      protected live input; metadata, controls and volume both ways, the zone switching over,
+      playing and "Move here" from Hearth. Built and tested against fakes; the check with a
+      real Premium account (phase 1) is still to come, devices on bridges (phase 7) optional.
 - [x] Internet radio (Radio Browser): search, favourites, ICY song titles; plays through
       Hearth on every zone, including synced groups (plain HTTP streams; HLS not supported)
 - [ ] Web client: PWA install (drag-to-reorder queue, artist images, playlists and settings are done)
+- [x] Sonos/UPnP watchdog (`src/output/upnp.rs`): a speaker that stopped Hearth's stream on its
+      own is started again (at most three times in five minutes); one taken over by another app
+      is let go and the output fails, so the zone doesn't keep "playing" into the void.
+- [x] Library scan safety (`src/library/scan.rs`): folders are walked before the database is
+      locked; a music folder that can't be read (an unmounted share), is suddenly empty or
+      can't be read in part keeps its tracks instead of being taken as deleted.
+- [x] Plugins (`plan/plugins.md`, all phases; `src/plugins.rs`, `src/wasmhost.rs`,
+      `src/hooks.rs`, `web/plugins.js`, `crates/hearth-plugin`): packages with a manifest and
+      admin-approved permissions; web parts through the `hearth` object (pages, slots,
+      visualizers, settings tabs, track actions, focus navigation); WebAssembly server parts on
+      Extism with limits and a fault counter, host functions for zones, the library, levels,
+      covers, USB serial devices, storage, schedules and HTTP to listed hosts; synchronous hooks
+      (queue_add, import, scan_track, search, track start/end), plugin routes, a database per
+      plugin with Hearth's library attached read-only. Optional parts of Hearth are switchable
+      built-in plugins. Shipped plugins: Milkdrop (butterchurn, with the community presets),
+      the rotary knob, room correction.
+- [x] Correction chain (`src/correction/`, `plan/roomcorrection.md` part A): per output,
+      headroom, parametric EQ per channel, partitioned convolution, Linkwitz-Riley crossovers
+      and bass management, levels, distances (fractional delays), polarity, float clip
+      detection; its latency goes into group sync. Measuring, targets, fitting and importers
+      are the Room correction plugin (part B); generated FIR filters (phase 8) are still open.
+- [x] Home Assistant (`plan/homeassistant.md`): mDNS announcement, linked apps, the custom
+      integration (`custom_components/hearth`: media players, media browser, services, sensors,
+      events), announcements with ducking (`src/announcements.rs`), and Home Assistant's players
+      as Hearth outputs (`src/output/ha.rs`).
+- [x] USB serial passthrough on bridges (`src/serial.rs`, `crates/hearth-bridge/src/serial.rs`):
+      devices a plugin declares are tunnelled to it unchanged; ESP32 devices are flashed with
+      espflash. Used by the CrowPanel knob (`plugins/knob`, `plan/knob.md`).

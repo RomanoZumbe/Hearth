@@ -26,7 +26,7 @@ Hearth can browse the TIDAL and Spotify catalogues next to your own library:
   app, and Hearth shows and controls what plays. The history records it. TIDAL offers no full
   streams to self-built apps, so Hearth's own speakers (sound cards, bridges, phones) can't
   play it.
-- **Spotify plays through Hearth.** Hearth is becoming a Spotify Connect speaker: your zones
+- **Spotify plays through Hearth.** Hearth is a Spotify Connect speaker: your zones
   appear as devices ("Hearth – Kitchen") in the Spotify app and play on every kind of speaker,
   Sonos included, in sync. Built and tested against stand-ins, but not yet tried with a real
   Spotify account ([plan](../plan/spotify-connect.md)). Spotify no longer plays through the

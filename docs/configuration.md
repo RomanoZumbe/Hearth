@@ -23,6 +23,8 @@ hearth --scan-only                 # scan the library, print counts, then exit
 | `tls_cert`, `tls_key` | – | Certificate and key (PEM files) for HTTPS. Without them Hearth makes a self-signed certificate in `tls/` next to the database. |
 | `name` | `"Hearth"` | The server's name, shown in the app and announced to devices. |
 | `web_root` | `"web"` | Folder with the web app's files. |
+| `mdns_announce` | `true` | Announce Hearth on the network (mDNS `_hearth._tcp`), so apps such as [Home Assistant](home-assistant.md)'s integration find it by themselves. |
+| `plugins_dir` | `"plugins"` | Folder with [plugins](plugins.md), one folder per plugin named by its id. Uploaded plugins are unpacked here. |
 | `themes_dir` | `"themes"` | Folder with UI themes and wave themes ([appearance](appearance.md)). Themes made in the app are saved here as `custom-…`. |
 
 ## Library

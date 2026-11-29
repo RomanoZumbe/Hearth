@@ -65,4 +65,21 @@ version 0 and may change.
 | POST | `/api/zones/{id}/ungroup` | |
 | POST | `/api/zones/{id}/split` | `{output}` |
 | POST | `/api/zones/{id}/transfer` | `{to}` |
+| GET / PUT / DELETE | `/api/outputs/{id}/correction` | a speaker's correction chain (headroom, bands per channel, speaker setup); DELETE resets it ([correction](room-correction.md)) |
+| PUT / DELETE | `/api/outputs/{id}/correction/fir` | upload a WAV/FLAC impulse response for the convolution stage (≤ 16 MB), or remove it |
+| POST / DELETE | `/api/outputs/{id}/test-tone` | the level test signal (pink noise): confirmed level, at most −20 dBFS and 30 s, idle ungrouped speaker only |
+| POST / DELETE | `/api/zones/{id}/listen` | say you're listening in a zone / leave ([shared listening](users.md#shared-listening)) |
+| GET / PUT | `/api/zone-limits` | limits per speaker for roles or people (admins) ([zone limits](users.md#zone-limits)) |
+| GET | `/api/activity` | the activity feed |
+| GET | `/api/changelog` · POST `/api/changelog/{id}/undo` | admins' changes, and undoing one ([change log](users.md#change-log)) |
+| PUT / DELETE | `/api/me/avatar` | your picture; `/api/users/{id}/avatar` reads anyone's (admins may change it) |
+| GET / POST | `/api/links` | linked apps: an app asks for access (POST, no login), admins list requests and links ([Home Assistant](home-assistant.md#linking)) |
+| GET / DELETE | `/api/links/{id}` | the app polls for its token / an admin denies; POST `/api/links/{id}/approve` approves; DELETE `/api/linked/{id}` unlinks |
+| GET / PUT | `/api/homeassistant` | Home Assistant's address and token (the token is never returned), plus `/api/homeassistant/outputs` (PUT: which players) and `/api/homeassistant/test` (admins) |
+| GET / POST | `/api/plugins` | installed plugins and built-ins (admins); POST uploads a plugin `.zip` |
+| PUT / DELETE | `/api/plugins/{id}` | switch on or off, approve permissions, settings, who may use it / remove it (`?keep_data=true` keeps its data) |
+| GET | `/api/plugins/active` | the plugins this person's web app loads |
+| GET / PUT / DELETE | `/api/plugins/{id}/storage/{user\|shared}/{key}` | a plugin's small JSON values |
+| any | `/api/plugins/{id}/r/{path}` | a plugin's own routes, answered by its server part ([writing plugins](plugins/backend.md)) |
+| GET | `/api/serial` | USB serial devices on bridges and firmware updates (admins) |
 | WS | `/api/ws` | sends full zone state on connect, then `zone_changed`, `zone_removed`, `position`, `scan_*` |
