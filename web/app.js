@@ -8568,9 +8568,54 @@ function settingsZones() {
           h("div", { class: "ellipsis", style: { fontWeight: 600 } }, z.name),
           h("div", { class: "small muted ellipsis" },
             [z.custom_name ? `Default: ${z.default_name}` : null, z.outputs.length > 1 ? `${z.outputs.length} speakers` : (KIND_LABEL[z.outputs[0]?.kind] || "")].filter(Boolean).join(" · "))),
+        can("settings") ? h("button", { class: "btn ghost small zone-announce-btn", "data-zone": z.id, title: `How announcements play in ${z.name}`, onclick: (e) => announcePopover(e.currentTarget, z) }, icon("mic"), "Announcements") : null,
         h("button", { class: "btn ghost small", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"), "Edit"))))
       : h("div", { class: "empty" }, "No zones yet."),
   ];
+}
+
+/// How announcements (Home Assistant, TTS, `POST /api/zones/{id}/announce`) play in a zone: duck
+/// the music or pause it, how much quieter, a chime first, and their volume (capped by the
+/// server's announce_max_volume). Saved as each field changes.
+function announcePopover(anchor, zone) {
+  popover(anchor, (pop) => {
+    pop.classList.add("announce-pop");
+    const body = h("div", { class: "announce-form" }, h("div", { class: "muted small" }, "Loading…"));
+    pop.append(h("div", { class: "ph" }, `Announcements · ${zone.name}`), body);
+    const url = `/zones/${encodeURIComponent(zone.id)}/announce/settings`;
+    let st = null, max = 60;
+    const save = async (patch) => {
+      try {
+        const out = await api(url, { method: "PUT", body: { ...st, ...patch } });
+        st = { ...out.settings };
+        draw();
+      } catch (e) { toast(e.message); draw(); }
+    };
+    const draw = () => {
+      const mode = h("select", { class: "announce-mode", "aria-label": "While an announcement plays" },
+        h("option", { value: "duck", selected: st.mode === "duck" }, "Turn the music down"),
+        h("option", { value: "pause", selected: st.mode === "pause" }, "Pause the music"));
+      mode.addEventListener("change", () => save({ mode: mode.value }));
+      const duck = h("input", { type: "number", class: "announce-duck", min: -60, max: 0, step: 1, value: Math.round(st.duck_db), "aria-label": "How much quieter (dB)" });
+      duck.addEventListener("change", () => save({ duck_db: Number(duck.value) }));
+      const chime = h("input", { type: "checkbox", class: "announce-chime", checked: !!st.chime, "aria-label": "A chime first" });
+      chime.addEventListener("change", () => save({ chime: chime.checked }));
+      const own = h("input", { type: "checkbox", class: "announce-own", checked: st.volume == null, "aria-label": "At the speaker's volume" });
+      own.addEventListener("change", () => save({ volume: own.checked ? null : Math.min(max, 40) }));
+      const vol = h("input", { type: "number", class: "announce-volume", min: 0, max: 100, step: 1, value: st.volume ?? 0, "aria-label": "Announcement volume" });
+      vol.addEventListener("change", () => save({ volume: Math.max(0, Math.min(100, Number(vol.value))) }));
+      fillWith(body,
+        h("label", { class: "device-row", style: { borderTop: 0 } }, h("span", { class: "grow" }, "While it plays"), mode),
+        st.mode === "duck" ? h("label", { class: "device-row" }, h("span", { class: "grow" }, "Music quieter by (dB)"), duck) : null,
+        h("label", { class: "device-row" }, chime, h("span", { class: "grow" }, "A short chime first")),
+        h("label", { class: "device-row" }, own, h("span", { class: "grow" }, "At the speaker's current volume")),
+        st.volume != null ? h("label", { class: "device-row" }, h("span", { class: "grow" }, "Volume (%)"), vol) : null,
+        h("div", { class: "small muted", style: { marginTop: "8px", maxWidth: "320px" } }, `Announcements never play louder than ${max} % (announce_max_volume in hearth.toml) and never turn up a speaker that keeps its own volume.`));
+      placePopover(pop, anchor);
+    };
+    api(url).then((r) => { st = { ...r.settings }; max = r.max_volume; draw(); })
+      .catch((e) => body.replaceChildren(h("div", { class: "muted small" }, e.message)));
+  });
 }
 
 function settingsDevices() {

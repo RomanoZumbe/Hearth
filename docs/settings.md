@@ -14,7 +14,7 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 |---|---|---|
 | **Appearance** | Appearance profile, theme and variants, theme editor, import/export, icons, wave bar and wave themes, Now Playing colours and display, VU meters, cover size | [Appearance](appearance.md) |
 | **Layout** | Presets, sidebar, phone bottom bar, player bar, zone control, album cards, track lists, Now Playing parts, start page | [Appearance](appearance.md#layout) |
-| **Zones** | Names and icons of zones and groups | [Zones](zones.md#names-and-icons) |
+| **Zones** | Names and icons of zones and groups; how announcements play in each zone | [Zones](zones.md#names-and-icons), [announcements](playback.md#announcements) |
 | **Playback** | ReplayGain mode and preamp | [Playback](playback.md#replaygain) |
 | **Alarms** | Alarms: time, days, speakers, what to play, volume, fade-in, test | [Playback](playback.md#alarms) |
 | **Tags** | Tag categories and every tag: rename, colour, move, merge, delete | [Tags](tags.md) |
