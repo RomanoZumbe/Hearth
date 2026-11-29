@@ -95,7 +95,7 @@ jobs:
       HEARTH_SKIP_BUILD: "1"
       HEARTH_SKIP_UNIT: "1"
       HEARTH_SHARD: ${{ matrix.shard }}/5
-      HEARTH_TEST_DIR: ${{ runner.temp }}/hearth-tests
+      HEARTH_TEST_DIR: /tmp/hearth-tests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -129,7 +129,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-shard-${{ matrix.shard }}
-          path: ${{ runner.temp }}/hearth-tests/logs
+          path: /tmp/hearth-tests/logs
           retention-days: 7
 
   docker-suites:
@@ -142,7 +142,7 @@ jobs:
       HEARTH_DOCKER: only
       HEARTH_SKIP_BUILD: "1"
       HEARTH_SKIP_UNIT: "1"
-      HEARTH_TEST_DIR: ${{ runner.temp }}/hearth-tests
+      HEARTH_TEST_DIR: /tmp/hearth-tests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -172,5 +172,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-docker
-          path: ${{ runner.temp }}/hearth-tests/logs
+          path: /tmp/hearth-tests/logs
           retention-days: 7
