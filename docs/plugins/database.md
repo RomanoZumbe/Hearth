@@ -55,7 +55,7 @@ What it can read there:
 
 | Permission | Tables |
 |---|---|
-| `library.read` | `artists`, `albums`, `tracks`, `track_artists`, `tags`, `tag_links`, `tag_categories`, `playlists`, `playlist_tracks`, `favorites`, `origins` |
+| `library.read` | `artists`, `albums`, `tracks`, `track_artists`, `tags`, `tag_links`, `tag_categories`, `playlists`, `playlist_tracks`, `favorites`, `origins`, `track_analysis` (loudness and, with sound features, `bpm`, `energy`, `danceability`, `moods`; keyed by `path`) |
 | `history.read` | `plays` |
 
 **Users, sessions, settings, keys and credentials can't be read.** Nothing of Hearth's can be

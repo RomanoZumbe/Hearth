@@ -29,3 +29,4 @@ __pycache__/
 /plugins/*/plugin.wasm
 /examples/plugins/*/target/
 /tests/plugins/*/target/
+/plugins/*/target/

@@ -1213,7 +1213,7 @@ host_fn!(hearth_serial_flash_status(data: Ctx; device: String) -> String {
 // ---------- phase 6: its own database ----------
 
 /// What a plugin may read in Hearth's database (attached as `hearth`): with `library.read`…
-pub const HEARTH_TABLES: &[&str] = &["artists", "albums", "tracks", "track_artists", "tags", "tag_links", "tag_categories", "playlists", "playlist_tracks", "favorites", "origins"];
+pub const HEARTH_TABLES: &[&str] = &["artists", "albums", "tracks", "track_artists", "tags", "tag_links", "tag_categories", "playlists", "playlist_tracks", "favorites", "origins", "track_analysis"];
 /// …and with `history.read`.
 pub const HISTORY_TABLES: &[&str] = &["plays"];
 /// Pragmas a plugin may use on its own database.

@@ -287,6 +287,22 @@ fn open_menu(handle: u32, k: &mut Knob, which: &str) {
             }
             ("Radio", v)
         }
+        "foryou" => {
+            // plugins' rows on "For you" (mixes, smart playlists, radio), flattened
+            let mut v = vec![back()];
+            let rows = get("/api/foryou/plugins").unwrap_or(Value::Null);
+            for row in rows["rows"].as_array().into_iter().flatten() {
+                let plugin = row["plugin"].as_str().unwrap_or("");
+                for it in row["items"].as_array().into_iter().flatten() {
+                    if v.len() > MENU_MAX {
+                        break;
+                    }
+                    let icon = if it["kind"] == "radio" { "radio" } else { "playlist" };
+                    v.push(item(&format!("fy:{plugin}/{}", it["id"].as_str().unwrap_or("")), it["title"].as_str().unwrap_or("?"), icon));
+                }
+            }
+            ("For you", v)
+        }
         "inputs" => {
             let mut v = vec![back()];
             for i in get("/api/inputs").unwrap_or(Value::Null).as_array().into_iter().flatten().take(MENU_MAX) {
@@ -303,6 +319,7 @@ fn open_menu(handle: u32, k: &mut Knob, which: &str) {
                 item("zones", "Zone", "speaker"),
                 item("favs", "Favourite albums", "star"),
                 item("pls", "Playlists", "playlist"),
+                item("foryou", "For you", "playlist"),
                 item("radio", "Radio", "radio"),
                 item("inputs", "Inputs", "input"),
             ];
@@ -415,7 +432,7 @@ fn choose(handle: u32, k: &mut Knob, id: &str) {
         "playpause" => control(k, "play_pause"),
         "next" => control(k, "next"),
         "prev" => control(k, "previous"),
-        "zones" | "favs" | "pls" | "radio" | "inputs" => {
+        "zones" | "favs" | "pls" | "foryou" | "radio" | "inputs" => {
             open_menu(handle, k, id);
             return;
         }
@@ -433,6 +450,13 @@ fn choose(handle: u32, k: &mut Knob, id: &str) {
             } else if let Some(uuid) = id.strip_prefix("radio:") {
                 if let Some(st) = k.stations.get(uuid).cloned() {
                     play("radio", st);
+                }
+            } else if let Some(fy) = id.strip_prefix("fy:") {
+                // a plugin's mix: its tracks, queued as the knob (no radio top-ups from here)
+                match get(&format!("/api/foryou/plugins/{fy}/tracks")) {
+                    Ok(v) if v["tracks"].as_array().is_some_and(|a| !a.is_empty()) => play("queue", json!({ "track_ids": v["tracks"], "mode": "replace" })),
+                    Ok(_) => warn("knob: that mix has nothing to play yet"),
+                    Err(e) => warn(&format!("knob: For you: {e}")),
                 }
             } else if let Some(input) = id.strip_prefix("input:") {
                 play("input", json!({ "id": input }));

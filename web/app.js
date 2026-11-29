@@ -3792,30 +3792,77 @@ async function renderAlbums(_arg, token) {
   };
   sel.addEventListener("change", draw);
   draw();
-  const forYou = meUser() ? h("div", { class: "for-you" }) : null;
+  // the album suggestions are for people who are logged in; plugins' rows (mixes, smart
+  // playlists) show for everyone who may use those plugins
+  const forYou = h("div", { class: "for-you" });
   show(forYou, h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), gridSizeControl(), sel), grid);
-  if (forYou) fillForYou(forYou);
+  fillForYou(forYou);
 }
 
-/// "For you" above the albums (people who are logged in): recently played, played a lot but not
-/// lately, more like your favourites, new from artists you like. Empty rows are left out.
+/// "For you" above the albums: recently played, played a lot but not lately, more like your
+/// favourites, new from artists you like (people who are logged in), then the rows plugins add
+/// (`[backend] foryou`: mixes, smart playlists …) and the `foryou.rows` slot. Empty rows are left
+/// out; nothing at all shows no heading.
 async function fillForYou(box) {
-  const r = await api("/foryou").catch(() => null);
-  if (!r || !box.isConnected) return;
-  const row = (key, title, list, sub) => list.length ? h("section", { class: "fy-row", "data-row": key },
+  const [r, pr] = await Promise.all([meUser() ? api("/foryou").catch(() => null) : null, api("/foryou/plugins").catch(() => null)]);
+  if (!box.isConnected) return;
+  const row = (key, title, list, sub) => list?.length ? h("section", { class: "fy-row", "data-row": key },
     h("div", { class: "section-title" }, title),
     h("div", { class: "fy-cards" }, list.map((a) => {
       const card = albumCard(a);
       if (sub) card.append(h("div", { class: "small muted ellipsis fy-why" }, sub(a)));
       return card;
     }))) : null;
-  const rows = [
+  const rows = r ? [
     row("recent", "Recently played", r.recent),
     row("lately", "Played a lot, not lately", r.lately),
     row("like", "More like your favourites", r.like, (a) => `Like ${a.like}`),
     row("new", "New from artists you like", r.new),
-  ].filter(Boolean);
-  box.replaceChildren(...(rows.length ? [h("h1", { class: "fy-title" }, "For you"), ...rows] : []));
+  ] : [];
+  for (const pRow of pr?.rows || []) rows.push(pluginForYouRow(pRow));
+  const extra = Plugins.slot("foryou.rows", {});
+  const shown = rows.filter(Boolean);
+  if (extra.length) shown.push(h("section", { class: "fy-row fy-plugin-extra" }, extra));
+  fillWith(box, ...(shown.length ? [h("h1", { class: "fy-title" }, "For you"), ...shown] : []));
+}
+
+/// A row a plugin adds to "For you": cards with a mosaic of up to four covers, the title, a
+/// line under it, and Play / Shuffle / Keep as playlist. Playing goes through
+/// `/api/foryou/plugins/<plugin>/<item>/play` (the queue changes with your own rights).
+function pluginForYouRow(row) {
+  const items = row.items || [];
+  if (!items.length) return null;
+  const play = async (it, shuffle) => {
+    const z = currentZone();
+    if (!z) return toast("Pick a zone first");
+    await attempt(() => api(`/foryou/plugins/${encodeURIComponent(row.plugin)}/${encodeURIComponent(it.id)}/play`, { method: "POST", body: { zone: z.id, shuffle } }), `${it.title} plays in ${zoneLabel(z)}`);
+  };
+  const keep = async (it) => {
+    const name = window.prompt("Keep as playlist: its name", `${it.title} (${new Date().toLocaleDateString()})`);
+    if (!name) return;
+    await attempt(async () => {
+      const t = await api(`/foryou/plugins/${encodeURIComponent(row.plugin)}/${encodeURIComponent(it.id)}/tracks`);
+      const ids = (t.tracks || []).filter((x) => Number.isInteger(x));
+      if (!ids.length) throw new Error("nothing to keep yet");
+      const pl = await api("/playlists", { method: "POST", body: { name } });
+      await api(`/playlists/${pl.id}/tracks`, { method: "POST", body: { track_ids: ids } });
+    }, `Kept as the playlist “${name}”`);
+  };
+  const mosaic = (covers, title) => {
+    const ids = (covers || []).filter((x) => Number.isInteger(x)).slice(0, 4);
+    if (ids.length < 4) return h("div", { class: "fy-mosaic one" }, art(ids[0] ?? 0, title));
+    return h("div", { class: "fy-mosaic" }, ids.map((id) => art(id, title)));
+  };
+  return h("section", { class: "fy-row fy-plugin-row", "data-row": `${row.plugin}:${row.id}`, "data-plugin": row.plugin },
+    h("div", { class: "section-title" }, row.title),
+    h("div", { class: "fy-cards" }, items.map((it) => h("div", { class: "card fy-plugin-card", "data-item": it.id, "data-kind": it.kind || "" },
+      h("div", { class: "fy-cover", onclick: () => play(it, false), title: `Play ${it.title}` }, mosaic(it.covers, it.title),
+        h("button", { class: "play-fab", title: `Play ${it.title}`, onclick: (e) => { e.stopPropagation(); play(it, false); } }, icon("play"))),
+      h("div", { class: "card-title ellipsis" }, it.title),
+      it.subtitle ? h("div", { class: "card-sub small muted ellipsis" }, it.subtitle) : null,
+      h("div", { class: "fy-actions" },
+        it.kind === "radio" ? null : h("button", { class: "icon-btn sm", "data-action": "shuffle", title: "Shuffle", onclick: () => play(it, true) }, icon("shuffle")),
+        it.kind === "radio" || !meUser() && ME.mode === "users" ? null : h("button", { class: "icon-btn sm", "data-action": "keep", title: "Keep as playlist", onclick: () => keep(it) }, icon("plus")))))));
 }
 
 // ---------- album ----------

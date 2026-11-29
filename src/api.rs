@@ -392,6 +392,10 @@ struct ListQuery {
     limit: Option<u32>,
     /// `/api/search`: only the plugins' results.
     plugins_only: Option<bool>,
+    /// `/api/query` asked by a plugin backend: whose favourites `fav:` means (a smart playlist
+    /// evaluated for its owner). Ignored for everyone else. Plugins with `library.read` can read
+    /// the favourites table anyway, so this shows them nothing new.
+    fav_of: Option<i64>,
 }
 
 async fn artists(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
@@ -1937,7 +1941,11 @@ async fn search(State(s): State<AppState>, Query(q): Query<ListQuery>) -> ApiRes
 /// Advanced search (`library::query`). Plain words keep the simple search's artist/album lists.
 async fn query(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Query(q): Query<ListQuery>) -> ApiResult<Value> {
     let text = q.q.unwrap_or_default();
-    match s.lib.run_query_for(&text, q.limit.unwrap_or(300).min(2000), fav_user(&who))? {
+    let fav = match (&who, q.fav_of) {
+        (crate::auth::Who::Device { label, .. }, Some(u)) if label.starts_with("plugin ") => u,
+        _ => fav_user(&who),
+    };
+    match s.lib.run_query_for(&text, q.limit.unwrap_or(300).min(2000), fav)? {
         Ok(mut r) => {
             if r.plain && !text.trim().is_empty() {
                 r.artists = s.lib.artists(Some(text.trim()))?;

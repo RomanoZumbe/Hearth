@@ -438,6 +438,11 @@ class HearthSpeaker(CoordinatorEntity[HearthCoordinator], MediaPlayerEntity):
             return await self._call(client.play_radio(zone, station))
         if kind == "input":
             return await self._call(client.play_input(zone, ident))
+        if kind == "foryouplugin":
+            # a plugin's mix, smart playlist or radio: Hearth asks the plugin for the tracks and
+            # queues them with this integration's rights (a radio keeps going on its own)
+            plugin, _, item = ident.partition("/")
+            return await self._call(client.request("POST", f"/api/foryou/plugins/{plugin}/{item}/play", {"zone": zone, "mode": mode}))
         raise ServiceValidationError(f"Hearth can't play {media_id}")
 
     # ---- hearth.* services
