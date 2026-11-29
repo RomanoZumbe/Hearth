@@ -11063,6 +11063,7 @@ function settingsPlugins() {
         `Plugins add pages, buttons and views to Hearth. Install one by putting its folder into “${r.dir}”, or upload its .zip here. A plugin starts switched off; switching it on approves what it asks for. Plugins run in everyone's browser with the app's rights: install only plugins you trust. If one breaks the app, open Hearth with #/?noplugins to start without plugins.`),
       h("div", { class: "actions", style: { marginBottom: "12px" } },
         h("button", { class: "btn small", "data-action": "upload-plugin", onclick: () => file.click() }, icon("plus"), "Upload .zip"), file,
+        h("a", { class: "btn ghost small plugins-docs", href: "https://github.com/RomanoZumbe/Hearth/tree/main/docs/plugins", target: "_blank", rel: "noopener noreferrer" }, "Writing plugins"),
         PLUG.safe ? h("span", { class: "muted small plugins-safe" }, "Safe mode: plugins are off in this tab.") : null),
       ...(r.plugins.length ? r.plugins.map((p) => pluginRow(p, draw)) : [h("p", { class: "muted plugins-empty" }, "No plugins installed.")]),
       r.builtins?.length ? h("div", { class: "section-title", style: { marginTop: "18px" } }, "Built into Hearth") : null,

@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–7 done** (2026-11-29; phase 5 finished with hooks and routes, phase 6 plugin databases, phase 7 built-in plugins); phase 8 planned
+Status: **all phases done** (2026-11-29; phase 5 finished with hooks and routes, phase 6 plugin databases, phase 7 built-in plugins, phase 8 the author guides)
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -698,6 +698,13 @@ settings and stops its background work. Its data stays.
    - `docs/plugins/`: a guide for plugin authors, the manifest, permissions, the frontend
      API, hooks and host functions, the database, building a Rust plugin, and the examples.
    - Settings → Plugins links to it.
+   - **Done, as built (2026-11-29):** `docs/plugins/` with `README.md` (index),
+     `getting-started.md`, `manifest.md`, `frontend-api.md`, `backend.md`, `database.md` and
+     `examples.md`, written from the code (`src/plugins.rs`, `src/wasmhost.rs`, `src/hooks.rs`,
+     `web/plugins.js`, `crates/hearth-plugin`). `docs/plugins.md` keeps the user side
+     (installing, built-ins, USB devices, Milkdrop, safe mode) and links to the guides; the docs
+     index lists both. Settings → Plugins has a "Writing plugins" link to the guides on GitHub.
+     All relative links and anchors in `docs/` and the README were checked by a script.
 
 ## Critical files
 - **New:**
