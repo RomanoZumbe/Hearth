@@ -7,7 +7,7 @@
 * a build that exits at once, and one that never connects, are given up after three starts:
   back to the previous build, and the server hears about it;
 * bridges without --update-dir aren't offered updates."""
-import hashlib, json, os, shlex, subprocess, sys, threading, time, urllib.error, urllib.request
+import hashlib, json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "fakes"))
 from fake_bridge import FakeBridge  # noqa: E402
@@ -111,7 +111,8 @@ try:
     b = wait(lambda: (lambda b: b if b and b["online"] else None)(bridge()), 15)
     check("the bridge connects, offering updates", b and "update" in b["features"], b and b["features"])
     arch = b and b["arch"]
-    check("…with its architecture and version", arch in ("x86_64", "aarch64") and b["version"].startswith("0.1.0"), b and (b["arch"], b["version"]))
+    base = re.search(r'\[workspace\.package\]\s*version\s*=\s*"([^"]+)"', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Cargo.toml")).read()).group(1)
+    check("…with its architecture and version (Hearth's one version, a development build here)", arch in ("x86_64", "aarch64") and b["version"].startswith(base), b and (b["arch"], b["version"], base))
     check("nothing published: no update offered", b and b["update"] is None and api("/api/bridge-builds")[1] == [], b and b["update"])
     builtin_version = b and b["version"]
 
@@ -155,6 +156,13 @@ try:
     b = wait(lambda: (lambda b: b if b and b["online"] and b["version"] == "9.9.1-a" and len(starts) >= n0 + 4 else None)(bridge()), 45)
     check("a build that never connects: back to the previous one", b is not None, (bridge(), len(starts) - n0))
     check("…it exited by itself after the trial time", "didn't connect to the server within 4 s" in open(LOG).read())
+
+    # versions compare by SemVer: an older build isn't offered; another build of the same version is
+    publish(arch, "1.0.0-old", "#!/bin/sh\nexit 1\n")
+    time.sleep(1)
+    check("an older build isn't offered (9.9.1-a runs)", (bridge() or {}).get("update") is None, (bridge() or {}).get("update"))
+    publish(arch, "9.9.1-a+rebuilt", "#!/bin/sh\nexit 1\n")
+    check("…another build of the same version is", wait(lambda: ((bridge() or {}).get("update") or {}).get("version") == "9.9.1-a+rebuilt", 5), (bridge() or {}).get("update"))
 
     # a bridge without --update-dir
     fb = FakeBridge(EP_PORT, id="plain", name="Plain", outputs=[{"dev": "virtual-1", "name": "DAC", "max_rate": 48000}])

@@ -16,14 +16,14 @@ docker run --rm -u "$(id -u):$(id -g)" \
     -v "$PWD":/src -w /src \
     -v "$REG":/src/target/arm64/cargo/registry \
     -e CARGO_HOME=/src/target/arm64/cargo \
-    -e HEARTH_BUILD="$BUILD" \
+    -e HEARTH_BUILD="$BUILD" -e HEARTH_RELEASE="${HEARTH_RELEASE:-}" \
     "$IMAGE" \
     cargo build --release --locked --target aarch64-unknown-linux-gnu --target-dir target/arm64 -p hearth -p hearth-bridge
 out=target/arm64/aarch64-unknown-linux-gnu/release
 mkdir -p target/arm64/dist
 cp "$out/hearth" "$out/hearth-bridge" target/arm64/dist/
 # the version the bridge reports, for offering it as an update (tools/publish_bridge.sh)
-echo "$(sed -n 's/^version = "\(.*\)"/\1/p' crates/hearth-bridge/Cargo.toml | head -1)+$BUILD" > target/arm64/dist/hearth-bridge.version
+HEARTH_BUILD="$BUILD" tools/version.sh > target/arm64/dist/hearth-bridge.version
 # no debug symbols on the Pi (the server shrinks from ~24 MB to ~13 MB)
 docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -w /src "$IMAGE" aarch64-linux-gnu-strip target/arm64/dist/hearth target/arm64/dist/hearth-bridge
 # The Pi's libraries from the container, and launchers that run the binaries here under

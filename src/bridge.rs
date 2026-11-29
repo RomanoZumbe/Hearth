@@ -792,7 +792,7 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
             "outputs": outputs, "inputs": inputs,
             "features": on.map(|o| o.features.clone()).unwrap_or_default(),
             "arch": s.arch,
-            "update": on.filter(|o| o.has("update")).and_then(|_| build_for(&s.arch)).filter(|b| b.version != s.version)
+            "update": on.filter(|o| o.has("update")).and_then(|_| build_for(&s.arch)).filter(|b| crate::version::offer_update(&b.version, &s.version))
                 .map(|b| json!({ "version": b.version, "size": b.size })),
             "controls": json!({
                 "enabled": s.controls != Some(false),

@@ -24,7 +24,7 @@ pub fn server_id(settings: &Settings) -> String {
 pub fn txt(id: &str, https_port: Option<u16>) -> HashMap<String, String> {
     let mut t = HashMap::new();
     t.insert("id".into(), id.to_string());
-    t.insert("version".into(), env!("CARGO_PKG_VERSION").to_string());
+    t.insert("version".into(), crate::version::full().to_string());
     t.insert("api".into(), API_VERSION.to_string());
     if let Some(p) = https_port {
         t.insert("https_port".into(), p.to_string());

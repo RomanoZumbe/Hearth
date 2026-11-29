@@ -19,5 +19,5 @@ if objdump -d --no-show-raw-insn "$out" | grep -q '%zmm'; then
 fi
 mkdir -p target/portable/dist
 objcopy --remove-section=.note.gnu.property "$out" target/portable/dist/hearth-bridge
-echo "$(sed -n 's/^version = "\(.*\)"/\1/p' crates/hearth-bridge/Cargo.toml | head -1)+$BUILD" > target/portable/dist/hearth-bridge.version
+HEARTH_BUILD="$BUILD" tools/version.sh > target/portable/dist/hearth-bridge.version
 echo "target/portable/dist/hearth-bridge"

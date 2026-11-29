@@ -6,7 +6,7 @@ use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "hearth-bridge", version, about = "Offer this machine's sound cards and audio to a Hearth server")]
+#[command(name = "hearth-bridge", version = hearth_core::version::full(), about = "Offer this machine's sound cards and audio to a Hearth server")]
 struct Args {
     /// Server address (host or host:port). Found by broadcast if omitted.
     #[arg(short, long)]

@@ -1,0 +1,25 @@
+# Hearth bridge (this machine's sound cards, system sound and audio inputs for a Hearth server)
+# as a system service, installed from a release archive by install.sh. What is used is set up
+# in Hearth: Settings → Devices. Extra flags (e.g. --server host:9331 or --name Kitchen) go into
+# /etc/default/hearth-bridge as HEARTH_BRIDGE_ARGS="…".
+[Unit]
+Description=Hearth bridge
+Documentation=https://github.com/RomanoZumbe/Hearth/blob/main/docs/bridges.md
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=hearth
+Group=hearth
+SupplementaryGroups=audio cdrom dialout
+WorkingDirectory=/var/lib/hearth
+Environment=HEARTH_BRIDGE_ARGS=
+EnvironmentFile=-/etc/default/hearth-bridge
+ExecStart=/bin/sh -c 'exec /opt/hearth/hearth-bridge --state /var/lib/hearth/bridge-state.json $HEARTH_BRIDGE_ARGS'
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/hearth
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,7 @@ pub mod signal;
 pub mod sink;
 pub mod system_sound;
 pub mod timesync;
+pub mod version;
 
 /// This machine's host name (`fallback` if it can't be read).
 pub fn hostname(fallback: &str) -> String {

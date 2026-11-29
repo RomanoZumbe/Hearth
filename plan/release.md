@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **phases 2–3 done** (2026-11-29): zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); phase 1 (versions) on another branch; phases 4–8 planned
+Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phases 5–8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -236,6 +236,52 @@ You want:
      - unit tests (version parsing and comparison, the stamp);
      - the bridge update suites (offered only when newer; dev builds);
      - `check_versions.sh` on the tree.
+   - **Done, as built (2026-11-29):**
+     - **One number:** `[workspace.package] version = "0.9.0"` in `Cargo.toml`; the server,
+       `hearth-core` and `hearth-bridge` inherit it. The plugin SDK crate keeps its own (it
+       follows the plugin API).
+     - **The stamp:** `hearth_core::version` (re-exported as `hearth::version`).
+       - `HEARTH_RELEASE=1` at build time: `0.9.0`.
+       - Otherwise: `0.9.0-dev+<id>`, with the id from `HEARTH_BUILD` (`tools/build_id.sh`,
+         used by the build scripts), or the commit (`hearth-core/build.rs` runs git), or plain
+         `0.9.0-dev`.
+       - `tools/version.sh` prints the same string for the bridge build `.version` files
+         (`build_arm64.sh`, `build_bridge_portable.sh`).
+       - `build_id.sh` stays; it is the build id part.
+     - **Where it shows:** `hearth --version` and `hearth-bridge --version`; the first log
+       line; `/api/status` (`version`, plus `release`, `protocol`, `plugin_api`); mDNS TXT;
+       Settings → **About** (a new last tab: version, server name, bridge protocol, plugin
+       API, links to the changelog and `docs/releases.md`). Phase 2 adds the wizard link
+       there.
+     - **Bridge updates:** `offer_update(available, running)` follows SemVer precedence:
+       newer, or the same version with other build metadata (dev builds); never older;
+       unparsable versions fall back to "different".
+     - **Android:** `versionName` is read from `../Cargo.toml` at build time, and
+       `versionCode` = major·10000 + minor·100 + patch (900 for 0.9.0, up from 9).
+     - **HA:** the manifest says 0.9.0.
+     - **Scripts:**
+       - `tools/check_versions.sh [vX.Y.Z]`: crates inherit the version, `Cargo.lock`, the HA
+         manifest, the Android build reads Cargo, a CHANGELOG section (or `[Unreleased]`), and
+         with a tag, that the tag matches.
+       - `tools/bump_version.sh X.Y.Z [--tag]`: sets everything, runs git-cliff, adds a
+         summary placeholder, checks, commits "Release X.Y.Z", and tags locally only with
+         `--tag`.
+     - **Changelog:** `cliff.toml` (git-cliff 2.7.0 via its Docker image, not installed)
+       groups the "Area: summary" commits into Plugins, Room correction, People, Bridges and
+       the Pi image, Speakers and sync, Library and history, Web app and looks, Android app,
+       Streaming and Spotify, Home Assistant, Rotary knob, Other, Docs, Plans. Merges and
+       Tests: commits are left out. The first `CHANGELOG.md` holds everything so far under
+       `[Unreleased]`; the first `bump_version.sh` turns it into a release section.
+     - **Docs:** `docs/releases.md` covers the policy, release/dev builds, bridge updates,
+       the compatibility table (HEP 1, plugin API 1, database schema), the changelog, the
+       release process and the release archives.
+     - **Tests:**
+       - 4 unit tests in `hearth_core::version`: the stamp, parsing, the SemVer precedence
+         order from semver.org, and update offers.
+       - `bridgeupdate` now reads the version from `Cargo.toml` and checks two more cases:
+         an older build is not offered, another build of the same version is.
+       - `zones` expects the About tab.
+       - The Android debug build reports versionName 0.9.0 and versionCode 900.
 
 2. **Zero-config start and the setup wizard.**
    - Optional `hearth.toml`, env variables, the data folder, music folders in Settings →
@@ -359,6 +405,55 @@ You want:
      `install.sh`/`uninstall.sh`, `SHA256SUMS`.
    - **Tests:** the install script run in a throwaway Debian container (installs, starts,
      answers, uninstalls), for both arches (arm64 under qemu).
+   - **Done, as built (2026-11-29):**
+     - **`tools/build_release.sh x86_64|aarch64`:**
+       - builds in `tools/release/Dockerfile` (Debian 12, Rust 1.98.1, arm64 cross);
+       - builds the plugins with `tools/build_wasm_plugins.sh`;
+       - stages and packs `target/release-dist/hearth-<version>-linux-<arch>.tar.gz`, about
+         21 MB for x86-64 and 19 MB for arm64;
+       - updates `SHA256SUMS`.
+     - **The archive:** `hearth` and `hearth-bridge` (stripped), `web/`, `themes/` (not
+       `custom-*`), `plugins/` (each plugin's manifest, `plugin.wasm`, `web/`, `migrations/`,
+       readme; no source), `hearth.example.toml`, `systemd/` (`hearth.service`,
+       `hearth-bridge.service`), `hearth-server`, `install.sh`, `uninstall.sh`, `README.txt`,
+       `VERSION`, `LICENSE`, `CHANGELOG.md`.
+       - Both binaries need only ALSA and glibc ≥ 2.34 (checked with objdump for both arches):
+         Raspberry Pi OS, Debian 12+, Ubuntu 22.04+.
+     - **`install.sh`, simplified with phase 2:**
+       - `--server` / `--bridge` (or it asks), `--music DIR` (repeatable), `--port`,
+         `--bridge-args`, `--no-start`;
+       - creates the `hearth` system user (groups audio, cdrom, dialout), `/opt/hearth` (the
+         program, replaced as a whole) and `/var/lib/hearth` (data);
+       - refreshes the themes and plugins that come with Hearth there, while custom themes and
+         uploaded plugins stay;
+       - installs missing libraries with apt (`ldd` check: ALSA);
+       - writes **no `hearth.toml`**: the settings go once into `/etc/default/hearth`
+         (`HEARTH_MUSIC`, `HEARTH_PORT`, kept on updates);
+       - installs and starts the systemd unit, or without systemd prints how to start it;
+       - prints the URL.
+     - **`hearth-server`:** a small start script, run by the service and for manual starts. It
+       reads `/etc/default/hearth` and sets `HEARTH_DATA`, `HEARTH_WEB_ROOT`,
+       `HEARTH_THEMES_DIR`, `HEARTH_PLUGINS` and `HEARTH_BRIDGE_BUILDS` to the install paths.
+       An older install's `/var/lib/hearth/hearth.toml` still works (`$HEARTH_DATA/hearth.toml`).
+     - **The bridge service:** runs `hearth-bridge --state /var/lib/hearth/bridge-state.json
+       $HEARTH_BRIDGE_ARGS` (from `/etc/default/hearth-bridge`).
+     - **`uninstall.sh`:** removes the program, services and bridge flags and keeps the data;
+       `--purge` also removes `/var/lib/hearth`, `/etc/default/hearth` and the user.
+     - **`tools/test_install.sh x86_64`** (23 checks, all passing) in a throwaway
+       `debian:bookworm` container:
+       - install with `--music`, user, paths, settings, no config file, the start script,
+         ownership;
+       - started via `hearth-server`, `/api/status` with the archive's version, a 1-track scan,
+         the database in the data folder;
+       - reinstall keeps settings, database and custom themes;
+       - `--bridge` with flags, the bridge reports the version;
+       - uninstall keeps the data, `--purge` removes it.
+     - **Docker:** the image build now takes `--build-arg HEARTH_BUILD` / `HEARTH_RELEASE`, so
+       images report the proper version (`tools/docker_smoke.sh` passes the build id).
+     - **Not done here, for CI:** the arm64 archive is built but not test-installed. Running
+       arm64 containers needs qemu registered with binfmt (privileged Docker), and running the
+       binaries under qemu-user hung. It gets tested on GitHub's native arm64 runners in
+       phases 5–6.
 
 5. **GitHub Actions: CI.**
    - `ci.yml` with the fast suites split into jobs.

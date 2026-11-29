@@ -1,0 +1,28 @@
+# Hearth music server as a system service, installed from a release archive by install.sh:
+# the program in /opt/hearth, your data (database, settings, themes, plugins, certificates) in
+# /var/lib/hearth. (From a source checkout, contrib/systemd/install.sh sets up a user service.)
+[Unit]
+Description=Hearth music server
+Documentation=https://github.com/RomanoZumbe/Hearth/blob/main/docs/install.md
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=hearth
+Group=hearth
+# sound cards, CD drives and USB serial devices (a knob on a server-side bridge)
+SupplementaryGroups=audio cdrom dialout
+WorkingDirectory=/var/lib/hearth
+# sets the paths and reads your settings from /etc/default/hearth (HEARTH_MUSIC, HEARTH_PORT, …)
+ExecStart=/opt/hearth/hearth-server
+# SIGTERM stops it cleanly (zones and queues are saved)
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/lib/hearth
+
+[Install]
+WantedBy=multi-user.target

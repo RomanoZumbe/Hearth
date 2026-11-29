@@ -354,7 +354,7 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
     let users = crate::users::any(s.zones.settings());
     // Without the key or a login: just enough for clients to recognise the server and log in.
     if matches!(who, crate::auth::Who::Nobody) {
-        return Ok(Json(json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": env!("CARGO_PKG_VERSION"), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
+        return Ok(Json(json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port })));
     }
     Ok(Json(json!({
         "auth": s.access_key.is_some() || users,
@@ -363,7 +363,10 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
         "name": "Hearth",
         "id": crate::announce::server_id(s.zones.settings()),
         "server_name": s.server_name,
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::version::full(),
+        "release": crate::version::is_release(),
+        "protocol": hearth_core::proto::VERSION,
+        "plugin_api": crate::plugins::API_VERSION,
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
         "library": s.lib.stats()?,
         "analysis": s.lib.analysis_progress()?,

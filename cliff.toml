@@ -1,0 +1,59 @@
+# git-cliff configuration for CHANGELOG.md (release plan, phase 1). Hearth's commits read
+# "Area: summary" (not Conventional Commits), so they are grouped by their area. Merges and
+# test-only commits are left out. Run through tools/bump_version.sh, or:
+#   docker run --rm -v "$PWD":/app -w /app orhunp/git-cliff:2.7.0 --unreleased
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to Hearth. One version covers the server, the bridge, the web app, the
+Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
+Each release starts with a short summary written by hand; the list below it comes from the
+commit messages, grouped by area.
+"""
+body = """
+{% if version %}\
+## [{{ version | trim_start_matches(pat="v") }}] – {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+## [Unreleased]
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}\
+- {{ commit.message | split(pat="\n") | first | trim }} ({{ commit.id | truncate(length=7, end="") }})
+{% endfor %}\
+{% endfor %}
+"""
+trim = true
+footer = ""
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+split_commits = false
+protect_breaking_commits = false
+filter_commits = false
+tag_pattern = "v[0-9]+\\.[0-9]+\\.[0-9]+.*"
+topo_order = false
+sort_commits = "oldest"
+# the order of the groups: the leading number sorts them and is removed by striptags
+commit_parsers = [
+  { message = "^Merge", skip = true },
+  { message = "^Tests?\\b", skip = true },
+  { message = "^Release \\d", skip = true },
+  { message = "^(Plans?|[A-Za-z ]* plan)( \\(|:)", group = "<!-- 90 -->Plans" },
+  { message = "^(Docs|README|Documentation)", group = "<!-- 80 -->Docs" },
+  { message = "^(Spotify|Streaming)", group = "<!-- 20 -->Streaming and Spotify" },
+  { message = "^(Home Assistant)", group = "<!-- 21 -->Home Assistant" },
+  { message = "^(Plugins?|Milkdrop|Room correction plugin)", group = "<!-- 10 -->Plugins" },
+  { message = "^(Knob)", group = "<!-- 22 -->Rotary knob" },
+  { message = "^(Room correction|Correction)", group = "<!-- 11 -->Room correction" },
+  { message = "^(Multi-user|Shared listening|Up next|Users?|Permissions|Party|Activity|Change log)", group = "<!-- 12 -->People" },
+  { message = "^(Bridge|Pi image|Kiosk|Serial|Endpoint|Server: USB serial|Fixes from the first real Pi)", group = "<!-- 13 -->Bridges and the Pi image" },
+  { message = "^(Group sync|Sonos|UPnP|Snapcast|Cast|MPD|Signal path|Netbuffer|Speakers?|Outputs?|Browser endpoints|Sync|Device volume|Playback health|Server-side parametric EQ)", group = "<!-- 14 -->Speakers and sync" },
+  { message = "^(Scan|Library|Metadata|Recognition|Ripping|Recording|Review|Tags|Listening|History|Reports|Live inputs|Audio analysis|Artists|Year and genre|MPRIS)", group = "<!-- 15 -->Library and history" },
+  { message = "(?i)^(UI|Theming|Wave bar|Seek bar|Web|Nav|Now Playing|Layout|Look|Settings|Zone panel|Collapsible)", group = "<!-- 16 -->Web app and looks" },
+  { message = "^(Android|App)", group = "<!-- 17 -->Android app" },
+  { message = ".*", group = "<!-- 50 -->Other" },
+]

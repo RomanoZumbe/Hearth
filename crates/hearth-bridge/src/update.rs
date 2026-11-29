@@ -21,8 +21,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use hearth_core::proto;
 use hearth_core::sha256::Sha256;
 
-/// This build's version: the package version plus the build id the build scripts set
-/// (`HEARTH_BUILD`, e.g. the git commit), so every published build differs.
+/// This build's version ([`hearth_core::version::full`]: `0.9.0` for releases,
+/// `0.9.0-dev+<build id>` otherwise, so every published development build differs).
 /// `HEARTH_TEST_VERSION` in the environment overrides it (tests).
 pub fn version() -> String {
     if let Ok(v) = std::env::var("HEARTH_TEST_VERSION") {
@@ -30,10 +30,7 @@ pub fn version() -> String {
             return v;
         }
     }
-    match option_env!("HEARTH_BUILD") {
-        Some(b) if !b.is_empty() => format!("{}+{b}", env!("CARGO_PKG_VERSION")),
-        _ => env!("CARGO_PKG_VERSION").to_string(),
-    }
+    hearth_core::version::full().to_string()
 }
 
 /// At start: a build that is still being tried has this long to connect, else it exits (and

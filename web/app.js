@@ -1562,6 +1562,7 @@ async function loadStats() {
     if (st.auth && !st.authorized) return showLogin();
     S.stats = st.library;
     S.scanning = st.scanning;
+    S.server = { version: st.version, release: !!st.release, protocol: st.protocol, plugin_api: st.plugin_api, name: st.server_name };
   } catch { /* offline */ }
   renderStats();
 }
@@ -11524,15 +11525,27 @@ function settingsLibrary() {
     h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "rescan", onclick: () => attempt(() => post("/library/scan"), "Scanning the library") }, "Scan now"))];
 }
 
+/** Settings → About (release plan, phases 1–2): which Hearth this is (release builds show the
+ *  plain version, 0.9.0; other builds the build they come from, 0.9.0-dev+<commit>), the
+ *  library, the protocol and plugin API numbers, and the setup wizard for admins. */
 function settingsAbout() {
   const box = h("div", { class: "about-hearth" });
-  api("/status").then((st) => box.replaceChildren(
-    h("div", { class: "section-title" }, "Hearth"),
-    h("p", {}, `Version ${st.version || "?"}${st.server_name ? ` · ${st.server_name}` : ""}`),
-    h("p", { class: "small muted" }, st.library ? `${st.library.tracks} tracks · ${st.library.albums} albums · ${st.library.artists} artists` : ""),
+  const row = (label, value, key) => h("div", { class: "device-row about-row" }, h("div", { class: "grow", style: { fontWeight: 600 } }, label), h("div", { class: "small muted", "data-about": key }, value ?? "–"));
+  const link = (href, text) => h("a", { href, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--accent)" } }, text);
+  api("/status").then((st) => box.replaceChildren(...[
+    h("div", { class: "section-title" }, "About Hearth"),
+    h("div", { class: "settings-about" },
+      row("Version", st.version ? `${st.version}${st.release ? "" : " (development build)"}` : null, "version"),
+      row("Server name", st.server_name, "server name"),
+      row("Library", st.library ? `${st.library.tracks} tracks · ${st.library.albums} albums · ${st.library.artists} artists` : null, "library"),
+      st.protocol != null ? row("Bridge protocol", `version ${st.protocol}`, "bridge protocol") : null,
+      st.plugin_api != null ? row("Plugin API", `version ${st.plugin_api}`, "plugin api") : null),
     ME.admin ? h("div", { class: "actions" }, h("button", { class: "btn small", "data-action": "open-setup", onclick: () => { SETUP.step = 0; location.hash = "#/setup"; } }, "Open the setup")) : null,
-    h("p", { class: "small muted" }, h("a", { href: "https://github.com/RomanoZumbe/Hearth", target: "_blank", rel: "noopener noreferrer" }, "Hearth on GitHub")),
-  )).catch((e) => box.replaceChildren(h("p", { class: "muted" }, e.message)));
+    h("p", { class: "small muted" }, "Hearth uses one version for the server, the bridges, the web app, the Android app and the Home Assistant integration. ",
+      link("https://github.com/RomanoZumbe/Hearth/blob/main/CHANGELOG.md", "What changed"), " · ",
+      link("https://github.com/RomanoZumbe/Hearth/blob/main/docs/releases.md", "Versions and releases"), " · ",
+      link("https://github.com/RomanoZumbe/Hearth", "Hearth on GitHub")),
+  ].filter(Boolean))).catch((e) => box.replaceChildren(h("p", { class: "muted" }, e.message)));
   return box;
 }
 if (KIOSK?.token) kioskLogin().finally(boot);
