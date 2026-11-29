@@ -23,6 +23,7 @@ pub mod peq;
 pub mod speakers;
 pub mod fir;
 pub mod testtone;
+pub mod record;
 
 use serde::{Deserialize, Serialize};
 

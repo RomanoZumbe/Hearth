@@ -326,6 +326,23 @@ pub fn load_on_this_machine(f: &FirConfig, rate: u32) -> f64 {
 pub const MAX_LOAD: f64 = 0.25;
 
 /// Decode an uploaded WAV/FLAC impulse response.
+/// Install an uploaded impulse response as `output_id`'s convolution filter (the API and
+/// plugins with `outputs.correction`): refused when it would take more than a quarter of a CPU
+/// core here.
+pub fn install(zones: &crate::zone::ZoneManager, output_id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let fir = decode_upload(name, bytes)?;
+    // timed on this machine at the highest common rate the speaker may play
+    let load = load_on_this_machine(&fir, 96_000);
+    if load > MAX_LOAD {
+        anyhow::bail!("this filter is too long for this machine ({} taps would take {:.0} % of a CPU core); shorten it", fir.taps, load * 100.0);
+    }
+    let out = zones.output(output_id).ok_or_else(|| anyhow::anyhow!("no such output: {output_id}"))?;
+    let mut c = out.correction().map(|c| (*c).clone()).unwrap_or_default();
+    c.fir = Some(fir);
+    c.source = super::Source::Imported;
+    zones.set_correction(output_id, Some(c))
+}
+
 pub fn decode_upload(name: &str, bytes: &[u8]) -> anyhow::Result<FirConfig> {
     let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
     if !["wav", "flac", "wave"].contains(&ext.as_str()) {

@@ -12,7 +12,7 @@
 export const API_VERSION = 1;
 
 /** The fixed places a plugin can put content into (beyond routes, visualizers, tabs, menus). */
-export const SLOTS = ["player.buttons", "now.actions", "now.panel", "now.overlay", "album.actions", "artist.actions", "queue.actions", "zone.panel"];
+export const SLOTS = ["player.buttons", "now.actions", "now.panel", "now.overlay", "album.actions", "artist.actions", "queue.actions", "zone.panel", "correction.actions"];
 
 const reg = {
   routes: new Map(), // "<owner>/<name>" → { owner, name, title, icon, nav, render }

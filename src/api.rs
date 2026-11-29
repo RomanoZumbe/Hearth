@@ -2193,19 +2193,7 @@ async fn output_fir_put(State(s): State<AppState>, Path(id): Path<String>, heade
     let name = headers.get("x-filename").and_then(|v| v.to_str().ok()).unwrap_or("filter.wav").to_string();
     let zones = s.zones.clone();
     let id2 = id.clone();
-    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let fir = crate::correction::fir::decode_upload(&name, &body)?;
-        // timed on this machine at the highest common rate the speaker may play
-        let load = crate::correction::fir::load_on_this_machine(&fir, 96_000);
-        if load > crate::correction::fir::MAX_LOAD {
-            anyhow::bail!("this filter is too long for this machine ({} taps would take {:.0} % of a CPU core); shorten it", fir.taps, load * 100.0);
-        }
-        let out = zones.output(&id2).ok_or_else(|| anyhow::anyhow!("no such output: {id2}"))?;
-        let mut c = out.correction().map(|c| (*c).clone()).unwrap_or_default();
-        c.fir = Some(fir);
-        c.source = crate::correction::Source::Imported;
-        zones.set_correction(&id2, Some(c))
-    })
+    tokio::task::spawn_blocking(move || crate::correction::fir::install(&zones, &id2, &name, &body))
     .await
     .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;

@@ -76,6 +76,16 @@
 //! |---|---|---|
 //! | `hearth_db_exec(sql, params)` | `storage` | one statement with `params` (a JSON array) → `{"changes", "last_id"}` |
 //! | `hearth_db_query(sql, params)` | `storage` | → `{"columns": […], "rows": [[…], …]}` (at most 10 000 rows; blobs as `{"b64": …}`) |
+//!
+//! Measuring speakers (room correction plan, part B):
+//!
+//! | function | permission | does |
+//! |---|---|---|
+//! | `hearth_test_signal(output, request, samples)` | `outputs.test_signal` | play the plugin's signal (base64 16-bit mono 48 kHz) on one speaker; request `{channel, level_db, confirm}`; the core's limits apply (confirmed, ≤ −20 dBFS RMS, ≤ 30 s, a speaker alone in an idle zone) |
+//! | `hearth_test_signal_stop(output)` | `outputs.test_signal` | stop it |
+//! | `hearth_capture(input, seconds)` | `audio.capture` | record a live input (≤ 40 s, mono) → a handle |
+//! | `hearth_capture_take(handle)` | `audio.capture` | → `{"state": "recording"}` or `{"state": "done", "rate", "samples"}` (base64 16-bit) |
+//! | `hearth_correction(output, action, body)` | `outputs.correction` | `get`, `put` (a correction as the API takes it; its filter is kept) or `fir` (`{"name", "wav": base64}`) → the correction |
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -110,6 +120,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_MAX: u64 = 4 << 20;
 
 pub struct Host {
+    zones: Arc<crate::zone::ZoneManager>,
     plugins: Arc<Plugins>,
     events: EventTx,
     cache: Option<PathBuf>,
@@ -149,8 +160,8 @@ pub fn host() -> Option<Arc<Host>> {
 
 /// Start the runtime: backends of plugins that are on start now, and follow every change.
 /// Called from within the tokio runtime (zone and library calls are made through it).
-pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path, lib: Arc<Library>) -> Arc<Host> {
-    let host = Arc::new(Host { plugins, events: events.clone(), cache: cache_config(data_dir), runners: Mutex::new(HashMap::new()), lib, rt: tokio::runtime::Handle::current() });
+pub fn start(plugins: Arc<Plugins>, events: EventTx, data_dir: &Path, lib: Arc<Library>, zones: Arc<crate::zone::ZoneManager>) -> Arc<Host> {
+    let host = Arc::new(Host { zones, plugins, events: events.clone(), cache: cache_config(data_dir), runners: Mutex::new(HashMap::new()), lib, rt: tokio::runtime::Handle::current() });
     let _ = HOST.set(host.clone());
     host.sync();
     let h = host.clone();
@@ -207,7 +218,7 @@ impl Host {
             let stop = Arc::new(AtomicBool::new(false));
             let dropped = Arc::new(AtomicU64::new(0));
             let wants_events = spec.permissions.iter().any(|p| p == "events");
-            let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop: stop.clone(), dropped: dropped.clone(), lib: self.lib.clone(), rt: self.rt.clone(), jobs: tx.clone() };
+            let worker = Worker { spec: spec.clone(), plugins: self.plugins.clone(), events: self.events.clone(), cache: self.cache.clone(), stop: stop.clone(), dropped: dropped.clone(), lib: self.lib.clone(), zones: self.zones.clone(), rt: self.rt.clone(), jobs: tx.clone() };
             let r = Runner { fingerprint: spec.fingerprint.clone(), tx, stop, dropped, wants_events, hooks: spec.hooks.clone() };
             let id = spec.id.clone();
             match std::thread::Builder::new().name(format!("plugin-{}", spec.id)).spawn(move || worker.run(rx)) {
@@ -290,6 +301,7 @@ struct Worker {
     stop: Arc<AtomicBool>,
     dropped: Arc<AtomicU64>,
     lib: Arc<Library>,
+    zones: Arc<crate::zone::ZoneManager>,
     rt: tokio::runtime::Handle,
     /// The backend's own queue, for pushed calls (serial data, levels).
     jobs: SyncSender<Job>,
@@ -304,6 +316,7 @@ struct Ctx {
     events: EventTx,
     schedules: Arc<Mutex<Vec<Schedule>>>,
     lib: Arc<Library>,
+    zones: Arc<crate::zone::ZoneManager>,
     rt: tokio::runtime::Handle,
     jobs: SyncSender<Job>,
     /// False once this instance is gone: its port readers and level feed stop.
@@ -532,6 +545,7 @@ impl Worker {
             events: self.events.clone(),
             schedules: schedules.clone(),
             lib: self.lib.clone(),
+            zones: self.zones.clone(),
             rt: self.rt.clone(),
             jobs: self.jobs.clone(),
             alive: Arc::new(AtomicBool::new(true)),
@@ -596,6 +610,11 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_serial_flash_status", 1, &data, hearth_serial_flash_status),
         func("hearth_db_exec", 2, &data, hearth_db_exec),
         func("hearth_db_query", 2, &data, hearth_db_query),
+        func("hearth_test_signal", 3, &data, hearth_test_signal),
+        func("hearth_test_signal_stop", 1, &data, hearth_test_signal_stop),
+        func("hearth_capture", 2, &data, hearth_capture),
+        func("hearth_capture_take", 1, &data, hearth_capture_take),
+        func("hearth_correction", 3, &data, hearth_correction),
     ]
 }
 
@@ -1432,6 +1451,143 @@ impl Cron {
         None
     }
 }
+
+// ---------- room correction: test signals, recordings, the correction (room correction part B) ----------
+
+/// Mono 16-bit little-endian samples, base64 (what plugins send and get).
+fn pcm16_decode(b64: &str) -> Option<Vec<f32>> {
+    let bytes = crate::services::unbase64(b64)?;
+    Some(bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect())
+}
+
+fn pcm16_encode(samples: &[f32]) -> String {
+    let mut b = Vec::with_capacity(samples.len() * 2);
+    for v in samples {
+        b.extend(((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    crate::services::base64(&b)
+}
+
+fn output_id_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 300 && !id.chars().any(|c| c.is_control())
+}
+
+// Play the plugin's test signal (a sweep) on one speaker, under the core's limits
+// (`outputs.test_signal`): request {channel, level_db, confirm}, samples mono 48 kHz.
+host_fn!(hearth_test_signal(data: Ctx; output: String, request: String, samples: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("outputs.test_signal") {
+            return "error: needs the outputs.test_signal permission".into();
+        }
+        if !output_id_ok(&output) {
+            return "error: not an output id".into();
+        }
+        let r: crate::correction::testtone::Request = match serde_json::from_str(&request) {
+            Ok(r) => r,
+            Err(e) => return format!("error: the request: {e}"),
+        };
+        let Some(pcm) = pcm16_decode(&samples) else { return "error: the samples aren't base64 16-bit PCM".into() };
+        match crate::correction::testtone::start_signal(&c.zones, &output, &r, &pcm) {
+            Ok(secs) => {
+                c.plugins.backend_log(&c.id, format!("test signal on {output}: {secs:.1} s at {} dBFS", r.level_db.min(crate::correction::testtone::MAX_LEVEL_DB)));
+                json!({ "playing": true, "seconds": secs, "level_db": r.level_db.min(crate::correction::testtone::MAX_LEVEL_DB) }).to_string()
+            }
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+host_fn!(hearth_test_signal_stop(data: Ctx; output: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("outputs.test_signal") {
+            return "error: needs the outputs.test_signal permission".into();
+        }
+        match crate::correction::testtone::stop(&c.zones, &output) {
+            Ok(stopped) => json!({ "stopped": stopped }).to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+// Record a live input for a few seconds (`audio.capture`): answers a handle.
+host_fn!(hearth_capture(data: Ctx; input: String, seconds: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("audio.capture") {
+            return "error: needs the audio.capture permission".into();
+        }
+        let secs: f64 = seconds.trim().parse().unwrap_or(0.0);
+        match crate::correction::record::start(&c.id, &input, secs) {
+            Ok(h) => h.to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+// The recording once done: {"state": "recording"} or {"state": "done", "rate", "samples"}.
+host_fn!(hearth_capture_take(data: Ctx; handle: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("audio.capture") {
+            return "error: needs the audio.capture permission".into();
+        }
+        let h: u32 = handle.trim().parse().unwrap_or(0);
+        match crate::correction::record::take(&c.id, h) {
+            Ok(None) => json!({ "state": "recording" }).to_string(),
+            Ok(Some((rate, samples))) => json!({ "state": "done", "rate": rate, "samples": pcm16_encode(&samples) }).to_string(),
+            Err(e) => format!("error: {e}"),
+        }
+    })
+});
+
+// A speaker's correction (`outputs.correction`): "get"; "put" with a correction (JSON, as
+// `/api/outputs/<id>/correction` takes it); "fir" with {"name", "wav": base64}.
+host_fn!(hearth_correction(data: Ctx; output: String, action: String, body: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("outputs.correction") {
+            return "error: needs the outputs.correction permission".into();
+        }
+        if !output_id_ok(&output) {
+            return "error: not an output id".into();
+        }
+        let Some(out) = c.zones.output(&output) else { return format!("error: no such output: {output}") };
+        let res: anyhow::Result<()> = match action.as_str() {
+            "get" => Ok(()),
+            "put" => match serde_json::from_str::<crate::correction::Correction>(&body) {
+                Ok(mut new) => {
+                    // a filter comes only through "fir": keep the one the speaker has
+                    let old = out.correction();
+                    new.fir = old.as_deref().and_then(|o| o.fir.clone());
+                    c.zones.set_correction(&output, Some(new))
+                }
+                Err(e) => Err(anyhow::anyhow!("the correction: {e}")),
+            },
+            "fir" => {
+                let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let name = v["name"].as_str().unwrap_or("filter.wav").to_string();
+                match v["wav"].as_str().and_then(crate::services::unbase64) {
+                    Some(bytes) => crate::correction::fir::install(&c.zones, &output, &name, &bytes),
+                    None => Err(anyhow::anyhow!("wav: base64 WAV or FLAC data")),
+                }
+            }
+            _ => Err(anyhow::anyhow!("action is get, put or fir")),
+        };
+        if let Err(e) = res {
+            return format!("error: {e}");
+        }
+        if action != "get" {
+            c.plugins.backend_log(&c.id, format!("changed the correction of {output} ({action})"));
+        }
+        let out = c.zones.output(&output).unwrap_or(out);
+        let cur = out.correction();
+        json!({
+            "correction": cur.as_deref().cloned(),
+            "active": cur.as_deref().is_some_and(|x| x.is_active()),
+            "headroom_db": cur.as_deref().map_or(0.0, |x| if x.enabled { x.headroom_db(48_000.0) } else { 0.0 }),
+            "max_bands_per_channel": crate::correction::MAX_PEQ_PER_CHANNEL,
+            "test_signal": { "max_level_db": crate::correction::testtone::MAX_LEVEL_DB, "max_seconds": crate::correction::testtone::MAX_SECONDS },
+        })
+        .to_string()
+    })
+});
 
 #[cfg(test)]
 mod tests {
