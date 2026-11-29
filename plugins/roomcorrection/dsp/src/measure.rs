@@ -67,9 +67,10 @@ impl Sweep {
                 (s[n - 1 - i] as f64 * env) as f32
             })
             .collect();
-        // scale: the sweep convolved with its inverse has 0 dB at 1 kHz
-        let ir = convolve(&s, &inv);
-        let g = magnitude_at(&ir, rate, 1000.0, 0, ir.len(), 1);
+        // scale: the sweep convolved with its inverse has 0 dB at 1 kHz. Their spectra multiply,
+        // so the two single-frequency transforms give it without convolving (1 kHz sits in the
+        // middle of both, away from the fades at their ends)
+        let g = magnitude_at(&s, rate, 1000.0, 0, n, 1) * magnitude_at(&inv, rate, 1000.0, 0, n, 1);
         if g > 0.0 {
             for v in &mut inv {
                 *v = (*v as f64 / g) as f32;
