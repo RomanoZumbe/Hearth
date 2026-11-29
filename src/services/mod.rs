@@ -282,10 +282,16 @@ impl Services {
         Arc::new(Self { settings, providers: RwLock::new(map), spotify, spotify_provider })
     }
 
+    /// Whether the service's built-in plugin is on (Settings → Plugins).
+    fn switched_on(service: Service) -> bool {
+        crate::builtins::on(&format!("core.{}", service.key()))
+    }
+
     pub fn status(&self) -> Vec<ServiceStatus> {
         let p = self.providers.read();
         Service::ALL
             .iter()
+            .filter(|s| Self::switched_on(**s))
             .map(|s| {
                 if *s == Service::Spotify {
                     let st = self.spotify.status();
@@ -346,6 +352,9 @@ impl Services {
     }
 
     pub fn get(&self, service: Service) -> Result<Arc<dyn Provider>> {
+        if !Self::switched_on(service) {
+            bail!("{} is switched off (Settings → Plugins)", service.name());
+        }
         if service == Service::Spotify {
             if !self.spotify.connected() {
                 bail!("Spotify is not connected (Settings → Streaming → Spotify)");
@@ -364,6 +373,7 @@ impl Services {
         if self.spotify.connected() {
             v.push(Service::Spotify);
         }
+        v.retain(|s| Self::switched_on(*s));
         v
     }
 }

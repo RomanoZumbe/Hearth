@@ -695,6 +695,17 @@ impl Plugins {
             .collect()
     }
 
+    /// Switch a built-in plugin on or off (kept as a `plugins` row; no row means on).
+    pub fn set_builtin(&self, id: &str, on: bool) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO plugins(id, enabled, installed_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
+            rusqlite::params![id, on as i64, now()],
+        )?;
+        crate::builtins::set(id, on);
+        tracing::info!("built-in plugin {id} switched {}", if on { "on" } else { "off" });
+        Ok(())
+    }
+
     /// Change a plugin: approve permissions, switch on or off, settings, roles.
     pub fn update(&self, id: &str, body: &Value) -> Result<Value, (StatusCode, String)> {
         let f = self.get(id).ok_or((StatusCode::NOT_FOUND, "no such plugin".into()))?;
@@ -1130,12 +1141,12 @@ async fn list(State(s): State<AppState>, axum::Extension(who): axum::Extension<W
     let p = plugins(&s)?;
     p.rescan();
     p.sync_serial();
-    Ok(Json(json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list() })))
+    Ok(Json(json!({ "api": API_VERSION, "dir": p.dir().display().to_string(), "permissions": PERMISSIONS.iter().map(|(k, t)| json!({ "id": k, "text": t })).collect::<Vec<_>>(), "plugins": p.list(), "builtins": crate::builtins::list() })))
 }
 
 async fn active(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
     let list = s.plugins.as_ref().map(|p| p.active(&who)).unwrap_or_default();
-    Ok(Json(json!({ "api": API_VERSION, "plugins": list })))
+    Ok(Json(json!({ "api": API_VERSION, "plugins": list, "builtins_off": crate::builtins::off() })))
 }
 
 async fn upload(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, body: axum::body::Bytes) -> ApiResult<Value> {
@@ -1149,6 +1160,13 @@ async fn upload(State(s): State<AppState>, axum::Extension(who): axum::Extension
 async fn update(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, UrlPath(id): UrlPath<String>, Json(body): Json<Value>) -> ApiResult<Value> {
     admin(&who)?;
     let p = plugins(&s)?;
+    // a built-in plugin: only on or off (plugins plan, phase 7)
+    if crate::builtins::is_builtin(&id) {
+        let on = body.get("enabled").and_then(|v| v.as_bool()).ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "a built-in plugin can only be switched on or off".into()))?;
+        p.set_builtin(&id, on).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        changed(&s);
+        return Ok(Json(crate::builtins::list().into_iter().find(|b| b["id"] == id.as_str()).unwrap_or(Value::Null)));
+    }
     let v = p.update(&id, &body).map_err(err)?;
     changed(&s);
     Ok(Json(v))

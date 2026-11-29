@@ -113,17 +113,22 @@ async fn main() -> Result<()> {
     if cfg.endpoint_port != 0 {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port, access_key.clone())?;
     }
-    hearth::snapcast::init(zones.clone(), cfg.snapcast, cfg.snapcast_port, cfg.snapcast_announce, cfg.lead_ms, &cfg.name);
+    // built-in plugins switched off in Settings → Plugins (read before anything starts)
+    hearth::builtins::load(&cfg.database);
+    let on = hearth::builtins::on;
+    hearth::snapcast::init(zones.clone(), cfg.snapcast && on("core.snapcast"), cfg.snapcast_port, cfg.snapcast_announce, cfg.lead_ms, &cfg.name);
     let hub = Arc::new(StreamHub::default());
-    let upnp = cfg.upnp.then(|| upnp::start(zones.clone(), hub.clone(), http_port, cfg.upnp_allow.clone(), cfg.upnp_devices.clone()));
-    if cfg.cast || !cfg.cast_devices.is_empty() {
+    let upnp = (cfg.upnp && on("core.upnp")).then(|| upnp::start(zones.clone(), hub.clone(), http_port, cfg.upnp_allow.clone(), cfg.upnp_devices.clone()));
+    if (cfg.cast || !cfg.cast_devices.is_empty()) && on("core.cast") {
         hearth::cast::start(zones.clone(), hub.clone(), http_port, cfg.cast_devices.clone(), cfg.cast);
     }
-    if cfg.mpd || !cfg.mpd_hosts.is_empty() {
+    if (cfg.mpd || !cfg.mpd_hosts.is_empty()) && on("core.mpd") {
         hearth::mpd::start(zones.clone(), hub.clone(), http_port, cfg.mpd_hosts.clone(), cfg.mpd);
     }
     // Home Assistant's media players as outputs (idle until set up in Settings)
-    hearth::homeassistant::start(zones.settings().clone(), zones.clone(), hub.clone(), events.clone(), http_port);
+    if on("core.homeassistant") {
+        hearth::homeassistant::start(zones.settings().clone(), zones.clone(), hub.clone(), events.clone(), http_port);
+    }
     hearth::metadata::set_contact(cfg.metadata_contact.clone());
     hearth::eqassign::init(zones.settings().clone(), lib.clone());
     {
@@ -134,7 +139,9 @@ async fn main() -> Result<()> {
         let zones = zones.clone();
         hearth::media::init(lib.clone(), Box::new(move |input| zones.input_meta_changed(input)));
     }
-    hearth::acoustid::start(lib.clone());
+    if on("core.recognition") {
+        hearth::acoustid::start(lib.clone());
+    }
     hearth::plays::start(lib.clone(), zones.clone(), events.clone());
     hearth::party::start(zones.clone(), events.clone());
     hearth::sessions::start(zones.clone());
@@ -179,14 +186,16 @@ async fn main() -> Result<()> {
     if cfg.audio_analysis {
         hearth::analysis::start(lib.clone(), events.clone());
     }
-    if cfg.online_genres {
+    if cfg.online_genres && on("core.metadata") {
         hearth::genres::start(lib.clone(), events.clone());
     }
     if cfg.capture {
         hearth::capture::register_local(&cfg.name);
     }
     let spotify = hearth::spotify::Spotify::new(settings.clone(), hearth::spotify::devices::Launch::from_config(&cfg));
-    spotify.start();
+    if on("core.spotify") {
+        spotify.start();
+    }
     spotify.devices.attach(zones.clone(), events.subscribe());
     let services = hearth::services::Services::new(settings.clone(), spotify.account.clone());
     // HTTPS next to HTTP; a bad certificate only disables HTTPS.
@@ -228,7 +237,7 @@ async fn main() -> Result<()> {
     }
     let state = AppState { lib, themes_dir: cfg.themes_dir.clone(), services, spotify, hub, upnp, zones: zones.clone(), events, scanning: Arc::new(AtomicBool::new(false)), online_info: cfg.online_info, artist_news: cfg.artist_news, access_key: access_key.clone(), app_dir: cfg.app_dir.clone(), server_name: cfg.name.clone(), https_port, plugins };
     api::start_scan(&state);
-    {
+    if on("core.recording") {
         // the rip runs on its own thread: the scan is started inside the runtime
         let (st, rt) = (state.clone(), tokio::runtime::Handle::current());
         hearth::ripper::start(state.lib.clone(), zones.settings().clone(), state.events.clone(), Box::new(move || {

@@ -1,6 +1,6 @@
 # Plan: Plugins
 
-Status: **phases 1–6 done** (2026-11-28; phase 5 finished with hooks and routes, phase 6 plugin databases); phases 7–8 planned
+Status: **phases 1–7 done** (2026-11-29; phase 5 finished with hooks and routes, phase 6 plugin databases, phase 7 built-in plugins); phase 8 planned
 
 ## Context
 You want to add functionality to Hearth as plugins:
@@ -647,6 +647,52 @@ settings and stops its background work. Its data stays.
    - Defaults stay as today: everything on.
    - **Tests:** each built-in switched off and on in the API and UI suites, then the full
      `tests/run.sh`.
+   - **Done, as built (2026-11-29):**
+     - **What they are:** `src/builtins.rs` lists Hearth's own optional features. They are
+       compiled in (no folder, no WASM) and only made switchable. This is not the way new
+       features get built: features you ask for *as plugins* are real plugin packages (a WASM
+       backend and a web part), like the knob.
+     - **State:** a `plugins` row with `enabled = 0` for one that is off (no row: on), read once
+       at startup (`builtins::load`, read-only) and changed with `PUT /api/plugins/core.<x>`
+       `{enabled}` (admins). `GET /api/plugins` lists them under `builtins`;
+       `/api/plugins/active` tells the web app `builtins_off`.
+     - **Switched off:**
+       - its routes answer 409 "… is switched off (Settings → Plugins)", from the auth guard
+         (`builtins::blocked_by`);
+       - the web app hides its parts (nav page, Settings tab, buttons, views) and redraws when
+         it changes, without a reload;
+       - background work stops at once where the feature checks while running, or from the
+         next start for parts started once at startup (marked "restart").
+     - **The built-ins and what switching them off does:**
+
+       | Built-in | Off at once | From the next start |
+       |---|---|---|
+       | `core.party` Party mode | routes; queueing never becomes a request; the zone shows no party; the button is hidden | – |
+       | `core.alarms` Alarms | routes; no alarm fires (they stay saved); the Settings tab is hidden | – |
+       | `core.reports` Listening reports | routes; History shows only "Played" | – |
+       | `core.foryou` For you | routes; the row above the albums is gone | – |
+       | `core.recognition` Recognition | routes (`/api/recognition`, input recognition) | AcoustID lookups |
+       | `core.metadata` Online metadata | MusicBrainz and artist/album info routes; "Fill from MusicBrainz" hidden | the genre lookup |
+       | `core.radio` Internet radio | routes; the Radio page leaves the nav | – |
+       | `core.tidal` TIDAL | routes; not among the services, search or links | – |
+       | `core.spotify` Spotify | routes; not among the services | its Connect devices |
+       | `core.recording` Recording, CD ripping and Review | routes; record buttons, Review page and the Import tab are hidden | the CD ripper |
+       | `core.upnp` Sonos and UPnP | the Sonos routes and tab | discovery |
+       | `core.cast` Google Cast | – | discovery |
+       | `core.mpd` MPD players | – | discovery |
+       | `core.snapcast` Snapcast clients | – | the Snapcast server |
+       | `core.homeassistant` Home Assistant players | routes; the Settings tab is hidden | the HA connection (the HA plan's plugin registration) |
+       | `core.vu` VU meter | the VU view leaves Now Playing | – |
+
+     - **Not a built-in:**
+       - room correction measuring: part B of the room correction plan isn't built yet, so
+         it gets its entry when it is;
+       - the correction chain itself stays core.
+     - **Tests:** `builtins` (API) switches each one off and on through a route of it, plus
+       party mode, TIDAL among the services and the on/off-only rule. `builtinsgui` covers the
+       switches in Settings → Plugins, the Radio page, the Alarms tab, the VU view, History's
+       reports tabs and the party button, all coming back live. Unit tests cover the route
+       owners and loading.
 
 8. **Documentation.**
    - `docs/plugins/`: a guide for plugin authors, the manifest, permissions, the frontend

@@ -26,6 +26,7 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 | **App** | (In the Android app) the phone as a speaker, sharing its audio, calibration, update check, the server address | [Android app](android.md) |
 | **Account** | Your colour, password, PIN, where you're logged in, API tokens | [Users](users.md#settings--account-everyone) |
 | **Users** | Guests, people, permissions, device tokens | [Users](users.md#settings--users-admins) |
+| **Plugins** | (Admins) Installed plugins: switch on and approve, settings, who may use them, upload, remove. **Built into Hearth:** switch off parts of Hearth you don't use (party mode, alarms, reports, radio, streaming services, recording, speaker kinds, the VU meter, …); their tabs below disappear while they're off | [Plugins](plugins.md#built-into-hearth) |
 
 ![Settings → Playback](images/settings-playback.png)
 

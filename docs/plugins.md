@@ -31,6 +31,23 @@ it runs and how many events it handled, its log, and its last error. A server pa
 three times within ten minutes (it crashes, takes longer than 5 seconds for one thing, or uses
 more than 64 MB) is switched off; switch it on again once the problem is fixed.
 
+## Built into Hearth
+
+Settings → Plugins also lists **Built into Hearth**: parts of Hearth you can switch off when you
+don't use them. They are always there, but not plugins you install:
+- party mode, alarms, listening reports, For you;
+- recognition, online metadata;
+- internet radio, TIDAL, Spotify;
+- recording, CD ripping and Review;
+- Sonos/UPnP, Google Cast, MPD, Snapcast and Home Assistant players;
+- the VU meter.
+
+Switched off, a part's pages, tabs and buttons disappear for everyone, its API answers "switched
+off", and its background work stops. What it saved (alarms, drafts, stations, settings) stays,
+and everything is back when you switch it on again. Parts that start together with Hearth say
+so: speaker discovery, the CD ripper, Spotify devices, AcoustID and the genre lookup only stop
+or start fully after Hearth restarts. Everything is on unless you switch it off.
+
 ## Writing a plugin
 
 A plugin is a folder:
