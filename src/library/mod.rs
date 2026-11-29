@@ -283,10 +283,14 @@ fn like_pattern(q: &str) -> String {
 
 impl Library {
     pub fn open(db: &Path, music_dirs: Vec<PathBuf>) -> Result<Self> {
-        let conn = Connection::open(db)?;
+        let mut conn = Connection::open(db)?;
         // settings, plugins and the history share the file through their own connections: wait
         // for another's write instead of failing at once with "database is locked"
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // transactions take the write lock when they begin: one that started reading could
+        // not upgrade after another connection wrote, and would fail at once (the busy
+        // timeout doesn't apply to that)
+        conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(tags::SCHEMA)?;
         conn.execute_batch(analysis::SCHEMA)?;
