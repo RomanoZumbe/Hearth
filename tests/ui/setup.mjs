@@ -43,7 +43,7 @@ check("the albums are there", await until(() => $$(".card").length > 0, 8000));
 await go("#/settings/library"); await sleep(600);
 check("Settings → Library: the folder, added here", !!$(`.folder-row[data-path="${ROOTDIR}/basic"]`) && /added here/.test(text($(`.folder-row[data-path="${ROOTDIR}/basic"]`))));
 await go("#/settings/about"); await sleep(600);
-check("Settings → About: the version", /Version \d+\.\d+\.\d+/.test(text($(".about-hearth"))), text($(".about-hearth")));
+check("Settings → About: the version", /^\d+\.\d+\.\d+/.test(text($('.about-hearth [data-about="version"]'))), text($(".about-hearth")));
 $('[data-action="open-setup"]').click(); await sleep(600);
 check("…opens the setup again, at the start", w.location.hash === "#/setup" && step() === "admin");
 $('.setup-nav [data-action="skip"]').click();
