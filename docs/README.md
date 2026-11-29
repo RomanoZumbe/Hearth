@@ -6,6 +6,8 @@
   running as a service, HTTPS.
 - [Configuration](configuration.md): every option in `hearth.toml`.
 - [Settings](settings.md): a map of the web app's settings tabs.
+- [Plugins](plugins.md): installing plugins, the parts built into Hearth you can switch off,
+  Milkdrop, safe mode.
 
 ## Listening
 
@@ -55,6 +57,8 @@
 - [How Hearth works](architecture.md): architecture and feature notes.
 - [HTTP API](api.md): the main routes.
 - [Development](development.md): building, tests, how features are made.
+- [Writing plugins](plugins/README.md): web parts, WebAssembly server parts, hooks, routes,
+  plugin databases, examples.
 
 ## Not built yet
 
