@@ -48,18 +48,11 @@ pub fn draft_dir(id: i64) -> PathBuf {
 
 /// Free bytes on the disk holding `path` (or its nearest existing parent).
 pub fn free_bytes(path: &Path) -> Option<u64> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
     let mut p = path.to_path_buf();
     while !p.exists() {
         p = p.parent()?.to_path_buf();
     }
-    let c = CString::new(p.as_os_str().as_bytes()).ok()?;
-    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return None;
-    }
-    Some(st.f_bavail as u64 * st.f_frsize as u64)
+    hearth_core::platform::current().system.free_bytes(&p)
 }
 
 /// Refuse when writing `need` bytes under `path` would leave less than [`KEEP_FREE`].
@@ -348,8 +341,7 @@ pub fn set_import_settings(settings: &Settings, lib: &Library, mut s: ImportSett
 
 /// Can this process write into the folder?
 fn writable(dir: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    std::ffi::CString::new(dir.as_os_str().as_bytes()).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+    hearth_core::platform::current().system.writable(dir)
 }
 
 /// The chosen music folder, else the first one Hearth may write to (a read-only USB drive or

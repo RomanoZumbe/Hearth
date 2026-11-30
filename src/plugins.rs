@@ -1615,7 +1615,7 @@ show = { kind = "bool", default = true }
         let files = unzip(&z).unwrap();
         assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), vec!["plugin.toml", "web/main.js"], "the top folder unwrapped");
         assert!(unzip(&zip(&[("plugin.toml", b"x"), ("../evil", b"x")])).is_err());
-        assert!(unzip(&zip(&[("plugin.toml", b"x"), ("/etc/passwd", b"x")])).is_err());
+        assert!(unzip(&zip(&[("plugin.toml", b"x"), ("/etc/passwd", b"x")])).is_err()); // platform-ok
         assert!(unzip(&zip(&[("readme.txt", b"x")])).is_err(), "no manifest");
         assert!(unzip(b"PK not really").is_err());
         let mut broken = zip(&[("plugin.toml", b"hello")]);

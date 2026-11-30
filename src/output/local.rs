@@ -1,11 +1,11 @@
-//! The server's own sound cards. Playback itself (`LocalSink`, device listing) is in
-//! `hearth-core`, shared with `hearth-bridge`.
+//! The server's own sound cards. Playback itself (the platform's output opener, device
+//! listing) is in `hearth-core`, shared with `hearth-bridge`.
 
 use std::sync::Arc;
 
 pub use hearth_core::playback::*;
 
-use super::{Output, OutputKind, Sink};
+use super::{Output, OutputKind};
 use crate::clock;
 
 /// Output id of a sound card.
@@ -16,7 +16,12 @@ pub fn output_id(dev_id: &str) -> String {
 /// The output for one sound card.
 pub fn output(d: &DeviceEntry) -> Arc<Output> {
     let dev_id = d.id.clone();
-    Output::new(output_id(&d.id), d.name.clone(), OutputKind::Local, Box::new(move || Ok(Box::new(LocalSink::new(dev_id.clone(), clock::local())) as Box<dyn Sink>)))
+    Output::new(
+        output_id(&d.id),
+        d.name.clone(),
+        OutputKind::Local,
+        Box::new(move || Ok(hearth_core::platform::current().outputs.open(&dev_id, clock::local(), hearth_core::platform::OutputMode::Shared))),
+    )
 }
 
 /// Sound cards present now (virtual ones with `HEARTH_FAKE_DEVICES`).
@@ -28,10 +33,10 @@ pub fn discover(all: bool) -> Vec<Arc<Output>> {
 /// move it (instead of scaling the samples). Called at startup, for cards plugged in later,
 /// and when the choice changes. The card's level stays as it is; the slider follows it.
 pub fn setup_volume(o: &Arc<Output>, use_it: bool) {
-    use hearth_core::mixer::{Control, Level, Mixer};
+    use hearth_core::mixer::{self, Control, Level};
     let Some(dev) = o.id.strip_prefix("local:") else { return };
     o.detach_volume();
-    let Some(mixer) = Mixer::find(dev) else {
+    let Some(mixer) = mixer::find(dev) else {
         o.set_volume_control(None);
         return;
     };

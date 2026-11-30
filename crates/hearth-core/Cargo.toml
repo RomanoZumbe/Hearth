@@ -2,20 +2,26 @@
 name = "hearth-core"
 version.workspace = true
 edition = "2024"
-description = "Code shared by the Hearth server and hearth-bridge: endpoint protocol, clock, sound cards, capture, DSP, FLAC"
+description = "Code shared by the Hearth server and hearth-bridge: endpoint protocol, clock, sound cards, capture, DSP, FLAC, and the platform layer"
 
 # Keep this crate free of server-only dependencies (database, web server, decoders, async
 # runtime): hearth-bridge links it and should stay small.
 [dependencies]
-alsa = { workspace = true }
 anyhow = { workspace = true }
-libc = "0.2"
 cpal = { workspace = true }
 crossbeam-channel = { workspace = true }
+parking_lot = { workspace = true }
 rtrb = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
+# USB serial ports on every system (MPL-2.0; without libudev: Linux lists them from sysfs).
+serialport = { version = "4.7", default-features = false }
+
+# The platform layer's system-specific dependencies (src/platform/).
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = { workspace = true }
+libc = "0.2"
 
 [dev-dependencies]
 # Cross-checks the FLAC encoder against an independent decoder.

@@ -86,7 +86,7 @@ pub fn active() -> bool {
 
 /// Whether the machine has a screen backlight it can dim.
 pub fn has_backlight() -> bool {
-    std::fs::read_dir("/sys/class/backlight").is_ok_and(|mut d| d.next().is_some())
+    hearth_core::platform::current().display.has_backlight()
 }
 
 /// The server's settings for the screen.

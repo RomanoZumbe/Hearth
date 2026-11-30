@@ -15,14 +15,13 @@
 //!   waits in Review. The disc is ejected when done (a setting).
 
 use std::collections::HashMap;
-use std::io::{BufRead, Read};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -84,16 +83,21 @@ pub fn set_settings(s: &Settings, r: RipSettings) -> Result<RipSettings> {
 
 // ---------- drives ----------
 
-use hearth_core::cdrom;
+use hearth_core::platform::{self, CdDrive};
 
 pub fn tools_available() -> bool {
-    cdrom::tools_available()
+    platform::current().cd.available()
+}
+
+/// A URL from the environment (tests point lookups at fakes), else the default.
+fn service_url(var: &str, default: &str) -> String {
+    std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
 /// Where a drive is: on this server, or on a bridge (its key and the drive's id there).
 #[derive(Debug, Clone)]
 enum Io {
-    Local(PathBuf),
+    Local(CdDrive),
     Bridge { key: String, dev: String },
 }
 
@@ -172,7 +176,7 @@ pub fn list() -> Vec<DriveState> {
         .map(|(id, d)| DriveState {
             id: id.clone(),
             device: match &d.io {
-                Io::Local(p) => p.to_string_lossy().to_string(),
+                Io::Local(p) => p.path.to_string_lossy().to_string(),
                 Io::Bridge { key, dev } => format!("{key}:{dev}"),
             },
             name: d.name.clone(),
@@ -211,7 +215,8 @@ fn poll(first: bool) {
     let off = CTX.get().map(|c| settings(&c.settings).off).unwrap_or_default();
     {
         let mut ds = drives().lock();
-        let now: Vec<PathBuf> = cdrom::devices();
+        let cd = &platform::current().cd;
+        let now: Vec<CdDrive> = cd.drives();
         ds.retain(|id, d| {
             let Io::Local(dev) = &d.io else { return true };
             let keep = now.contains(dev);
@@ -223,11 +228,11 @@ fn poll(first: bool) {
             keep
         });
         for dev in now {
-            let id = cdrom::drive_id(&dev);
-            let present = cdrom::disc_present(&dev);
+            let id = dev.id.clone();
+            let present = cd.disc_present(&dev);
             let d = ds.entry(id.clone()).or_insert_with(|| {
                 changed = true;
-                Drive { name: cdrom::drive_name(&dev), io: Io::Local(dev.clone()), disc: false, state: "idle".into(), message: None, job: None, cancel: Arc::new(AtomicBool::new(false)), seen: false }
+                Drive { name: cd.name(&dev), io: Io::Local(dev.clone()), disc: false, state: "idle".into(), message: None, job: None, cancel: Arc::new(AtomicBool::new(false)), seen: false }
             });
             if disc_changed(d, present, first) {
                 changed = true;
@@ -565,8 +570,8 @@ pub fn eject_drive(id: &str) -> Result<()> {
 fn eject_io(io: &Io) {
     match io {
         Io::Local(dev) => {
-            if !cdrom::eject(dev) {
-                tracing::warn!("couldn't eject {}", dev.display());
+            if !platform::current().cd.eject(dev) {
+                tracing::warn!("couldn't eject {}", dev.path.display());
             }
         }
         Io::Bridge { key, dev } => {
@@ -640,7 +645,7 @@ fn lookup(discid: &str) -> Result<Vec<DiscRelease>> {
 
 /// The AccurateRip database's pressings of this disc (`None`: it doesn't know the disc).
 fn accuraterip(ids: &cdtoc::ArIds) -> Result<Option<Vec<cdtoc::ArEntry>>> {
-    let base = cdrom::tool("HEARTH_ACCURATERIP", "http://www.accuraterip.com");
+    let base = service_url("HEARTH_ACCURATERIP", "http://www.accuraterip.com");
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into();
     let mut res = agent.get(&cdtoc::accuraterip_url(&base, ids)).header("User-Agent", &crate::metadata::user_agent()).call()?;
     match res.status().as_u16() {
@@ -654,48 +659,47 @@ fn accuraterip(ids: &cdtoc::ArIds) -> Result<Option<Vec<cdtoc::ArEntry>>> {
     }
 }
 
-/// Read one track with cd-paranoia into a WAV file; returns the problems it reported.
-fn read_track(id: &str, dev: &Path, n: u32, sectors: u32, out: &Path, secure: bool, offset: Option<i32>, cancel: &AtomicBool) -> Result<u32> {
-    let mut cmd = cdrom::paranoia(dev, n, secure, offset, &out.to_string_lossy());
-    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().context("cd-paranoia isn't installed (libcdio's tools)")?;
-    let stderr = child.stderr.take().unwrap();
-    let problems = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let p2 = problems.clone();
-    let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stderr).lines().map_while(|l| l.ok()) {
-            if cdrom::is_problem(&line) {
-                p2.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    });
-    let want = sectors as u64 * cdtoc::BYTES_PER_SECTOR as u64 + 44;
+/// Read one track of a drive here into a WAV file; returns the read problems.
+#[allow(clippy::too_many_arguments)]
+fn read_track(id: &str, dev: &CdDrive, n: u32, sectors: u32, out: &Path, secure: bool, offset: Option<i32>, cancel: &AtomicBool) -> Result<u32> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut r = platform::current().cd.read_track(dev, n, secure, offset)?;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(out)?);
+    f.write_all(&wav_header(0))?;
+    let want = sectors as u64 * cdtoc::BYTES_PER_SECTOR as u64;
     let t0 = Instant::now();
-    let status = loop {
+    let mut shown = Instant::now();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut written = 0u64;
+    loop {
         if cancel.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
             bail!("cancelled");
         }
-        if let Some(s) = child.try_wait()? {
-            break s;
+        let got = r.read(&mut buf)?;
+        if got == 0 {
+            break;
         }
-        let have = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-        let secs = t0.elapsed().as_secs_f64().max(0.01);
-        let errors = problems.load(Ordering::Relaxed);
-        update(id, |d| {
-            if let Some(j) = &mut d.job {
-                j.fraction = (have as f64 / want as f64).min(1.0);
-                j.speed = (have as f64 / (44_100.0 * 4.0)) / secs;
-                j.errors = j.errors.max(errors);
-            }
-        });
-        notify_throttled();
-        std::thread::sleep(Duration::from_millis(250));
-    };
-    let _ = reader.join();
-    ensure!(status.success(), "cd-paranoia couldn't read track {n}");
-    Ok(problems.load(Ordering::Relaxed))
+        f.write_all(&buf[..got])?;
+        written += got as u64;
+        if shown.elapsed() >= Duration::from_millis(250) {
+            shown = Instant::now();
+            let secs = t0.elapsed().as_secs_f64().max(0.01);
+            let errors = r.problems();
+            update(id, |d| {
+                if let Some(j) = &mut d.job {
+                    j.fraction = (written as f64 / want.max(1) as f64).min(1.0);
+                    j.speed = (written as f64 / (44_100.0 * 4.0)) / secs;
+                    j.errors = j.errors.max(errors);
+                }
+            });
+            notify_throttled();
+        }
+    }
+    let problems = r.finish()?;
+    let mut f = f.into_inner().map_err(|e| e.into_error())?;
+    f.seek(SeekFrom::Start(0))?;
+    f.write_all(&wav_header(written))?;
+    Ok(problems)
 }
 
 fn notify_throttled() {
@@ -762,7 +766,7 @@ fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
     }
     let _unregister = Unregister(id.to_string());
     let toc = match io {
-        Io::Local(dev) => cdtoc::parse_cd_info(&cdrom::cd_info(dev)?)?,
+        Io::Local(dev) => cdtoc::parse_cd_info(&platform::current().cd.toc(dev)?)?,
         Io::Bridge { key, dev } => remote_toc(id, key, dev, rx.as_ref().unwrap())?,
     };
     let discid = cdtoc::musicbrainz_id(&toc);
@@ -796,7 +800,7 @@ fn run(c: &Ctx, id: &str, io: &Io, cancel: &AtomicBool) -> Result<String> {
             if let Some(y) = r.date.as_deref().and_then(|d| d.get(..4)).and_then(|y| y.parse::<i64>().ok()) {
                 lib.edit_draft(draft, &crate::library::drafts::DraftEdit { year: Some(Some(y)), ..Default::default() })?;
             }
-            let caa = cdrom::tool("HEARTH_COVER_CAA", "https://coverartarchive.org");
+            let caa = service_url("HEARTH_COVER_CAA", "https://coverartarchive.org");
             if let Ok((data, _)) = crate::covers::fetch_image(&format!("{}/release/{}/front-500", caa.trim_end_matches('/'), r.id), crate::library::covers::MAX_COVER) {
                 let _ = drafts::set_cover(lib, draft, &data);
             }

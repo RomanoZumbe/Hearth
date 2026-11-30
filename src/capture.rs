@@ -1,8 +1,8 @@
 //! Live inputs: a device's system audio (what it is playing on its default output) or an audio
 //! input (line in, microphone, USB ADC) as a source that any zone can play.
 //!
-//! Sources are the Hearth server itself (system audio via the PipeWire monitor of the default
-//! output, `pw-record` or `parec`; its audio inputs, see [`crate::inputs`]) and endpoints
+//! Sources are the Hearth server itself (system audio from the platform: on Linux the PipeWire
+//! monitor of the default output, `pw-record` or `parec`; its audio inputs, see [`crate::inputs`]) and endpoints
 //! started with `--capture`, which send their system audio over the endpoint protocol. A
 //! source captures only while at least one zone plays it. Playing a device's system audio back
 //! onto that same device would feed back, so those outputs are refused.
@@ -10,7 +10,6 @@
 //! Each chunk carries its arrival time on the reference clock, so the player can keep a source
 //! whose clock runs slightly fast or slow in step without gaps ([`Slip`]).
 
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -22,7 +21,7 @@ use serde::Serialize;
 use crate::audio::Format;
 use crate::output::{Output, OutputKind};
 /// Capture process and format, shared with `hearth-bridge`.
-pub use hearth_core::system_sound::{self, CHANNELS, CHUNK_SAMPLES, RATE, read_chunks, spawn_system_capture};
+pub use hearth_core::system_sound::{self, CHANNELS, CHUNK_SAMPLES, Capture, RATE, read_chunks};
 
 /// Per-listener backlog in chunks (~0.5 s). If a zone falls behind the capture clock, audio is
 /// dropped instead of letting latency grow.
@@ -423,12 +422,10 @@ impl Slip {
 
 // ---------- system audio capture (shared by server and endpoint) ----------
 
-/// Start capturing the default output's monitor as raw s16le stereo 48 kHz on stdout.
-/// `HEARTH_CAPTURE_CMD` replaces the capture command (run with `sh -c`), e.g. to record a
-/// specific PipeWire sink; it must write the same raw format to stdout.
-/// The server's own system audio.
+/// The server's own system audio (see [`hearth_core::system_sound`]; `HEARTH_CAPTURE_CMD`
+/// replaces the capture, e.g. to record a specific PipeWire sink).
 pub struct LocalBackend {
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Capture>>,
     generation: Arc<AtomicU64>,
 }
 
@@ -440,15 +437,15 @@ impl LocalBackend {
 
 impl Backend for LocalBackend {
     fn start(&self, src: Arc<Source>) -> Result<()> {
-        let mut child = spawn_system_capture()?;
-        let stdout = child.stdout.take().ok_or_else(|| anyhow!("capture has no stdout"))?;
+        let mut child = system_sound::open()?;
+        let stdout = child.take_reader().ok_or_else(|| anyhow!("capture has no audio"))?;
         let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let generation = self.generation.clone();
         *self.child.lock() = Some(child);
         // what this machine's media player plays (MPRIS), for zones playing its system audio
         let (g2, id) = (generation.clone(), src.id.clone());
         let _ = std::thread::Builder::new().name("media-info-local".into()).spawn(move || {
-            hearth_core::mpris::watch("system", || g2.load(Ordering::SeqCst) == my_gen, |m| crate::recognize::set(&id, m));
+            hearth_core::now_playing::watch("system", || g2.load(Ordering::SeqCst) == my_gen, |m| crate::recognize::set(&id, m));
         });
         std::thread::Builder::new().name("capture-local".into()).spawn(move || {
             read_chunks(stdout, |chunk| {
@@ -465,10 +462,8 @@ impl Backend for LocalBackend {
 
     fn stop(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
-        if let Some(mut c) = self.child.lock().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        // dropping the capture stops it
+        drop(self.child.lock().take());
     }
 }
 
@@ -481,10 +476,10 @@ impl Drop for LocalBackend {
 /// Register the server's own system audio if a capture tool is installed.
 pub fn register_local(server_name: &str) {
     if !system_sound::available() {
-        tracing::info!("system audio capture unavailable (needs pw-record or parec)");
+        tracing::info!("system audio capture unavailable (needs {})", system_sound::needs());
         return;
     }
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|s| s.trim().split('.').next().unwrap_or("").to_string()).unwrap_or_default();
+    let host = hearth_core::platform::current().system.hostname().map(|s| s.split('.').next().unwrap_or("").to_string()).unwrap_or_default();
     let device = if host.is_empty() { server_name.to_string() } else { host };
     register(Source::new("local".into(), format!("{device} system audio"), device, LoopRule::LocalOutputs, Box::new(LocalBackend::new())));
 }

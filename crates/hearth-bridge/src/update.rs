@@ -137,12 +137,10 @@ pub fn check(data: &[u8], u: &proto::Update) -> Result<()> {
 }
 
 fn write_exec(path: &PathBuf, data: &[u8]) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let mut f = std::fs::File::create(path).with_context(|| format!("writing {}", path.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
-    Ok(())
+    hearth_core::platform::current().system.make_executable(path)
 }
 
 /// Make the renames survive a power cut right after.

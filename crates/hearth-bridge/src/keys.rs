@@ -1,23 +1,17 @@
-//! Input devices on the bridge machine (`/dev/input/event*`, `HEARTH_INPUT_DIR` for tests),
-//! read directly: every event goes to the handlers. The screen ([`crate::screen`]) uses
+//! Input devices on the bridge machine (the platform's [`hearth_core::platform::InputEvents`]:
+//! `/dev/input/event*` on Linux, `HEARTH_INPUT_DIR` for tests): every event goes to the
+//! handlers. The screen ([`crate::screen`]) uses
 //! them to notice someone is there; with `--controls`, buttons, a rotary knob and an IR remote
 //! (Linux input devices through device-tree overlays: gpio-key, rotary-encoder, gpio-ir) become
 //! [`proto::Control`] messages for the server, as do media keys on a USB keyboard.
 
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use hearth_core::proto;
 use parking_lot::Mutex;
 
-/// One input event: type, code, value (`struct input_event` without its time).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Event {
-    pub kind: u16,
-    pub code: u16,
-    pub value: i32,
-}
+/// One input event: type, code, value (the platform's, with Linux's codes).
+pub type Event = hearth_core::platform::InputEvent;
 
 pub const EV_KEY: u16 = 1;
 pub const EV_REL: u16 = 2;
@@ -40,16 +34,7 @@ const KEY_PAUSECD: u16 = 201;
 const KEY_NEXT: u16 = 407;
 const KEY_PREVIOUS: u16 = 412;
 
-/// `struct input_event`: a timeval (two longs), then u16 type, u16 code, i32 value.
-pub const EVENT_SIZE: usize = 2 * std::mem::size_of::<usize>() + 8;
-
-pub fn parse(ev: &[u8]) -> Option<Event> {
-    if ev.len() < EVENT_SIZE {
-        return None;
-    }
-    let t = EVENT_SIZE - 8;
-    Some(Event { kind: u16::from_ne_bytes([ev[t], ev[t + 1]]), code: u16::from_ne_bytes([ev[t + 2], ev[t + 3]]), value: i32::from_ne_bytes([ev[t + 4], ev[t + 5], ev[t + 6], ev[t + 7]]) })
-}
+pub use hearth_core::platform::evdev::{EVENT_SIZE, parse};
 
 /// Something a person did (keys, buttons, wheels, knobs, touch), not sync or status reports.
 pub fn is_activity(e: &Event) -> bool {
@@ -90,57 +75,12 @@ pub fn on_event(f: impl Fn(&Event) + Send + Sync + 'static) {
     handlers().lock().push(Box::new(f));
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        let dir = std::env::var_os("HEARTH_INPUT_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/dev/input"));
-        let _ = std::thread::Builder::new().name("input-watch".into()).spawn(move || watch(&dir));
+        hearth_core::platform::current().input_events.start(std::sync::Arc::new(|e: &Event| {
+            for h in handlers().lock().iter() {
+                h(e);
+            }
+        }));
     });
-}
-
-/// Read every `event*` device in `dir`, and new ones as they appear.
-fn watch(dir: &Path) {
-    let mut reading = std::collections::HashSet::new();
-    loop {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for e in entries.flatten() {
-                let name = e.file_name().to_string_lossy().into_owned();
-                if !name.starts_with("event") || reading.contains(&name) {
-                    continue;
-                }
-                let path = e.path();
-                match std::fs::File::open(&path) {
-                    Ok(f) => {
-                        reading.insert(name.clone());
-                        let n = name.clone();
-                        let _ = std::thread::Builder::new().name(format!("input-{name}")).spawn(move || read(f, &n));
-                    }
-                    Err(err) => {
-                        // No access (not in the input group): don't retry every round.
-                        tracing::debug!("{}: {err}", path.display());
-                        reading.insert(name);
-                    }
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
-}
-
-fn read(mut f: std::fs::File, name: &str) {
-    use std::io::Read;
-    let mut buf = [0u8; EVENT_SIZE * 16];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                let hs = handlers().lock();
-                for e in buf[..n].chunks(EVENT_SIZE).filter_map(parse) {
-                    for h in hs.iter() {
-                        h(&e);
-                    }
-                }
-            }
-        }
-    }
-    tracing::debug!("input {name} closed");
 }
 
 #[cfg(test)]

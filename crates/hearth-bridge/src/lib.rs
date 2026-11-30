@@ -18,16 +18,16 @@ use anyhow::{Result, anyhow, bail};
 use hearth_core::devices::{self, InputDevice};
 use hearth_core::format::Format;
 use hearth_core::mixer::{self, Level, Mixer};
-use hearth_core::playback::{self, LocalSink};
+use hearth_core::platform::{self, OutputMode};
+use hearth_core::playback;
 use hearth_core::proto::{self, Hello, Msg, SampleFormat};
-use hearth_core::sink::Sink;
 use hearth_core::timesync::TimeSync;
 use hearth_core::{client, clock, input, system_sound};
 use parking_lot::Mutex;
 
 pub mod cd;
 pub mod keys;
-pub use hearth_core::mpris;
+pub use hearth_core::now_playing;
 pub mod screen;
 pub mod serial;
 pub mod update;
@@ -90,7 +90,7 @@ fn state_path(opts: &Options) -> PathBuf {
     if let Some(p) = &opts.state {
         return p.clone();
     }
-    let base = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state"))).unwrap_or_else(|| PathBuf::from("."));
+    let base = platform::current().system.state_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("hearth-bridge").join("state.json")
 }
 
@@ -218,7 +218,7 @@ impl Shared {
 fn listing(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> (proto::Devices, HashMap<String, InputDevice>) {
     let opts = &sh.opts;
     let mut rate = |dev: &str| *max_rates.entry(dev.to_string()).or_insert_with(|| playback::max_rate(dev));
-    let control = |dev: &str| sh.mixers.lock().entry(dev.to_string()).or_insert_with(|| Mixer::find(dev)).as_ref().map(Mixer::describe);
+    let control = |dev: &str| sh.mixers.lock().entry(dev.to_string()).or_insert_with(|| mixer::find(dev)).as_ref().map(|m| m.describe());
     let outputs: Vec<proto::OutputDevice> = match &opts.single {
         Some(dev) => {
             let name = devices::outputs(true).into_iter().find(|d| &d.id == dev).map(|d| d.name).unwrap_or_else(|| dev.clone());
@@ -665,7 +665,7 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
     };
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     proto::write_msg(&mut *writer.lock(), &Msg::Hello(hello))?;
-    let sink = Arc::new(Mutex::new(LocalSink::new(dev.to_string(), clock::with_offset(sh.offset.clone()))));
+    let sink = Arc::new(Mutex::new(platform::current().outputs.open(dev, clock::with_offset(sh.offset.clone()), OutputMode::Shared)));
     let alive = Arc::new(AtomicBool::new(true));
     // Keepalive and playback health every 2 s (card connections don't do time sync).
     {
@@ -731,7 +731,7 @@ fn watch_media(sh: &Arc<Shared>) {
     }
     let sh = sh.clone();
     let _ = std::thread::Builder::new().name("media-info".into()).spawn(move || {
-        mpris::watch(
+        now_playing::watch(
             "system",
             || sh.running.load(Ordering::Relaxed) && sh.captures.lock().contains_key("system"),
             |m| {
@@ -745,18 +745,10 @@ fn watch_media(sh: &Arc<Shared>) {
 // ---------- inputs ----------
 
 /// A running input capture; stops when dropped.
+#[allow(dead_code)]
 enum CaptureHandle {
-    System(std::process::Child),
-    Input(#[allow(dead_code)] input::Capture),
-}
-
-impl Drop for CaptureHandle {
-    fn drop(&mut self) {
-        if let CaptureHandle::System(c) = self {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-    }
+    System(system_sound::Capture),
+    Input(input::Capture),
 }
 
 fn start_input(sh: &Arc<Shared>, st: proto::InputStart) {
@@ -801,11 +793,11 @@ fn open_capture(sh: &Arc<Shared>, dev: &str, index: u16, format: SampleFormat, r
         if rate != system_sound::RATE || channels != system_sound::CHANNELS {
             bail!("system sound is {} Hz stereo, not {rate} Hz/{channels} ch", system_sound::RATE);
         }
-        let mut child = system_sound::spawn_system_capture()?;
-        let stdout = child.stdout.take().ok_or_else(|| anyhow!("capture has no stdout"))?;
+        let mut cap = system_sound::open()?;
+        let audio = cap.take_reader().ok_or_else(|| anyhow!("capture has no audio"))?;
         let mut sender = sender;
-        std::thread::Builder::new().name("capture".into()).spawn(move || system_sound::read_chunks(stdout, |c| sender(c)))?;
-        return Ok(CaptureHandle::System(child));
+        std::thread::Builder::new().name("capture".into()).spawn(move || system_sound::read_chunks(audio, |c| sender(c)))?;
+        return Ok(CaptureHandle::System(cap));
     }
     let d = sh.inputs.lock().get(dev).cloned().ok_or_else(|| anyhow!("unknown input {dev}"))?;
     if d.rate != rate || d.channels != channels {
@@ -828,5 +820,5 @@ pub fn print_devices(all: bool) {
         let bits = d.bits.map(|b| format!(", {b}-bit")).unwrap_or_default();
         let _ = writeln!(out, "  {:<40} {} ({} Hz, {} ch{bits})", d.id, d.name, d.rate, d.channels);
     }
-    let _ = writeln!(out, "System sound: {}", if system_sound::available() { "available (pw-record or parec)" } else { "not available (needs pw-record or parec)" });
+    let _ = writeln!(out, "System sound: {}", if system_sound::available() { format!("available ({})", system_sound::needs()) } else { format!("not available (needs {})", system_sound::needs()) });
 }

@@ -56,6 +56,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Versions agree
         run: tools/check_versions.sh
+      # Operating-system code only in crates/hearth-core/src/platform/ (plan/windows.md).
+      - name: Platform rule
+        run: tools/check_platform_code.sh
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

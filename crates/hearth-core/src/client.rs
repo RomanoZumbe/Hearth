@@ -55,10 +55,9 @@ pub fn connect(addr: SocketAddr) -> Result<TcpStream> {
     Ok(stream)
 }
 
-/// This machine's id (systemd's /etc/machine-id), so the server can tell a bridge on its own
-/// machine.
+/// This machine's id, so the server can tell a bridge on its own machine.
 pub fn machine_id() -> Option<String> {
-    std::fs::read_to_string("/etc/machine-id").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    crate::platform::current().system.machine_id()
 }
 
 #[cfg(test)]

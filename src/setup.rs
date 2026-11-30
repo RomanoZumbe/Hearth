@@ -185,16 +185,18 @@ async fn remove_folder(State(s): State<AppState>, Extension(who): Extension<Who>
     Ok(Json(json!({ "removed": true, "scan": scan })))
 }
 
-/// The folders the browser may show (`HEARTH_BROWSE_ROOTS`, default `/`).
+/// The folders the browser may show (`HEARTH_BROWSE_ROOTS`, separated like PATH; default:
+/// the system's, `/` on Linux, the drives on Windows).
 fn browse_roots() -> Vec<PathBuf> {
-    let raw = std::env::var("HEARTH_BROWSE_ROOTS").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "/".into());
-    raw.split(':').map(str::trim).filter(|x| !x.is_empty()).filter_map(|r| std::fs::canonicalize(r).ok()).collect()
+    let roots = match std::env::var("HEARTH_BROWSE_ROOTS").ok().filter(|v| !v.trim().is_empty()) {
+        Some(raw) => crate::config::path_list(&raw),
+        None => hearth_core::platform::current().system.browse_roots(),
+    };
+    roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect()
 }
 
-const HIDDEN: &[&str] = &["/proc", "/sys", "/dev", "/run"];
-
 fn allowed(real: &Path) -> bool {
-    browse_roots().iter().any(|r| real.starts_with(r)) && !HIDDEN.iter().any(|h| real.starts_with(h))
+    browse_roots().iter().any(|r| real.starts_with(r)) && !hearth_core::platform::current().system.hidden_folders().iter().any(|h| real.starts_with(h))
 }
 
 #[derive(Deserialize)]

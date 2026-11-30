@@ -304,7 +304,7 @@ fn now_ms() -> i64 {
 
 /// This machine's id, to notice a bridge running next to the server.
 fn machine_id() -> Option<String> {
-    std::fs::read_to_string("/etc/machine-id").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    hearth_core::platform::current().system.machine_id()
 }
 
 /// The configuration a bridge should follow now.

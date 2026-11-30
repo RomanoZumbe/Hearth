@@ -1,59 +1,32 @@
 //! System sound: what a machine plays on its default output, captured as raw s16le 48 kHz
-//! stereo from PipeWire (`pw-record`) or PulseAudio (`parec`). `HEARTH_CAPTURE_CMD` replaces
-//! the command (tests, or recording a specific sink).
+//! stereo by the platform's [`crate::platform::SystemSound`] (Linux: PipeWire's `pw-record` or
+//! PulseAudio's `parec`). `HEARTH_CAPTURE_CMD` replaces it (tests, or recording a specific
+//! sink).
 
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
+
+pub use crate::platform::Capture;
 
 pub const RATE: u32 = 48_000;
 pub const CHANNELS: u16 = 2;
 /// Samples per chunk (20 ms of stereo at 48 kHz).
 pub const CHUNK_SAMPLES: usize = (RATE as usize / 50) * CHANNELS as usize;
 
-/// Whether system sound can be captured here (a capture tool is installed or overridden).
+/// Whether system sound can be captured here.
 pub fn available() -> bool {
-    std::env::var_os("HEARTH_CAPTURE_CMD").is_some() || ["pw-record", "parec"].iter().any(|t| std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(t).is_file())))
+    crate::platform::current().system_sound.available()
 }
 
-pub fn spawn_system_capture() -> Result<Child> {
-    if let Ok(cmd) = std::env::var("HEARTH_CAPTURE_CMD") {
-        return Command::new("sh")
-            .args(["-c", &format!("exec {cmd}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| anyhow!("HEARTH_CAPTURE_CMD failed to start: {e}"));
-    }
-    let pw = Command::new("pw-record")
-        .args([
-            "-P",
-            "{ stream.capture.sink=true node.name=hearth-capture media.name=\"Hearth capture\" }",
-            "--format",
-            "s16",
-            "--rate",
-            &RATE.to_string(),
-            "--channels",
-            &CHANNELS.to_string(),
-            "--raw",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    if let Ok(child) = pw {
-        return Ok(child);
-    }
-    Command::new("parec")
-        .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", &format!("--rate={RATE}"), &format!("--channels={CHANNELS}"), "--raw"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| anyhow!("neither pw-record (PipeWire) nor parec (PulseAudio) could be started: {e}"))
+/// What capturing needs here, for messages ("pw-record or parec").
+pub fn needs() -> &'static str {
+    crate::platform::current().system_sound.needs()
+}
+
+/// Start capturing (stops when the [`Capture`] is dropped).
+pub fn open() -> Result<Capture> {
+    crate::platform::current().system_sound.open()
 }
 
 /// Read 20 ms chunks of s16le from `r` and call `f` with them as f32, until EOF or `f` says stop.

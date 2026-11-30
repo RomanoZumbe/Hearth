@@ -61,7 +61,7 @@ pub fn server_config(cert: Option<&Path>, key: Option<&Path>, data_dir: &Path) -
 /// address (the one the default route uses; no packet is sent) and loopback.
 pub fn host_names() -> Vec<String> {
     let mut v = Vec::new();
-    if let Ok(h) = std::fs::read_to_string("/proc/sys/kernel/hostname").or_else(|_| std::env::var("HOSTNAME")) {
+    if let Some(h) = hearth_core::platform::current().system.hostname() {
         let h = h.trim().to_ascii_lowercase();
         if !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
             v.push(h.clone());
@@ -124,17 +124,7 @@ pub fn ensure_self_signed(dir: &Path, names: &[String]) -> Result<bool> {
 
 /// Write a file only the owner can read (the private key).
 fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts.open(path).with_context(|| format!("writing {}", path.display()))?;
-    f.write_all(data)?;
-    Ok(())
+    hearth_core::platform::current().system.write_private(path, data)
 }
 
 /// Serve `app` over TLS on `listen` until the process ends. WebSockets work (HTTP/1.1
@@ -189,11 +179,7 @@ mod tests {
         assert!(ensure_self_signed(&dir, &more).unwrap(), "new name → new certificate");
         let info = std::fs::read_to_string(dir.join("info")).unwrap();
         assert!(info.contains("hearth.local"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(dir.join("key.pem")).unwrap().permissions().mode() & 0o777, 0o600);
-        }
+        assert!(hearth_core::platform::current().system.is_private(&dir.join("key.pem")), "only Hearth may read the key");
         // the files load as a server config
         let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(dir.join("cert.pem")).unwrap().collect::<Result<_, _>>().unwrap();
         assert_eq!(certs.len(), 1);

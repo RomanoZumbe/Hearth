@@ -1,4 +1,4 @@
-//! Local sound cards through cpal (ALSA on Linux), synchronized to a reference clock.
+//! Local sound cards through cpal (ALSA on Linux, WASAPI on Windows), synchronized to a reference clock.
 //!
 //! The writer pushes samples into a lock-free ring buffer and records the reference time of
 //! the first frame (the *anchor*). The audio callback knows how many frames it has consumed
@@ -19,7 +19,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 use crossbeam_channel::{Sender, bounded};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -35,141 +35,15 @@ const SOFT_NS: f64 = 500_000.0;
 const MAX_CHANNELS: usize = 32;
 const UNSET: i64 = i64::MIN;
 
-/// Whether an ALSA PCM is shown by default: direct hardware (`hw:`, exclusive and bit-perfect)
-/// and the shared system mixer (`default`). Plugin aliases (front, surround51, plughw, ...)
-/// are hidden unless `all` is set.
-pub(crate) fn wanted(id: &str, all: bool) -> bool {
-    all || id == "alsa:default" || id.starts_with("alsa:hw:") || !id.starts_with("alsa:")
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceEntry {
     pub id: String,
     pub name: String,
 }
 
-/// ALSA lists some cards twice, by name (`hw:CARD=Headphones,DEV=0`) and by number
-/// (`hw:CARD=0,DEV=0`; seen on Raspberry Pis). The numbered id's named twin, from
-/// `<proc>/asound/card<N>/id`: the name is the stable one (numbers can change between boots).
-pub(crate) fn named_twin(id: &str, proc_root: &str) -> Option<String> {
-    let rest = id.strip_prefix("alsa:hw:CARD=")?;
-    let (card, dev) = rest.split_once(',')?;
-    if card.is_empty() || !card.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let name = std::fs::read_to_string(format!("{proc_root}/asound/card{card}/id")).ok()?;
-    let name = name.trim();
-    (!name.is_empty()).then(|| format!("alsa:hw:CARD={name},{dev}"))
-}
-
-/// Ids to leave out because their named twin is listed too.
-pub(crate) fn duplicates<'a>(ids: impl Iterator<Item = &'a str> + Clone) -> std::collections::HashSet<String> {
-    let all: std::collections::HashSet<&str> = ids.clone().collect();
-    ids.filter(|id| named_twin(id, "/proc").is_some_and(|t| all.contains(t.as_str()))).map(str::to_string).collect()
-}
-
-/// A readable sound card name from ALSA's "card, device" description:
-/// * "bcm2835 Headphones, bcm2835 Headphones" → "bcm2835 Headphones" (the name repeated);
-/// * "vc4-hdmi, MAI PCM i2s-hifi-0" → "HDMI" ("vc4-hdmi-1, …" → "HDMI 2");
-/// * "snd_rpi_hifiberry_dac, HifiBerry DAC HiFi pcm5102a-hifi-0" → "HifiBerry DAC HiFi" (a
-///   driver id first: the device part, without its technical tail like "pcm5102a-hifi-0").
-///
-/// Names that are already readable ("HDA Intel PCH, ALC897 Analog") stay as they are.
-pub(crate) fn tidy_name(name: &str) -> String {
-    let Some((a, b)) = name.split_once(", ") else { return name.to_string() };
-    if a == b {
-        return a.to_string();
-    }
-    if a.to_ascii_lowercase().contains("hdmi") && !a.contains(' ') {
-        return match a.rsplit(['-', 'i']).next().and_then(|n| n.parse::<u32>().ok()) {
-            Some(n) if a.ends_with(char::is_numeric) => format!("HDMI {}", n + 1),
-            _ => "HDMI".to_string(),
-        };
-    }
-    // a driver id (no spaces, lower case, digits, _ and -) before the readable part
-    let driver_id = !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
-    if driver_id {
-        let technical = |w: &str| {
-            let mut parts = w.split('-');
-            let last = parts.next_back().unwrap_or("");
-            w.contains('-') && !last.is_empty() && last.chars().all(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        };
-        let mut words: Vec<&str> = b.split_whitespace().collect();
-        while words.last().is_some_and(|w| technical(w)) {
-            words.pop();
-        }
-        if !words.is_empty() {
-            return words.join(" ");
-        }
-    }
-    name.to_string()
-}
-
-pub fn list_devices(all: bool) -> Vec<DeviceEntry> {
-    let host = cpal::default_host();
-    let devices = match host.output_devices() {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::warn!("cannot enumerate sound cards: {e}");
-            return Vec::new();
-        }
-    };
-    let mut out = Vec::new();
-    for dev in devices {
-        let Ok(id) = dev.id() else { continue };
-        let id = id.to_string();
-        if !wanted(&id, all) {
-            continue;
-        }
-        let mut name = tidy_name(&dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| id.clone()));
-        if id == "alsa:default" {
-            name = format!("System Output ({name})");
-        }
-        out.push(DeviceEntry { id, name });
-    }
-    let dup = duplicates(out.iter().map(|d| d.id.as_str()));
-    out.retain(|d| !dup.contains(&d.id));
-    out
-}
-
-#[cfg(test)]
-mod twin_tests {
-    use super::*;
-
-    #[test]
-    fn numbered_cards_and_names() {
-        let root = std::env::temp_dir().join(format!("hearth-proc-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("asound/card0")).unwrap();
-        std::fs::write(root.join("asound/card0/id"), "Headphones\n").unwrap();
-        let r = root.to_str().unwrap();
-        assert_eq!(named_twin("alsa:hw:CARD=0,DEV=0", r).as_deref(), Some("alsa:hw:CARD=Headphones,DEV=0"));
-        assert_eq!(named_twin("alsa:hw:CARD=Headphones,DEV=0", r), None, "already named");
-        assert_eq!(named_twin("alsa:hw:CARD=3,DEV=0", r), None, "no such card");
-        assert_eq!(named_twin("alsa:default", r), None);
-        assert_eq!(tidy_name("bcm2835 Headphones, bcm2835 Headphones"), "bcm2835 Headphones");
-        assert_eq!(tidy_name("vc4-hdmi, MAI PCM i2s-hifi-0"), "HDMI");
-        assert_eq!(tidy_name("vc4-hdmi-1, MAI PCM i2s-hifi-0"), "HDMI 2");
-        assert_eq!(tidy_name("vc4hdmi0, MAI PCM i2s-hifi-0"), "HDMI 1");
-        assert_eq!(tidy_name("snd_rpi_hifiberry_dac, HifiBerry DAC HiFi pcm5102a-hifi-0"), "HifiBerry DAC HiFi");
-        assert_eq!(tidy_name("HDA Intel PCH, ALC897 Analog"), "HDA Intel PCH, ALC897 Analog");
-        assert_eq!(tidy_name("HDA NVidia, HDMI 0"), "HDA NVidia, HDMI 0");
-        assert_eq!(tidy_name("USB Audio"), "USB Audio");
-        assert_eq!(tidy_name("snd_x, pcm-0"), "snd_x, pcm-0", "nothing readable left: unchanged");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
-fn find_device(id: &str) -> Result<cpal::Device> {
-    let host = cpal::default_host();
-    if id.is_empty() || id == "default" {
-        return host.default_output_device().ok_or_else(|| anyhow!("no default output device"));
-    }
-    host.output_devices()?.find(|d| d.id().map(|i| i.to_string() == id).unwrap_or(false)).ok_or_else(|| anyhow!("sound card {id} not found"))
-}
-
 /// Highest sample rate the device supports (0 if unknown).
 pub fn max_rate(id: &str) -> u32 {
-    find_device(id).ok().and_then(|d| d.supported_output_configs().ok()).and_then(|cs| cs.map(|c| c.max_sample_rate()).max()).unwrap_or(0)
+    crate::platform::current().audio.max_rate(id)
 }
 
 struct Shared {
@@ -286,7 +160,7 @@ impl LocalSink {
         if crate::devices::is_virtual(&self.device_id) {
             return self.open_virtual(want);
         }
-        let device = find_device(&self.device_id)?;
+        let device = crate::platform::cpal_audio::find_output(&self.device_id)?;
 
         // Prefer an exact rate/channel match (bit-perfect path), best sample format first.
         let rank = |f: SampleFormat| match f {
@@ -614,7 +488,7 @@ impl Sink for LocalSink {
     }
 
     fn signal_steps(&self) -> Vec<crate::signal::Step> {
-        use crate::signal::{Quality, Step, channels_step, resample_step};
+        use crate::signal::{Step, channels_step, resample_step};
         let mut v = Vec::new();
         if let (Some(src), Some(dev)) = (self.src, self.dev) {
             if src.channels != dev.channels {
@@ -626,10 +500,8 @@ impl Sink for LocalSink {
         }
         if crate::devices::is_virtual(&self.device_id) {
             v.push(Step::new("mixer", None, "Virtual device").detail("silent test device, paced like a sound card"));
-        } else if self.device_id.contains(":hw:") || self.device_id.starts_with("hw:") {
-            v.push(Step::new("mixer", None, "Direct hardware access").detail("exclusive: no system mixer in between"));
         } else {
-            v.push(Step::new("mixer", Some(Quality::High), "System mixer").detail("shared output (PipeWire, PulseAudio or an ALSA plugin) may resample or mix; Hearth can't guarantee it's unchanged"));
+            v.push(crate::platform::current().audio.route_step(&self.device_id));
         }
         v
     }

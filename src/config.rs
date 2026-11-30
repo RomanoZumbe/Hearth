@@ -305,6 +305,11 @@ pub const KEYS: &[&str] = &[
     "spotify_pactl",
 ];
 
+/// Folders in a variable, separated by the system's list separator (':', on Windows ';').
+pub fn path_list(s: &str) -> Vec<PathBuf> {
+    std::env::split_paths(s).filter_map(|p| p.to_str().map(|t| t.trim().to_string())).filter(|t| !t.is_empty()).map(PathBuf::from).collect()
+}
+
 /// The data folder when there is no config file and no `HEARTH_DATA`.
 pub const DEFAULT_DATA_DIR: &str = "data";
 
@@ -312,7 +317,7 @@ pub const DEFAULT_DATA_DIR: &str = "data";
 pub const ENV_VARS: &[(&str, &str)] = &[
     ("HEARTH_CONFIG", "the config file (default: hearth.toml here, else $HEARTH_DATA/hearth.toml; none is fine)"),
     ("HEARTH_DATA", "the data folder: database, caches, certificates, plugin data (default: ./data without a config file)"),
-    ("HEARTH_MUSIC", "music folders, separated by ':' (more can be added in Settings → Library)"),
+    ("HEARTH_MUSIC", "music folders, separated by ':' (';' on Windows; more can be added in Settings → Library)"),
     ("HEARTH_PORT", "the web app's port (default 9330)"),
     ("HEARTH_NAME", "the server's name"),
     ("HEARTH_PLUGINS", "the plugins folder"),
@@ -388,7 +393,7 @@ impl Config {
             }
         }
         if let Some(m) = env("HEARTH_MUSIC") {
-            cfg.music_dirs = m.split(':').map(str::trim).filter(|x| !x.is_empty()).map(PathBuf::from).collect();
+            cfg.music_dirs = path_list(&m);
             used.push("HEARTH_MUSIC".to_string());
         }
         if let Some(p) = env("HEARTH_PORT") {

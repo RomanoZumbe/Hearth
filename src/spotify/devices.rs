@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -128,17 +128,9 @@ fn fill(template: &str, vals: &[(&str, &str)]) -> String {
     out
 }
 
-/// The first Chromium-like browser on the PATH.
+/// The first Chromium-like browser on the PATH (the platform knows the names).
 fn find_browser() -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    for name in ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"] {
-        for dir in std::env::split_paths(&path) {
-            if dir.join(name).is_file() {
-                return Some(name.to_string());
-            }
-        }
-    }
-    None
+    hearth_core::platform::current().system.browsers().into_iter().find(|b| hearth_core::platform::on_path(b))
 }
 
 /// The default browser command: Chromium headless with autoplay allowed.
@@ -161,8 +153,9 @@ struct SinkCapture {
 impl Backend for SinkCapture {
     fn start(&self, src: Arc<Source>) -> Result<()> {
         use std::sync::atomic::Ordering;
-        let mut child = Command::new("sh")
-            .args(["-c", &format!("exec {}", self.cmd)])
+        let mut child = hearth_core::platform::current()
+            .system
+            .shell_exec(&self.cmd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -210,7 +203,11 @@ impl Drop for SinkCapture {
 
 /// Run a pactl subcommand; its output.
 async fn pactl(launch: &Launch, args: &str) -> Result<String> {
-    let out = tokio::process::Command::new("sh").args(["-c", &format!("{} {args}", launch.pactl)]).stdin(Stdio::null()).output().await.map_err(|e| anyhow!("pactl didn't start: {e}"))?;
+    let out = tokio::process::Command::from(hearth_core::platform::current().system.shell(&format!("{} {args}", launch.pactl)))
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| anyhow!("pactl didn't start: {e}"))?;
     if !out.status.success() {
         bail!("pactl {}: {}", args.split_whitespace().next().unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -551,16 +548,12 @@ impl Devices {
             let cmd = fill(template, &[("url", &self.page_url(&dev)), ("profile", &profile.to_string_lossy()), ("sink", &audio.sink), ("alsa", &audio.alsa.0)]);
             dev.set(|s| s.state = "starting");
             let started = Instant::now();
-            let mut command = tokio::process::Command::new("sh");
-            command.args(["-c", &format!("exec {cmd}")]).env("PULSE_SINK", &audio.sink).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+            let mut std_cmd = hearth_core::platform::current().system.shell_exec(&cmd);
+            std_cmd.env("PULSE_SINK", &audio.sink).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             // the browser goes when Hearth goes (a new start gives every device a new key)
-            #[cfg(target_os = "linux")]
-            unsafe {
-                command.pre_exec(|| {
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                    Ok(())
-                });
-            }
+            hearth_core::platform::current().system.end_with_parent(&mut std_cmd);
+            let mut command = tokio::process::Command::from(std_cmd);
+            command.kill_on_drop(true);
             let child = command.spawn();
             let why = match child {
                 Err(e) => format!("the browser didn't start: {e}"),

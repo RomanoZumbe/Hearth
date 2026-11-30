@@ -22,8 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-# USB serial passthrough (termios, modem lines) and the generic ESP32 flasher (serial module).
-# espflash's own serial port library (serialport, MPL-2.0) comes without libudev.
-libc = "0.2"
+# The generic ESP32 flasher (serial module). espflash's own serial port library (serialport,
+# MPL-2.0) comes without libudev; ports themselves come from hearth-core's platform layer.
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
 serialport = { version = "4.7", default-features = false }

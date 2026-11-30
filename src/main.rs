@@ -356,8 +356,12 @@ async fn main() -> Result<()> {
     }
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(async {
-            // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+            // Ctrl-C, or the system asking (SIGTERM from systemd or docker, the Windows service
+            // manager): stop cleanly so zones are saved.
+            let (tx, mut term) = tokio::sync::mpsc::unbounded_channel::<()>();
+            hearth_core::platform::current().service.on_stop(Box::new(move || {
+                let _ = tx.send(());
+            }));
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = term.recv() => {}

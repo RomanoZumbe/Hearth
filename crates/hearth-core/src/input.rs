@@ -8,11 +8,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, SizedSample, StreamConfig};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 
-use crate::devices::{self, InputDevice};
+use crate::devices::InputDevice;
 
 /// Period of the virtual inputs' test pattern, in samples (prime, so a lost or repeated
 /// frame is always visible).
@@ -107,9 +107,9 @@ fn virtual_capture(dev: InputDevice, stopping: Arc<AtomicBool>, stop_rx: Receive
 }
 
 fn real_capture(dev: &InputDevice, chunk_tx: Sender<Vec<f32>>, stop_rx: Receiver<()>) -> Result<JoinHandle<()>> {
-    let host = cpal::default_host();
-    let device = host.input_devices()?.find(|d| d.id().map(|i| i.to_string() == dev.id).unwrap_or(false)).ok_or_else(|| anyhow!("audio input {} not found", dev.id))?;
-    let (rate, channels, format) = devices::pick_input_config(&device, &dev.id).ok_or_else(|| anyhow!("{}: no usable input format", dev.id))?;
+    let device = crate::platform::cpal_audio::find_input(&dev.id)?;
+    let (rate, channels, format) =
+        crate::platform::cpal_audio::pick_input_config(&device, crate::platform::current().audio.direct(&dev.id)).ok_or_else(|| anyhow!("{}: no usable input format", dev.id))?;
     if rate != dev.rate || channels != dev.channels {
         // The listing is out of date (device changed); the caller expects the listed format.
         return Err(anyhow!("{}: format changed to {rate} Hz/{channels} ch", dev.id));

@@ -215,7 +215,7 @@ mod tests {
     fn shapes() {
         assert!(validate("metadata", &json!({"kind": "track", "ids": [1, 2]}), &json!({"set": {"artist": "The Band"}})).is_ok());
         assert!(validate("metadata", &json!({"kind": "track", "ids": []}), &json!({"set": {"artist": "x"}})).is_err());
-        assert!(validate("metadata", &json!({"kind": "track", "ids": [1]}), &json!({"set": {"path": "/etc"}})).is_err(), "only known fields");
+        assert!(validate("metadata", &json!({"kind": "track", "ids": [1]}), &json!({"set": {"path": "/etc"}})).is_err(), "only known fields"); // platform-ok
         assert!(validate("metadata", &json!({"kind": "album", "ids": [1]}), &json!({"set": {"title": "x"}})).is_err(), "albums: album fields only");
         assert!(validate("metadata", &json!({"kind": "track", "ids": [1]}), &json!({"set": {"year": "soon"}})).is_err());
         assert!(validate("correction", &json!({"output": "local:x"}), &json!({"enabled": true})).is_ok());

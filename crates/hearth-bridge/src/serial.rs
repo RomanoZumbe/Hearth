@@ -10,23 +10,22 @@
 //! - It flashes ESP32-based devices through their boot ROM ([`proto::SerialFlash`], with
 //!   espflash): the image comes from the server, checked by size and SHA-256.
 //!
-//! Tests: `HEARTH_SERIAL_DEVICES=<file>` replaces the scan of `/sys` with a JSON list of fake
-//! devices (pty paths), read again on every look, so a test can plug and unplug them. Such
-//! devices can name `lines_log` (DTR/RTS changes are appended there; a pty has no modem lines)
-//! and `flash_out` (a fake flash: the image is written there instead of to a chip). With the
-//! variable set, real devices are never touched.
+//! The ports come from the platform ([`hearth_core::platform::SerialPorts`], the `serialport`
+//! crate on every system). Tests: `HEARTH_SERIAL_DEVICES=<file>` replaces them with fake
+//! devices (see [`hearth_core::platform::fake::serial`]); with it set, real devices are never
+//! touched.
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::SocketAddr;
-use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use hearth_core::platform::{self, SerialLink, SerialPortInfo};
 use hearth_core::proto::{self, Msg, SerialCtl, SerialDevice, SerialDevices, SerialEvent, SerialFlash};
 use hearth_core::sha256::Sha256;
 use parking_lot::Mutex;
@@ -44,14 +43,8 @@ const SCAN_EVERY: Duration = Duration::from_millis(700);
 struct Found {
     info: SerialDevice,
     path: PathBuf,
-    lines_log: Option<PathBuf>,
+    port: SerialPortInfo,
     flash_out: Option<PathBuf>,
-}
-
-/// Lowercase 4-digit hex, or nothing.
-fn hex4(s: &str) -> Option<String> {
-    let s = s.trim().to_ascii_lowercase();
-    (s.len() == 4 && s.bytes().all(|b| b.is_ascii_hexdigit())).then_some(s)
 }
 
 /// A device id that is safe in JSON, logs and URLs: `vvvv:pppp:<serial or port>`.
@@ -61,181 +54,38 @@ fn device_id(vid: &str, pid: &str, serial: &str, port: &str) -> String {
     format!("{vid}:{pid}:{tail}")
 }
 
-fn read_trim(p: &Path) -> String {
-    std::fs::read_to_string(p).map(|s| s.trim().chars().take(128).collect()).unwrap_or_default()
-}
-
-/// USB serial ports from `/sys/class/tty`: each `ttyACM*`/`ttyUSB*` whose device sits on a USB
-/// device with vendor and product ids.
-fn scan_sysfs() -> Vec<Found> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir("/sys/class/tty") else { return out };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !(name.starts_with("ttyACM") || name.starts_with("ttyUSB")) {
-            continue;
-        }
-        let Ok(mut dir) = std::fs::canonicalize(e.path().join("device")) else { continue };
-        // up from the interface to the USB device (the one with idVendor)
-        let mut usb = None;
-        for _ in 0..5 {
-            if dir.join("idVendor").is_file() {
-                usb = Some(dir.clone());
-                break;
-            }
-            if !dir.pop() {
-                break;
-            }
-        }
-        let Some(usb) = usb else { continue };
-        let (Some(vid), Some(pid)) = (hex4(&read_trim(&usb.join("idVendor"))), hex4(&read_trim(&usb.join("idProduct")))) else { continue };
-        let serial = read_trim(&usb.join("serial"));
-        let info = SerialDevice {
-            id: device_id(&vid, &pid, &serial, &name),
-            vid,
-            pid,
-            serial,
-            manufacturer: read_trim(&usb.join("manufacturer")),
-            product: read_trim(&usb.join("product")),
-            port: name.clone(),
-        };
-        out.push(Found { info, path: PathBuf::from("/dev").join(&name), lines_log: None, flash_out: None });
-    }
-    out.sort_by(|a, b| a.info.id.cmp(&b.info.id));
-    out
-}
-
-#[derive(serde::Deserialize)]
-struct FakeDevice {
-    port: PathBuf,
-    vid: String,
-    pid: String,
-    #[serde(default)]
-    serial: String,
-    #[serde(default)]
-    product: String,
-    #[serde(default)]
-    manufacturer: String,
-    lines_log: Option<PathBuf>,
-    flash_out: Option<PathBuf>,
-}
-
-/// The fake devices of a test (`HEARTH_SERIAL_DEVICES`), or None to scan for real ones.
-fn scan_fake() -> Option<Vec<Found>> {
-    let file = std::env::var_os("HEARTH_SERIAL_DEVICES")?;
-    let list: Vec<FakeDevice> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    Some(
-        list.into_iter()
-            .filter_map(|d| {
-                let (vid, pid) = (hex4(&d.vid)?, hex4(&d.pid)?);
-                let port = d.port.file_name()?.to_string_lossy().into_owned();
-                Some(Found {
-                    info: SerialDevice { id: device_id(&vid, &pid, &d.serial, &port), vid, pid, serial: d.serial, manufacturer: d.manufacturer, product: d.product, port },
-                    path: d.port,
-                    lines_log: d.lines_log,
-                    flash_out: d.flash_out,
-                })
-            })
-            .collect(),
-    )
-}
-
 fn scan() -> Vec<Found> {
-    scan_fake().unwrap_or_else(scan_sysfs)
+    platform::current()
+        .serial
+        .list()
+        .into_iter()
+        .map(|p| Found {
+            info: SerialDevice {
+                id: device_id(&p.vid, &p.pid, &p.serial, &p.port),
+                vid: p.vid.clone(),
+                pid: p.pid.clone(),
+                serial: p.serial.clone(),
+                manufacturer: p.manufacturer.clone(),
+                product: p.product.clone(),
+                port: p.port.clone(),
+            },
+            path: p.path.clone(),
+            flash_out: p.flash_out.clone(),
+            port: p,
+        })
+        .collect()
 }
 
-/// Whether this machine can pass serial devices through (Linux, where `/sys/class/tty` is).
+/// Whether this machine can pass serial devices through.
 pub fn available() -> bool {
-    std::env::var_os("HEARTH_SERIAL_DEVICES").is_some() || Path::new("/sys/class/tty").is_dir()
-}
-
-// ---------- open ports ----------
-
-/// The termios speed constant for a baud rate (the common ones).
-fn speed(baud: u32) -> Option<libc::speed_t> {
-    Some(match baud {
-        1200 => libc::B1200,
-        2400 => libc::B2400,
-        4800 => libc::B4800,
-        9600 => libc::B9600,
-        19200 => libc::B19200,
-        38400 => libc::B38400,
-        57600 => libc::B57600,
-        115200 => libc::B115200,
-        230400 => libc::B230400,
-        460800 => libc::B460800,
-        500000 => libc::B500000,
-        576000 => libc::B576000,
-        921600 => libc::B921600,
-        1000000 => libc::B1000000,
-        1500000 => libc::B1500000,
-        2000000 => libc::B2000000,
-        3000000 => libc::B3000000,
-        _ => return None,
-    })
-}
-
-/// Raw 8N1 at `baud`; reads wait at most 0.1 s, so the reader can notice a close.
-fn set_raw(fd: i32, baud: u32) -> Result<()> {
-    let sp = speed(baud).ok_or_else(|| anyhow!("unsupported speed {baud}"))?;
-    unsafe {
-        let mut t: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(fd, &mut t) != 0 {
-            bail!("tcgetattr: {}", std::io::Error::last_os_error());
-        }
-        libc::cfmakeraw(&mut t);
-        t.c_cflag |= libc::CLOCAL | libc::CREAD;
-        t.c_cflag &= !libc::CRTSCTS;
-        t.c_cc[libc::VMIN] = 0;
-        t.c_cc[libc::VTIME] = 1;
-        libc::cfsetispeed(&mut t, sp);
-        libc::cfsetospeed(&mut t, sp);
-        if libc::tcsetattr(fd, libc::TCSANOW, &t) != 0 {
-            bail!("tcsetattr: {}", std::io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
-/// Set or clear DTR and RTS (TIOCMBIS / TIOCMBIC).
-fn set_lines(fd: i32, dtr: Option<bool>, rts: Option<bool>) -> std::io::Result<()> {
-    let (mut on, mut off) = (0i32, 0i32);
-    for (want, bit) in [(dtr, libc::TIOCM_DTR), (rts, libc::TIOCM_RTS)] {
-        match want {
-            Some(true) => on |= bit,
-            Some(false) => off |= bit,
-            None => {}
-        }
-    }
-    unsafe {
-        if on != 0 && libc::ioctl(fd, libc::TIOCMBIS, &on) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if off != 0 && libc::ioctl(fd, libc::TIOCMBIC, &off) != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
-fn open_port(path: &Path, baud: u32) -> Result<File> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
-    if fd < 0 {
-        bail!("opening {}: {}", path.display(), std::io::Error::last_os_error());
-    }
-    let f = unsafe { File::from_raw_fd(fd) };
-    set_raw(fd, baud)?;
-    Ok(f)
+    platform::current().serial.available()
 }
 
 struct Port {
     dev: String,
-    file: Arc<File>,
+    link: Arc<dyn SerialLink>,
     stop: Arc<AtomicBool>,
     writes: mpsc::Sender<Vec<u8>>,
-    lines_log: Option<PathBuf>,
 }
 
 impl Drop for Port {
@@ -351,8 +201,8 @@ impl Serial {
                     return self.event(err(&c.dev, "it is open already".into()));
                 }
                 let baud = if c.baud == 0 { 115_200 } else { c.baud };
-                match open_port(&dev.path, baud) {
-                    Ok(f) => self.start_port(h, dev, f),
+                match platform::current().serial.open(&dev.port, baud) {
+                    Ok(link) => self.start_port(h, dev, Arc::from(link)),
                     Err(e) => self.event(err(&c.dev, format!("{e:#}"))),
                 }
             }
@@ -365,7 +215,7 @@ impl Serial {
             "baud" => {
                 let ports = self.ports.lock();
                 let Some(p) = ports.get(&h) else { return };
-                if let Err(e) = set_raw(p.file.as_raw_fd(), c.baud) {
+                if let Err(e) = p.link.set_baud(c.baud) {
                     let dev = p.dev.clone();
                     drop(ports);
                     self.event(err(&dev, format!("{e:#}")));
@@ -374,11 +224,7 @@ impl Serial {
             "lines" => {
                 let ports = self.ports.lock();
                 let Some(p) = ports.get(&h) else { return };
-                if let Some(log) = &p.lines_log {
-                    // a test's fake device: a pty has no modem lines, so say what was asked
-                    let line = format!("dtr={} rts={}\n", c.dtr.map_or("-", |v| if v { "1" } else { "0" }), c.rts.map_or("-", |v| if v { "1" } else { "0" }));
-                    let _ = std::fs::OpenOptions::new().create(true).append(true).open(log).and_then(|mut f| f.write_all(line.as_bytes()));
-                } else if let Err(e) = set_lines(p.file.as_raw_fd(), c.dtr, c.rts) {
+                if let Err(e) = p.link.set_lines(c.dtr, c.rts) {
                     let dev = p.dev.clone();
                     drop(ports);
                     self.event(err(&dev, format!("setting DTR/RTS: {e}")));
@@ -388,17 +234,22 @@ impl Serial {
         }
     }
 
-    fn start_port(self: &Arc<Self>, h: u32, dev: Found, file: File) {
-        let file = Arc::new(file);
+    fn start_port(self: &Arc<Self>, h: u32, dev: Found, link: Arc<dyn SerialLink>) {
+        let (mut reader, mut writer) = match (link.reader(), link.writer()) {
+            (Ok(r), Ok(w)) => (r, w),
+            (Err(e), _) | (_, Err(e)) => {
+                return self.event(SerialEvent { handle: h, dev: dev.info.id.clone(), kind: "error".into(), message: format!("{e:#}"), ..Default::default() });
+            }
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         // reader: everything the device sends goes to the server as it is
         {
-            let (file, stop, me, id) = (file.clone(), stop.clone(), self.clone(), dev.info.id.clone());
+            let (stop, me, id) = (stop.clone(), self.clone(), dev.info.id.clone());
             let _ = std::thread::Builder::new().name("serial-read".into()).spawn(move || {
                 let mut buf = vec![0u8; 16 * 1024];
                 while !stop.load(Ordering::Relaxed) {
-                    match (&*file).read(&mut buf) {
+                    match reader.read(&mut buf) {
                         Ok(0) => {}
                         Ok(n) => {
                             if !(me.send)(&Msg::SerialData { handle: h, data: buf[..n].to_vec() }) {
@@ -419,17 +270,17 @@ impl Serial {
         }
         // writer: the server's bytes, in order, without holding up the control connection
         {
-            let (file, stop) = (file.clone(), stop.clone());
+            let stop = stop.clone();
             let _ = std::thread::Builder::new().name("serial-write".into()).spawn(move || {
                 while let Ok(data) = rx.recv() {
-                    if stop.load(Ordering::Relaxed) || (&*file).write_all(&data).is_err() {
+                    if stop.load(Ordering::Relaxed) || writer.write_all(&data).is_err() {
                         break;
                     }
                 }
             });
         }
         tracing::info!("serial {}: opened ({})", dev.info.id, dev.path.display());
-        self.ports.lock().insert(h, Port { dev: dev.info.id.clone(), file, stop, writes: tx, lines_log: dev.lines_log.clone() });
+        self.ports.lock().insert(h, Port { dev: dev.info.id.clone(), link, stop, writes: tx });
         self.event(SerialEvent { handle: h, dev: dev.info.id, kind: "opened".into(), ..Default::default() });
     }
 
@@ -578,12 +429,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ids_and_speeds() {
+    fn ids() {
         assert_eq!(device_id("303a", "1001", "44:BD:8D:71:D0:78", "ttyACM0"), "303a:1001:44BD8D71D078");
         assert_eq!(device_id("1a86", "7523", "", "ttyUSB0"), "1a86:7523:ttyUSB0");
-        assert_eq!(hex4(" 303A\n").as_deref(), Some("303a"));
-        assert_eq!(hex4("30"), None);
-        assert!(speed(115_200).is_some() && speed(921_600).is_some() && speed(12_345).is_none());
     }
 
     #[test]
