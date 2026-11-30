@@ -17,9 +17,10 @@ be checked by you (`plan/finalization.md`, "Hearth on Windows").
   refuses drive letters, `:`, reserved names and trailing dots on every system. CI job on
   `windows-latest` with the Windows suite group (`HEARTH_WINDOWS=1`).
 - **Phase 3:** endpoint volume, WASAPI loopback, the exclusive sink. Cards that pull audio
-  themselves are a `PullDevice` in `playback.rs` (same callback code as cpal). The choice per
-  card ("Shared / Exclusive (bit-perfect)") for this server's cards and a bridge's; a fake
-  exclusive card and the `exclusive` suite test it on both systems.
+  themselves are a `PullDevice` in `playback.rs` (same callback code as cpal); such a card is
+  let go at a stop or seek and opened again by the next write. The choice per card ("Shared /
+  Exclusive (bit-perfect)") for this server's cards and a bridge's, applied at once (the zone
+  reopens its sinks); a fake exclusive card and the `exclusive` suite test it on both systems.
 - **Phase 4:** media sessions (GSMTC), the native CD reader (`DeviceIoControl`, shared
   `cdread.rs` with offset and re-reads, the TOC as `cd-info` text so the server is unchanged),
   USB serial ports on Windows, `fpcalc` found next to Hearth's program.
@@ -29,6 +30,10 @@ be checked by you (`plan/finalization.md`, "Hearth on Windows").
   MSI and the zip (`contrib/windows/`), release and CI jobs.
 - **Phase 6:** docs (install, getting started, bridges, speakers, ripping, configuration,
   releases, README, architecture, tests/README).
+- **CI on `windows`:** the Windows job is green: release build, all unit tests, the Windows
+  suite group (14 suites) and the MSI round trip (installs, the service runs and answers,
+  firewall rule, uninstalls, the data stays). `.gitattributes` keeps LF in Windows checkouts.
+  Not run yet: `release.yml`'s Windows job (it runs on a tag or the `release-dry-run` branch).
 
 **Decisions made while building:**
 - **The installer's choice** between server and bridge is an MSI property
