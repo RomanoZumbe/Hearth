@@ -199,9 +199,14 @@ pub fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 41 && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && s != "core"
 }
 
-/// A relative path inside a plugin: no `..`, no absolute paths, no backslashes.
+/// A relative path inside a plugin, safe on every system: no `..`, no absolute paths (Unix
+/// `/…`, Windows `C:…`, `\\server\…`), no backslashes, no `:` (drive letters, NTFS streams), no
+/// names Windows reserves (`CON`, `NUL`, `COM1`, …) and none ending in a dot or space.
 fn safe_rel(p: &str) -> bool {
-    !p.is_empty() && !p.starts_with('/') && !p.contains('\\') && !p.contains('\0') && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+    const RESERVED: [&str; 22] =
+        ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+    let reserved = |c: &str| RESERVED.contains(&c.split('.').next().unwrap_or(c).to_ascii_lowercase().as_str());
+    !p.is_empty() && !p.starts_with('/') && !p.contains(['\\', ':', '\0']) && p.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.ends_with(['.', ' ']) && !reserved(c))
 }
 
 fn setting(key: &str, v: &toml::Value) -> Result<SettingDef> {
@@ -1616,6 +1621,11 @@ show = { kind = "bool", default = true }
         assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), vec!["plugin.toml", "web/main.js"], "the top folder unwrapped");
         assert!(unzip(&zip(&[("plugin.toml", b"x"), ("../evil", b"x")])).is_err());
         assert!(unzip(&zip(&[("plugin.toml", b"x"), ("/etc/passwd", b"x")])).is_err()); // platform-ok
+        // Windows paths are refused on every system
+        for evil in ["C:/Windows/evil.dll", "C:evil", "web/x:stream", "\\\\server\\share\\x", "web\\..\\..\\x", "web/CON", "web/nul.txt", "web/x.", "web/x "] {
+            assert!(unzip(&zip(&[("plugin.toml", b"x"), (evil, b"x")])).is_err(), "{evil}");
+        }
+        assert!(safe_rel("web/main.js") && safe_rel("web/icons/console.svg") && safe_rel("a.b/c"));
         assert!(unzip(&zip(&[("readme.txt", b"x")])).is_err(), "no manifest");
         assert!(unzip(b"PK not really").is_err());
         let mut broken = zip(&[("plugin.toml", b"hello")]);

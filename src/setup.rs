@@ -141,9 +141,9 @@ struct FolderBody {
 fn checked_dir(raw: &str) -> Result<PathBuf, ApiError> {
     let p = Path::new(raw.trim());
     if !p.is_absolute() {
-        return Err(bad("an absolute folder path, e.g. /music"));
+        return Err(bad("an absolute folder path, e.g. /music or D:\\Music"));
     }
-    let real = std::fs::canonicalize(p).map_err(|_| bad("that folder doesn't exist"))?;
+    let real = crate::config::canonical(p).map_err(|_| bad("that folder doesn't exist"))?;
     if !real.is_dir() {
         return Err(bad("that isn't a folder"));
     }
@@ -157,7 +157,7 @@ async fn add_folder(State(s): State<AppState>, Extension(who): Extension<Who>, J
     admin(&who)?;
     let dir = checked_dir(&b.path)?;
     let mut added = s.lib.added_dirs();
-    if s.lib.music_dirs().contains(&dir) {
+    if s.lib.music_dirs().iter().any(|d| crate::config::same_path(d, &dir)) {
         return Ok(Json(json!({ "added": false, "path": dir.to_string_lossy(), "scan": false })));
     }
     added.push(dir.clone());
@@ -192,7 +192,7 @@ fn browse_roots() -> Vec<PathBuf> {
         Some(raw) => crate::config::path_list(&raw),
         None => hearth_core::platform::current().system.browse_roots(),
     };
-    roots.iter().filter_map(|r| std::fs::canonicalize(r).ok()).collect()
+    roots.iter().filter_map(|r| crate::config::canonical(r).ok()).collect()
 }
 
 fn allowed(real: &Path) -> bool {
@@ -222,7 +222,7 @@ async fn browse(Extension(who): Extension<Who>, Query(q): Query<BrowseQuery>) ->
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let path = e.path();
-            (!name.starts_with('.') && path.is_dir() && std::fs::canonicalize(&path).map(|r| allowed(&r)).unwrap_or(false)).then_some((name, path))
+            (!name.starts_with('.') && path.is_dir() && crate::config::canonical(&path).map(|r| allowed(&r)).unwrap_or(false)).then_some((name, path))
         })
         .collect();
     dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));

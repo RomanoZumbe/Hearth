@@ -38,8 +38,13 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as os;
 
-#[cfg(not(target_os = "linux"))]
-compile_error!("Hearth builds for Linux (Windows: plan/windows.md, phase 2)");
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as os;
+
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("Hearth builds for Linux and Windows");
 
 // ---------- audio ----------
 

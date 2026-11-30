@@ -16,6 +16,8 @@
 #   HEARTH_DOCKER=only   run only the suites that need Docker
 #   HEARTH_SKIP_BUILD=1  use the binaries already in target/release (no cargo build)
 #   HEARTH_SKIP_UNIT=1   don't run the unit tests
+#   HEARTH_WINDOWS=1     Windows (Git Bash): hearth.exe, Windows paths in configs, `python` as
+#                        python3, and only the Windows suite group (WINDOWS below)
 #
 # Needs: cargo, node (jsdom is installed into tests/ui on first run), python3, ffmpeg.
 set -u
@@ -25,6 +27,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # test servers, databases and fakes: on disk by default (/tmp is often a RAM disk that full runs can fill)
 WORK=${HEARTH_TEST_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hearth-tests/default}
 BIN="$ROOT/target/release/hearth"
+# the system's path list separator (HEARTH_MUSIC, HEARTH_BROWSE_ROOTS)
+SEP=":"
+if [ -n "${HEARTH_WINDOWS:-}" ]; then
+    # native Windows programs read these paths from configs: C:/… instead of Git Bash's /c/…
+    mkdir -p "$WORK"
+    ROOT=$(cygpath -m "$ROOT"); WORK=$(cygpath -m "$WORK"); BIN="$ROOT/target/release/hearth.exe"; SEP=";"
+    python3() { python "$@"; } # setup-python has python.exe; a python3 on the PATH may be the Store stub
+fi
 mkdir -p "$WORK/logs"
 cd "$ROOT"
 # Never the real desktop session: what media players play comes from a fake busctl, with no
@@ -453,7 +463,7 @@ suite_milkdropgui() { d="$WORK/plugins-md-$$"; mkdir -p "$d"; cp -r "$ROOT/plugi
 # music folders added at run time, the folder browser; and the setup wizard in the web app
 suite_setup() {
     d="$WORK/noconf-$$"; mkdir -p "$d/browse/a/b" "$d/browse/.hidden" "$d/run"
-    server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=1 HEARTH_BROWSE_ROOTS="$d/browse:$WORK/music"
+    server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=1 HEARTH_BROWSE_ROOTS="$d/browse$SEP$WORK/music"
     run python3 tests/api/setup.py "$d" "$WORK/music/basic" "$WORK/logs/$SUITE-server.log" "$PORT"
 }
 suite_setupgui() {
@@ -897,6 +907,11 @@ LOCAL="bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridge
 if [ -n "${HEARTH_CI:-}" ]; then
     keep=""; for t in $ALL; do case " $LOCAL " in *" $t "*) ;; *) keep="$keep $t" ;; esac; done; ALL=$keep
 fi
+# The Windows group (plan/windows.md): the server on fake devices and fakes that are Python or
+# Node, no Linux tools. Library, playback on virtual outputs, zones, plugins (the zip unpacker),
+# setup and paths, inputs, volume, accounts.
+WINDOWS="client zones query library reorder permissions users plugins builtins setup volume inputs signalpathgui"
+[ -n "${HEARTH_WINDOWS:-}" ] && ALL=$WINDOWS
 SUITES=${*:-$ALL}
 if [ -n "${HEARTH_SHARD:-}" ]; then
     i=${HEARTH_SHARD%/*}; n=${HEARTH_SHARD#*/}; k=0; keep=""

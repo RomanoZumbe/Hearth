@@ -310,6 +310,31 @@ pub fn path_list(s: &str) -> Vec<PathBuf> {
     std::env::split_paths(s).filter_map(|p| p.to_str().map(|t| t.trim().to_string())).filter(|t| !t.is_empty()).map(PathBuf::from).collect()
 }
 
+/// A path as people write it, without the `\\?\` prefix Windows' canonical paths carry
+/// (`\\?\C:\Music` → `C:\Music`, `\\?\UNC\nas\music` → `\\nas\music`). Others unchanged.
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+        return PathBuf::from(format!("\\\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
+/// The real path of a file or folder (links resolved), written plainly.
+pub fn canonical(p: &std::path::Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).map(plain_path)
+}
+
+/// Whether two paths name the same file, ignoring case where the system does (Windows).
+pub fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if hearth_core::platform::current().system.case_insensitive_paths() { a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() } else { a == b }
+}
+
 /// The data folder when there is no config file and no `HEARTH_DATA`.
 pub const DEFAULT_DATA_DIR: &str = "data";
 
@@ -422,6 +447,17 @@ pub fn lan_ip() -> Option<std::net::IpAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system's path list separator (':', on Windows ';').
+    const SEP: char = if std::path::MAIN_SEPARATOR == '\\' { ';' } else { ':' };
+
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain_path(PathBuf::from("\\\\?\\C:\\Music")), PathBuf::from("C:\\Music")); // platform-ok
+        assert_eq!(plain_path(PathBuf::from("\\\\?\\UNC\\nas\\music")), PathBuf::from("\\\\nas\\music"));
+        assert_eq!(plain_path(PathBuf::from("/srv/music")), PathBuf::from("/srv/music"));
+        assert!(same_path(std::path::Path::new("/a/b"), std::path::Path::new("/a/b")));
+    }
     use std::collections::HashMap;
 
     /// Resolve with these variables and no config file: the default file is looked for in an
@@ -444,7 +480,8 @@ mod tests {
         // a missing explicit file is an error; no file at all is fine
         assert!(Config::resolve_with(Some(&base.join("missing.toml")), &env(&[])).is_err());
         // (looked for in an empty folder: the working directory may hold a real hearth.toml)
-        let l = Config::resolve_in(None, &env(&[("HEARTH_DATA", base.to_str().unwrap()), ("HEARTH_MUSIC", "/a:/b :"), ("HEARTH_PORT", "9400"), ("HEARTH_NAME", "Den")]), &base).unwrap();
+        let l =
+            Config::resolve_in(None, &env(&[("HEARTH_DATA", base.to_str().unwrap()), ("HEARTH_MUSIC", &format!("/a{SEP}/b {SEP}")), ("HEARTH_PORT", "9400"), ("HEARTH_NAME", "Den")]), &base).unwrap();
         assert!(l.file.is_none());
         assert_eq!(l.cfg.database, base.join("hearth.db"));
         assert_eq!(l.cfg.music_dirs, vec![PathBuf::from("/a"), PathBuf::from("/b")]);

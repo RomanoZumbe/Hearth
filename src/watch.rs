@@ -1,8 +1,8 @@
 //! Keeps the library current without manual rescans:
-//! - file-system notifications (inotify) for local folders: a rescan starts 5 s after the last
+//! - file-system notifications (inotify on Linux, ReadDirectoryChangesW on Windows) for local folders: a rescan starts 5 s after the last
 //!   change, so copying an album triggers one scan;
 //! - a periodic rescan (`rescan_minutes`) for network shares (NFS/SMB don't report changes made
-//!   on the server). Rescans only look at modification times, so unchanged files cost little.
+//!   on the server; Windows shares aren't watched at all, the platform says which they are). Rescans only look at modification times, so unchanged files cost little.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,6 +33,10 @@ pub fn start(state: AppState, dirs: Vec<PathBuf>, rescan_minutes: u64, rt: tokio
             let _watcher = match watcher {
                 Ok(mut w) => {
                     for d in &dirs {
+                        if hearth_core::platform::current().system.unreliable_watch(d) {
+                            tracing::info!("{} is a network share: rescanned every {rescan_minutes} min instead of watched", d.display());
+                            continue;
+                        }
                         match w.watch(d, RecursiveMode::Recursive) {
                             Ok(()) => tracing::info!("watching {} for changes", d.display()),
                             Err(e) => tracing::warn!("can't watch {}: {e}", d.display()),
