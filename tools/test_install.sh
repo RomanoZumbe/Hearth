@@ -2,6 +2,7 @@
 # Test a release archive's install.sh in a throwaway Debian 12 container (release plan, phase 4):
 #   tools/test_install.sh x86_64            target/release-dist/hearth-<version>-linux-x86_64.tar.gz
 #   tools/test_install.sh aarch64           ...the arm64 archive, in an arm64 container (qemu binfmt)
+#   HEARTH_ARCHIVE=FILE tools/test_install.sh x86_64    another archive (a downloaded release)
 # Installs the server with a music folder, starts it by hand (no systemd in the container),
 # checks /api/status (version) and a scan, installs again over it (an update: data kept), installs
 # a bridge, then uninstalls (data kept) and purges. Prints PASS/FAIL lines; exits 1 on a failure.
@@ -14,7 +15,8 @@ case "$ARCH" in
     aarch64) PLATFORM=linux/arm64 ;;
     *) echo "usage: tools/test_install.sh x86_64|aarch64" >&2; exit 2 ;;
 esac
-ARCHIVE=$(ls -t target/release-dist/hearth-*-linux-"$ARCH".tar.gz 2>/dev/null | head -1)
+# HEARTH_ARCHIVE: an archive from elsewhere (tools/check_release.sh: a downloaded release)
+ARCHIVE=${HEARTH_ARCHIVE:-$(ls -t target/release-dist/hearth-*-linux-"$ARCH".tar.gz 2>/dev/null | head -1)}
 [ -n "$ARCHIVE" ] || { echo "no archive for $ARCH in target/release-dist (tools/build_release.sh $ARCH)" >&2; exit 1; }
 VERSION=$(basename "$ARCHIVE" | sed "s/^hearth-\(.*\)-linux-$ARCH.tar.gz$/\1/")
 echo "testing $ARCHIVE ($VERSION) on $PLATFORM"
@@ -31,8 +33,9 @@ open(sys.argv[1], "wb").write(h + data)
 EOF
 chmod a+r "$MUSIC/Test Artist/Test Album/01 Test.wav"
 
+case "$ARCHIVE" in /*) ;; *) ARCHIVE="$PWD/$ARCHIVE" ;; esac
 docker run --rm --platform "$PLATFORM" \
-    -v "$PWD/$ARCHIVE":/tmp/hearth.tar.gz:ro -v "$MUSIC":/music:ro \
+    -v "$ARCHIVE":/tmp/hearth.tar.gz:ro -v "$MUSIC":/music:ro \
     -e VERSION="$VERSION" debian:bookworm bash -c '
 set -u
 fail=0
