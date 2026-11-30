@@ -60,7 +60,7 @@ $(".rc-confirm").checked = true;
 $('[data-action="rc-start"]').click();
 check("measured: the delay and the noise are reported", await until(() => /Measured position 1/.test(text($(".rc-status"))), 40000), text($(".rc-status")));
 check("…the direct sound's delay: the simulated mic's 0.6 s", /after 60\d\.\d ms/.test(text($(".rc-status"))), text($(".rc-status")));
-check("…the next position is suggested; the confirmation must be given again", $(".rc-position").value === "2" && !$(".rc-confirm").checked);
+check("…the next position is suggested; the confirmation must be given again", await until(() => $(".rc-position").value === "2" && !$(".rc-confirm").checked), [$(".rc-position").value, $(".rc-confirm").checked]);
 check("…it's in the list, with its curve", await until(() => $$(".rc-row").length === 1 && !!$(".rc-curves path[data-curve]")), $$(".rc-row").length);
 const played = (await call(`/zones/${out.zone_id}`)).json;
 check("…the sweep went to the speaker's zone", played.now_playing?.title === "Measuring sweep" || played.state !== "playing", played.now_playing);
