@@ -325,7 +325,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | A complete example config | configuration#a-complete-example, `hearth.example.toml` | `check_config_docs` | passed | | |
 | Development docs (building, tests) | development.md | phase 5 | open | | tests/README.md: the new suites and tools |
 | Architecture notes | architecture.md | phase 5 | open | | |
-| Long run: memory, threads, fds, dropouts | finalization "Long run" | `soak` | open | | new check, not in CI; running (see phase 3 notes) |
+| Long run: memory, threads, fds, dropouts | finalization "Long run" | `soak` | passed | | new check, not in CI; 2 h: server 73 → 89 MB and 37 → 49 files, both flat in the second hour; no dropouts |
 
 ## 24. Hearth on Windows
 

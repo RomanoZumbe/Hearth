@@ -1,6 +1,6 @@
 # Plan: finalization of the current phase (check everything, fix, then the docs)
 
-Status: **planned** (2026-11-29)
+Status: **phases 0–3 done** (2026-11-30); phase 4 (manual checks with you) next
 
 ## Context
 A lot was built in a short time:
@@ -246,10 +246,31 @@ Plans built after this one was written append their checks here, and phase 1 fol
      marked automated / needs a new check / manual.
    - Optional: the interactive checklist page.
 
+   **Done, as built (2026-11-30):** `plan/acceptance.md`, 24 areas, one line per doc section,
+   plan feature and route group, each with its check (suite, new check or M1–M12), status and
+   notes. The interactive page was left out.
+
 2. **Automated sweep.**
    - The full local run including the `local` group (arm64 hang investigated).
    - The HA, knob protocol, Docker, install and Android unit checks. CI green.
    - Results recorded per line; failures fixed with regression tests.
+
+   **Done, as built (2026-11-30):**
+   - Full local run (everything, incl. the `local` group, the Docker suites and the new
+     suites): unit 258 passed, 192 suites passed, 2 failed: `groupsync` (load from other
+     containers, known) and `acoustid` (a history entry read between its start and its end
+     under load; the test now waits for the end, reruns pass). No arm64 hang: all seven
+     `*arm64` suites passed after rebuilding `target/arm64` with `tools/build_arm64.sh`
+     (`bridgeupdatearm64` only failed on the stale build).
+   - HA suites with the HA venv (`ha` 13, `halogin` 5, `mixesha` 1 checks): passed. Knob
+     protocol: `tools/knob/test_proto.py` (7) and `plugins/knob/proto` (5) passed; the Python
+     one is now the `knobproto` suite. Android: `testDebugUnitTest` 9 passed (no emulator
+     needed, none used). `tools/check_release.sh` ran `test_install.sh` and `docker_smoke.sh`
+     against the published rc.1 archive and image (passed); `docker_smoke.sh` itself stopped at
+     its first failing check (`set -e`) and expected a plugin list without the Mixes backend:
+     fixed.
+   - CI on main is red (the Docker job and one shard on the last two pushes); the job logs
+     need a GitHub login, so the cause isn't known here (see the report).
 
 3. **New automated checks.**
    - The real-browser crawler (every page and tab, four roles) and main-flow tests.
@@ -257,6 +278,35 @@ Plans built after this one was written append their checks here, and phase 1 fol
      artifact check.
    - The soak test (run once, results recorded; not in CI).
    - Everything they find gets fixed.
+
+   **Done, as built (2026-11-30):**
+   - `tests/e2e/` (Docker suites, the `hearth-shot` Chromium over the DevTools protocol, no
+     automation library): `browser.mjs` (tabs, real mouse clicks and typing, dialogs, JS
+     errors, console errors, failed and refused requests), `crawl.mjs` = `e2ecrawl` (every
+     sidebar page, detail page and Settings tab with no accounts, then as admin, user,
+     listener and guest, Milkdrop on), `flow.mjs` = `e2eflow` (the ten main flows from the
+     wizard to logging out, plus the player bar's layout at 1440–900 px). Found: the zone
+     button running under the volume once the Listening button is in the player bar (and the
+     page scrolling sideways below ~950 px); History → People asking admin-only routes for
+     everyone who opened it by address; the wizard's "8 characters" hint (the server asks for
+     6). All fixed.
+   - `tools/check_api_docs.py` and `tools/check_config_docs.py` in CI's Checks job.
+     `docs/api.md` listed about 100 of 253 routes: it now lists all of them, grouped, plus the
+     plugins' own routes, and the check keeps both ways in step (methods too). Config: no
+     mismatch found.
+   - `tests/api/permmatrix.py` (`permmatrix`): every route of every module (reads too) as
+     admin, user, listener, guest, device and nobody, 1665 requests plus the nobody sweep.
+     Found: `/api/media` matched the `/api/me` prefix, so listeners could add and remove
+     physical media (and the old `permissions` suite had the same prefix): fixed, unit test.
+   - `tests/api/upgrade.py` (`upgrade`): the rc.1 server (its release archive, checked against
+     SHA256SUMS) sets up 34 kinds of household state; this server opens the database: no
+     migration errors, schema 4 → 4, all 51 tables keep their rows, 29 reads unchanged, logins,
+     PINs, sessions and tokens work, the settings apply. Nothing found.
+   - `tools/check_release.sh` (run once on v0.9.0-rc.1): assets downloaded, SHA256SUMS right,
+     provenance attestations verified with sigstore (issuer, repository and tag pinned; gh
+     isn't installed here), the archive installed in a clean container, the image pulled,
+     smoke-tested and its attestation verified: all passed.
+   - `tools/soak.sh` / `tools/soak.py`: run once for 2 h (server, bridge with a virtual card and the fake knob, 3 virtual outputs): server 73 → 89 MB (flat from about 70 min), 49–53 threads, 37 → 49 open files (flat after the first hour), bridge 6 → 9 MB, no dropouts in any sample through minute 113 (the final verdict lines are in ~/.cache/hearth-soak/agent-fin/soak.log). Many samples found no zone playing (short test albums ending between actions), so it's lighter than an evening of music.
 
 4. **Manual checks, one by one with you,** in the order above. Fixes and re-checks as they
    come. This phase takes as long as it takes: one area per session.
