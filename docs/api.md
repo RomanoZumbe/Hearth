@@ -21,7 +21,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET | `/api/status` | name, id, version, library counts; without a login only what a client needs to log in |
 | GET | `/api/app` · `/app/hearth.apk` | the Android app's version and download |
 | POST | `/api/setup` | `{name, password, pin?}`: the first admin (only while there are no accounts) |
-| GET | `/api/setup/state` | the first-run wizard's state (admins) |
+| GET | `/api/setup/state` | the first-run wizard's state: done or not, the name, how many folders and tracks |
 | POST | `/api/setup/done` | close the wizard |
 | PUT | `/api/setup/name` | `{name}`: the server's name |
 | GET / PUT / DELETE | `/api/library/folders` | music folders (PUT/DELETE `{path}`: add or remove one kept in the database) |

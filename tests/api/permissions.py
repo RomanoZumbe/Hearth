@@ -77,7 +77,7 @@ CAN["guest"], CAN["device"] = CAN["listener"], CAN["user"]
 
 def need(method, path):
     """None: open (reads); 'dynamic': its handler decides (tested below); else the ability."""
-    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path.startswith(("/api/changelog", "/api/me", "/api/users", "/api/devices", "/api/links", "/api/linked", "/api/homeassistant")):
+    if path in ("/api/login", "/api/logout", "/api/setup", "/api/status", "/api/settings/access", "/api/permissions", "/api/zone-limits", "/api/eq/assignments") or path == "/api/me" or path.startswith(("/api/changelog", "/api/me/", "/api/users", "/api/devices", "/api/links", "/api/linked", "/api/homeassistant")):
         return "dynamic"
     if method == "GET":
         return None
