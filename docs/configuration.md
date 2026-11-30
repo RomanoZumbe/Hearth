@@ -31,13 +31,13 @@ They override the file. That's handy for Docker and service files.
 
 | Variable | What it does |
 |---|---|
-| `HEARTH_DATA` | The data folder: the database, caches, certificates, plugin data. Default `./data` when there's no config file; with a file, its `database` setting, else `hearth.db` in the current folder. |
-| `HEARTH_MUSIC` | Music folders, separated by `:`, e.g. `/music:/mnt/nas/music`. More can be added in the web app. |
+| `HEARTH_DATA` | The data folder: the database, caches, certificates, plugin data. Default `./data` when there's no config file; with a file, its `database` setting, else `hearth.db` in the current folder. The Windows service uses `%ProgramData%\Hearth` (`--data-dir`). |
+| `HEARTH_MUSIC` | Music folders, separated by `:`, e.g. `/music:/mnt/nas/music` (on Windows by `;`: `D:\Music;\\nas\music`). More can be added in the web app. |
 | `HEARTH_PORT` | The web app's port (default 9330). |
 | `HEARTH_NAME` | The server's name. |
 | `HEARTH_PLUGINS` | The plugins folder. |
 | `HEARTH_CONFIG` | The config file to read. |
-| `HEARTH_BROWSE_ROOTS` | The folders the setup's folder browser may show, separated by `:` (default `/`). The Docker image says `/music`. |
+| `HEARTH_BROWSE_ROOTS` | The folders the setup's folder browser may show, separated like `HEARTH_MUSIC` (default `/`; on Windows the drives). The Docker image says `/music`. |
 | `HEARTH_<KEY>` | **Any key below**, e.g. `HEARTH_LOCAL_OUTPUTS=false`, `HEARTH_NULL_OUTPUTS=2`, `HEARTH_UPNP_DEVICES=["http://10.0.5.20:1400/xml/device_description.xml"]`. The value is read as TOML, or taken as text when it isn't valid TOML. |
 
 ## First-run setup

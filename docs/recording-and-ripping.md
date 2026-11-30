@@ -106,9 +106,14 @@ Drive cards in Review and on the Inputs page show the progress, with **Rip**, **
 | **Secure reading** | On (slower, retries damaged parts) or off (fast) |
 | **Drive read offset** | Your drive's offset in samples, for exact AccurateRip matches (0 when unset) |
 
-The server needs libcdio's tools: `cd-info` and `cd-paranoia` (Debian `libcdio-utils` and
-`cd-paranoia`; Gentoo `dev-libs/libcdio` and `dev-libs/libcdio-paranoia`). A bridge needs them
-too, but no internet access: it only reads the disc and sends the audio.
+On Linux the server needs libcdio's tools: `cd-info` and `cd-paranoia` (Debian `libcdio-utils`
+and `cd-paranoia`; Gentoo `dev-libs/libcdio` and `dev-libs/libcdio-paranoia`). A bridge needs
+them too, but no internet access: it only reads the disc and sends the audio.
+
+**On Windows** nothing extra is needed: Hearth reads through Windows' own CD interface. Secure
+reading reads every block twice and keeps it when both agree; otherwise it reads again, up to
+eight times, emptying the drive's cache in between. A block that never settles is kept and the
+track goes to Review, as on Linux. The read offset, AccurateRip and Review work the same.
 
 ## Settings → Import
 

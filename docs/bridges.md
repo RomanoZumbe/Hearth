@@ -18,6 +18,10 @@ Bridges play in sample-accurate sync with each other and with the server's own s
   It installs the bridge as a system service; its flags live in `/etc/default/hearth-bridge`
   ([installing](install.md#release-archives-linux)).
 - **Raspberry Pi:** flash the [Pi image](pi-image.md), which has the bridge built in.
+- **Windows:** `msiexec /i hearth-<version>-windows-x86_64.msi ROLE=bridge BRIDGE_NAME=Office`,
+  or from the zip `hearth-bridge.exe service install --name Office` as administrator
+  ([installing](install.md#windows)). It offers the PC's sound cards (shared or exclusive),
+  system sound and inputs; the Pi parts (screen, buttons, IR) aren't there.
 - **From source:** the bridge is built along with the server (`cargo build --release` →
   `target/release/hearth-bridge`). `tools/build_bridge_portable.sh` makes an x86-64 bridge that
   runs on most distributions; `tools/build_arm64.sh` makes arm64 builds in a Docker container,
@@ -133,10 +137,13 @@ The server can update its bridges:
    Pis and x86-64 and puts the builds in the server's `bridge_builds` folder.
 2. Settings → Devices shows **Update** for bridges running another version.
 3. The bridge downloads the new build, checks its checksum, keeps it in its `--update-dir` and
-   exits; whatever starts it (systemd, the Pi image) starts the new one.
+   exits; whatever starts it (systemd, the Pi image) starts the new one. The Windows service
+   runs the bridge with `--supervise`, which does that itself. For Windows bridges, put
+   `hearth-bridge.exe` into `bridge_builds` as `hearth-bridge-x86_64_windows` with a
+   `hearth-bridge-x86_64_windows.version` file holding its version.
 
-On the Pi image, a new version that fails three starts, or doesn't reach the server within two
-minutes, is replaced by the previous one, and Hearth says so.
+On the Pi image and on Windows, a new version that fails three starts, or doesn't reach the
+server within two minutes, is replaced by the previous one, and Hearth says so.
 
 ## Restart and shut down
 

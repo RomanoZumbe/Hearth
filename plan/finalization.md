@@ -337,3 +337,31 @@ mode, the native CD reader, the MSI).
     files);
   - a Windows bridge for a Linux server: cards, system sound, a bridge update from the server;
   - optional: the knob on a Windows bridge; Spotify devices with Chrome or Edge.
+- **Manual, as built (silent first: volume 0 on every real device):**
+  - MSI: double-click installs the server; `msiexec /i … ROLE=bridge BRIDGE_NAME=Office` a
+    bridge; a newer MSI over an old one keeps the service, its flags and the data; `/x` keeps
+    the data, `/x … PURGE=1` removes it; SmartScreen's warning and "Run anyway";
+  - `%ProgramData%\Hearth` is readable only by the service and administrators (folder
+    properties → Security); logs appear in its `logs` folder, start/stop in the Event Log;
+  - the zip: `hearth.exe` in a console; `hearth.exe service install/start/stop/uninstall` as
+    administrator; the firewall asks on first start;
+  - setup: the folder browser shows the drives; adding `D:\Music` and `\\nas\music` works;
+    `HEARTH_MUSIC=D:\Music;\\nas\music`;
+  - shared mode: every playback device listed with its name; plugging a USB DAC in and out
+    shows within seconds; the signal path says "Windows mixer";
+  - exclusive mode (Settings → Devices → Exclusive (bit-perfect)): 44.1/16, 96/24 and 192/24
+    files reach the DAC at their rate (the DAC's display); a rate the DAC lacks plays at the
+    nearest one; another app can't play on the DAC meanwhile; after the zone stops, the other
+    app plays again; sync against a second zone (a Sonos or another card) holds; the same for a
+    Windows bridge's card;
+  - Hearth's volume slider moves the Windows volume of that device and back;
+  - system sound: a zone plays what the PC plays; the playing app's title, artist and player
+    show (Spotify app, a browser tab);
+  - a line in or USB microphone as an input;
+  - CD: a disc is noticed, ripped in secure mode, AccurateRip matches with your drive's
+    offset; a scratched disc goes to Review; eject works; compare the FLACs with a Linux rip of
+    the same disc (bit-identical audio);
+  - a Windows bridge for a Linux server: cards, system sound, the knob over USB (and flashing
+    it); an update from the server (with `hearth-bridge-x86_64_windows` in `bridge_builds`),
+    and going back after a broken build;
+  - Spotify devices: Chrome or Edge is found (sound capture per device isn't there yet).

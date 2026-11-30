@@ -106,6 +106,8 @@ and bridges update along that order.
 |---|---|
 | `hearth-<version>-linux-x86_64.tar.gz` | server and bridge for PCs and servers ([install](install.md#release-archives-linux)) |
 | `hearth-<version>-linux-aarch64.tar.gz` | the same for Raspberry Pi 3/4/5 (64-bit) and other arm64 boards |
+| `hearth-<version>-windows-x86_64.msi` | the Windows installer, server or bridge ([install](install.md#windows)); unsigned |
+| `hearth-<version>-windows-x86_64.zip` | the same files without installing |
 | `hearth-<version>.apk` | the Android app (`…-debug.apk` while no release key is configured) |
 | `hearth-ha.zip` | the Home Assistant integration, as HACS installs it (`hacs.json`: `zip_release`) |
 | `hearth-pi-<version>-arm64.img.xz` (+ `.sha256`) | the Raspberry Pi image, added when its slower build is done |

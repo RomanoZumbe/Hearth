@@ -34,6 +34,16 @@ in Hearth within a second. Cards without a control (HDMI, many USB DACs) use sof
 
 Cards plugged in or removed while Hearth runs appear and disappear within a few seconds.
 
+**On Windows** every playback device is a card:
+- **Shared** (the default): like any app, through Windows' mixer, which resamples to the
+  device's mix format (the signal path says "Windows mixer").
+- **Exclusive (bit-perfect)**, per card in Settings → Devices: the card for Hearth alone. The
+  file's rate and bit depth reach the DAC unchanged when it takes them, else the nearest format
+  it does (Hearth converts). Other apps can't play on the card while Hearth does; Hearth lets
+  go when the zone stops. The signal path says "bit-perfect (exclusive)". The same choice is
+  there for a Windows bridge's cards.
+- **Volume** moves the device's own Windows volume, and Windows' volume keys stay in step.
+
 ## Sonos
 
 Sonos speakers are found automatically (`upnp = true`).

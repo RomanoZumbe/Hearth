@@ -3,11 +3,12 @@
 The quickest way is **Docker**. Other ways:
 - [the release archives](#release-archives-linux): server and bridge for Linux x86-64 and arm64,
   installed as a system service;
+- [Windows](#windows): an installer (MSI) or a zip, server or bridge;
 - [build from source](getting-started.md);
 - [the Raspberry Pi image](pi-image.md), for a Pi as a speaker or a server.
 
 Every [GitHub release](https://github.com/RomanoZumbe/Hearth/releases) carries the archives, the
-Android app, the Home Assistant integration (`hearth-ha.zip`) and the Pi image, with checksums.
+Windows installer and zip, the Android app, the Home Assistant integration (`hearth-ha.zip`) and the Pi image, with checksums.
 The Docker images are `ghcr.io/romanozumbe/hearth:<version>` and
 `ghcr.io/romanozumbe/hearth-bridge:<version>`; `latest` is the newest release, not a release
 candidate. Until the first stable release there is no `latest` yet: use the release candidate's
@@ -158,3 +159,67 @@ uploaded stay.
 
 **Removing:** `sudo /opt/hearth/uninstall.sh` removes the program and keeps your data.
 `--purge` removes the data, the settings and the `hearth` user too.
+
+## Windows
+
+Windows 10 (1809 or newer) and 11, x86-64. Docker Desktop can't give Hearth speaker discovery,
+sound cards or new-file notices, so Hearth runs natively there.
+
+**The installer**, `hearth-<version>-windows-x86_64.msi`:
+- installs into `Program Files\Hearth`;
+- sets up the **Hearth** service (started with Windows, as the virtual account
+  `NT SERVICE\Hearth`, no password) and starts it;
+- keeps the data in `%ProgramData%\Hearth` (database, covers, plugins, certificates), readable
+  only by the service and administrators; logs in its `logs` folder, a file per day, kept 7
+  days; start and stop also go to the Event Log;
+- adds firewall rules for Hearth (private networks only);
+- adds **Open Hearth** to the Start menu.
+
+Then open `http://localhost:9330`; the setup asks for your music folders (local drives, mapped
+drives or shares like `\\nas\music`). The folder browser starts at the drives.
+
+**A bridge** (this PC as a speaker for a Hearth server elsewhere): the same MSI from a console,
+
+```bat
+msiexec /i hearth-0.9.0-windows-x86_64.msi ROLE=bridge BRIDGE_NAME=Office
+msiexec /i hearth-0.9.0-windows-x86_64.msi ROLE=bridge BRIDGE_NAME=Office BRIDGE_SERVER=hearth.local
+```
+
+It sets up the **HearthBridge** service, data in `%ProgramData%\HearthBridge`. Double-clicking
+the MSI installs the server.
+
+**Updating:** run a newer MSI; the service and your data stay. **Removing:** Settings → Apps,
+or `msiexec /x …`. The data stays; `msiexec /x … PURGE=1` removes it too.
+
+**The zip**, `hearth-<version>-windows-x86_64.zip`, has the same files for running Hearth
+without installing it: `hearth.exe` in a console window (data in `.\data`), or as a service:
+
+```bat
+hearth.exe service install       :: as administrator; data in %ProgramData%\Hearth
+hearth.exe service start
+hearth-bridge.exe service install --name Office [--server host]
+hearth.exe service stop | uninstall
+```
+
+Windows' firewall asks on the first start: allow private networks.
+
+**SmartScreen:** the downloads aren't signed (a code signing certificate costs money and needs
+an identity; that's the maintainer's decision), so Windows may warn about an unknown publisher.
+Check the file against `SHA256SUMS` from the release (`certutil -hashfile <file> SHA256`), then
+**More info → Run anyway**.
+
+**What works on Windows:**
+- network speakers, browsers, phones, Home Assistant, plugins, as on Linux;
+- the PC's sound cards in shared mode, and **exclusive mode** per card for bit-perfect playback
+  ([speakers](speakers.md#sound-cards-on-the-server));
+- the device's own volume (Windows' volume keys stay in step), system sound (WASAPI loopback,
+  no extra program), what the playing app plays (Windows' media sessions), line ins and
+  microphones;
+- ripping CDs with Windows' own CD interface ([ripping](recording-and-ripping.md#ripping-cds));
+- the knob on a Windows bridge (USB serial and flashing).
+
+**Not on Windows:** the Pi parts (kiosk screen, GPIO buttons, IR remote, backlight) and ASIO
+(its licence doesn't fit; exclusive mode covers bit-perfect playback). Spotify devices find
+Chrome or Edge, but capturing each device's sound on its own isn't there yet. AcoustID needs
+Chromaprint's `fpcalc.exe` (next to `hearth.exe` or on the PATH); it isn't included, because
+its Windows builds contain FFmpeg, which would need a licence review.

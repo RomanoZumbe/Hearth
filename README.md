@@ -2,7 +2,7 @@
 
 A local-first music server for your own library. Hearth plays your music in every room, on
 many kinds of speakers at once, in sync, controlled from a web app on any phone, tablet or
-computer. It runs on your own Linux machine, written in Rust, with no cloud account and no
+computer. It runs on your own Linux or Windows machine, written in Rust, with no cloud account and no
 subscription.
 
 ![Hearth's album view](docs/images/albums.png)
@@ -95,11 +95,13 @@ Until the first stable release, use the release candidate's tag: in the compose 
 **Other ways** ([installing](docs/install.md)):
 - **Release archives** for Linux x86-64 and arm64, installed as a system service with one
   script: `sudo ./install.sh --server`.
+- **Windows**: an installer (MSI) that sets Hearth up as a service, or a zip
+  ([installing on Windows](docs/install.md#windows)).
 - **The Raspberry Pi image**, flashed to a card: a Pi as a speaker or as the server.
 - **From source** with Rust ([getting started](docs/getting-started.md#building-from-source)).
 
 Everything is on the [releases page](https://github.com/RomanoZumbe/Hearth/releases): the
-archives, the Pi image, the Android app and the Home Assistant integration, with checksums.
+archives, the Windows installer, the Pi image, the Android app and the Home Assistant integration, with checksums.
 [Getting started](docs/getting-started.md) walks through the first steps, and
 [configuration](docs/configuration.md) explains every option.
 

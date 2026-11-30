@@ -54,15 +54,50 @@ A Cargo workspace:
   accounts and permissions, recording, ripping, analysis.
 - **`crates/hearth-core`**: what the server shares with the bridge: the endpoint protocol
   (`proto.rs`), clock, sound-card playback and capture, mixer, DSP and resampler, FLAC encoder
-  and file writer, CD access, MPRIS. It has no server-only dependencies.
+  and file writer, and the platform layer (below). It has no server-only dependencies.
 - **`crates/hearth-bridge`**: the `hearth-bridge` program (and the `hearth-endpoint` alias).
 - **`web/`**: the web app, plain JavaScript without a build step.
 - **`android/`**: the Android app (a separate Gradle project).
 - **`themes/`**: UI themes and wave themes.
 - **`tools/`**: build scripts (arm64, portable bridge, Pi image, bridge publishing).
 - **`contrib/systemd/`**: systemd user units and their installer.
+- **`contrib/windows/`**: the Windows installer (WiX), its build script and the zip's README.
 - **`plan/`**: the design plans each feature was built from, with "as built" notes.
 - **`tests/`**: the test runner and suites ([development](development.md)).
+
+## The platform layer
+
+Everything that depends on the operating system is in `crates/hearth-core/src/platform/`. The
+rest of Hearth doesn't know which system it runs on.
+
+- **One trait per concern** in `platform/mod.rs`, reached through `platform::current()`:
+
+  | Interface | Linux | Windows | Fake (tests) |
+  |---|---|---|---|
+  | `AudioDevices` | cpal + ALSA names | cpal WASAPI, endpoint ids | `HEARTH_FAKE_DEVICES` |
+  | `OutputOpener` | cpal (`hw:` exclusive, others shared) | cpal shared; own WASAPI exclusive sink | paced, silent; exclusive if marked |
+  | `VolumeControl` | ALSA mixer, `wpctl`, `pactl` | `IAudioEndpointVolume` | mixer file |
+  | `SystemSound` | `pw-record` / `parec` | WASAPI loopback | `HEARTH_CAPTURE_CMD` |
+  | `NowPlaying` | MPRIS (`busctl`) | media sessions (GSMTC) | `HEARTH_FAKE_NOW_PLAYING` |
+  | `CdDrives` | `/dev/sr*`, libcdio's programs | `DeviceIoControl` + `cdread.rs` | `HEARTH_CD_DEVICES` + fake programs |
+  | `SerialPorts` | `serialport` | `serialport` | `HEARTH_SERIAL_DEVICES` (ptys) |
+  | `InputEvents` | `/dev/input` | not offered | `HEARTH_INPUT_DIR` |
+  | `Display` | backlight | not offered | — |
+  | `System` | `/proc`, machine-id, `/`, mode 0600 | computer name, `MachineGuid`, drives, ACLs | — |
+  | `Service` | SIGTERM (systemd via install.sh) | service manager, Event Log | — |
+
+- **Picking:** the system at compile time (`linux/`, `windows/`); the fakes at run time when
+  their variable is set (`fake/`), the same on every system, so the suites run on Windows too.
+- **Shared code** where the systems agree: `cpal_audio.rs` (with a `Naming` per system),
+  `serial.rs`, `cdtools.rs` (libcdio's programs), `cdread.rs` (sector reading with offset and
+  re-reads, the TOC as `cd-info` prints it), `evdev.rs`.
+- **A card that pulls audio itself** (WASAPI exclusive, the fake exclusive card) is a
+  `playback::PullDevice`: it runs the same callback code as cpal cards, so sync doesn't change.
+- **The rule:** no `cfg(target_os)`, `libc`, `std::os::*` or system paths outside `platform/`.
+  `tools/check_platform_code.sh` checks it in CI; a deliberate test line ends in
+  `// platform-ok`.
+- **Windows CI** (`windows-latest`): build, unit tests, the Windows suite group
+  (`HEARTH_WINDOWS=1 tests/run.sh` under Git Bash), and the MSI install round trip.
 
 ## Feature notes
 

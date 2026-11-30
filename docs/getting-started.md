@@ -5,8 +5,8 @@ your music, and play something.
 
 ## What you need
 
-- **A Linux machine for the server.** It can be a desktop, a home server, a NAS that runs
-  containers or a Raspberry Pi 4/5. It doesn't need speakers: Sonos, MPD players, Snapcast
+- **A Linux or Windows machine for the server.** It can be a desktop, a home server, a NAS that
+  runs containers or a Raspberry Pi 4/5. It doesn't need speakers: Sonos, MPD players, Snapcast
   clients and other machines running the [bridge](bridges.md) can do the playing.
 - **Your music** as files in folders: FLAC, MP3, AAC/ALAC (M4A), Ogg Vorbis, Opus, WAV, AIFF,
   WavPack or APE. A network share (NFS or SMB) mounted on the server works too.
@@ -23,8 +23,8 @@ Until the first stable release, replace `latest` with `0.9.0-rc.1` in the compos
 
 Without Docker, the [release archives](install.md#release-archives-linux) install Hearth as a
 system service (`sudo ./install.sh --server`), and the [Pi image](pi-image.md) makes a Pi the
-server. [Installing](install.md) covers all of them, including sound cards and CD drives in
-Docker. To build Hearth yourself, see [building from source](#building-from-source).
+server. On Windows, the [installer](install.md#windows) sets Hearth up as a service.
+[Installing](install.md) covers all of them, including sound cards and CD drives in Docker. To build Hearth yourself, see [building from source](#building-from-source).
 
 ## First start
 

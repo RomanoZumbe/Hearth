@@ -38,6 +38,7 @@ HEARTH_CI=1 tests/run.sh                  # without the "local" group (below)
 HEARTH_DOCKER=0 tests/run.sh              # without the suites that need Docker
 HEARTH_DOCKER=only tests/run.sh           # only those
 HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release, skip the unit tests
+HEARTH_WINDOWS=1 tests/run.sh             # Windows, under Git Bash: the Windows group (below)
 ```
 
 - **Docker suites** (`layoutshots`, `wasmplugins`, `wasmhooks`, `knob`, `knobnavgui`,
@@ -50,5 +51,9 @@ HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release
   (twice in eight runs, also after waiting for the first bytes; it passes reliably locally).
 - **GitHub Actions** (`.github/workflows/ci.yml`) builds once, runs the unit tests, then the
   suites in five parallel shards with `HEARTH_CI=1 HEARTH_DOCKER=0`, plus one job for the Docker
-  suites. Failed jobs upload their logs as an artifact. The HA suites set up their own venv
+  suites. Failed jobs upload their logs as an artifact. A Windows job (`windows-latest`) builds
+  Hearth there, runs the unit tests, the **Windows group** (`WINDOWS` in run.sh: suites whose
+  fakes are Python or Node, with hearth.exe and Windows paths) and the MSI install round trip.
+  `tools/check_platform_code.sh` checks that no OS-specific code lives outside
+  `crates/hearth-core/src/platform/`. The HA suites set up their own venv
   with uv (`tests/ha/requirements.txt`).

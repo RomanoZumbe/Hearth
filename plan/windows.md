@@ -1,6 +1,52 @@
 # Plan: Hearth on Windows (native server and bridge)
 
-Status: **planned** (2026-11-29)
+Status: **Done, as built** (2026-11-30), on the `windows` branch; real Windows hardware still to
+be checked by you (`plan/finalization.md`, "Hearth on Windows").
+
+**As built:**
+- **Phase 1:** `hearth-core/src/platform/` with eleven traits, `linux/` (today's code moved),
+  `fake/` (the test variables, as before, plus `HEARTH_FAKE_NOW_PLAYING`). Shared between
+  systems: `cpal_audio.rs` (a `Naming` per system), `serial.rs` (the `serialport` crate on
+  Linux too; the termios code is gone), `cdtools.rs` (libcdio's programs; the local ripper now
+  reads raw PCM like the bridge and writes the WAV itself), `evdev.rs`.
+  `tools/check_platform_code.sh` runs in CI. Full `tests/run.sh` green apart from the known
+  flaky `reordergui` and `groupsync`.
+- **Phase 2:** `platform/windows/` (System, cpal WASAPI shared). Paths: Windows' `\\?\` prefix
+  dropped, music folders compared without case, network shares rescanned instead of watched,
+  `HEARTH_MUSIC`/`HEARTH_BROWSE_ROOTS` split by the system's separator. The plugin unpacker
+  refuses drive letters, `:`, reserved names and trailing dots on every system. CI job on
+  `windows-latest` with the Windows suite group (`HEARTH_WINDOWS=1`).
+- **Phase 3:** endpoint volume, WASAPI loopback, the exclusive sink. Cards that pull audio
+  themselves are a `PullDevice` in `playback.rs` (same callback code as cpal). The choice per
+  card ("Shared / Exclusive (bit-perfect)") for this server's cards and a bridge's; a fake
+  exclusive card and the `exclusive` suite test it on both systems.
+- **Phase 4:** media sessions (GSMTC), the native CD reader (`DeviceIoControl`, shared
+  `cdread.rs` with offset and re-reads, the TOC as `cd-info` text so the server is unchanged),
+  USB serial ports on Windows, `fpcalc` found next to Hearth's program.
+- **Phase 5:** `hearth service …` / `hearth-bridge service …` (virtual account, data folder ACL,
+  restart on failure, Event Log), `--data-dir`, `--log-dir` (daily files, 7 days), the bridge's
+  `--supervise` (the Pi start script's update rules in Rust) for the Windows service, the WiX 5
+  MSI and the zip (`contrib/windows/`), release and CI jobs.
+- **Phase 6:** docs (install, getting started, bridges, speakers, ripping, configuration,
+  releases, README, architecture, tests/README).
+
+**Decisions made while building:**
+- **The installer's choice** between server and bridge is an MSI property
+  (`ROLE=bridge BRIDGE_NAME=… BRIDGE_SERVER=…`), not a dialog; double-clicking installs the
+  server. The services are set up by the programs themselves (`… service install`), so the
+  MSI and the zip share one code path.
+- **Firewall rules** are per program (hearth.exe, hearth-bridge.exe; private networks), which
+  covers the web port, discovery, SSDP and mDNS without listing ports.
+- **Bridge updates on Windows** don't rename the running exe in Program Files (the service
+  account can't write there): the service runs the bridge under `--supervise`, which starts
+  the newest build from the update folder and goes back after three failed starts.
+- **fpcalc isn't bundled** (its Windows builds contain FFmpeg; a licence review would be
+  needed). Hearth finds an installed one (PATH, next to hearth.exe, `HEARTH_FPCALC`).
+- **Spotify devices on Windows:** Chrome/Edge are found, but each device's sound can't be
+  captured on its own yet (that needs per-process loopback); left for later.
+- **The CD TOC** uses `IOCTL_CDROM_READ_TOC` (MSF addresses); CD-Text isn't read on Windows
+  (MusicBrainz gives the names).
+- **No code signing** (your decision: cost, identity); the docs explain SmartScreen.
 
 ## Context
 Docker Desktop on Windows can't give Hearth what it needs. Speaker discovery (SSDP, mDNS, UDP
