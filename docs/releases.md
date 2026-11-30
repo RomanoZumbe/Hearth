@@ -40,6 +40,34 @@ The server offers a bridge an update (Settings → Devices) only when its build 
 bridge is **newer**, or the same version but another build. The second case covers
 development builds, which differ only in their build id. Hearth never offers an older build.
 
+A server from a release takes the bridge builds from **its own release** (the archives for
+aarch64 and x86-64, checked against `SHA256SUMS`), so bridges follow the server's version.
+A build already in `bridge_builds` that is newer, published by hand, is kept.
+
+## Update notice
+
+Once a day, starting a minute after it starts, Hearth asks GitHub's releases API which
+releases exist. Only that request goes out (with a User-Agent naming Hearth's version);
+nothing about your server or your music is sent.
+
+- **Settings → About** (admins) shows **Hearth X is available**, the release notes, a link to
+  the release, and how to update this install:
+  - **Docker:** `docker compose pull`, then `docker compose up -d`;
+  - **release archive:** download the new archive, unpack it, run its `install.sh --server`;
+  - **Pi image:** copy `/data/hearth/hearth.db` off the card, write the new image, put it back;
+  - **built from source:** `git pull`, `cargo build --release`, restart.
+
+  Hearth knows the install type from `install_type` (set by the image, the archive's start
+  script and the Pi image), or guesses it.
+- **Pre-releases** (`X.Y.Z-rc.N`) are offered only to a server that runs a pre-release itself
+  (a release candidate or a development build). A release install only hears about releases.
+- **Switching it off:** the checkbox in Settings → About, or `update_check = false`
+  (`HEARTH_UPDATE_CHECK=false`), which also keeps it off in the app. Then nothing is asked,
+  and bridge builds aren't fetched either.
+- **Check now** in Settings → About asks at once.
+- API: `GET /api/updates`, `PUT /api/updates {"enabled": false}`, `POST /api/updates/check`
+  (admins).
+
 ## Compatibility
 
 Three things have their own numbers, because they change rarely and independently of
@@ -148,7 +176,8 @@ visibility → Public. Then `docker pull` works without logging in.
 changelog has the section. CI runs it.
 
 `tools/version.sh` prints the version string the binaries report. The build scripts use it
-for the version files of bridge builds offered as updates (`tools/publish_bridge.sh`).
+for the version files of bridge builds offered as updates (`tools/publish_bridge.sh`). A
+release server reads the version of its bridge builds from the release tag.
 
 ## Release archives
 

@@ -80,6 +80,9 @@ bridge image. It finds the server by itself on the same network. See the comment
 
 ### Updating
 
+Settings → About says when a new version is out (a daily check you can switch off, see
+[releases](releases.md#update-notice)). Then:
+
 ```sh
 docker compose pull
 docker compose up -d
@@ -152,7 +155,8 @@ it by hand: `sudo -u hearth /opt/hearth/hearth-server`.
 - `libcdio-utils` and `eject`: ripping CDs;
 - `chromium`: Spotify devices.
 
-**Updating:** unpack the newer archive and run its `install.sh` again. Your data and settings stay.
+**Updating:** Settings → About says when a new version is out and shows the commands. Unpack the
+newer archive and run its `install.sh` again. Your data and settings stay.
 The themes and plugins that come with Hearth are refreshed; themes you made and plugins you
 uploaded stay.
 

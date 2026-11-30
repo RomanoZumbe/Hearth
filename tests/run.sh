@@ -33,6 +33,8 @@ NO_MPRIS="$WORK/no-mpris.json"; echo '{"players": []}' > "$NO_MPRIS"
 export HEARTH_BUSCTL="$ROOT/tests/fakes/fake_busctl.py" HEARTH_FAKE_MPRIS="$NO_MPRIS"
 # Never this machine's CD drives (a disc in one would be ripped): suites that rip use a fake one.
 export HEARTH_CD_DEVICES=""
+# Never GitHub's releases: the update check is off, except in the suite that points it at a fake.
+export HEARTH_UPDATE_CHECK=false
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 PASSED=""; FAILED=""
@@ -455,6 +457,13 @@ suite_setup() {
     d="$WORK/noconf-$$"; mkdir -p "$d/browse/a/b" "$d/browse/.hidden" "$d/run"
     server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=1 HEARTH_BROWSE_ROOTS="$d/browse:$WORK/music"
     run python3 tests/api/setup.py "$d" "$WORK/music/basic" "$WORK/logs/$SUITE-server.log" "$PORT"
+}
+# Release plan, phase 7: the update notice and bridge builds from releases, against a fake
+# release API; the suite starts its own servers (off in the config, a release, a pre-release).
+suite_updates() {
+    fp=18660; while port_taken "$fp"; do fp=$((fp + 1)); done
+    fake python3 tests/fakes/fake_releases.py "$fp"
+    run python3 tests/api/updates.py "$BIN" "$WORK" "$fp"
 }
 suite_setupgui() {
     d="$WORK/noconf-gui-$$"; mkdir -p "$d/run"
@@ -882,7 +891,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui updates"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)

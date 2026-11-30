@@ -342,3 +342,28 @@ mode, the native CD reader, the MSI).
     files);
   - a Windows bridge for a Linux server: cards, system sound, a bridge update from the server;
   - optional: the knob on a Windows bridge; Spotify devices with Chrome or Edge.
+
+#### Release plan phase 7
+From `plan/release.md` phase 7 (the update notice, update steps per install type, bridge
+builds from the server's release).
+
+- **Automated:**
+  - `updates` (a fake GitHub releases API, no real request): off in the config means no request
+    and no switch in the app; a release install isn't offered pre-releases or drafts; its own
+    release's bridge builds are fetched, checked against `SHA256SUMS` (a wrong sum is refused),
+    served and offered to an older bridge; a newer release shows the notice with notes and the
+    archive's update steps; switched off in the app, no notice and no request; admins only; a
+    pre-release install is offered a newer release candidate with Docker's steps.
+  - Unit tests in `update::tests` (pre-release rules, steps per install type, the tar reader).
+  - `setupgui`: Settings → About's update card says the check is off in the config.
+  - `bridgeupdate`, `bridgeupdatearm64`, `setup` unchanged; every suite runs with
+    `HEARTH_UPDATE_CHECK=false`.
+- **Manual (yours):**
+  - [ ] On your server (a dev build, so pre-releases count): Settings → About → **Check now**
+    shows the newest release from GitHub (or "up to date"), with notes and the steps for how
+    you installed it.
+  - [ ] Untick the daily check, restart, and check nothing is asked (no "update check" lines in
+    the log); tick it again.
+  - [ ] On a Docker or release-archive install of a published release: after the first check,
+    Settings → About shows the bridge builds as ready, and Settings → Devices offers an older
+    Pi bridge the update; update it and watch it come back on the new version.

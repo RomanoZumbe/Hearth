@@ -129,9 +129,15 @@ audio; the server names, checks, encodes and files it. The bridge needs `cd-info
 
 The server can update its bridges:
 
-1. On the server's machine, run `tools/publish_bridge.sh`. It builds the bridge for Raspberry
-   Pis and x86-64 and puts the builds in the server's `bridge_builds` folder.
-2. Settings → Devices shows **Update** for bridges running another version.
+1. **The builds:**
+   - **A server from a release** (Docker, the release archive, the Pi image) takes them from
+     its own release by itself: the archives for Raspberry Pis (aarch64) and x86-64, checked
+     against the release's `SHA256SUMS`. This happens with the daily update check, so not
+     when that's off ([update notice](releases.md#update-notice)). Settings → About shows
+     whether they're ready.
+   - **A server built from source:** run `tools/publish_bridge.sh` on the server's machine.
+     It builds the bridge for both and puts the builds in the server's `bridge_builds` folder.
+2. Settings → Devices shows **Update** for bridges running an older version.
 3. The bridge downloads the new build, checks its checksum, keeps it in its `--update-dir` and
    exits; whatever starts it (systemd, the Pi image) starts the new one.
 

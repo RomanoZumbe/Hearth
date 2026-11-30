@@ -234,6 +234,8 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path.starts_with("/api/setup/")
         || path == "/api/library/folders"
         || path == "/api/library/browse"
+        // the update notice: admins (the handlers check)
+        || path.starts_with("/api/updates")
     {
         return Dynamic;
     }

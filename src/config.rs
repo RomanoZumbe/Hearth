@@ -139,6 +139,18 @@ pub struct Config {
     /// and next to each `hearth-bridge-<arch>.version` (`tools/publish_bridge.sh` fills it).
     #[serde(default = "default_bridge_builds")]
     pub bridge_builds: PathBuf,
+    /// Look for new Hearth versions once a day (the GitHub releases API; nothing else is sent)
+    /// and take this version's bridge builds from its release. False: no such request at all,
+    /// and it can't be switched on in Settings → About.
+    #[serde(default = "default_true")]
+    pub update_check: bool,
+    /// Where releases are asked for (a GitHub API repository address).
+    #[serde(default = "default_release_api")]
+    pub release_api: String,
+    /// How this server was installed, for the update steps: "docker", "archive", "pi" or
+    /// "source". Unset: detected (the Docker image, the release archive and the Pi image set it).
+    #[serde(default)]
+    pub install_type: String,
     /// Show album/artist information from MusicBrainz and Wikipedia in the detail views
     /// (sends album and artist names to those services when a detail view is opened).
     #[serde(default = "default_true")]
@@ -218,6 +230,9 @@ fn default_lead() -> u64 {
 fn default_app_dir() -> PathBuf {
     "android/app/build/outputs/apk/debug".into()
 }
+fn default_release_api() -> String {
+    crate::update::DEFAULT_API.into()
+}
 fn default_bridge_builds() -> PathBuf {
     "target/bridge-builds".into()
 }
@@ -293,6 +308,9 @@ pub const KEYS: &[&str] = &[
     "rescan_minutes",
     "app_dir",
     "bridge_builds",
+    "update_check",
+    "release_api",
+    "install_type",
     "online_info",
     "artist_news",
     "metadata_contact",

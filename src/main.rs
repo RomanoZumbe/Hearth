@@ -157,6 +157,7 @@ async fn main() -> Result<()> {
     hearth::bridge::set_web(http_port, access_key.is_some());
     hearth::bridge::watch_activity(zones.clone(), events.subscribe());
     hearth::bridge::set_builds_dir(cfg.bridge_builds.clone());
+    hearth::update::start(cfg.update_check, &cfg.release_api, &cfg.install_type, zones.settings().clone());
     if cfg.endpoint_port != 0 {
         endpoint::start(zones.clone(), cfg.endpoint_port, cfg.name.clone(), http_port, access_key.clone())?;
     }

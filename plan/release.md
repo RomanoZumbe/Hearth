@@ -1,6 +1,6 @@
 # Plan: easy setup, releases and versioning
 
-Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phase 5 done (2026-11-29): CI on GitHub Actions; phase 6 done (2026-11-29): the release workflow, first pre-release v0.9.0-rc.1; phases 7–8 planned
+Status: **phases 1–4 done** (2026-11-29): versions; zero-config start and the setup wizard; Docker (server and bridge images, compose, smoke test); release archives; phase 5 done (2026-11-29): CI on GitHub Actions; phase 6 done (2026-11-29): the release workflow, first pre-release v0.9.0-rc.1; phase 7 done (2026-11-30): the update notice, update steps per install type, bridge builds from the release; phase 8 planned
 
 ## Context
 Setting Hearth up is too hard today. You clone the repo, install Rust, run `cargo build`, write
@@ -530,6 +530,53 @@ You want:
    - The server fetches the matching bridge build from its release.
    - **Tests:** a fake release API server; the notice shown and switched off; the bridge build
      fetched and offered.
+   - **Done, as built (2026-11-30):**
+     - **`src/update.rs`:** a background thread, first a minute after the start, then daily
+       (an hour after a failed try): `GET <release_api>/releases?per_page=30` with Hearth's
+       User-Agent, nothing else. Drafts and tags that aren't versions are skipped.
+     - **Config:** `update_check` (default true; `false` wins over the app), `release_api`
+       (default `https://api.github.com/repos/RomanoZumbe/Hearth`), `install_type`. Settings
+       table `update_check` = "0" when an admin switches it off.
+     - **The notice:** the newest release offered, when newer by SemVer. Pre-releases (the
+       GitHub flag or a `-` in the version) only for a server running a pre-release (a release
+       candidate or a dev build: `0.9.0-rc.1-dev+…` sees `0.9.0`, a newer rc and newer
+       releases).
+     - **Install type:** `install_type`, else detected: `/.dockerenv` → docker,
+       `/opt/hearth/bin/hearth` → pi, a `hearth-server` next to the binary → archive, else
+       source. The Dockerfile sets `HEARTH_INSTALL_TYPE=docker`, `contrib/install/hearth-server`
+       `archive`, the Pi image's `hearth-server.service` `pi`. Steps per type (the archive's
+       with the download address for this machine's arch).
+     - **Bridge builds:** only from the release whose version equals this server's (release
+       builds; dev builds have none, `publish_bridge.sh` stays for them). Per arch (aarch64,
+       x86_64): skipped when `bridge_builds` already has that version, or a newer one (kept);
+       else the archive is downloaded, its SHA-256 compared with the release's `SHA256SUMS`
+       (a mismatch writes nothing and is reported), `<top>/hearth-bridge` taken out of the
+       tar.gz (own small ustar/GNU reader with flate2, no new dependency), written as
+       `hearth-bridge-<arch>` (0755, via a temp file) and then `.version`. The existing
+       update path offers it to older bridges.
+     - **API:** `GET /api/updates` (enabled, config_off, current, prerelease, checked, error,
+       available, latest {version, name, notes, url, published, prerelease}, install {type,
+       label, steps, note}, bridges [{arch, version, state, message}], source),
+       `PUT /api/updates {enabled}` (409 when off in the config), `POST /api/updates/check`
+       (409 when off). Admins only.
+     - **Web:** Settings → About, for admins: "Hearth X is available" with the release name,
+       a link, the notes (folded), how to update, the bridge builds' state, **Check now**, and
+       the daily check's checkbox (disabled when the config switched it off).
+     - **Tests never ask GitHub:** `tests/run.sh` exports `HEARTH_UPDATE_CHECK=false`;
+       `docker_smoke.sh` and `test_install.sh` switch it off too. `HEARTH_TEST_VERSION` stands
+       in for the server's version in the update module (as in the bridge).
+     - **Tests:** suite `updates` (30 checks) with `tests/fakes/fake_releases.py` (GitHub-shaped
+       releases, real tar.gz archives, `SHA256SUMS`, a request log) and three servers it starts
+       itself: off in the config (no request, can't be switched on); a release install 1.2.0
+       (no pre-release or draft offered, x86_64 build fetched and served, aarch64 refused on a
+       wrong checksum, then fetched; a newer 1.2.1 shows the notice with notes and archive steps;
+       no second download; an older fake bridge is offered 1.2.0, one on 1.2.0 isn't; switched
+       off in the app: no notice, no request; admins only); a pre-release install 1.3.0-rc.1
+       (offered rc.2, Docker steps, its own release's builds). Unit tests: pre-release rules,
+       steps per type, the tar reader.
+       `setupgui` +1: the About card says the check is off in the config, checkbox disabled.
+     - **Not done here:** a UI check of the notice itself (the API suite covers its data); the
+       first real check against GitHub happens on your server.
 
 8. **Docs and 1.0 readiness.**
    - The README quick start, `docs/install.md` complete, `docs/development.md` with the

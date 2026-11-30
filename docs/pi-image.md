@@ -96,8 +96,8 @@ also drive that screen (**Drive the screen** in the knob's menu).
 
 ## Updates and power
 
-- **Update:** when the server offers a newer bridge (`tools/publish_bridge.sh`), Settings →
-  Devices shows **Update**. The Pi downloads it, checks it, keeps it on `/data` and restarts
+- **Update:** when the server offers a newer bridge (a server from a release takes it from its
+  release; otherwise `tools/publish_bridge.sh`), Settings → Devices shows **Update**. The Pi downloads it, checks it, keeps it on `/data` and restarts
   with it. A version that fails three starts, or doesn't reach the server within two minutes,
   is replaced by the previous one.
 - **Restart / Shut down** from Settings → Devices.

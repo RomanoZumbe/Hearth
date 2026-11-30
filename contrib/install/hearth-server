@@ -14,6 +14,8 @@ if [ -f /etc/default/hearth ]; then . /etc/default/hearth; fi
 : "${HEARTH_THEMES_DIR:=$HEARTH_DATA/themes}"
 : "${HEARTH_PLUGINS:=$HEARTH_DATA/plugins}"
 : "${HEARTH_BRIDGE_BUILDS:=$HEARTH_DATA/bridge-builds}"
+# for the update notice's steps (Settings → About)
+: "${HEARTH_INSTALL_TYPE:=archive}"
 set +a
 cd "$HEARTH_DATA" || exit 1
 exec /opt/hearth/hearth "$@"

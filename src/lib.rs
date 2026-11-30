@@ -68,6 +68,7 @@ pub mod suggestions;
 pub mod themefile;
 pub mod themes;
 pub mod tls;
+pub mod update;
 pub mod upnp;
 pub mod users;
 pub mod version;
