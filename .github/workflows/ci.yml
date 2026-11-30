@@ -56,6 +56,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Versions agree
         run: tools/check_versions.sh
+      # docs/api.md lists every route, docs/configuration.md every key and HEARTH_* variable
+      - name: API and config docs agree with the code
+        run: |
+          python3 tools/check_api_docs.py
+          python3 tools/check_config_docs.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
