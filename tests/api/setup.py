@@ -73,12 +73,13 @@ code, r, _ = req(f"/api/library/browse?path={BROWSE}")
 check("a root lists its folders, not hidden ones", code == 200 and [d["name"] for d in r["dirs"]] == ["a"] and r["parent"] is None, r)
 code, r, _ = req(f"/api/library/browse?path={BROWSE}/a")
 check("…one level down, with the way back", code == 200 and [d["name"] for d in r["dirs"]] == ["b"] and r["parent"] == BROWSE, r)
-check("nothing outside the roots", req("/api/library/browse?path=/etc")[0] == 403)
+OUTSIDE = os.path.realpath(BASE).replace(os.sep, "/")  # exists, absolute, above the roots
+check("nothing outside the roots", req(f"/api/library/browse?path={OUTSIDE}")[0] == 403)
 check("…not with .. either", req(f"/api/library/browse?path={BROWSE}/a/../../..")[0] == 400)
 check("…and only absolute paths", req("/api/library/browse?path=browse")[0] == 400)
 
 # ---- music folders
-check("a folder outside the roots can't be added", req("/api/library/folders", "PUT", {"path": "/etc"})[0] == 403)
+check("a folder outside the roots can't be added", req("/api/library/folders", "PUT", {"path": OUTSIDE})[0] == 403)
 check("…nor one that doesn't exist", req("/api/library/folders", "PUT", {"path": f"{BROWSE}/nope"})[0] == 400)
 code, r, _ = req("/api/library/folders", "PUT", {"path": MUSIC})
 check("adding a music folder starts a scan", code == 200 and r["added"] is True and r["path"] == os.path.realpath(MUSIC), r)

@@ -34,6 +34,7 @@ if [ -n "${HEARTH_WINDOWS:-}" ]; then
     mkdir -p "$WORK"
     ROOT=$(cygpath -m "$ROOT"); WORK=$(cygpath -m "$WORK"); BIN="$ROOT/target/release/hearth.exe"; SEP=";"
     python3() { python "$@"; } # setup-python has python.exe; a python3 on the PATH may be the Store stub
+    export PYTHONUTF8=1 PYTHONIOENCODING=utf-8 # the tests print "→" and "−"
 fi
 mkdir -p "$WORK/logs"
 cd "$ROOT"
