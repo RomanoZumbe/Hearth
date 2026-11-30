@@ -27,6 +27,7 @@ use crate::playback::DeviceEntry;
 use crate::signal::Step;
 use crate::sink::Sink;
 
+pub mod cdread;
 pub mod cdtools;
 pub mod cpal_audio;
 pub mod evdev;

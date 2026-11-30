@@ -293,6 +293,17 @@ pub fn ar_confidence(entries: &[ArEntry], index: usize, crc: (u32, u32)) -> Opti
 mod tests {
     use super::*;
 
+    /// The native reader (Windows) writes the TOC the way cd-info does; it parses the same.
+    #[test]
+    fn native_reader_toc() {
+        use hearth_core::platform::cdread::{TocEntry, cd_info_text};
+        let t = [TocEntry { number: 1, lsn: 0, audio: true }, TocEntry { number: 2, lsn: 16737, audio: true }, TocEntry { number: 3, lsn: 224850, audio: false }];
+        let toc = parse_cd_info(&cd_info_text(&t, 285012)).unwrap();
+        assert_eq!(toc.tracks, vec![TocTrack { number: 1, lsn: 0, audio: true }, TocTrack { number: 2, lsn: 16737, audio: true }, TocTrack { number: 3, lsn: 224850, audio: false }]);
+        assert_eq!(toc.leadout, 285012);
+        assert_eq!(toc.sectors(2), Some(224850 - 11_400 - 16737), "the last audio track before the data session");
+    }
+
     fn toc(offsets_with_pregap: &[u32], leadout_with_pregap: u32) -> Toc {
         Toc {
             tracks: offsets_with_pregap.iter().enumerate().map(|(i, o)| TocTrack { number: i as u32 + 1, lsn: o - PREGAP, audio: true }).collect(),

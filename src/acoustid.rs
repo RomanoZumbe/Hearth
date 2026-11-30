@@ -122,8 +122,14 @@ pub fn active_for(lib: &Library, input_id: &str) -> bool {
     key(lib).is_some() && fpcalc_available() && !settings(lib).off.iter().any(|x| x == input_id)
 }
 
+/// `HEARTH_FPCALC`, else `fpcalc` next to Hearth's own program (e.g. `fpcalc.exe` put into
+/// Hearth's folder on Windows), else `fpcalc` on the PATH.
 fn fpcalc_path() -> String {
-    std::env::var("HEARTH_FPCALC").unwrap_or_else(|_| "fpcalc".into())
+    if let Ok(p) = std::env::var("HEARTH_FPCALC") {
+        return p;
+    }
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(format!("fpcalc{}", std::env::consts::EXE_SUFFIX)))).filter(|p| p.is_file());
+    beside.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "fpcalc".into())
 }
 
 /// Is Chromaprint's `fpcalc` there? (Checked at most once a minute.)
