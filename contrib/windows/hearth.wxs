@@ -77,10 +77,10 @@
     <SetProperty Id="ServerRemove" Value="&quot;[INSTALLFOLDER]hearth.exe&quot; service uninstall" Before="ServerRemove" Sequence="execute" />
     <CustomAction Id="ServerRemove" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
 
-    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --name &quot;[BRIDGE_NAME]&quot;" Before="BridgeInstall" Sequence="execute" Condition="BRIDGE_NAME AND NOT BRIDGE_SERVER" />
-    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --name &quot;[BRIDGE_NAME]&quot; --server &quot;[BRIDGE_SERVER]&quot;" Before="BridgeInstall" Sequence="execute" Condition="BRIDGE_NAME AND BRIDGE_SERVER" />
-    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install" Before="BridgeInstall" Sequence="execute" Condition="NOT BRIDGE_NAME AND NOT BRIDGE_SERVER" />
-    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --server &quot;[BRIDGE_SERVER]&quot;" Before="BridgeInstall" Sequence="execute" Condition="NOT BRIDGE_NAME AND BRIDGE_SERVER" />
+    <!-- the bridge's flags, only those given -->
+    <SetProperty Id="BRIDGE_NAME_ARG" Value="--name &quot;[BRIDGE_NAME]&quot;" Before="SetBridgeInstall" Sequence="execute" Condition="BRIDGE_NAME" />
+    <SetProperty Id="BRIDGE_SERVER_ARG" Value="--server &quot;[BRIDGE_SERVER]&quot;" Before="SetBridgeInstall" Sequence="execute" Condition="BRIDGE_SERVER" />
+    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install [BRIDGE_NAME_ARG] [BRIDGE_SERVER_ARG]" Before="BridgeInstall" Sequence="execute" />
     <CustomAction Id="BridgeInstall" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="check" />
     <SetProperty Id="BridgeStart" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service start" Before="BridgeStart" Sequence="execute" />
     <CustomAction Id="BridgeStart" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
