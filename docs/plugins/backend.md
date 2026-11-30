@@ -77,6 +77,11 @@ anything below them, or with a query) can be read; everything else is refused:
 | `/api/suggestions` | `suggest` |
 | `/api/plugins/<other>/r/…` (another plugin's routes, GET; never its own) | `plugins.read` |
 
+`plugins::call(method, path, body)` and `plugins::post(path, body)` (`hearth_plugin(method, path,
+json)`, `plugins.read`) call another plugin's routes with GET, POST, PUT or DELETE. Changes only
+work during a route call of an `act_as_caller` backend: then the person asking makes them, with
+their role, as they could from the web app. Never its own routes.
+
 `suggest(&json)` (`hearth_suggest`, `suggest`) files a suggestion into Review → Suggestions:
 `{"kind": "metadata", "target": {"kind": "track"|"album", "ids": [...]}, "changes": {"set":
 {field: value}}, "reason"}` or `{"kind": "correction", "target": {"output"}, "changes": <the

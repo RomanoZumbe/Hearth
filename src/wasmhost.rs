@@ -681,6 +681,7 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_message", 1, &data, hearth_message),
         func("hearth_http", 1, &data, hearth_http),
         func("hearth_get", 1, &data, hearth_get),
+        func("hearth_plugin", 3, &data, hearth_plugin),
         func("hearth_zone", 3, &data, hearth_zone),
         func("hearth_library", 3, &data, hearth_library),
         func("hearth_cover", 1, &data, hearth_cover),
@@ -983,20 +984,30 @@ fn api_answer_as(c: &Ctx, who: &Who, method: axum::http::Method, uri: &str, body
     json!({ "status": status.as_u16(), "body": v }).to_string()
 }
 
+/// Whether this plugin may call `path`, another plugin's route (`/api/plugins/<other>/r/…`,
+/// `plugins.read`, never its own: that would wait on itself). Err: why not.
+fn other_plugin_route(c: &Ctx, path: &str) -> Result<(), String> {
+    let rest = path.strip_prefix("/api/plugins/").unwrap_or("");
+    let other = rest.split('/').next().unwrap_or("");
+    let ok_path = rest.strip_prefix(other).is_some_and(|t| t.starts_with("/r/") || t == "/r") && !path.contains("..") && !path.chars().any(|ch| ch.is_whitespace() || ch.is_control());
+    if !ok_path || other.is_empty() {
+        return Err(format!("error: plugins can't read {path}"));
+    }
+    if other == c.id {
+        return Err("error: a plugin can't call its own routes".into());
+    }
+    if !c.may("plugins.read") {
+        return Err("error: needs the plugins.read permission".into());
+    }
+    Ok(())
+}
+
 host_fn!(hearth_get(data: Ctx; path: String) -> String {
     with_ctx(&data, |c| {
         // another plugin's route (`plugins.read`), as whoever this plugin acts for
-        if let Some(rest) = path.strip_prefix("/api/plugins/") {
-            let other = rest.split('/').next().unwrap_or("");
-            let ok_path = rest.strip_prefix(other).is_some_and(|t| t.starts_with("/r/") || t == "/r") && !path.contains("..") && !path.chars().any(|ch| ch.is_whitespace() || ch.is_control());
-            if !ok_path || other.is_empty() {
-                return format!("error: plugins can't read {path}");
-            }
-            if other == c.id {
-                return "error: a plugin can't call its own routes".into();
-            }
-            if !c.may("plugins.read") {
-                return "error: needs the plugins.read permission".into();
+        if path.starts_with("/api/plugins/") {
+            if let Err(e) = other_plugin_route(c, &path) {
+                return e;
             }
             return api_answer(c, axum::http::Method::GET, &path, None);
         }
@@ -1007,6 +1018,36 @@ host_fn!(hearth_get(data: Ctx; path: String) -> String {
             return format!("error: needs the {perm} permission");
         }
         api_answer(c, axum::http::Method::GET, &path, None)
+    })
+});
+
+// Another plugin's route with any method (`plugins.read`). Changes (POST, PUT, DELETE) only
+// during a route call of an `act_as_caller` backend: then it's the person asking who calls,
+// with their role and rights, as they could from the web app themselves.
+host_fn!(hearth_plugin(data: Ctx; method: String, path: String, body: String) -> String {
+    with_ctx(&data, |c| {
+        if let Err(e) = other_plugin_route(c, &path) {
+            return e;
+        }
+        let m = match method.to_ascii_uppercase().as_str() {
+            "GET" => axum::http::Method::GET,
+            "POST" => axum::http::Method::POST,
+            "PUT" => axum::http::Method::PUT,
+            "DELETE" => axum::http::Method::DELETE,
+            other => return format!("error: plugins can't {other} another plugin's routes"),
+        };
+        if m != axum::http::Method::GET && c.caller_who().is_none() {
+            return "error: changes through another plugin's routes only while acting for a person (act_as_caller)".into();
+        }
+        let body: Option<Value> = if body.trim().is_empty() {
+            None
+        } else {
+            match serde_json::from_str(&body) {
+                Ok(v) => Some(v),
+                Err(_) => return "error: the body isn't JSON".into(),
+            }
+        };
+        api_answer(c, m, &path, body.as_ref())
     })
 });
 

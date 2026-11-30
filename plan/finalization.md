@@ -191,8 +191,10 @@ Plans built after this one was written append their checks here, and phase 1 fol
     no AI service) for initialize, notifications, ping, GET → 405, batches and parse errors,
     resources, prompts, every tool with valid and invalid input, suggestions changing nothing
     until accepted, group switches, the AI volume cap, the rate limit, tokens and acting as
-    the person (their playlist, a listener's refusal, zone limits, "via <client>"), and the
-    `hearth mcp-stdio` proxy round trip. Silent virtual speakers only.
+    the person (their playlist, a listener's refusal, zone limits, "via <client>"), the
+    `hearth mcp-stdio` proxy round trip, and `start_radio` (with `plugins/mixes` built too:
+    offered only while Mixes is on, a radio started on the silent zone and followed by Mixes,
+    a listener refused with nothing changed). Silent virtual speakers only.
 - **Manual (yours):**
   1. Install and switch on the AI tools plugin; Settings → AI tools → connect Claude Desktop
      or Claude Code (or another MCP client) with the shown setup.
@@ -202,6 +204,9 @@ Plans built after this one was written append their checks here, and phase 1 fol
      accept one and reject one; undo the accepted one in Settings → Change log.
   5. If you use Home Assistant Assist: add the MCP integration with the address and
      `?key=<token>`, and ask Assist by voice to play something.
+  6. With the Mixes plugin on, ask it to "start a radio like <an artist> in <a room>"; check
+     that it keeps adding tracks (Now Playing shows More / Less like this). Switch Mixes off
+     and check the tool is gone after reconnecting.
 
 #### Automatic playlists: For You and the Mixes plugin
 - **Automated:**

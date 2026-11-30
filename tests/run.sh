@@ -500,10 +500,12 @@ suite_wasmhooks() {
     run python3 tests/api/wasmhooks.py "$WORK/music/$lib" "$data"
 }
 suite_mcp() {
-    if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/mcp > "$WORK/logs/mcp-build.log" 2>&1; then
-        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/mcp-build.log"; return
+    # with the Mixes plugin next to it (off at first), for start_radio
+    if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/mcp plugins/mixes > "$WORK/logs/mcp-build.log" 2>&1; then
+        FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugins failed, see %s\n' "$SUITE" "$WORK/logs/mcp-build.log"; return
     fi
-    d="$WORK/plugins-mcp-$$"; mkdir -p "$d/mcp"; cp -r "$ROOT/plugins/mcp/plugin.toml" "$ROOT/plugins/mcp/plugin.wasm" "$ROOT/plugins/mcp/web" "$d/mcp/"
+    d="$WORK/plugins-mcp-$$"; mkdir -p "$d/mcp" "$d/mixes"; cp -r "$ROOT/plugins/mcp/plugin.toml" "$ROOT/plugins/mcp/plugin.wasm" "$ROOT/plugins/mcp/web" "$d/mcp/"
+    cp -r "$ROOT/plugins/mixes/plugin.toml" "$ROOT/plugins/mixes/plugin.wasm" "$ROOT/plugins/mixes/web" "$ROOT/plugins/mixes/migrations" "$d/mixes/"
     lib="mcp-$$"; cp -r "$WORK/music/basic" "$WORK/music/$lib"; data="$WORK/mcp-data-$$"; mkdir -p "$data"
     server "$lib" "null_outputs = 1" "rescan_minutes = 0" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
     run python3 tests/api/mcp.py "$BIN"

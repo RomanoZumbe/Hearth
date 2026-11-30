@@ -1,7 +1,8 @@
 # Plan: AI through MCP (Hearth as an MCP server plugin)
 
-Status: **phases 1–5 done** (2026-11-29). See "Done, as built" at the end. Open: `start_radio`
-(TODO below), linked-app pairing as a login alternative, a UI test for Settings → AI tools.
+Status: **phases 1–5 done** (2026-11-29); `start_radio` added (2026-11-30). See "Done, as
+built" at the end. Open: linked-app pairing as a login alternative, a UI test for Settings → AI
+tools.
 
 ## Context
 From your list of ideas (cluster D), AI integration:
@@ -84,9 +85,8 @@ From your list of ideas (cluster D), AI integration:
   - `control` (play, pause, next, previous, seek, shuffle, repeat);
   - `set_volume` (relative or absolute, within zone limits);
   - `group_zones`, `ungroup`;
-  - `start_radio` (from track, album or artist, once the auto-playlists plan's radio exists);
-    **TODO:** not built. The Mixes plugin's radio route wasn't on main when this was built;
-    add the tool (a `plugins.read`-style call to the Mixes route, as the person) once it is;
+  - `start_radio` (from track, album or artist, through the Mixes plugin's radio; only
+    offered while that plugin is on);
   - `announce` (text → spoken on a zone, only if a TTS source exists; otherwise the tool
     isn't offered).
 - **Library and search** (`library.read`):
@@ -280,3 +280,26 @@ From your list of ideas (cluster D), AI integration:
   headers, new reads), docs index.
 - Tests: `tests/fakes/mcp_client.py`, suite `mcp` (Docker, builds the plugin), suite
   `suggestions`. No AI service is called; one silent virtual speaker.
+
+**`start_radio` (2026-11-30):**
+- **Through the Mixes plugin's routes, as the person:** `GET /radio/seed` for the first batch
+  (the existing `plugins.read` read), the queue replaced through `hearth_zone` (zone limits,
+  party mode), then `POST /radio/follow` so Mixes keeps it topped up. The same steps as Hearth's
+  own `/api/foryou/plugins/mixes/radio-…/play`.
+- **Core:** a new host function `hearth_plugin(method, path, body)` (SDK `plugins::call`,
+  `plugins::post`) under the same `plugins.read` permission (no new permission, so nobody has
+  to approve the AI tools plugin again). GET works anywhere; POST, PUT and DELETE only during a
+  route call of an `act_as_caller` backend, so it's always the person asking, with their role.
+  The permission's text now says "use" instead of "read".
+- **Offered only when the Mixes plugin answers this person** (on, and allowed for their role):
+  `GET /radio/-` is asked once per request. Off or not installed: not in `tools/list`, and a
+  call says the tool is unknown or switched off. Part of the listening and control group.
+- **Arguments:** `zone` and exactly one of `track_id`, `album_id`, `artist_id`. It always
+  replaces the queue (a radio follows only a replaced queue).
+- **Roles:** Mixes keeps a radio going only for users and admins, so the tool refuses other
+  roles before anything changes ("use play instead"). In party mode the first batch becomes a
+  request and the radio doesn't follow, as in the web app.
+- **Tests:** suite `mcp` now builds `plugins/mixes` too: not offered while Mixes is off; on, a
+  radio from a track (queue starts with it, Mixes follows the zone with that seed) and from an
+  album; exactly one seed; a user's radio; a listener allowed to use both plugins is refused
+  and nothing changes; Mixes switched off, the tool is gone again.
