@@ -105,7 +105,7 @@ impl Settings {
              );",
         )?;
         // Columns added after the first release; "duplicate column" errors are expected.
-        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER", "device_volume INTEGER"] {
+        for col in ["vol_min INTEGER", "vol_max INTEGER", "latency_ms INTEGER", "sync_offset_ms INTEGER", "device_volume INTEGER", "exclusive INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE output_settings ADD COLUMN {col}"), []);
         }
         crate::users::create_tables(&conn)?;
@@ -432,6 +432,16 @@ impl Settings {
     /// means yes).
     pub fn output_device_volume(&self, id: &str) -> Option<bool> {
         self.conn.lock().query_row("SELECT device_volume FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<bool>>(0)).ok().flatten()
+    }
+
+    /// Whether a card that can be opened exclusively should be (`None`: not chosen, no).
+    pub fn output_exclusive(&self, id: &str) -> bool {
+        self.conn.lock().query_row("SELECT exclusive FROM output_settings WHERE id = ?1", [id], |r| r.get::<_, Option<bool>>(0)).ok().flatten().unwrap_or(false)
+    }
+
+    pub fn set_output_exclusive(&self, id: &str, on: bool) -> Result<()> {
+        self.conn.lock().execute("INSERT INTO output_settings(id, exclusive) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET exclusive = excluded.exclusive", params![id, on])?;
+        Ok(())
     }
 
     pub fn set_output_device_volume(&self, id: &str, on: bool) -> Result<()> {

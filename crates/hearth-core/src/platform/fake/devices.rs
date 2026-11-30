@@ -17,11 +17,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
+use crate::clock::RefClock;
 use crate::devices::{InputDevice, is_virtual};
 use crate::mixer::Level;
-use crate::platform::{AudioDevices, Mixer, VolumeControl};
-use crate::playback::DeviceEntry;
+use crate::platform::{AudioDevices, Mixer, OutputMode, OutputOpener, VolumeControl};
+use crate::playback::{DeviceEntry, LocalSink, Negotiated, PullDevice};
 use crate::signal::Step;
+use crate::sink::Sink;
 
 #[derive(Deserialize, Default)]
 pub(crate) struct FakeFile {
@@ -37,6 +39,9 @@ pub(crate) struct FakeOutput {
     pub name: String,
     #[serde(default)]
     pub mixer: Option<String>,
+    /// The card has an exclusive mode (as on Windows): a paced, silent pulling device.
+    #[serde(default)]
+    pub exclusive: bool,
 }
 
 /// An unreadable file counts as empty (it may be half-written while a test rewrites it; the
@@ -67,6 +72,52 @@ impl AudioDevices for FakeDevices {
 
     fn direct(&self, _id: &str) -> bool {
         false
+    }
+}
+
+/// Opens fake cards; those marked `"exclusive"` can be opened in exclusive mode.
+pub struct FakeOutputs(pub PathBuf);
+
+impl OutputOpener for FakeOutputs {
+    fn open(&self, id: &str, clock: RefClock, mode: OutputMode) -> Box<dyn Sink> {
+        if mode == OutputMode::Exclusive && self.exclusive_available(id) {
+            return Box::new(LocalSink::with_device(id.to_string(), clock, Arc::new(FakeExclusive)));
+        }
+        Box::new(LocalSink::new(id.to_string(), clock))
+    }
+
+    fn exclusive_available(&self, id: &str) -> bool {
+        read(&self.0).outputs.iter().any(|o| o.id == id && o.exclusive)
+    }
+}
+
+/// A fake exclusive-mode card: takes every format unchanged, pulls in real time, discards.
+struct FakeExclusive;
+
+impl PullDevice for FakeExclusive {
+    fn negotiate(&self, _id: &str, want: crate::format::Format) -> Result<Negotiated> {
+        Ok(Negotiated {
+            format: want,
+            bits: Some(24),
+            run: Box::new(move |mut pull, stop, ready| {
+                let _ = ready.send(Ok(()));
+                let start = std::time::Instant::now();
+                let mut done = 0u64;
+                let mut buf = vec![0f32; want.rate as usize / 100 * want.channels as usize];
+                while stop.try_recv().is_err() {
+                    let due = (start.elapsed().as_secs_f64() * want.rate as f64) as u64;
+                    while done + (buf.len() / want.channels as usize) as u64 <= due {
+                        pull.fill(&mut buf, 10_000_000);
+                        done += (buf.len() / want.channels as usize) as u64;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }),
+        })
+    }
+
+    fn route_step(&self, bit_perfect: bool) -> Step {
+        Step::new("mixer", None, if bit_perfect { "bit-perfect (exclusive)" } else { "Exclusive" }).detail("test device in exclusive mode, silent")
     }
 }
 

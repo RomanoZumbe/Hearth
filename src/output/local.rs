@@ -13,15 +13,44 @@ pub fn output_id(dev_id: &str) -> String {
     format!("local:{dev_id}")
 }
 
+/// Cards opened in exclusive mode (by device id).
+fn exclusive_cards() -> &'static parking_lot::Mutex<std::collections::HashSet<String>> {
+    static X: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    X.get_or_init(Default::default)
+}
+
 /// The output for one sound card.
 pub fn output(d: &DeviceEntry) -> Arc<Output> {
+    use hearth_core::platform::{self, OutputMode};
     let dev_id = d.id.clone();
-    Output::new(
+    let o = Output::new(
         output_id(&d.id),
         d.name.clone(),
         OutputKind::Local,
-        Box::new(move || Ok(hearth_core::platform::current().outputs.open(&dev_id, clock::local(), hearth_core::platform::OutputMode::Shared))),
-    )
+        Box::new(move || {
+            let mode = if exclusive_cards().lock().contains(&dev_id) { OutputMode::Exclusive } else { OutputMode::Shared };
+            Ok(platform::current().outputs.open(&dev_id, clock::local(), mode))
+        }),
+    );
+    if platform::current().outputs.exclusive_available(&d.id) {
+        o.set_exclusive(Some(false));
+    }
+    o
+}
+
+/// Open the card exclusively (bit-perfect; other apps can't use it while Hearth plays) or
+/// shared, from the next time it opens. Cards without an exclusive mode stay as they are.
+pub fn setup_exclusive(o: &Arc<Output>, on: bool) {
+    let Some(dev) = o.id.strip_prefix("local:") else { return };
+    if o.exclusive().is_none() {
+        return;
+    }
+    if on {
+        exclusive_cards().lock().insert(dev.to_string());
+    } else {
+        exclusive_cards().lock().remove(dev);
+    }
+    o.set_exclusive(Some(on));
 }
 
 /// Sound cards present now (virtual ones with `HEARTH_FAKE_DEVICES`).

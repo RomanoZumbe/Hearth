@@ -1,14 +1,17 @@
-//! Windows: WASAPI through cpal, the computer's names and folders, drive letters and ACLs.
+//! Windows: WASAPI through cpal (shared mode) and Hearth's own exclusive-mode sink, the
+//! endpoint volume, loopback capture, the computer's names and folders, drive letters and ACLs.
 //! The Pi-only parts (buttons, the backlight) aren't offered.
 
 mod audio;
-#[allow(dead_code)]
 mod com;
+mod exclusive;
+mod loopback;
 mod system;
+mod volume;
 
 use super::Platform;
-use super::cpal_audio::{CpalDevices, CpalOutputs};
-use super::none::{NoCd, NoDisplay, NoInputEvents, NoNowPlaying, NoSystemSound, NoVolume};
+use super::cpal_audio::CpalDevices;
+use super::none::{NoCd, NoDisplay, NoInputEvents, NoNowPlaying};
 use super::serial::UsbSerial;
 
 fn never() -> bool {
@@ -25,9 +28,9 @@ impl super::Service for Console {
 pub fn platform() -> Platform {
     Platform {
         audio: Box::new(CpalDevices(audio::WasapiNaming)),
-        outputs: Box::new(CpalOutputs),
-        volume: Box::new(NoVolume),
-        system_sound: Box::new(NoSystemSound("Windows audio capture")),
+        outputs: Box::new(audio::WasapiOutputs),
+        volume: Box::new(volume::EndpointVolume),
+        system_sound: Box::new(loopback::Loopback),
         now_playing: Box::new(NoNowPlaying),
         cd: Box::new(NoCd),
         serial: Box::new(UsbSerial { prefixes: &[], can_list: never }),

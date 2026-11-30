@@ -129,6 +129,7 @@ async fn main() -> Result<()> {
     for e in zones.output_entries().into_iter().filter(|e| e.info.kind == output::OutputKind::Local) {
         if let Some(o) = zones.output(&e.info.id) {
             output::local::setup_volume(&o, settings.output_device_volume(&o.id) != Some(false));
+            output::local::setup_exclusive(&o, settings.output_exclusive(&o.id));
         }
     }
     if cfg.local_outputs || cfg.inputs {
@@ -138,6 +139,7 @@ async fn main() -> Result<()> {
             for d in &c.added_outputs {
                 let o = output::local::output(d);
                 output::local::setup_volume(&o, settings.output_device_volume(&o.id) != Some(false));
+                output::local::setup_exclusive(&o, settings.output_exclusive(&o.id));
                 zones.add_output(o);
             }
             for id in &c.removed_outputs {

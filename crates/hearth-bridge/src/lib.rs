@@ -219,15 +219,16 @@ fn listing(sh: &Shared, max_rates: &mut HashMap<String, u32>) -> (proto::Devices
     let opts = &sh.opts;
     let mut rate = |dev: &str| *max_rates.entry(dev.to_string()).or_insert_with(|| playback::max_rate(dev));
     let control = |dev: &str| sh.mixers.lock().entry(dev.to_string()).or_insert_with(|| mixer::find(dev)).as_ref().map(|m| m.describe());
+    let exclusive = |dev: &str| platform::current().outputs.exclusive_available(dev);
     let outputs: Vec<proto::OutputDevice> = match &opts.single {
         Some(dev) => {
             let name = devices::outputs(true).into_iter().find(|d| &d.id == dev).map(|d| d.name).unwrap_or_else(|| dev.clone());
-            vec![proto::OutputDevice { dev: dev.clone(), name, max_rate: rate(dev), volume_control: control(dev) }]
+            vec![proto::OutputDevice { dev: dev.clone(), name, max_rate: rate(dev), volume_control: control(dev), exclusive: exclusive(dev) }]
         }
         None => devices::outputs(opts.all_devices)
             .into_iter()
             .filter(|d| sh.allowed(&d.id))
-            .map(|d| proto::OutputDevice { max_rate: rate(&d.id), volume_control: control(&d.id), dev: d.id, name: d.name })
+            .map(|d| proto::OutputDevice { max_rate: rate(&d.id), volume_control: control(&d.id), exclusive: exclusive(&d.id), dev: d.id, name: d.name })
             .collect(),
     };
     let mut inputs = Vec::new();
@@ -514,6 +515,8 @@ struct CardHandle {
     stop: Arc<AtomicBool>,
     stream: Arc<Mutex<Option<TcpStream>>>,
     format: Option<String>,
+    /// Opened in exclusive mode.
+    exclusive: bool,
     /// The format the card's thread asks for when it (re)connects.
     reconnect_format: Arc<Mutex<Option<String>>>,
 }
@@ -536,8 +539,9 @@ fn apply_config(sh: &Arc<Shared>, cfg: proto::BridgeConfig) {
         for dev in &listed {
             let want = cfg.outputs.get(dev).filter(|c| c.enabled);
             let format = want.and_then(|c| c.format.clone()).or_else(|| sh.opts.format.clone());
+            let exclusive = want.is_some_and(|c| c.exclusive) && platform::current().outputs.exclusive_available(dev);
             match (want, cards.get_mut(dev)) {
-                (Some(_), Some(h)) if !h.stop.load(Ordering::SeqCst) => {
+                (Some(_), Some(h)) if !h.stop.load(Ordering::SeqCst) && h.exclusive == exclusive => {
                     // The server switches a playing card's format itself; a later reconnect
                     // asks for the new one.
                     if h.format != format {
@@ -550,8 +554,8 @@ fn apply_config(sh: &Arc<Shared>, cfg: proto::BridgeConfig) {
                     if let Some(h) = existing {
                         h.stop();
                     }
-                    tracing::info!("card on: {dev}{}", format.as_deref().map(|f| format!(" ({f})")).unwrap_or_default());
-                    let h = start_card(sh.clone(), dev.clone(), format);
+                    tracing::info!("card on: {dev}{}{}", format.as_deref().map(|f| format!(" ({f})")).unwrap_or_default(), if exclusive { ", exclusive" } else { "" });
+                    let h = start_card(sh.clone(), dev.clone(), format, exclusive);
                     cards.insert(dev.clone(), h);
                 }
                 (None, Some(_)) => {
@@ -607,17 +611,17 @@ fn apply_volume(sh: &Arc<Shared>, cfg: &proto::BridgeConfig, listed: &[String]) 
     }
 }
 
-fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>) -> CardHandle {
+fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>, exclusive: bool) -> CardHandle {
     let stop = Arc::new(AtomicBool::new(false));
     let stream = Arc::new(Mutex::new(None));
     let reconnect_format = Arc::new(Mutex::new(format.clone()));
-    let h = CardHandle { stop: stop.clone(), stream: stream.clone(), format, reconnect_format: reconnect_format.clone() };
+    let h = CardHandle { stop: stop.clone(), stream: stream.clone(), format, exclusive, reconnect_format: reconnect_format.clone() };
     let _ = std::thread::Builder::new().name(format!("card-{dev}")).spawn(move || {
         let max_rate = sh.sent.lock().outputs.iter().find(|o| o.dev == dev).map(|o| o.max_rate).unwrap_or(0);
         let mut backoff = Duration::from_millis(300);
         while !stop.load(Ordering::SeqCst) && sh.running.load(Ordering::Relaxed) {
             let format = reconnect_format.lock().clone();
-            match card_session(&sh, &dev, format.as_deref(), max_rate, &stop, &stream) {
+            match card_session(&sh, &dev, format.as_deref(), exclusive, max_rate, &stop, &stream) {
                 Ok(()) => backoff = Duration::from_millis(300),
                 Err(e) => {
                     if !stop.load(Ordering::SeqCst) {
@@ -639,7 +643,7 @@ fn start_card(sh: Arc<Shared>, dev: String, format: Option<String>) -> CardHandl
 }
 
 /// One card connection: play what the server sends, in sync, until it closes.
-fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32, stop: &AtomicBool, slot: &Mutex<Option<TcpStream>>) -> Result<()> {
+fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, exclusive: bool, max_rate: u32, stop: &AtomicBool, slot: &Mutex<Option<TcpStream>>) -> Result<()> {
     let stream = client::connect(sh.addr)?;
     *slot.lock() = Some(stream.try_clone()?);
     if stop.load(Ordering::SeqCst) {
@@ -665,7 +669,8 @@ fn card_session(sh: &Arc<Shared>, dev: &str, format: Option<&str>, max_rate: u32
     };
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
     proto::write_msg(&mut *writer.lock(), &Msg::Hello(hello))?;
-    let sink = Arc::new(Mutex::new(platform::current().outputs.open(dev, clock::with_offset(sh.offset.clone()), OutputMode::Shared)));
+    let mode = if exclusive { OutputMode::Exclusive } else { OutputMode::Shared };
+    let sink = Arc::new(Mutex::new(platform::current().outputs.open(dev, clock::with_offset(sh.offset.clone()), mode)));
     let alive = Arc::new(AtomicBool::new(true));
     // Keepalive and playback health every 2 s (card connections don't do time sync).
     {

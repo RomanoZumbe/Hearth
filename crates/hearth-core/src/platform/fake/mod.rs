@@ -28,7 +28,8 @@ pub fn apply(p: &mut Platform) {
     if let Some(f) = std::env::var_os("HEARTH_FAKE_DEVICES") {
         let file = PathBuf::from(f);
         p.audio = Box::new(devices::FakeDevices(file.clone()));
-        p.volume = Box::new(devices::FakeVolume(file));
+        p.volume = Box::new(devices::FakeVolume(file.clone()));
+        p.outputs = Box::new(devices::FakeOutputs(file));
         p.faked_devices = true;
     }
     if let Ok(cmd) = std::env::var("HEARTH_CAPTURE_CMD") {

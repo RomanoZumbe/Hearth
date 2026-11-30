@@ -87,6 +87,37 @@ pub struct LocalSink {
     end_at: i64,
     /// Integer sample format of the open device stream (None: float).
     out_bits: Option<u16>,
+    /// A device that pulls audio itself (Windows' exclusive mode) instead of a cpal stream.
+    pull: Option<Arc<dyn PullDevice>>,
+}
+
+/// The real-time side of a card that pulls audio on a thread of its own: fills its buffers
+/// with what should be heard `latency_ns` from now (the same code as cpal's callback).
+pub struct Pull(CallbackCtx);
+
+impl Pull {
+    pub fn fill(&mut self, data: &mut [f32], latency_ns: i64) {
+        self.0.fill::<f32>(data, latency_ns)
+    }
+}
+
+/// A card opened for a format: what it runs at and the loop that feeds it (run on a thread
+/// the sink owns; it says on `ready` whether the card started and returns when `stop` gets a
+/// message).
+pub struct Negotiated {
+    pub format: Format,
+    /// Bits per sample at the card (`None`: float).
+    pub bits: Option<u16>,
+    #[allow(clippy::type_complexity)]
+    pub run: Box<dyn FnOnce(Pull, crossbeam_channel::Receiver<()>, Sender<Result<()>>) + Send>,
+}
+
+/// A card that pulls audio itself (a platform's own output, like WASAPI exclusive mode).
+pub trait PullDevice: Send + Sync {
+    /// Pick the card's format for `want` (unchanged where it can).
+    fn negotiate(&self, id: &str, want: Format) -> Result<Negotiated>;
+    /// How the card is reached, for the signal path.
+    fn route_step(&self, bit_perfect: bool) -> crate::signal::Step;
 }
 
 impl LocalSink {
@@ -113,7 +144,39 @@ impl LocalSink {
             mapped: Vec::new(),
             end_at: 0,
             out_bits: None,
+            pull: None,
         }
+    }
+
+    /// A card opened by a [`PullDevice`] of the platform's.
+    pub fn with_device(device_id: String, clock: RefClock, dev: Arc<dyn PullDevice>) -> Self {
+        Self { pull: Some(dev), ..Self::new(device_id, clock) }
+    }
+
+    fn open_pull(&mut self, want: Format, device: Arc<dyn PullDevice>) -> Result<()> {
+        let n = device.negotiate(&self.device_id, want)?;
+        let dev = n.format;
+        if dev.channels as usize > MAX_CHANNELS {
+            return Err(anyhow!("too many channels: {}", dev.channels));
+        }
+        if dev != want {
+            tracing::info!("{}: {want:?} not supported, using {dev:?}", self.device_id);
+        }
+        let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
+        let (producer, consumer) = RingBuffer::<f32>::new(cap);
+        self.shared.rate.store(dev.rate, Ordering::Relaxed);
+        let pull = Pull(CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev));
+        let (stop_tx, stop_rx) = bounded::<()>(1);
+        let (ready_tx, ready_rx) = bounded::<Result<()>>(1);
+        let run = n.run;
+        let thread = std::thread::Builder::new().name(format!("out-{}", self.device_id)).spawn(move || run(pull, stop_rx, ready_tx))?;
+        ready_rx.recv().map_err(|_| anyhow!("output thread died"))??;
+        self.stream = Some(Stream { stop: stop_tx, thread: Some(thread) });
+        self.producer = Some(producer);
+        self.dev = Some(dev);
+        self.out_bits = n.bits;
+        self.resampler = (dev.rate != want.rate).then(|| Linear::new(want.rate, dev.rate, dev.channels as usize));
+        Ok(())
     }
 
     /// A silent device that pulls audio at exactly real-time speed with a fixed 20 ms output
@@ -157,6 +220,9 @@ impl LocalSink {
         self.producer = None;
         self.shared.anchor.store(UNSET, Ordering::SeqCst);
         self.shared.flush.store(false, Ordering::SeqCst);
+        if let Some(p) = self.pull.clone() {
+            return self.open_pull(want, p);
+        }
         if crate::devices::is_virtual(&self.device_id) {
             return self.open_virtual(want);
         }
@@ -498,7 +564,9 @@ impl Sink for LocalSink {
                 v.push(resample_step(src.rate, dev.rate));
             }
         }
-        if crate::devices::is_virtual(&self.device_id) {
+        if let Some(p) = &self.pull {
+            v.push(p.route_step(self.bit_perfect()));
+        } else if crate::devices::is_virtual(&self.device_id) {
             v.push(Step::new("mixer", None, "Virtual device").detail("silent test device, paced like a sound card"));
         } else {
             v.push(crate::platform::current().audio.route_step(&self.device_id));
@@ -527,5 +595,61 @@ impl Sink for LocalSink {
             device_bits: if open { self.out_bits } else { None },
             bit_perfect: open.then(|| self.bit_perfect()),
         }
+    }
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    /// A card that takes only 96 kHz stereo, 24-bit, and counts the non-silent samples it
+    /// pulled (paced like a card: 10 ms at a time).
+    struct FakeCard(Arc<AtomicU64>);
+
+    impl PullDevice for FakeCard {
+        fn negotiate(&self, _id: &str, want: Format) -> Result<Negotiated> {
+            let heard = self.0.clone();
+            let format = Format { rate: 96_000, channels: want.channels };
+            Ok(Negotiated {
+                format,
+                bits: Some(24),
+                run: Box::new(move |mut pull, stop, ready| {
+                    let _ = ready.send(Ok(()));
+                    let mut buf = vec![0f32; 960 * format.channels as usize];
+                    while stop.try_recv().is_err() {
+                        pull.fill(&mut buf, 5_000_000);
+                        heard.fetch_add(buf.iter().filter(|s| **s != 0.0).count() as u64, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }),
+            })
+        }
+
+        fn route_step(&self, bit_perfect: bool) -> crate::signal::Step {
+            crate::signal::Step::new("mixer", None, if bit_perfect { "bit-perfect (exclusive)" } else { "exclusive" })
+        }
+    }
+
+    #[test]
+    fn a_pulling_card_plays_and_resamples() {
+        let heard = Arc::new(AtomicU64::new(0));
+        let mut s = LocalSink::with_device("card".into(), clock::local(), Arc::new(FakeCard(heard.clone())));
+        s.configure(Format { rate: 48_000, channels: 2 }).unwrap();
+        let start = clock::now_ns() + 50_000_000;
+        let tone: Vec<f32> = (0..9600).map(|i| if i % 2 == 0 { 0.25 } else { -0.25 }).collect();
+        for k in 0..5 {
+            s.write(start + k * 100_000_000, &tone).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(heard.load(Ordering::Relaxed) > 10_000, "the card pulled the audio: {}", heard.load(Ordering::Relaxed));
+        let st = s.stats();
+        assert_eq!((st.device_rate, st.device_bits, st.bit_perfect), (Some(96_000), Some(24), Some(false)), "48 kHz resampled to the card's 96 kHz");
+        let steps = s.signal_steps();
+        assert!(steps.iter().any(|x| x.label == "exclusive") && steps.iter().any(|x| x.kind == "resample"), "{steps:?}");
+        s.flush();
+        s.configure(Format { rate: 96_000, channels: 2 }).unwrap();
+        assert!(s.bit_perfect());
+        assert!(s.signal_steps().iter().any(|x| x.label == "bit-perfect (exclusive)"));
     }
 }

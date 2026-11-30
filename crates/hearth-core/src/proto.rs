@@ -427,6 +427,9 @@ pub struct OutputDevice {
     /// The card's own volume control, if any ("card mixer “PCM”", "system volume (PipeWire)").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_control: Option<String>,
+    /// The card can be opened in an exclusive mode of its own (Windows: WASAPI exclusive).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exclusive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -463,6 +466,9 @@ pub struct OutputConfig {
     /// applies [`Msg::Volume`]); otherwise the bridge leaves the mixer alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub device_volume: bool,
+    /// Open the card in exclusive mode (bit-perfect; other apps can't use it meanwhile).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exclusive: bool,
 }
 
 /// A card's mixer level (message 21), 0–100.
@@ -1129,11 +1135,11 @@ mod tests {
     #[test]
     fn bridge_messages() {
         let devices = Devices {
-            outputs: vec![OutputDevice { dev: "alsa:hw:CARD=0,DEV=0".into(), name: "USB DAC".into(), max_rate: 192000, volume_control: Some("card mixer “PCM”".into()) }],
+            outputs: vec![OutputDevice { dev: "alsa:hw:CARD=0,DEV=0".into(), name: "USB DAC".into(), max_rate: 192000, volume_control: Some("card mixer “PCM”".into()), exclusive: true }],
             inputs: vec![InputDevice { dev: "system".into(), name: "System sound".into(), kind: "system".into(), rate: 48000, channels: 2, bits: Some(16) }],
         };
         let mut cfg = BridgeConfig::default();
-        cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()), device_volume: true });
+        cfg.outputs.insert("alsa:hw:CARD=0,DEV=0".into(), OutputConfig { enabled: true, format: Some("flac".into()), device_volume: true, exclusive: true });
         cfg.inputs.insert("system".into(), InputConfig { enabled: false });
         cfg.display = Some(DisplayConfig { on: true, rotate: Some(90), brightness: Some(40), sleep_minutes: 5 });
         // Older bridges' configs (no display part) and older servers' (no display) still parse.

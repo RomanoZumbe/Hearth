@@ -77,9 +77,9 @@ pub enum OutputMode {
 /// Opens a [`Sink`] for a card.
 pub trait OutputOpener: Send + Sync {
     fn open(&self, id: &str, clock: RefClock, mode: OutputMode) -> Box<dyn Sink>;
-    /// Whether [`OutputMode::Exclusive`] is a mode of its own here (on Linux, `hw:` devices are
-    /// always exclusive and the rest always shared).
-    fn exclusive_available(&self) -> bool {
+    /// Whether the card has [`OutputMode::Exclusive`] as a mode of its own (on Linux, `hw:`
+    /// devices are always exclusive and the rest always shared).
+    fn exclusive_available(&self, _id: &str) -> bool {
         false
     }
 }

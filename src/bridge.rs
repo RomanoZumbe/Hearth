@@ -314,7 +314,10 @@ fn config_for(r: &Registry, key: &str) -> proto::BridgeConfig {
     if let Some(on) = r.online.get(key) {
         for o in &on.devices.outputs {
             let d = saved.outputs.get(&o.dev);
-            cfg.outputs.insert(o.dev.clone(), proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()), device_volume: use_device_volume(r, key, o) });
+            cfg.outputs.insert(
+                o.dev.clone(),
+                proto::OutputConfig { enabled: output_enabled(d), format: d.and_then(|d| d.format.clone()), device_volume: use_device_volume(r, key, o), exclusive: use_exclusive(r, key, o) },
+            );
         }
         for i in &on.devices.inputs {
             cfg.inputs.insert(i.dev.clone(), proto::InputConfig { enabled: input_enabled(saved.inputs.get(&i.dev), &i.kind) });
@@ -326,6 +329,11 @@ fn config_for(r: &Registry, key: &str) -> proto::BridgeConfig {
         }
     }
     cfg
+}
+
+/// Whether a card is opened exclusively: it can be, and that was chosen.
+fn use_exclusive(r: &Registry, key: &str, o: &proto::OutputDevice) -> bool {
+    o.exclusive && r.settings.output_exclusive(&output_id(key, &o.dev))
 }
 
 /// Whether a card's own volume control is used for Hearth's volume: it has one, and it isn't
@@ -789,6 +797,7 @@ pub fn list(zones: &ZoneManager, server_name: &str) -> Vec<Value> {
                         "max_rate": o.max_rate, "enabled": output_enabled(d), "format": d.and_then(|d| d.format.clone()).unwrap_or_else(|| "f32".into()),
                         "output_id": oid, "connected": on.cards.contains_key(&o.dev),
                         "volume_control": o.volume_control, "device_volume": use_device_volume(r, key, o),
+                        "exclusive_available": o.exclusive, "exclusive": use_exclusive(r, key, o),
                     })
                 })
                 .collect(),
@@ -891,6 +900,8 @@ pub struct DevicePatch {
     pub format: Option<String>,
     /// Cards: Hearth's volume moves the card's own volume control (else software volume).
     pub device_volume: Option<bool>,
+    /// Cards that can be: opened in exclusive mode (bit-perfect, the card for Hearth alone).
+    pub exclusive: Option<bool>,
     /// "output" (a card) or "input". Needed when both have the same id, which ALSA does for
     /// duplex devices such as `alsa:default`; without it a card is meant if there is one.
     pub kind: Option<String>,
@@ -924,8 +935,16 @@ pub fn set_device(zones: &ZoneManager, key: &str, dev: &str, p: DevicePatch) -> 
         if !is_output && !is_input {
             bail!("no such device: {dev}");
         }
-        if is_input && (p.format.is_some() || p.device_volume.is_some()) {
-            bail!("inputs have no format or volume setting");
+        if is_input && (p.format.is_some() || p.device_volume.is_some() || p.exclusive.is_some()) {
+            bail!("inputs have no format, volume or exclusive setting");
+        }
+        if let Some(x) = p.exclusive {
+            let card = on.devices.outputs.iter().find(|o| o.dev == dev).expect("is_output");
+            if x && !card.exclusive {
+                bail!("{dev} can't be opened exclusively on that bridge");
+            }
+            // the bridge reopens the card in the new mode (push_config below)
+            r.settings.set_output_exclusive(&output_id(key, dev), x)?;
         }
         if let Some(dv) = p.device_volume {
             let card = on.devices.outputs.iter().find(|o| o.dev == dev).expect("is_output");
@@ -987,8 +1006,8 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
     let input = crate::inputs::entries().into_iter().find(|i| i.device_id == dev);
     if wants_input(p.kind.as_deref(), output.is_some(), input.is_some())? {
         let i = input.ok_or_else(|| anyhow!("no such device: {dev}"))?;
-        if p.device_volume.is_some() {
-            bail!("inputs have no volume setting");
+        if p.device_volume.is_some() || p.exclusive.is_some() {
+            bail!("inputs have no volume or exclusive setting");
         }
         if let Some(e) = p.enabled {
             crate::inputs::set_enabled(&i.id, e)?;
@@ -1005,6 +1024,13 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
             zones.settings().set_output_device_volume(&oid, dv)?;
             crate::output::local::setup_volume(&o, dv);
             crate::output::volume_changed(&oid);
+        }
+        if let Some(x) = p.exclusive {
+            if x && o.exclusive().is_none() {
+                bail!("{dev} can't be opened exclusively here");
+            }
+            zones.settings().set_output_exclusive(&oid, x)?;
+            crate::output::local::setup_exclusive(&o, x);
         }
         if let Some(n) = &p.name {
             zones.rename_output(&oid, n)?;
@@ -1385,9 +1411,9 @@ mod tests {
     fn sanitize_drops_bad_devices() {
         let d = sanitize(proto::Devices {
             outputs: vec![
-                proto::OutputDevice { dev: "a".into(), name: "A".into(), max_rate: 0, volume_control: None },
-                proto::OutputDevice { dev: "a".into(), name: "dup".into(), max_rate: 0, volume_control: None },
-                proto::OutputDevice { dev: "".into(), name: "empty".into(), max_rate: 0, volume_control: None },
+                proto::OutputDevice { dev: "a".into(), name: "A".into(), max_rate: 0, volume_control: None, exclusive: false },
+                proto::OutputDevice { dev: "a".into(), name: "dup".into(), max_rate: 0, volume_control: None, exclusive: false },
+                proto::OutputDevice { dev: "".into(), name: "empty".into(), max_rate: 0, volume_control: None, exclusive: false },
             ],
             inputs: vec![
                 proto::InputDevice { dev: "i".into(), name: "I".into(), kind: "input".into(), rate: 96000, channels: 2, bits: Some(24) },

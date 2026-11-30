@@ -391,6 +391,13 @@ suite_serverarm64() { export HEARTH_SLOW=4;
     unset HEARTH_SLOW
 }
 # Card mixers (fake ones in files) for Hearth's volume: the server's own card and a bridge's.
+# Exclusive mode (Windows plan, phase 3) on fake cards with an exclusive mode, here and on a bridge.
+suite_exclusive() {
+    dev="$WORK/exclusive-devices-$$.json"
+    printf '%s' '{"outputs":[{"id":"virtual-1","name":"Exclusive DAC","exclusive":true},{"id":"virtual-2","name":"Plain DAC"}]}' > "$dev"
+    HEARTH_FAKE_DEVICES="$dev" server basic "local_outputs = true" "endpoint_port = 19357"
+    HEARTH_EP_PORT=19357 run python3 tests/api/exclusive.py "$WORK"
+}
 suite_volume()   {
     dev="$WORK/volume-devices-$$.json" mix="$WORK/volume-mixer-$$.json"
     printf '%s' '{"volume": 40, "muted": false}' > "$mix"
@@ -890,7 +897,7 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume exclusive bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
@@ -910,7 +917,7 @@ fi
 # The Windows group (plan/windows.md): the server on fake devices and fakes that are Python or
 # Node, no Linux tools. Library, playback on virtual outputs, zones, plugins (the zip unpacker),
 # setup and paths, inputs, volume, accounts.
-WINDOWS="client zones query library reorder permissions users plugins builtins setup volume inputs signalpathgui"
+WINDOWS="client zones query library reorder permissions users plugins builtins setup volume exclusive inputs signalpathgui"
 [ -n "${HEARTH_WINDOWS:-}" ] && ALL=$WINDOWS
 SUITES=${*:-$ALL}
 if [ -n "${HEARTH_SHARD:-}" ]; then

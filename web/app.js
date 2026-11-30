@@ -8889,6 +8889,20 @@ function volumeSelect(name, control, on, set) {
   return sel;
 }
 
+/// Shared or exclusive mode, for cards that have an exclusive mode of their own (Windows).
+function exclusiveSelect(name, on, set) {
+  const sel = h("select", { class: "mode-select", "aria-label": `Mode for ${name}`,
+    title: "Exclusive: bit-perfect, the card for Hearth alone. Other apps can't play on it while Hearth does; Hearth lets go when the zone stops." },
+    h("option", { value: "shared", selected: !on }, "Shared"),
+    h("option", { value: "exclusive", selected: on }, "Exclusive (bit-perfect)"));
+  sel.addEventListener("change", async () => {
+    sel.disabled = true;
+    await set(sel.value === "exclusive");
+    sel.disabled = false;
+  });
+  return sel;
+}
+
 /// This server's sound cards and inputs, then every bridge (connected or remembered).
 let bridgesCache = null;
 async function fillBridges(box) {
@@ -8915,7 +8929,9 @@ function serverSection(b) {
     h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } },
       "Sound cards and audio inputs of the machine Hearth runs on. hw: devices bypass the system mixer for bit-perfect playback. Cards with a volume control of their own use it for Hearth's volume; on the system output that is the machine's system volume, which also changes everything else playing there."),
     cards.length ? h("div", { class: "device-list" }, cards.map((o) => deviceRow(o, {
-      extra: [volumeSelect(o.name, o.volume_control, o.device_volume, (on) => putDevice("server", o.id.replace(/^local:/, ""), { device_volume: on }, on ? "Volume through the card" : "Software volume"))],
+      extra: [volumeSelect(o.name, o.volume_control, o.device_volume, (on) => putDevice("server", o.id.replace(/^local:/, ""), { device_volume: on }, on ? "Volume through the card" : "Software volume")),
+        o.exclusive === undefined || o.exclusive === null ? null
+          : exclusiveSelect(o.name, o.exclusive, (on) => putDevice("server", o.id.replace(/^local:/, ""), { exclusive: on }, on ? "Exclusive: from the next start" : "Shared: from the next start"))],
     }))) : null,
     inputs.length ? [
       h("div", { class: "sub-title" }, "Audio inputs"),
@@ -9104,6 +9120,7 @@ function bridgeCardRow(b, c) {
   const controls = [
     c.enabled ? fmt : null,
     c.enabled ? volumeSelect(c.name, c.volume_control, c.device_volume, (on) => putDevice(b.id, c.dev, { device_volume: on }, on ? "Volume through the card" : "Software volume")) : null,
+    c.enabled && c.exclusive_available ? exclusiveSelect(c.name, c.exclusive, (on) => putDevice(b.id, c.dev, { exclusive: on }, on ? "Exclusive (bit-perfect)" : "Shared")) : null,
     o ? syncButton(o) : null, o ? rangeButton(o) : null,
   ].filter(Boolean);
   return h("div", { class: `device-row stack${c.enabled ? "" : " off"}`, "data-dev": c.dev },

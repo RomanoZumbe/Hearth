@@ -76,6 +76,7 @@ pub struct Output {
     /// The card's own volume control, if it has one (whether in use or not), e.g.
     /// "card mixer “PCM”" or "system volume (PipeWire)".
     volume_control: parking_lot::RwLock<Option<String>>,
+    exclusive: parking_lot::RwLock<Option<bool>>,
     factory: SinkFactory,
     /// Device-specific handle (e.g. a UPnP controller) for zone-level coordination.
     pub device: Option<Arc<dyn std::any::Any + Send + Sync>>,
@@ -123,6 +124,9 @@ pub struct OutputInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume_control: Option<String>,
     pub device_volume: bool,
+    /// Cards that can be opened exclusively (Windows): whether they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<bool>,
 }
 
 /// Device volume range for the user-facing 0–100 scale. Slider 0 is always silence; 1–100 map
@@ -197,6 +201,7 @@ impl Output {
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: parking_lot::RwLock::new(None),
             volume_control: parking_lot::RwLock::new(None),
+            exclusive: parking_lot::RwLock::new(None),
             factory,
             device: None,
         })
@@ -234,6 +239,7 @@ impl Output {
             sync_offset_ms: std::sync::atomic::AtomicI64::new(0),
             volume_ctl: parking_lot::RwLock::new(Some(volume_ctl)),
             volume_control: parking_lot::RwLock::new(None),
+            exclusive: parking_lot::RwLock::new(None),
             factory,
             device,
         })
@@ -290,6 +296,7 @@ impl Output {
             bridge: crate::bridge::of_output(&self.id).map(str::to_string),
             volume_control: self.volume_control(),
             device_volume: self.has_device_volume(),
+            exclusive: self.exclusive(),
         }
     }
 
@@ -449,6 +456,15 @@ impl Output {
     }
 
     /// The card's own volume control (in use or not).
+    /// `None`: the card has no exclusive mode; else whether it is opened so.
+    pub fn exclusive(&self) -> Option<bool> {
+        *self.exclusive.read()
+    }
+
+    pub fn set_exclusive(&self, on: Option<bool>) {
+        *self.exclusive.write() = on;
+    }
+
     pub fn volume_control(&self) -> Option<String> {
         self.volume_control.read().clone()
     }
