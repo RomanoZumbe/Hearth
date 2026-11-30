@@ -16,7 +16,7 @@ await jsend("/spotify", { client_id: "testclient" }, "PUT");
 }
 const until = async (cond, ms = 10000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await sleep(100); } return !!(await cond()); };
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 await go("#/settings/streaming"); await sleep(1200);
 const rows = () => $$("#spotify-settings .sp-dev");
@@ -51,7 +51,7 @@ globalThis.Spotify = {
     connect() { this.o.getOAuthToken((t) => { this.token = t; this.l.ready({ device_id: "jsdom-device" }); }); return Promise.resolve(true); }
   },
 };
-await import(`${WEB}/spotify/player.js`);
+await import(fileUrl(`${WEB}/spotify/player.js`));
 check("the page makes the SDK player with the device's name", await until(() => made?.o?.name === "Hearth – Kitchen"), made?.o?.name);
 check("…gets the account's token from Hearth", await until(() => made?.token?.startsWith("UTOKEN-")), made?.token);
 check("…and Hearth takes its ready (Spotify's id for the device)", await until(async () => (await api("/spotify")).devices[0].spotify_id === "jsdom-device"), JSON.stringify((await api("/spotify")).devices[0]));

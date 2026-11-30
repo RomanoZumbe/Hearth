@@ -28,7 +28,7 @@ const clear = (c) => { const l = c && calls.get(c); if (l) l.length = 0; };
 const zone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", zone.id);
 await nativeFetch(`${BASE}/api/appearance/profiles/default`, { method: "PUT", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ data: { wave: { now: { source: "plain" }, bar: { source: "live", theme: "hearth" } } } }) });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const until = async (cond, ms = 5000) => { for (let t = 0; t < ms && !(await cond()); t += 50) await sleep(50); return cond(); };
 const waves = async () => api("/waves");

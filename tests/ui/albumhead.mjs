@@ -6,7 +6,7 @@ import "./lib.mjs";
 import { readFileSync } from "node:fs";
 
 const post = async (p, body) => (await fetch(`/api${p}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const until = async (cond, ms = 5000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const head = () => $(".album-head");

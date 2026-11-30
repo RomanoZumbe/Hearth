@@ -45,7 +45,7 @@ const insert = () => writeFileSync(`${STATUS}/${DRIVE}.inserted`, "");
 const takeOut = () => { if (existsSync(`${STATUS}/${DRIVE}.inserted`)) rmSync(`${STATUS}/${DRIVE}.inserted`); };
 
 await call("/settings/ripping", { method: "PUT", body: { eject: false } });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(900);
 await go("#/review"); await sleep(700);
 const card = () => $(`.rip-card[data-drive="${DRIVE}"]`);

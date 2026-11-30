@@ -37,7 +37,7 @@ else add("input", at(0, 19), 1800000, { title: "Vinyl", album: "Line in", medium
 add("library", at(0, 9), 10000, { track_id: tracks[0].id, title: tracks[0].title, artist: "Test Band", album: "First Light", album_artist: "Test Band", album_id: first.id, duration: 200000, lossless: 1 }); // a skip
 db.close();
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 w.localStorage.setItem("hearth.reports", JSON.stringify({ period: "month" }));
 await go("#/history/overview"); await sleep(1200);

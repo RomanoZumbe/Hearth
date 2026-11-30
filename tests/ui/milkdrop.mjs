@@ -80,7 +80,7 @@ check("…approved and switched on", (await call("/plugins/milkdrop", "PUT", { a
 const nullZone = (await api("/zones")).find((z) => z.outputs.some((o) => o.kind === "null"));
 w.localStorage.setItem("hearth.zone", nullZone.id);
 w.history.replaceState(null, "", "/");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 check("the app loads it", await until(() => w.hearthPlugins?.owners().includes("milkdrop")), w.hearthPlugins?.error("milkdrop"));
 
 const album = (await api("/albums"))[0];

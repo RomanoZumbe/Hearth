@@ -22,7 +22,7 @@ w.localStorage.setItem("hearth.zone", ZN);
 w.confirm = () => true;
 const toastText = () => text(w.document.querySelector("#toast"));
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
 const safeZone = () => ["Fake Living", "Virtual Output 1"].includes(text($(".zone-btn .zn")));

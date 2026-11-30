@@ -18,7 +18,7 @@ const until = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 50) { if
 const inputId = await (async () => { for (let i = 0; i < 40; i++) { const x = (await call("GET", "/inputs")).find((x) => x.name.startsWith("Pixel")); if (x) return x.id; await sleep(150); } return null; })();
 const zone = (await call("GET", "/zones"))[0];
 await call("POST", `/zones/${zone.id}/input`, { id: inputId });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await go("#/inputs"); await sleep(800);
 check("the Inputs view has 'Recently heard', empty so far with a hint", /Recently heard/.test(text($(".history"))) && /show up here/.test(text($(".history"))));

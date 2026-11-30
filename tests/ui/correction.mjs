@@ -9,7 +9,7 @@ const until = async (cond, ms = 5000) => { for (let t = 0; t < ms; t += 50) { if
 const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event("change", { bubbles: true })); };
 w.confirm = () => true;
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(900);
 const outs = await api("/outputs");
 const second = outs.filter((o) => o.enabled)[1];

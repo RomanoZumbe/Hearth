@@ -11,7 +11,7 @@ w.localStorage.setItem("hearth.npSide", "next");
 const albums = await call("GET", "/albums");
 const sync = albums.find((a) => a.title === "Sync"); // one 40 s track: it keeps playing
 const first = albums.find((a) => a.title === "First Light");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await call("POST", `/zones/${zone.id}/queue`, { album_id: sync.id, mode: "replace" });
 await go("#/now"); await sleep(900);

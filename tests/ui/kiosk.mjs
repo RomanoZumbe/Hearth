@@ -20,7 +20,7 @@ w.localStorage.setItem("hearth.zone", z1.id); // another zone was selected befor
 w.history.replaceState(null, "", "/?kiosk=1&output=null-2&idle=5&update=1&screen=pi1#/albums");
 let reloads = 0;
 w.hearthReload = () => { reloads++; };
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const html = w.document.documentElement;
 const selected = () => w.localStorage.getItem("hearth.zone");

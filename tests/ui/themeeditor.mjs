@@ -11,7 +11,7 @@ w.Image = class { set src(v) { setTimeout(() => this.onload?.(), 5); } };
 globalThis.Image = w.Image;
 w.confirm = () => true;
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const root = w.document.documentElement;
 const cssVar = (n) => root.style.getPropertyValue(`--${n}`);

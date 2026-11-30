@@ -9,7 +9,7 @@ Object.defineProperty(w.document, "fonts", { value: { add() {}, delete() {} } })
 // a sidebar order from before Inputs existed: Radio moved to the top
 w.localStorage.setItem("hearth.layout", JSON.stringify({ nav: { order: ["radio", "albums", "artists", "search", "playlists", "tags", "queue", "zones", "eq", "settings"] } }));
 w.history.replaceState(null, "", "/");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const until = async (cond, ms = 4000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const navIds = () => $$("#nav a[data-route]").filter((a) => !a.hidden).map((a) => a.dataset.route);

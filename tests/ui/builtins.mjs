@@ -14,7 +14,7 @@ const hidden = (el) => !el || el.hidden || w.getComputedStyle(el).display === "n
 const navRadio = () => $('#nav a[data-route="radio"]');
 const tabLabels = () => $$(".tabs a").map(text);
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
 // Settings → Plugins: the built-in section

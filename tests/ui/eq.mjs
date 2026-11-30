@@ -6,7 +6,7 @@ const mpd = (await api("/outputs")).find((o) => o.kind === "mpd");
 const zone = (await api("/zones")).find((z) => z.outputs.some((o) => o.id === mpd.id));
 await post(`/zones/${zone.id}/input`, { id: "local" });
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const enc = encodeURIComponent(mpd.id);
 const eqNow = async () => (await api(`/outputs/${enc}/eq`)).eq;

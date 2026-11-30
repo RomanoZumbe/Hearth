@@ -10,7 +10,7 @@ let ctx = null;
 w.AudioContext = class extends FakeAudioContext { constructor() { super({ state: "suspended" }); ctx = this; } };
 const nullZone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", nullZone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 
 await go("#/settings/browser"); await sleep(400);

@@ -34,7 +34,7 @@ add(new Date(Y, 5, 2, 9, 30).getTime(), 120000, null, 0, o1, "Kitchen");
 for (let i = 0; i < 2; i++) add(new Date(Y, 8, 9, 21, i * 4).getTime(), 200000, mp3, i);
 db.close();
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await go("#/history/year");
 const story = () => text($(".yr") || { textContent: "" });

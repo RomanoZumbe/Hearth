@@ -26,7 +26,7 @@ const zoneOf = async () => (await api("/zones")).find((z) => z.outputs.some((o) 
 
 const z0 = await zoneOf();
 w.localStorage.setItem("hearth.zone", z0.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 appDo({ do: "play" });
 check("Spotify starts in the app: the zone plays the device", await until(async () => (await zoneOf()).spotify?.playing === true));

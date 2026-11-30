@@ -35,7 +35,7 @@ const album = (await call("/albums", { cookie: admin })).json.find((a) => a.titl
 const t0 = (await call(`/albums/${album.id}`, { cookie: admin })).json.tracks[0];
 await call(`/tracks/${t0.id}/meta`, { method: "PATCH", body: { set: { title: "Dawn" } }, cookie: admin });
 await call("/settings/playback", { method: "PUT", body: { replaygain: { mode: "album", preamp_db: 0 } }, cookie: admin });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 
 await login("Uma", "uma-pass-1");

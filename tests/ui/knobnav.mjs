@@ -32,7 +32,7 @@ check("…approved and switched on", (await call("/plugins/knob", "PUT", { appro
 
 // the bridge "pi"'s screen (its kiosk page), long idle time so it stays where the knob goes
 w.history.replaceState(null, "", "/?kiosk=1&output=null-1&idle=600&update=600&screen=pi#/albums");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 check("kiosk page up, the knob plugin's web part loaded", await until(() => w.document.documentElement.classList.contains("kiosk")));
 // the kiosk opens Now Playing; the knob starts wherever the screen is: here, the albums

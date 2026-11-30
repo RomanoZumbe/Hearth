@@ -4,7 +4,7 @@ import "./lib.mjs";
 const zonesNow = await (await nativeFetch(BASE + "/api/zones")).json();
 w.confirm = () => true;
 const toastText = () => text(w.document.querySelector("#toast"));
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 await pickZone("Virtual Output 1");
 check("safe zone selected", text($(".zone-btn .zn")) === "Virtual Output 1");

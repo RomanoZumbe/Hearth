@@ -5,7 +5,7 @@ w.prompt = (_msg, def) => (w.__nextPrompt !== undefined ? w.__nextPrompt : def);
 w.confirm = () => true;
 const zone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const fl = (await api("/albums")).find((a) => a.title === "First Light");
 await go(`#/album/${fl.id}`); await sleep(600);

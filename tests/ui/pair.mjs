@@ -1,7 +1,7 @@
 // UI test "pair" (run via tests/run.sh).
 import "./lib.mjs";
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 
 w.confirm = () => true;

@@ -23,7 +23,7 @@ globalThis.fetch = (url, init) => {
 };
 if (!w.Response) w.Response = globalThis.Response;
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await go("#/search/Tone"); await sleep(1200);
 

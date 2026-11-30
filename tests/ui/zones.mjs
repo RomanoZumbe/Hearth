@@ -4,7 +4,7 @@ import "./lib.mjs";
 const zonesNow = await (await nativeFetch(BASE + "/api/zones")).json();
 w.confirm = () => true;
 const toastText = () => text(w.document.querySelector("#toast"));
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const post = (p, b) => nativeFetch(BASE + "/api" + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
 const zoneByOut = async (id) => (await api("/zones")).find((z) => z.outputs.some((o) => o.id === id));

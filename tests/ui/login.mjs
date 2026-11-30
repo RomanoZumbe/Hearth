@@ -9,7 +9,7 @@ globalThis.fetch = async (url, init) => {
   if (String(url).includes("/api/login")) logins.push(r.status);
   return r;
 };
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 check("unlock screen shown", !!$(".login-screen") && text($(".login-card")).includes("access key"));
 check("only one unlock screen", $$(".login-screen").length === 1);

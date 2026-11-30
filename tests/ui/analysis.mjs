@@ -11,7 +11,7 @@ for (let i = 0; i < 120; i++) {
   if (a && a.total > 0 && a.analysed === a.total) break;
   await sleep(500);
 }
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const fl = (await api("/albums")).find((a) => a.title === "First Light");
 await nativeFetch(BASE + `/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify({ album_id: fl.id, mode: "replace" }) });

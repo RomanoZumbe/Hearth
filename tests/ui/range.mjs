@@ -1,7 +1,7 @@
 // UI test "range" (run via tests/run.sh).
 import "./lib.mjs";
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const setRange = (el, v) => { el.value = String(v); el.dispatchEvent(new w.Event("input", { bubbles: true })); };
 await go("#/settings/devices"); await sleep(600);

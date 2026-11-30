@@ -39,7 +39,7 @@ globalThis.__hearthRoomMic = async (seconds) => {
   return out;
 };
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const out = (await call("/outputs")).json.find((o) => o.kind === "null");
 

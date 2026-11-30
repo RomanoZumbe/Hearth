@@ -16,7 +16,7 @@ w.localStorage.setItem("hearth.layout", JSON.stringify({ start: "queue" }));
 w.history.replaceState(null, "", "/");
 const nullZone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", nullZone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const until = async (cond, ms = 3000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const profile = async () => (await (await nativeFetch(`${BASE}/api/appearance/profiles/default`, { headers: authHeaders })).json()).data;

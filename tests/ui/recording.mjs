@@ -18,7 +18,7 @@ await call("/recognition", { method: "PUT", body: { silence_ms: 800 } });
 const inp = (await call("/inputs")).json.find((i) => i.kind === "system");
 const zone = (await call("/zones")).json.find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(900);
 await go("#/inputs"); await sleep(700);
 const li = () => $(`.station-list li[data-input="${inp.id}"]`);

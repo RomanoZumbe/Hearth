@@ -40,7 +40,7 @@ const long = albums.find((a) => a.title === "Long Tones"), first = albums.find((
 const firstTracks = (await call(`/albums/${first.id}`, { cookie: admin })).json.tracks;
 await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: long.id, mode: "replace" }, cookie: admin });
 await call(`/zones/${zone.id}/party`, { method: "PUT", body: { on: true }, cookie: admin });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 await login("Leo", "leo-pass-1");
 const z = async () => (await call(`/zones/${zone.id}`, { cookie: admin })).json;

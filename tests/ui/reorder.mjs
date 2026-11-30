@@ -18,7 +18,7 @@ const albums = await call("/albums");
 const long = albums.find((a) => a.title === "Long Tones");
 await call(`/zones/${zone.id}/queue`, "POST", { album_id: long.id, mode: "replace" });
 for (const a of albums.filter((a) => a.id !== long.id).slice(0, 2)) await call(`/zones/${zone.id}/queue`, "POST", { album_id: a.id, mode: "append" });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
 // ---- the queue page while playing

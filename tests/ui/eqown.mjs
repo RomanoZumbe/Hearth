@@ -41,7 +41,7 @@ const [o1, o2] = outs;
 const z1 = (await call("/zones", { cookie: admin })).json.find((z) => z.outputs.some((o) => o.id === o1.id));
 w.localStorage.setItem("hearth.zone", z1.id);
 const album = (await call("/albums", { cookie: admin })).json.find((a) => a.title === "First Light");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 
 // ---- a listener: no EQ buttons

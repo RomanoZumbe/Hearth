@@ -3,7 +3,7 @@
 // read back from the API. Nothing is played.
 import "./lib.mjs";
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const zone = (await api("/zones"))[0];
 const get = async () => (await api(`/zones/${encodeURIComponent(zone.id)}/announce/settings`)).settings;

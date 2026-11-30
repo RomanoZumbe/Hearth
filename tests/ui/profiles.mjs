@@ -28,7 +28,7 @@ w.localStorage.setItem("hearth.seekStyle", "plain");
 const before = (await api("/appearance/profiles"));
 check("a Default profile exists, with nothing chosen yet", before.length === 1 && before[0].id === "default" && Object.keys(before[0].data).length === 0, JSON.stringify(before));
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 let d = await profile("default");
 check("the empty profile takes this browser's choices (nothing changes on upgrade)", d.data.theme === "nord" && d.data.wave?.now?.source === "plain" && d.data.wave?.bar?.source === "plain" && !("grid_size" in d.data), JSON.stringify(d.data));

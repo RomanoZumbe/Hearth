@@ -18,7 +18,7 @@ const cfg = {
 const fb = spawn("python3", [FAKE, EP_PORT, JSON.stringify(cfg)], { stdio: ["ignore", "pipe", "inherit"] });
 await new Promise((r) => fb.stdout.once("data", r));
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const until = async (cond, ms = 5000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const untilAsync = async (cond, ms = 5000) => { for (let t = 0; t < ms; t += 100) { if (await cond()) return true; await sleep(100); } return false; };

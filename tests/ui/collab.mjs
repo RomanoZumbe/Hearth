@@ -40,7 +40,7 @@ w.localStorage.setItem("hearth.zone", zone.id);
 const albums = (await call("/albums", { cookie: admin })).json;
 const long = albums.find((a) => a.title === "Long Tones"), first = albums.find((a) => a.title === "First Light");
 await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: long.id, mode: "replace" }, cookie: uma });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 await login("Leo", "leo-pass-1");
 await fetch(`/api/zones/${zone.id}/queue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ album_id: first.id, mode: "append" }) });

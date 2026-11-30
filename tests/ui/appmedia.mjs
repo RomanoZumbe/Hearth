@@ -14,7 +14,7 @@ w.HearthApp = {
   checkForUpdates: () => { calls.push(["checkForUpdates"]); setTimeout(() => w.hearthUpdateResult(nextUpdate), 100); },
 };
 let nextUpdate = { state: "current", version: "0.9.0" };
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await go("#/settings/app"); await sleep(700);
 const row = () => $(".media-info-row");

@@ -20,7 +20,7 @@ w.localStorage.setItem("hearth.zone", zone.id);
 const d = (await call("/drafts/test", { method: "POST", body: { session: true, tail: 1, album: "Edits", album_artist: "Cut Band",
   tracks: [{ title: "One", gap: 0.5, seconds: 2, freq: 440 }, { title: "Two", gap: 1, seconds: 2, freq: 660 }, { title: "Three", gap: 1, seconds: 2, freq: 880 }] } })).json;
 const parts = async () => (await call(`/drafts/${d.id}`)).json.tracks.map((t) => [t.title, t.start_sample / R, t.end_sample / R]);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 await go(`#/review/${d.id}`); await sleep(1000);
 const rec = () => $(".rv-rec");

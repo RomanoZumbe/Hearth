@@ -26,7 +26,7 @@ function client(id, host) {
   return { close() { clearInterval(t); sock.destroy(); } };
 }
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 await go("#/settings/devices"); await sleep(800);
 const section = () => $(".snapcast-settings");

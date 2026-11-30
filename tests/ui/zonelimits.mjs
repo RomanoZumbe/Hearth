@@ -40,7 +40,7 @@ const zone = (await call("/zones", { cookie: admin })).json.find((z) => z.output
 w.localStorage.setItem("hearth.zone", zone.id);
 const albums = (await call("/albums", { cookie: admin })).json;
 const long = albums.find((a) => a.title === "Long Tones");
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 await login("Admin", "admin-pass-1");
 

@@ -51,7 +51,7 @@ db.prepare("UPDATE albums SET added_at = ?").run(born - 86400);
 db.prepare("UPDATE albums SET added_at = ? WHERE id = ?").run(Math.floor(now / 1000) - 86400, albums["Long Tones"].id);
 db.close();
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 check("a guest's start page: no For you", await until(() => !!$(".view .grid")) && !$(".for-you .fy-row"));
 await login("Uma", "uma-pass-1");

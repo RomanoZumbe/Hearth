@@ -9,7 +9,7 @@ const until = async (cond, ms = 5000) => { for (let t = 0; t < ms && !(await con
 const mpd = (await api("/outputs")).find((o) => o.kind === "mpd");
 const zone = (await api("/zones")).find((z) => z.outputs.some((o) => o.id === mpd.id));
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const post = (p, b) => nativeFetch(BASE + "/api" + p, { method: "POST", headers: { "content-type": "application/json", ...authHeaders }, body: JSON.stringify(b) });
 const album = (await api("/albums"))[0];

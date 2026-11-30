@@ -48,7 +48,7 @@ db.close();
 
 // logged in before the app starts, so it loads the plugins for Uma
 await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Uma", password: "uma-pass-1" }) });
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 await go("#/albums"); await sleep(1200);
 

@@ -11,6 +11,8 @@ const { JSDOM } = require("jsdom");
 const BASE = process.env.HEARTH_URL || "http://127.0.0.1:9350";
 // a file path on every system (on Windows a URL's pathname would be /C:/…)
 const WEB = fileURLToPath(new URL(process.argv[2] || "../../web", pathToFileURL(`${process.cwd()}/`))).replace(/[\\/]$/, "");
+// the web app's modules as file URLs (Windows paths can't be imported as they are)
+const fileUrl = (p) => pathToFileURL(p).href;
 const html = readFileSync(`${WEB}/index.html`, "utf8").replace(/<script[^>]*><\/script>/, "");
 const dom = new JSDOM(html, { url: `${BASE}/#/albums`, pretendToBeVisual: true });
 const w = dom.window;
@@ -69,4 +71,4 @@ function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 }
 
-Object.assign(globalThis, { readFileSync, BASE, WEB, w, errors, nativeFetch, sleep, $, $$, text, go, api, control2, toastText, pickZone, pickLook, check, authHeaders });
+Object.assign(globalThis, { readFileSync, BASE, WEB, fileUrl, w, errors, nativeFetch, sleep, $, $$, text, go, api, control2, toastText, pickZone, pickLook, check, authHeaders });

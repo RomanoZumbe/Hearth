@@ -22,7 +22,7 @@ const mk = async (body) => (await call("/drafts/test", { method: "POST", body })
 const a = await mk({ source: "Turntable, test", tracks: [{ seconds: 1 }, { seconds: 1 }, { seconds: 1, incomplete: true }] });
 await mk({ album: "Second", album_artist: "Other Band", tracks: [{ title: "Only", seconds: 1 }] });
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(900);
 const nav = () => $('#nav a[data-route="review"]');
 check("the nav: Review, with the count waiting", !hidden(nav()) && await until(() => text(nav().querySelector(".nav-badge")) === "2"), text(nav()?.querySelector(".nav-badge")));

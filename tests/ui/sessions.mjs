@@ -40,7 +40,7 @@ const album = (await call("/albums", { cookie: admin })).json.find((a) => a.titl
 await call(`/zones/${zone.id}/queue`, { method: "POST", body: { album_id: album.id, mode: "replace" }, cookie: uma });
 check("starting the album made Uma a listener there", await until(async () => ((await call(`/zones/${zone.id}`, { cookie: admin })).json.session?.members || []).map((m) => m.name).join() === "Uma"));
 await call(`/zones/${zone.id}/listen`, { method: "DELETE", cookie: uma }); // (she steps out, for what follows)
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 await login("Leo", "leo-pass-1");
 await go("#/albums"); await sleep(300);

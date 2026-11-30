@@ -9,7 +9,7 @@ await post(`/zones/${z0.id}/queue`, { album_id: fl.id, mode: "replace" });
 await post(`/zones/${z0.id}/control`, { action: "repeat", mode: "all" });
 w.localStorage.setItem("hearth.zone", z0.id);
 await sleep(500);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 
 // Player bar reflects the playing zone from the WebSocket snapshot.

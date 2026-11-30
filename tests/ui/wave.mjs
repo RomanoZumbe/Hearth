@@ -46,7 +46,7 @@ const clear = (canvas) => { const l = calls.get(canvas); if (l) l.length = 0; };
 w.localStorage.setItem("hearth.seekStyle", "scope");
 const zone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1500);
 const until = async (cond, ms = 5000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const profile = async () => (await (await nativeFetch(`${BASE}/api/appearance/profiles/default`, { headers: authHeaders })).json()).data;

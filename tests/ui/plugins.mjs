@@ -26,7 +26,7 @@ const link = () => $('#nav a.nav-plugin[data-route="p/links/page"]');
 if (SAFE) {
   await call("/plugins/links", "PUT", { approve: ["storage"], enabled: true });
   w.history.replaceState(null, "", "/#/?noplugins");
-  await import(`${WEB}/app.js`);
+  await import(fileUrl(`${WEB}/app.js`));
   await sleep(1500);
   check("safe mode: the plugin is on but not loaded", (await call("/plugins/active")).json.plugins.length === 1 && !link() && !w.hearthPlugins.owners().includes("links"));
   check("…it says so", /Safe mode/.test(toastText()), toastText());
@@ -40,7 +40,7 @@ if (SAFE) {
 }
 
 w.confirm = () => true;
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 check("an installed plugin that is off isn't loaded", !link() && !w.hearthPlugins.owners().includes("links"));
 

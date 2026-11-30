@@ -11,7 +11,7 @@ const until = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 50) { if
 const step = () => $(".setup-body")?.dataset.step;
 const next = async () => { $('.setup-nav [data-action="next"]').click(); await sleep(400); };
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 check("a fresh server opens the setup", await until(() => w.location.hash === "#/setup" && !!$(".setup-view")), w.location.hash);
 check("…six steps, starting with the admin account", $$(".setup-steps li").length === 6 && step() === "admin", $$(".setup-steps li").map(text).join(","));
 check("…which can be left out (Hearth stays open)", /keep Hearth open/.test(text($(".setup-body"))));

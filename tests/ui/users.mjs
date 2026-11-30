@@ -31,7 +31,7 @@ const reload = async () => { w.document.querySelector(".login-screen")?.remove()
 const tabs = () => $$(".tabs a").map((a) => text(a));
 w.confirm = () => true;
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
 // ---- before any user: open; Settings → Users offers to create the admin

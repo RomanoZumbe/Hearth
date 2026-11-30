@@ -9,7 +9,7 @@ const call = (method, path, body) => nativeFetch(`${BASE}/api${path}`, { method,
 const until = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await cond()) return true; await sleep(50); } return !!(await cond()); };
 const zone = (await call("GET", "/zones"))[0];
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1000);
 await go("#/inputs"); await sleep(900);
 const row = () => $('li[data-input="local"]');

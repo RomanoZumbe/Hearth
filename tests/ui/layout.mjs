@@ -5,7 +5,7 @@ w.HTMLCanvasElement.prototype.getContext = () => null;
 const albums = await api("/albums"); const alb = (Array.isArray(albums) ? albums : albums.albums)[0];
 const zone = (await api("/zones"))[0];
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const root = w.document.documentElement;
 const tg = $("#nav-toggle");

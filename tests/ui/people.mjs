@@ -43,7 +43,7 @@ for (const [who, artist, secs, zone, n] of [["Uma", "Artist A", 200, "Living", 4
 db.close();
 w.localStorage.setItem("hearth.reports", JSON.stringify({ period: "all" }));
 
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(800);
 
 // ---- a person

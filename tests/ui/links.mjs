@@ -29,7 +29,7 @@ await fetch("/api/login", { method: "POST", headers: { "content-type": "applicat
 const NativeWS = Object.getPrototypeOf(globalThis.WebSocket);
 const wsBase = BASE.replace(/^http/, "ws");
 globalThis.WebSocket = w.WebSocket = class extends NativeWS { constructor(u) { super(u.replace(/^wss?:\/\/[^/]+/, wsBase), { headers: { cookie: cookieHeader() } }); } };
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
 // an app asks while the admin is elsewhere: a toast

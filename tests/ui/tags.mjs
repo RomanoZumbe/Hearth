@@ -6,7 +6,7 @@ w.prompt = (_msg, def) => (w.__nextPrompt !== undefined ? w.__nextPrompt : def);
 w.confirm = () => true;
 const zone = (await api("/zones")).find((z) => z.name === "Virtual Output 1");
 w.localStorage.setItem("hearth.zone", zone.id);
-await import(`${WEB}/app.js`);
+await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 const btn = (root, label) => [...root.querySelectorAll("button")].find((b) => text(b) === label);
 const chips = (root) => [...root.querySelectorAll(".tchip:not(.add)")].map((c) => text(c.querySelector(".ellipsis")));
