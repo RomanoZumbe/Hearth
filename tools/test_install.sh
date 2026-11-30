@@ -56,6 +56,7 @@ test -d /var/lib/hearth/themes -a -d /var/lib/hearth/plugins/milkdrop; check "th
 grep -q "Start it:" /tmp/install.log; check "without systemd it says how to start Hearth" $?
 test "$(stat -c %U /var/lib/hearth/themes)" = hearth; check "the data belongs to hearth" $?
 
+echo "HEARTH_UPDATE_CHECK=false  # tests never ask GitHub" >> /etc/default/hearth
 su -s /bin/sh hearth -c "/opt/hearth/hearth-server > /tmp/hearth.log 2>&1 & echo \$! > /tmp/hearth.pid"
 wait_up; check "the server answers /api/status" $? "$(tail -5 /tmp/hearth.log)"
 grep -q "\"version\":\"$VERSION\"" /tmp/st; check "…with the archive version $VERSION" $? "$(cat /tmp/st)"

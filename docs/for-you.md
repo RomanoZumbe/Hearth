@@ -121,3 +121,5 @@ going or steer it.
   Smart playlists, Radio); each item plays whole ([Home Assistant](home-assistant.md)).
 - **The knob:** **For you** in its menu lists the same items; one plays in the knob's zone
   ([knob](knob.md)). From the knob, a radio plays its first batch but doesn't keep going.
+- **AI tools:** an AI tool connected over MCP can start a radio (`start_radio`) while this
+  plugin is on ([AI tools](ai-mcp.md)).

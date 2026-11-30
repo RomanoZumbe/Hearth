@@ -97,7 +97,8 @@ ENV HEARTH_DATA=/data \
     HEARTH_PLUGINS=/data/plugins \
     HEARTH_THEMES_DIR=/data/themes \
     HEARTH_APP_DIR=/data/app \
-    HEARTH_BRIDGE_BUILDS=/data/bridge-builds
+    HEARTH_BRIDGE_BUILDS=/data/bridge-builds \
+    HEARTH_INSTALL_TYPE=docker
 VOLUME /data
 EXPOSE 9330 9443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \

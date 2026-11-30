@@ -776,3 +776,28 @@ pub fn act_via(tool: &str) -> Result<(), Error> {
 pub fn suggest(suggestion: &Value) -> Result<Value, Error> {
     Ok(serde_json::from_str(&checked(unsafe { hearth_suggest(suggestion.to_string()) }?)?)?)
 }
+
+// ---------- other plugins' routes (plugins.read) ----------
+
+#[host_fn("extism:host/user")]
+extern "ExtismHost" {
+    fn hearth_plugin(method: String, path: String, body: String) -> String;
+}
+
+/// Other plugins' routes (`plugins.read`), as whoever this plugin acts for; never its own.
+/// `get("/api/plugins/<other>/r/…")` reads them too.
+pub mod plugins {
+    use super::*;
+
+    /// `method` (GET, POST, PUT or DELETE) to `/api/plugins/<other>/r/…`. Changes only during a
+    /// route call of an `act_as_caller` backend, as the person asking. The answer's JSON body,
+    /// or the status and error.
+    pub fn call(method: &str, path: &str, body: Option<&Value>) -> Result<Value, Error> {
+        api_body(unsafe { hearth_plugin(method.into(), path.into(), body.map(|b| b.to_string()).unwrap_or_default()) }?)
+    }
+
+    /// POST JSON to another plugin's route.
+    pub fn post(path: &str, body: &Value) -> Result<Value, Error> {
+        call("POST", path, Some(body))
+    }
+}

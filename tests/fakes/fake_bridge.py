@@ -91,7 +91,7 @@ class Card:
 
 
 class FakeBridge:
-    def __init__(self, port, id="kitchen", name="Kitchen", outputs=(), inputs=(), key=None, host=None, features=(), arch=None):
+    def __init__(self, port, id="kitchen", name="Kitchen", outputs=(), inputs=(), key=None, host=None, features=(), arch=None, version="test-bridge"):
         self.addr = ("127.0.0.1", port)
         self.id, self.name, self.key = id, name, key
         self.outputs, self.inputs = list(outputs), list(inputs)
@@ -101,7 +101,7 @@ class FakeBridge:
         self.closing = False
         self.lock = threading.Lock()
         self.sock = socket.create_connection(self.addr)
-        hello = {"protocol": 1, "id": id, "name": name, "version": "test-bridge", "kind": "bridge", "playback": False, "key": key}
+        hello = {"protocol": 1, "id": id, "name": name, "version": version, "kind": "bridge", "playback": False, "key": key}
         if host:
             hello["host"] = host
         if features:

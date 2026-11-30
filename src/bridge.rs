@@ -1266,6 +1266,11 @@ pub fn set_builds_dir(dir: std::path::PathBuf) {
     let _ = BUILDS_DIR.set(dir);
 }
 
+/// The folder bridge builds are offered from (`bridge_builds`), once set.
+pub fn builds_dir() -> Option<&'static std::path::Path> {
+    BUILDS_DIR.get().map(|p| p.as_path())
+}
+
 fn valid_arch(a: &str) -> bool {
     !a.is_empty() && a.len() <= 32 && a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

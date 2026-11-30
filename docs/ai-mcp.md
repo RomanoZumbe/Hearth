@@ -16,10 +16,16 @@ an admin switches it on in Settings → Plugins and approves what it asks for (s
 
 | Group | Tools |
 |---|---|
-| Listening and control | `list_zones`, `now_playing`, `play` (a search, an album, a playlist or tracks; now, next or at the end), `control` (pause, resume, skip, seek, shuffle, repeat), `set_volume`, `group_zones`, `ungroup_zone` |
+| Listening and control | `list_zones`, `now_playing`, `play` (a search, an album, a playlist or tracks; now, next or at the end), `control` (pause, resume, skip, seek, shuffle, repeat), `set_volume`, `group_zones`, `ungroup_zone`, `start_radio` (a radio like a track, an album or an artist; only while the Mixes plugin is on) |
 | Library and search | `search` (Hearth's [search language](search.md)), `get_album`, `get_artist`, `library_stats`, `listening_report` (most played artists, albums, tracks or genres in a period), `for_you` |
 | Playlists | `list_playlists`, `create_playlist` (from tracks or a search), `add_to_playlist` |
 | Suggestions | `suggest_metadata_fixes`, `list_suggestions`, `get_room_correction`, `suggest_correction` |
+
+**`start_radio`** uses the [Mixes plugin's radio](for-you.md#radio): it replaces the zone's
+queue with tracks like the track, album or artist, and Mixes keeps adding more until something
+else plays. When Mixes is off, not installed, or not allowed for the person, the tool isn't
+offered. Like in the web app, only users and admins start a radio that keeps going; a
+listener's tool is told to use `play` instead. In party mode the first tracks become a request.
 
 It can also read three resources (the search language, a library summary and the zones) and
 offers three ready prompts: **Make a playlist** for a mood or an occasion, **Tidy artist
@@ -106,5 +112,4 @@ Who may use the plugin at all is set in Users → Permissions, as for every plug
 ## Not (yet) offered
 
 - Announcements: Hearth's announcements play an audio file and Hearth has no speech of its own.
-- Starting radio from a track ("more like this"): waits for the Mixes plugin.
 - Deleting anything, changing settings, and editing metadata directly (only through Review).

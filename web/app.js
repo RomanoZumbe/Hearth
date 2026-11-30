@@ -11844,7 +11844,47 @@ function settingsAbout() {
       link("https://github.com/RomanoZumbe/Hearth/blob/main/CHANGELOG.md", "What changed"), " · ",
       link("https://github.com/RomanoZumbe/Hearth/blob/main/docs/releases.md", "Versions and releases"), " · ",
       link("https://github.com/RomanoZumbe/Hearth", "Hearth on GitHub")),
+    ME.admin ? updatesCard(link) : null,
   ].filter(Boolean))).catch((e) => box.replaceChildren(h("p", { class: "muted" }, e.message)));
+  return box;
+}
+
+/** Settings → About, for admins (release plan, phase 7): whether a newer Hearth is out (a daily
+ *  look at the GitHub releases, which can be switched off), how to update this kind of install,
+ *  and the bridge builds taken from this version's release. */
+function updatesCard(link) {
+  const box = h("div", { class: "settings-group updates", "data-updates": "" });
+  const paint = (u) => {
+    const head = !u.enabled
+      ? h("p", { class: "small muted", "data-update": "off" }, u.config_off ? "Update checks are switched off in the server's config (update_check)." : "Update checks are off.")
+      : u.available
+        ? h("div", { "data-update": "available" },
+          h("div", { style: { fontWeight: 600 } }, `Hearth ${u.latest.version} is available`),
+          h("div", { class: "small muted" }, `${u.latest.name}${u.latest.prerelease ? " · pre-release" : ""} · `, link(u.latest.url, "Release page")))
+        : h("p", { class: "small muted", "data-update": u.error ? "error" : u.checked ? "current" : "unchecked" },
+          u.error ? `The last check failed: ${u.error}` : u.checked ? `Hearth ${u.current} is up to date (checked ${new Date(u.checked).toLocaleString()}).` : "Not checked yet.");
+    const notes = u.available && u.latest.notes ? h("details", {}, h("summary", { class: "small" }, "What's new"), h("pre", { class: "small update-notes", style: { whiteSpace: "pre-wrap" } }, u.latest.notes)) : null;
+    const how = u.available ? h("div", { class: "update-how", "data-install": u.install.type },
+      h("div", { class: "sub-title" }, `How to update (${u.install.label})`),
+      h("pre", { class: "small", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, u.install.steps.join("\n")),
+      h("p", { class: "small muted" }, u.install.note)) : null;
+    const state = (b) => b.state === "ready" ? `${b.arch} ready` : b.state === "kept" ? `${b.arch}: ${b.message}` : `${b.arch} failed: ${b.message}`;
+    const bridges = u.bridges?.length ? h("p", { class: "small muted", "data-update-bridges": "" },
+      `Bridge builds from the ${u.bridges[0].version} release: ${u.bridges.map(state).join(" · ")}. Settings → Devices offers them to bridges that run an older version.`) : null;
+    const toggle = h("input", { type: "checkbox", checked: u.enabled, disabled: u.config_off, "aria-label": "Check for new versions" });
+    toggle.addEventListener("change", async () => {
+      const r = await attempt(() => api("/updates", { method: "PUT", body: { enabled: toggle.checked } }), toggle.checked ? "Update checks on" : "Update checks off");
+      if (r) paint(r); else toggle.checked = !toggle.checked;
+    });
+    const check = u.enabled ? h("button", { class: "btn small", "data-action": "check-updates", onclick: async () => {
+      check.disabled = true;
+      const r = await attempt(() => post("/updates/check"));
+      if (r) paint(r); else check.disabled = false;
+    } }, "Check now") : null;
+    box.replaceChildren(h("div", { class: "section-title" }, "Updates"), head, notes, how, bridges,
+      h("div", { class: "actions" }, h("label", { class: "check-row small" }, toggle, " Look for new versions daily (asks GitHub's releases; nothing else is sent)"), check));
+  };
+  api("/updates").then(paint).catch(() => box.remove());
   return box;
 }
 if (KIOSK?.token) kioskLogin().finally(boot);

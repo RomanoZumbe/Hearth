@@ -11,6 +11,8 @@ A scripted MCP client (tests/fakes/mcp_client.py, no AI involved) talks to
    refusals as a listener, their zone limits), changes show "<person> via <client>".
 5. Admin switches: groups of tools switched off, the AI volume cap, the rate limit.
 6. `hearth mcp-stdio`: the stdio proxy round trip.
+7. `start_radio`: offered only while the Mixes plugin is on; starts a radio on the silent zone
+   (the Mixes plugin then follows it); refused for a listener.
 argv: the hearth binary."""
 import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
@@ -59,12 +61,16 @@ def wait(fn, t=10):
     return False
 
 
-def plugin(cookie=None):
-    return next(p for p in req("/api/plugins", cookie=cookie)[1]["plugins"] if p["id"] == "mcp")
+def plugin(cookie=None, pid="mcp"):
+    return next(p for p in req("/api/plugins", cookie=cookie)[1]["plugins"] if p["id"] == pid)
 
 
-def running(cookie=None):
-    return wait(lambda: (plugin(cookie).get("backend_status") or {}).get("running"), 20)
+def running(cookie=None, pid="mcp"):
+    return wait(lambda: (plugin(cookie, pid).get("backend_status") or {}).get("running"), 20)
+
+
+def tool_names(client):
+    return {t["name"] for t in client.request("tools/list")[2]["result"]["tools"]}
 
 
 def text_of(result):
@@ -101,6 +107,7 @@ want = {"list_zones", "now_playing", "play", "control", "set_volume", "group_zon
         "listening_report", "for_you", "list_playlists", "create_playlist", "add_to_playlist", "suggest_metadata_fixes", "list_suggestions", "get_room_correction", "suggest_correction"}
 check("tools/list: every tool", want <= set(tools), sorted(set(want) - set(tools)))
 check("…strict schemas (no extra properties)", all(t["inputSchema"].get("additionalProperties") is False for t in tools.values()))
+check("start_radio isn't offered while the Mixes plugin is off", "start_radio" not in tools, sorted(tools))
 
 # ---- resources and prompts
 res = {r["uri"] for r in c.request("resources/list")[2]["result"]["resources"]}
@@ -133,6 +140,7 @@ r = c.tool("set_volume", {"zone": zone["id"], "change": -10})
 check("…a step down from there", r["structuredContent"]["volume"] == 50, r)
 check("library_stats", not c.tool("library_stats")["isError"])
 album = s["tracks"][0]["album_id"]
+track_id_seed = s["tracks"][0]["id"]
 check("get_album", c.tool("get_album", {"album_id": album})["structuredContent"]["tracks"])
 check("listening_report", not c.tool("listening_report", {"by": "artist", "period": "all"})["isError"])
 check("for_you", not c.tool("for_you")["isError"])
@@ -196,6 +204,24 @@ check("the rate limit: past 5 calls a minute, refused", any("Too many" in text_o
 req("/api/plugins/mcp", "PUT", {"settings": {"control": True, "rate_per_minute": 600}})
 running()
 
+# ---- start_radio, once the Mixes plugin is on (still no accounts)
+mx = plugin(pid="mixes")
+code, body, _ = req("/api/plugins/mixes", "PUT", {"approve": [x["id"] for x in mx["permissions"]], "enabled": True})
+check("the Mixes plugin switches on", code == 200 and running(pid="mixes"), body)
+check("…now start_radio is offered", wait(lambda: "start_radio" in tool_names(c)), sorted(tool_names(c)))
+r = c.tool("start_radio", {"zone": zone["id"], "track_id": track_id_seed, "album_id": album})
+check("start_radio needs exactly one seed", r["isError"] and "exactly one" in text_of(r), r)
+r = c.tool("start_radio", {"zone": zone["name"], "track_id": track_id_seed})
+check("start_radio from a track: queued on the silent zone", not r["isError"] and r["structuredContent"]["tracks"] >= 1 and "keeps adding" in r["structuredContent"]["note"], r)
+st = req(f"/api/plugins/mixes/r/radio/{zone['id']}")[1]
+check("…and the Mixes plugin follows the zone with that seed", st.get("active") and st["seed"] == {"kind": "track", "id": track_id_seed}, st)
+q = req(f"/api/zones/{zone['id']}")[1]["queue"]
+check("…the queue starts with the seed track", q and q[0].get("track_id") == track_id_seed, q[:2])
+r = c.tool("start_radio", {"zone": zone["id"], "album_id": album})
+st = req(f"/api/plugins/mixes/r/radio/{zone['id']}")[1]
+check("start_radio from an album replaces it", not r["isError"] and st.get("seed") == {"kind": "album", "id": album}, (r, st))
+check("…an unknown zone says so", "no zone" in text_of(c.tool("start_radio", {"zone": "Nowhere", "album_id": album})))
+
 # ---- the stdio proxy (still no accounts: no token needed)
 proc = subprocess.run([HEARTH, "mcp-stdio", "--url", URL], input="\n".join([
     json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "Stdio"}}}),
@@ -249,5 +275,26 @@ r = cu.tool("set_volume", {"zone": zone["id"], "volume": 55})
 check("…zone limits apply to the person (most 30)", r["isError"] and "30" in text_of(r), r)
 check("…within the limit: fine", not cu.tool("set_volume", {"zone": zone["id"], "volume": 25})["isError"])
 check("a wrong token: 401", McpClient(URL, "not-a-token").request("ping")[0] == 401)
+
+# ---- start_radio as a person: a user may, a listener may not
+r = cu.tool("start_radio", {"zone": zone["id"], "album_id": album})
+check("start_radio as Uma: her rights apply (users don't replace what plays, by default)", r["isError"] and "replace what's playing" in text_of(r), r)
+req(f"/api/zones/{zone['id']}/control", "POST", {"action": "stop"}, cookie=admin)
+wait(lambda: req(f"/api/zones/{zone['id']}", cookie=admin)[1]["state"] == "stopped")
+r = cu.tool("start_radio", {"zone": zone["id"], "track_id": track_id_seed})
+st = req(f"/api/plugins/mixes/r/radio/{zone['id']}", cookie=admin)[1]
+check("start_radio as Uma (a user): the radio follows the zone", not r["isError"] and st.get("active") and st["seed"] == {"kind": "track", "id": track_id_seed}, (r, st))
+for pid in ("mcp", "mixes"):
+    req(f"/api/plugins/{pid}", "PUT", {"roles": {"listener": True}}, cookie=admin)
+running(admin)
+before_q = [x.get("track_id") for x in req(f"/api/zones/{zone['id']}", cookie=admin)[1]["queue"]]
+check("listeners allowed to use both plugins: Leo sees start_radio", "start_radio" in tool_names(cl), sorted(tool_names(cl)))
+r = cl.tool("start_radio", {"zone": zone["id"], "album_id": album})
+st = req(f"/api/plugins/mixes/r/radio/{zone['id']}", cookie=admin)[1]
+after_q = [x.get("track_id") for x in req(f"/api/zones/{zone['id']}", cookie=admin)[1]["queue"]]
+check("…but a listener's start_radio is refused, nothing changed", r["isError"] and "only users and admins" in text_of(r) and st["seed"] == {"kind": "track", "id": track_id_seed} and after_q[:len(before_q)] == before_q, (r, st))
+req("/api/plugins/mixes", "PUT", {"enabled": False}, cookie=admin)
+check("the Mixes plugin switched off: start_radio is gone again", wait(lambda: "start_radio" not in tool_names(cu)), sorted(tool_names(cu)))
+check("…and calling it says so", "switched off" in text_of(cu.tool("start_radio", {"zone": zone["id"], "album_id": album})))
 
 print(json.dumps({"ok": ok, "fail": fail}))

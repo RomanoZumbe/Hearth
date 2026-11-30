@@ -62,7 +62,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("outputs.correction", "Change a speaker's room correction (its EQ bands and filter)"),
     ("devices.serial", "Use the USB devices it names on bridges (and update their firmware)"),
     ("suggest", "File suggestions into Review (nothing changes until someone accepts them)"),
-    ("plugins.read", "Read other plugins' pages (their routes), as the person asking"),
+    ("plugins.read", "Use other plugins' pages (their routes), as the person asking"),
 ];
 
 /// The synchronous hooks a backend may handle (`[backend] hooks`): each is an export

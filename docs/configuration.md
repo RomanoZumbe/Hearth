@@ -73,6 +73,9 @@ then the periodic rescan covers it.
 | `mdns_announce` | `true` | Announce Hearth on the network (mDNS `_hearth._tcp`), so apps such as [Home Assistant](home-assistant.md)'s integration find it by themselves. |
 | `plugins_dir` | `"plugins"` | Folder with [plugins](plugins.md), one folder per plugin named by its id. Uploaded plugins are unpacked here. |
 | `themes_dir` | `"themes"` | Folder with UI themes and wave themes ([appearance](appearance.md)). Themes made in the app are saved here as `custom-…`. |
+| `update_check` | `true` | Look for new Hearth versions once a day (GitHub's releases list; nothing else is sent) and take this version's bridge builds from its release. `false` (or `HEARTH_UPDATE_CHECK=false`): never asked, and it can't be switched on in Settings → About ([update notice](releases.md#update-notice)). |
+| `release_api` | `"https://api.github.com/repos/RomanoZumbe/Hearth"` | Where releases are asked for. Tests point it at a fake. |
+| `install_type` | detected | How this server was installed, for the update steps: `docker`, `archive`, `pi` or `source`. The Docker image, the release archive's start script and the Pi image set it (`HEARTH_INSTALL_TYPE`). |
 
 ## Library
 
@@ -162,7 +165,7 @@ browser whose sound Hearth captures.
 | `lead_ms` | `400` | Time from decoding to playing for Hearth's own outputs: their "Balanced" buffer. Each speaker can choose another in Settings → Devices ([buffer per speaker](speakers.md#buffer-per-speaker)). |
 | `network_buffer_ms` | `8000` | The "Balanced" buffer of network speakers (Sonos/UPnP, MPD, Cast): this much audio ahead, so their own buffers ride out Wi-Fi stalls. EQ changes on them are heard this much later. |
 | `browser_buffer_ms` | `3000` | The "Balanced" buffer of browsers, so a background tab doesn't run dry. |
-| `bridge_builds` | `"target/bridge-builds"` | Folder with bridge builds offered as updates ([bridges](bridges.md#updates)). `tools/publish_bridge.sh` fills it. |
+| `bridge_builds` | `"target/bridge-builds"` | Folder with bridge builds offered as updates ([bridges](bridges.md#updates)). A release server fills it from its release; otherwise `tools/publish_bridge.sh`. |
 | `app_dir` | `"android/app/build/outputs/apk/debug"` | Folder with the Android APK the app's update check offers ([Android app](android.md)). |
 
 ## Access

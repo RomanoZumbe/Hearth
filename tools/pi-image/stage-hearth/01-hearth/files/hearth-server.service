@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 User=hearth
 Group=hearth
 SupplementaryGroups=audio
+# for the update notice's steps (Settings → About)
+Environment=HEARTH_INSTALL_TYPE=pi
 ExecStart=/opt/hearth/bin/hearth --config /run/hearth/hearth.toml
 Restart=always
 RestartSec=2

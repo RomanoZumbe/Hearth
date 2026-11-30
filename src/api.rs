@@ -344,6 +344,7 @@ pub fn router(state: AppState) -> Router {
     let r = crate::setup::routes(r);
     let r = crate::serial::routes(r);
     let r = crate::suggestions::routes(r);
+    let r = crate::update::routes(r);
     let r = crate::draftsapi::routes(r)
         // the change log sees who asks: inside the guard
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))

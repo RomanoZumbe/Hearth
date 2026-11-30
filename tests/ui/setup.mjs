@@ -44,6 +44,8 @@ await go("#/settings/library"); await sleep(600);
 check("Settings → Library: the folder, added here", !!$(`.folder-row[data-path="${ROOTDIR}/basic"]`) && /added here/.test(text($(`.folder-row[data-path="${ROOTDIR}/basic"]`))));
 await go("#/settings/about"); await sleep(600);
 check("Settings → About: the version", /^\d+\.\d+\.\d+/.test(text($('.about-hearth [data-about="version"]'))), text($(".about-hearth")));
+check("…updates: off in the config here (tests never ask GitHub), so the checkbox can't switch it on",
+  await until(() => !!$('.about-hearth .updates [data-update="off"]')) && /switched off in the server's config/.test(text($(".about-hearth .updates"))) && $('.about-hearth .updates input[type="checkbox"]').disabled === true, text($(".about-hearth")));
 $('[data-action="open-setup"]').click(); await sleep(600);
 check("…opens the setup again, at the start", w.location.hash === "#/setup" && step() === "admin");
 $('.setup-nav [data-action="skip"]').click();

@@ -30,6 +30,7 @@ Settings that the server needs before it starts (folders, ports, kinds of device
 | **Account** | Your colour, password, PIN, where you're logged in, API tokens | [Users](users.md#settings--account-everyone) |
 | **Users** | Guests, people, permissions, zone limits, device tokens, linked apps (such as Home Assistant) | [Users](users.md#settings--users-admins) |
 | **Change log** | (Admins) What admins changed, with undo where possible | [Users](users.md#change-log) |
+| **About** | Which Hearth this is (version, bridge protocol, plugin API), the setup wizard. (Admins) **Updates:** whether a newer version is out, its notes and how to update this install, the bridge builds taken from the release, the daily check on or off | [Releases](releases.md#update-notice) |
 | **Plugins** | (Admins) Installed plugins: switch on and approve, settings, who may use them, upload, remove. **Built into Hearth:** switch off parts of Hearth you don't use (party mode, alarms, reports, radio, streaming services, recording, speaker kinds, the VU meter, …); their tabs below disappear while they're off | [Plugins](plugins.md#built-into-hearth) |
 
 ![Settings → Playback](images/settings-playback.png)

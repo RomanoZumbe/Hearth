@@ -191,8 +191,10 @@ Plans built after this one was written append their checks here, and phase 1 fol
     no AI service) for initialize, notifications, ping, GET → 405, batches and parse errors,
     resources, prompts, every tool with valid and invalid input, suggestions changing nothing
     until accepted, group switches, the AI volume cap, the rate limit, tokens and acting as
-    the person (their playlist, a listener's refusal, zone limits, "via <client>"), and the
-    `hearth mcp-stdio` proxy round trip. Silent virtual speakers only.
+    the person (their playlist, a listener's refusal, zone limits, "via <client>"), the
+    `hearth mcp-stdio` proxy round trip, and `start_radio` (with `plugins/mixes` built too:
+    offered only while Mixes is on, a radio started on the silent zone and followed by Mixes,
+    a listener refused with nothing changed). Silent virtual speakers only.
 - **Manual (yours):**
   1. Install and switch on the AI tools plugin; Settings → AI tools → connect Claude Desktop
      or Claude Code (or another MCP client) with the shown setup.
@@ -202,6 +204,9 @@ Plans built after this one was written append their checks here, and phase 1 fol
      accept one and reject one; undo the accepted one in Settings → Change log.
   5. If you use Home Assistant Assist: add the MCP integration with the address and
      `?key=<token>`, and ask Assist by voice to play something.
+  6. With the Mixes plugin on, ask it to "start a radio like <an artist> in <a room>"; check
+     that it keeps adding tracks (Now Playing shows More / Less like this). Switch Mixes off
+     and check the tool is gone after reconnecting.
 
 #### Automatic playlists: For You and the Mixes plugin
 - **Automated:**
@@ -365,3 +370,28 @@ mode, the native CD reader, the MSI).
     it); an update from the server (with `hearth-bridge-x86_64_windows` in `bridge_builds`),
     and going back after a broken build;
   - Spotify devices: Chrome or Edge is found (sound capture per device isn't there yet).
+
+#### Release plan phase 7
+From `plan/release.md` phase 7 (the update notice, update steps per install type, bridge
+builds from the server's release).
+
+- **Automated:**
+  - `updates` (a fake GitHub releases API, no real request): off in the config means no request
+    and no switch in the app; a release install isn't offered pre-releases or drafts; its own
+    release's bridge builds are fetched, checked against `SHA256SUMS` (a wrong sum is refused),
+    served and offered to an older bridge; a newer release shows the notice with notes and the
+    archive's update steps; switched off in the app, no notice and no request; admins only; a
+    pre-release install is offered a newer release candidate with Docker's steps.
+  - Unit tests in `update::tests` (pre-release rules, steps per install type, the tar reader).
+  - `setupgui`: Settings → About's update card says the check is off in the config.
+  - `bridgeupdate`, `bridgeupdatearm64`, `setup` unchanged; every suite runs with
+    `HEARTH_UPDATE_CHECK=false`.
+- **Manual (yours):**
+  - [ ] On your server (a dev build, so pre-releases count): Settings → About → **Check now**
+    shows the newest release from GitHub (or "up to date"), with notes and the steps for how
+    you installed it.
+  - [ ] Untick the daily check, restart, and check nothing is asked (no "update check" lines in
+    the log); tick it again.
+  - [ ] On a Docker or release-archive install of a published release: after the first check,
+    Settings → About shows the bridge builds as ready, and Settings → Devices offers an older
+    Pi bridge the update; update it and watch it come back on the new version.

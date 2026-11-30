@@ -20,7 +20,7 @@ docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:9330" \
     -v "$WORK/music:/music:ro" \
     -e HEARTH_LOCAL_OUTPUTS=false -e HEARTH_UPNP=false -e HEARTH_MPD=false -e HEARTH_CAST=false \
     -e HEARTH_CAPTURE=false -e HEARTH_INPUTS=false -e HEARTH_ONLINE_ARTWORK=false -e HEARTH_ONLINE_INFO=false \
-    -e HEARTH_ONLINE_GENRES=false -e HEARTH_ARTIST_NEWS=false -e HEARTH_MDNS_ANNOUNCE=false -e HEARTH_SNAPCAST_ANNOUNCE=false \
+    -e HEARTH_ONLINE_GENRES=false -e HEARTH_ARTIST_NEWS=false -e HEARTH_UPDATE_CHECK=false -e HEARTH_MDNS_ANNOUNCE=false -e HEARTH_SNAPCAST_ANNOUNCE=false \
     -e HEARTH_ENDPOINT_PORT=0 -e HEARTH_NULL_OUTPUTS=1 \
     "$IMAGE" > /dev/null
 trap 'docker stop "$NAME" > /dev/null 2>&1 || true' EXIT

@@ -26,7 +26,14 @@ thread_local! {
     /// Caller → the start of the current minute window and the calls in it (rate limit).
     static CALLS: RefCell<HashMap<String, (u64, u32)>> = RefCell::new(HashMap::new());
     static COUNTER: RefCell<u64> = const { RefCell::new(0) };
+    /// The role of the person asking, for this request.
+    static ROLE: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Whether the Mixes plugin's radio answers this person, asked once per request.
+    static MIXES: RefCell<Option<bool>> = const { RefCell::new(None) };
 }
+
+/// The Mixes plugin's routes, called as the person asking (`plugins.read`).
+const MIXES_ROUTES: &str = "/api/plugins/mixes/r";
 
 // ---------- the route ----------
 
@@ -75,6 +82,8 @@ pub fn http(input: String) -> FnResult<String> {
         let _ = act_via(&name);
     }
     let caller = req.user["id"].as_i64().map(|i| i.to_string()).unwrap_or_else(|| "open".into());
+    ROLE.with(|r| *r.borrow_mut() = req.role.clone());
+    MIXES.with(|m| *m.borrow_mut() = None);
     let result = match method.as_str() {
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -187,6 +196,13 @@ fn tool(name: &str, title: &str, description: &str, input: Value, read_only: boo
     json!({ "name": name, "title": title, "description": description, "inputSchema": input, "annotations": { "readOnlyHint": read_only, "openWorldHint": false } })
 }
 
+/// Whether the Mixes plugin is on and this person may use it (it has the radio): its answer for
+/// a zone that has no radio, asked once per request. Off or not installed, `start_radio` isn't
+/// offered.
+fn mixes_on() -> bool {
+    MIXES.with(|m| *m.borrow_mut().get_or_insert_with(|| get(&format!("{MIXES_ROUTES}/radio/-")).is_ok_and(|v| v.get("active").is_some())))
+}
+
 fn zone_prop() -> Value {
     json!({ "type": "string", "description": "A zone's id or name, as list_zones shows them" })
 }
@@ -242,6 +258,15 @@ fn tools() -> Vec<Value> {
             false,
         ));
         t.push(tool("ungroup_zone", "Ungroup", "Split a grouped zone back into its speakers' own zones.", schema(json!({ "zone": zone_prop() }), &["zone"]), false));
+        if mixes_on() {
+            t.push(tool(
+                "start_radio",
+                "Start a radio",
+                "Play a radio in a zone: tracks like a track, an album or an artist (give exactly one id), replacing the queue. Hearth keeps adding similar tracks until something else is played. Ids come from search.",
+                schema(json!({ "zone": zone_prop(), "track_id": { "type": "integer" }, "album_id": { "type": "integer" }, "artist_id": { "type": "integer" } }), &["zone"]),
+                false,
+            ));
+        }
     }
     if on("library") {
         t.push(tool(
@@ -503,6 +528,36 @@ fn run(name: &str, a: &Value) -> Result<Value, Error> {
             let z = find_zone(s(a, "zone").unwrap_or(""))?;
             zones::post(z["id"].as_str().unwrap_or(""), "ungroup", &json!({}))?;
             Ok(json!({ "ungrouped": z["name"], "zones": zones::list()?.iter().map(brief_zone).collect::<Vec<_>>() }))
+        }
+        "start_radio" => {
+            // the Mixes plugin keeps a radio going only for users and admins: say so before
+            // anything changes (a listener can still play the album or artist)
+            let role = ROLE.with(|r| r.borrow().clone());
+            if !matches!(role.as_str(), "admin" | "user") {
+                return Err(Error::msg("only users and admins may start a radio that keeps going; use play for the album or artist instead"));
+            }
+            let z = find_zone(s(a, "zone").unwrap_or(""))?;
+            let seeds: Vec<(&str, i64)> = [("track", "track_id"), ("album", "album_id"), ("artist", "artist_id")].iter().filter_map(|(k, f)| a[*f].as_i64().map(|id| (*k, id))).collect();
+            let &[(kind, id)] = &seeds[..] else { return Err(Error::msg("give exactly one of track_id, album_id or artist_id")) };
+            let zid = z["id"].as_str().unwrap_or("");
+            // the first batch from the Mixes plugin, queued with the person's rights; then the
+            // plugin follows the zone and tops the queue up (as "Start radio" in the web app)
+            let first = get(&format!("{MIXES_ROUTES}/radio/seed?kind={kind}&id={id}"))?;
+            let ids: Vec<i64> = first["tracks"].as_array().map(|t| t.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+            if ids.is_empty() {
+                return Err(Error::msg("nothing like that in the library"));
+            }
+            let r = zones::post(zid, "queue", &json!({ "track_ids": ids, "mode": "replace" }))?;
+            if r.get("requested").is_some() {
+                return Ok(
+                    json!({ "zone": z["name"], "tracks": ids.len(), "note": "Party mode is on: the radio's first tracks became a request, and the radio doesn't keep going (the guests decide)." }),
+                );
+            }
+            let note = match plugins::post(&format!("{MIXES_ROUTES}/radio/follow"), &json!({ "zone": zid, "seed": first["radio"], "tracks": ids })) {
+                Ok(_) => "Playing. Hearth keeps adding similar tracks until something else is played in the zone.".to_string(),
+                Err(e) => format!("Playing the first tracks, but the radio won't keep going: {e}"),
+            };
+            Ok(json!({ "zone": z["name"], "radio": first["radio"], "tracks": ids.len(), "note": note }))
         }
         "search" => {
             let limit = a["limit"].as_u64().unwrap_or(25).min(100) as usize;
