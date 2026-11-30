@@ -164,12 +164,15 @@ check("a bad item is refused", req("/api/foryou/plugins/mixes/..%2Fx/tracks", co
 Z = req("/api/zones", cookie=admin)[1][0]["id"]
 code, r, _ = req(f"/api/foryou/plugins/mixes/mix-onrepeat/play", "POST", {"zone": Z}, cookie=uma)
 q = lambda: req(f"/api/zones/{Z}", cookie=admin)[1]
+def stop():  # stopping is asynchronous: wait until the zone says so (users may not replace what plays)
+    req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
+    wait(lambda: q()["state"] == "stopped", 10)
 check("playing a mix queues its tracks in the zone", code == 200 and [x["track_id"] for x in q()["queue"]] == tr("mix-onrepeat"), (code, r))
-req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)  # (users may not replace what plays)
+stop()  # (users may not replace what plays)
 code, r, _ = req(f"/api/foryou/plugins/mixes/mix-onrepeat/play", "POST", {"zone": Z, "shuffle": True}, cookie=uma)
 got = sorted(x["track_id"] for x in q()["queue"])
 check("…shuffled, the same tracks", code == 200 and got == sorted(tr("mix-onrepeat")), (code, r, got, sorted(tr("mix-onrepeat"))))
-req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
+stop()
 
 # ---- smart playlists
 sm = lambda path="", method="GET", body=None, c=uma: req(f"/api/plugins/mixes/r/smart{path}", method, body, c)
@@ -205,7 +208,7 @@ code, _, _ = sm(f"/{s3['id']}", "DELETE")
 check("…and deletes it", code == 200 and sm(f"/{s3['id']}")[0] == 404)
 code, r, _ = req(f"/api/foryou/plugins/mixes/smart-{s1['id']}/play", "POST", {"zone": Z}, cookie=uma)
 check("…and plays it from For you", code == 200 and len(q()["queue"]) == 5, (code, r))
-req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
+stop()
 
 # ---- radio
 seed = jazz1[0]
@@ -240,7 +243,7 @@ check("…listeners don't steer or keep a radio going", req("/api/plugins/mixes/
 # something else plays: the radio stops following
 req(f"/api/zones/{Z}/queue", "POST", {"album_id": albums["Quartet Nine 1"]["id"], "mode": "replace"}, cookie=admin)
 check("playing something else stops the radio", wait(lambda: not req(f"/api/plugins/mixes/r/radio/{Z}", cookie=uma)[1]["active"], 15))
-req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
+stop()
 
 # party mode: what users add becomes a request, so a radio doesn't start (or keep going)
 code, _, _ = req(f"/api/zones/{Z}/party", "PUT", {"on": True, "from": "everyone"}, cookie=admin)
@@ -248,7 +251,7 @@ code2, r, _ = req(f"/api/foryou/plugins/mixes/radio-track-{seed}/play", "POST", 
 st = req(f"/api/plugins/mixes/r/radio/{Z}", cookie=uma)[1]
 check("party mode: a radio started by a user is a request, and doesn't follow the zone", code == 200 and code2 == 200 and r["zone"].get("requested") and not st["active"], (code, code2, r, st))
 req(f"/api/zones/{Z}/party", "PUT", {"on": False}, cookie=admin)
-req(f"/api/zones/{Z}/control", "POST", {"action": "stop"}, cookie=admin)
+stop()
 
 # switched off: its rows go from For you
 req("/api/plugins/mixes", "PUT", {"enabled": False}, cookie=admin)

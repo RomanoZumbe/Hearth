@@ -211,7 +211,9 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     let read = method == axum::http::Method::GET || method == axum::http::Method::HEAD;
     // the login page, your own account, people and devices: their handlers check
     if matches!(path, "/api/login" | "/api/logout" | "/api/setup" | "/api/status")
-        || path.starts_with("/api/me")
+        // your own account: /api/me and below (not /api/media, which needs the library ability)
+        || path == "/api/me"
+        || path.starts_with("/api/me/")
         || path.starts_with("/api/users")
         || path.starts_with("/api/devices")
         || path == "/api/settings/access"
@@ -323,6 +325,11 @@ mod tests {
         assert_eq!(route_need(&Method::POST, "/api/library/scan"), Need::Cap(Cap::Settings));
         assert_eq!(route_need(&Method::POST, "/api/something/new"), Need::Cap(Cap::Settings), "unknown writes need admin");
         assert_eq!(route_need(&Method::GET, "/api/users"), Need::Dynamic);
+        // /api/media isn't one's own account (/api/me…): a listener may not add media
+        assert_eq!(route_need(&Method::POST, "/api/media"), Need::Cap(Cap::Library));
+        assert_eq!(route_need(&Method::DELETE, "/api/media/{id}"), Need::Cap(Cap::Library));
+        assert_eq!(route_need(&Method::PATCH, "/api/me"), Need::Dynamic);
+        assert_eq!(route_need(&Method::DELETE, "/api/me/sessions/{id}"), Need::Dynamic);
         let s = Settings::in_memory();
         *store().write() = None;
         let guest = Who::Guest;

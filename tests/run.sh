@@ -458,6 +458,24 @@ PY
     export HEARTH_CD_DEVICES=""
     HEARTH_EP_PORT=19377 RIP_STATUS="$status" REPORTS_DB="$WORK/$SUITE-$$.db" run node tests/ui/shots.mjs "$WORK/logs"
 }
+# finalization plan, phase 3: the web app end to end in a real headless Chromium (the
+# layoutshots browser): every page and Settings tab as open/admin/user/listener/guest, with the
+# Milkdrop plugin on; radio from the fake directory
+e2e_browser() { docker image inspect hearth-shot > /dev/null 2>&1 || docker build -q -t hearth-shot tools/ui-shot > /dev/null; }
+suite_e2ecrawl() {
+    e2e_browser
+    d="$WORK/plugins-e2e-$$"; mkdir -p "$d"; cp -r "$ROOT/plugins/milkdrop" "$d/"
+    fake python3 tests/fakes/fake_services.py "$WORK/music/radio.mp3" "$WORK/services-fake.json"
+    HEARTH_RADIO_API=http://127.0.0.1:18600/radio server basic "null_outputs = 2" "plugins_dir = \"$d\""
+    run node tests/e2e/crawl.mjs "$WORK/logs"
+}
+# the main flows with real clicks, from the first-run wizard of a server without a config file
+suite_e2eflow() {
+    e2e_browser
+    d="$WORK/noconf-e2e-$$"; mkdir -p "$d/run" "$d/plugins"; cp -r "$ROOT/plugins/milkdrop" "$d/plugins/"
+    server_noconf "$d/run" HEARTH_DATA="$d/data" HEARTH_NULL_OUTPUTS=2 HEARTH_BROWSE_ROOTS="$WORK/music" HEARTH_PLUGINS_DIR="$d/plugins"
+    run node tests/e2e/flow.mjs "$WORK/music" "$WORK/logs"
+}
 suite_inputsviewgui() { server basic "null_outputs = 1"; run node tests/ui/inputsview.mjs web; }
 suite_npcolorsgui() { server basic "null_outputs = 1"; run node tests/ui/npcolors.mjs web; }
 suite_vugui()    { server basic "null_outputs = 1"; run node tests/ui/vu.mjs web; }
@@ -679,6 +697,9 @@ serialbridge_suite() { # $1: bridge binary, $2: endpoint port
 }
 suite_serialbridge() { serialbridge_suite "$ROOT/target/release/hearth-bridge" 19387; }
 suite_serialbridgearm64() { export HEARTH_SLOW=4; serialbridge_suite "$ARM64/qemu/hearth-bridge" 19388; unset HEARTH_SLOW; }
+# the knob's protocol framing: knobctl.py and the firmware's C framing compiled for this machine,
+# byte for byte (no device, no server)
+suite_knobproto() { URL=""; run sh -c 'python3 tools/knob/test_proto.py 2>&1 && echo ALL PASSED'; }
 # knob plan, phase 4: the knob plugin (WASM) with a fake knob on a pty behind the real bridge
 suite_knob() {
     if ! "$ROOT/tools/build_wasm_plugins.sh" plugins/knob > "$WORK/logs/knob-build.log" 2>&1; then
@@ -859,6 +880,35 @@ suite_reordergui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/musi
 # multi-user phase 2: every route as every role, the playback rules, the matrix
 suite_permissions() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/permissions.py "$ROOT"; }
 suite_permissionsgui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/permissions.mjs web; }
+# finalization plan, phase 3: the upgrade path. The previous release's server (its release
+# archive from GitHub, downloaded once into $WORK and checked against SHA256SUMS, or
+# HEARTH_PREV_ARCHIVE) sets up a database; this server opens it (tests/api/upgrade.py)
+PREV_VERSION=0.9.0-rc.1
+suite_upgrade() {
+    prev="$WORK/prev-$PREV_VERSION"
+    if [ ! -x "$prev/hearth" ]; then
+        a="$WORK/hearth-$PREV_VERSION-linux-x86_64.tar.gz"
+        if [ -n "${HEARTH_PREV_ARCHIVE:-}" ]; then cp "$HEARTH_PREV_ARCHIVE" "$a"
+        else
+            u="https://github.com/RomanoZumbe/Hearth/releases/download/v$PREV_VERSION"
+            curl -fsSL -o "$a" "$u/hearth-$PREV_VERSION-linux-x86_64.tar.gz" && curl -fsSL -o "$a.sums" "$u/SHA256SUMS" \
+                && (cd "$WORK" && grep " hearth-$PREV_VERSION-linux-x86_64.tar.gz\$" "$a.sums" | sha256sum -c --quiet -) \
+                || { rm -f "$a"; FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s could not get the %s release archive (network, or set HEARTH_PREV_ARCHIVE)\n' "$SUITE" "$PREV_VERSION"; return; }
+        fi
+        mkdir -p "$prev" && tar -xzf "$a" -C "$prev" --strip-components=1
+    fi
+    URL=""; run python3 tests/api/upgrade.py "$prev/hearth" "$prev/web" "$BIN" "$ROOT/web" "$WORK" "$WORK/music" "$ROOT"
+}
+# finalization plan, phase 3: every route of every module as every kind of caller (and nobody)
+# against the permission table; the example Links plugin on for the plugin routes; online
+# services pointed at a closed port (nothing leaves this machine)
+suite_permmatrix() {
+    d=$(plugins_dir matrix)
+    HEARTH_MB_API=http://127.0.0.1:9/mb HEARTH_RADIO_API=http://127.0.0.1:9/radio HEARTH_COVER_CAA=http://127.0.0.1:9/caa HEARTH_COVER_ITUNES=http://127.0.0.1:9/itunes \
+    HEARTH_COVER_DEEZER=http://127.0.0.1:9/deezer HEARTH_COVER_DISCOGS=http://127.0.0.1:9/discogs HEARTH_TIDAL_API=http://127.0.0.1:9/tidal HEARTH_SPOTIFY_API=http://127.0.0.1:9/spotify \
+        server basic "null_outputs = 1" "plugins_dir = \"$d\""
+    run python3 tests/api/permmatrix.py "$ROOT"
+}
 # multi-user phase 3: collaborative queue and playlists (ids, owners, visibility, several people at once, live)
 suite_collab()   { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run python3 tests/api/collab.py; }
 suite_collabgui() { server basic "null_outputs = 1" "music_dirs = [\"$WORK/music/basic\", \"$WORK/music/long\"]"; run node tests/ui/collab.mjs web; }
@@ -911,11 +961,11 @@ suite_localmedia() {
     run python3 tests/api/localmedia.py; export HEARTH_FAKE_MPRIS="$NO_MPRIS"
 }
 
-ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume exclusive bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui updates"
+ALL="client themes cardsgui profilesgui iconsgui layoutgui themeeditorgui themeassets zones layout range rangeapi persist auth login users usersaway usersupgrade usersgui reorder reordergui localmedia permissions permmatrix upgrade permissionsgui collab collabgui people peoplegui party partygui foryou foryougui zonelimits zonelimitsgui activity activitygui eqown eqowngui correction correctiongui speakersetup fir sessions sessionsgui changelog changeloggui links linksgui ha halogin haoutputs announce announcegui library tags tagsgui query searchgui pluginsearchgui librarygui timers timersgui calibrate cast netbuffer buffering leveling signalpath signalpathgui health analysis analysisgui soundfeatures flac webendpoint webplayer thisbrowsergui https httpsbad mpd eqapi eq capture inputs inputsgui bridge bridgeprog volume exclusive bridgesgui parity kiosk kioskgui albumheadgui inputsviewgui npcolorsgui vujs vugui zonectlgui tagextras tagextrasgui covers coversgui metaedit metaeditgui suggestions metamulti metamultigui writeback writebackgui drafts draftsgui recording recordinggui draftedit drafteditgui ripping rippinggui bridgecd serialbridge knobproto eqpresets eqpresetsgui eqassign eqassigngui recognize recognizephone history historygui acoustid acoustidgui plays playsgui media mediagui upnextgui reports reportsgui yeargui recognizegui appmediagui screen bridgeupdate controls serverpi piimage snapcast snapcastgui groupsync groupsyncgui wavejs wavegui waveeditorgui waves services spotify spotifydevices spotifygui spotifyplay spotifyplaygui pair pluginpointsgui plugins pluginsgui pluginsafegui milkdropgui pluginstabsgui builtins builtinsgui setup setupgui updates"
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
-DOCKER_SUITES="layoutshots wasmplugins wasmhooks mcp knob knobnavgui roomcorrection roomcorrectiongui mixes mixesgui mixesha"
+DOCKER_SUITES="layoutshots e2ecrawl e2eflow wasmplugins wasmhooks mcp knob knobnavgui roomcorrection roomcorrectiongui mixes mixesgui mixesha"
 case "${HEARTH_DOCKER:-auto}" in
     0) ;;
     only) ALL="$DOCKER_SUITES" ;;

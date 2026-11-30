@@ -1065,6 +1065,12 @@ html.np-expanded .popover { z-index: 57; }
 
 /* the zone control in the player bar (Settings → Layout → Zone control) */
 .zone-ctl { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* the button shrinks with the player bar (its name ends in "…") instead of running under the
+   volume next to it (with the Listening button in the bar there's little room) */
+.zone-ctl > .zone-btn { min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.zone-btn > svg, .zone-btn > .zc-pulse { flex: none; }
+/* between phone and desktop widths the format label makes way for the zone and the volume */
+@media (max-width: 1100px) and (min-width: 761px) { .player .right > .fmt { display: none; } }
 .zone-ctl.zc-w-auto .zone-btn { max-width: 220px; }
 .zone-ctl.zc-w-narrow .zone-btn, .zone-ctl.zc-w-narrow .zc-chips { max-width: 140px; }
 .zone-ctl.zc-w-wide .zone-btn { max-width: 360px; }

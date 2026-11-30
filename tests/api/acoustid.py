@@ -69,7 +69,9 @@ check("during the first track: Listening…", r and r["listening"] and r["source
 
 # the first track ends: looked up with its real length, into the history
 hist = lambda: get("/api/history?input=local") or []
-h = wait(lambda: (x := hist()) and x[0]["title"] == "Song One" and x, 14)
+# (the entry is written in three steps, start, cover, end: wait for the end, which a loaded
+# machine can take a moment longer to show)
+h = wait(lambda: (x := hist()) and x[0]["title"] == "Song One" and x[0].get("ended") and x, 14)
 e = h[0] if h else {}
 check("after it ends it's looked up: Song One by Tone Band, from Tones LP, with its MusicBrainz id", e.get("artist") == "Tone Band" and e.get("album") == "Tones LP" and e.get("mbid") == "rec-1" and e.get("source") == "acoustid", e)
 check("…with its real start and end (about 6 s) and its cover", e.get("ended") and 4500 <= e["ended"] - e["started"] <= 7500 and e.get("art_url"), e)

@@ -15,6 +15,7 @@ await import(fileUrl(`${WEB}/app.js`));
 check("a fresh server opens the setup", await until(() => w.location.hash === "#/setup" && !!$(".setup-view")), w.location.hash);
 check("…six steps, starting with the admin account", $$(".setup-steps li").length === 6 && step() === "admin", $$(".setup-steps li").map(text).join(","));
 check("…which can be left out (Hearth stays open)", /keep Hearth open/.test(text($(".setup-body"))));
+check("…the password hint says what the server asks for (6 characters)", /\b6 characters/.test($('[data-field="password"]').placeholder), $('[data-field="password"]').placeholder);
 await next();
 check("music: the folder browser starts at the allowed folder", step() === "music" && await until(() => !!$(`.folder-dir[data-path="${ROOTDIR}"]`)), $$(".folder-dir").map((b) => b.dataset.path).join(","));
 check("…no folder yet", await until(() => !!$(".folders-none")));

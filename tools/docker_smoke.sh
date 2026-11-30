@@ -25,6 +25,8 @@ docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:9330" \
     "$IMAGE" > /dev/null
 trap 'docker stop "$NAME" > /dev/null 2>&1 || true' EXIT
 URL="http://127.0.0.1:$PORT"
+# from here on a failing check is counted, not the end of the script
+set +e
 fail=0
 check() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 ok=1
@@ -36,10 +38,18 @@ for _ in $(seq 1 60); do
     [ "${n:-0}" -gt 0 ] && { ok=0; break; }; sleep 0.5
 done
 check "it scanned /music ($n tracks)" $ok
+# the plugins the image ships (/opt/hearth/plugins), and those with a WASM backend
+shipped=$(docker run --rm --entrypoint sh "$IMAGE" -c 'cd /opt/hearth/plugins && ls | sort | tr "\n" " "' | sed 's/ $//')
+wasm=$(docker run --rm --entrypoint sh "$IMAGE" -c 'cd /opt/hearth/plugins && for p in *; do [ -f "$p/plugin.wasm" ] && echo "$p"; done | sort | tr "\n" " "' | sed 's/ $//')
+if [ -z "$1" ]; then
+    # built from this tree: every plugin in plugins/ is in it
+    here=$(cd plugins && ls -d */ | tr -d / | sort | tr '\n' ' ' | sed 's/ $//')
+    [ "$shipped" = "$here" ]; check "the image ships the plugins in plugins/ ($here)" $?
+fi
 plugins=$(curl -fsS "$URL/api/plugins" | python3 -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["plugins"])))')
-[ "$plugins" = "knob mcp milkdrop mixes roomcorrection" ]; check "the plugins that come with it: $plugins" $?
+[ -n "$plugins" ] && [ "$plugins" = "$shipped" ]; check "the plugins that come with it are installed: $plugins" $?
 backend=$(curl -fsS "$URL/api/plugins" | python3 -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["plugins"] if p.get("backend"))))')
-[ "$backend" = "knob mcp roomcorrection" ]; check "…with their WASM backends: $backend" $?
+[ "$backend" = "$wasm" ]; check "…with their WASM backends: $backend" $?
 curl -fsS "$URL/" | grep -q "<title>"; check "the web app is served" $?
 st=$(curl -fsS "$URL/api/setup/state" | python3 -c 'import json,sys; print(json.load(sys.stdin)["done"])')
 [ "$st" = True ]; check "with music it counts as set up" $?
