@@ -120,16 +120,22 @@ outputs = [o for o in (call("GET", "/api/outputs")[1] or []) if o.get("enabled",
 print(f"soak: {len(albums)} albums, {len(outputs)} outputs ({', '.join(o['id'] for o in outputs)}), {len(presets)} EQ presets, {SECS / 3600:.1f} h", flush=True)
 
 
+last_zones_status = None
+
+
 def zones():
-    return call("GET", "/api/zones")[1] or []
+    global last_zones_status
+    code, zs = call("GET", "/api/zones")
+    last_zones_status = code if not zs else None
+    return zs or []
 
 
 def act():
     """One random action; returns its name."""
     global seq
     zs = zones()
-    if not zs:
-        return "no zones"
+    if not zs:  # name why: an empty list, an HTTP status, or a connection error
+        return f"no zones ({'empty' if last_zones_status == 200 else last_zones_status})"
     z = random.choice(zs)
     zid = z["id"]
     r = random.random()
