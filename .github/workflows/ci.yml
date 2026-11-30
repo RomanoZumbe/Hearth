@@ -168,6 +168,8 @@ jobs:
             if (-not (Get-NetFirewallRule -DisplayName "Hearth music server" -ErrorAction SilentlyContinue)) { throw "no firewall rule" }
             $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log" -Wait -PassThru
             if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
+            # deleting a service finishes once its process has ended
+            foreach ($i in 1..30) { if (-not (Get-Service Hearth -ErrorAction SilentlyContinue)) { break }; Start-Sleep 1 }
             if (Get-Service Hearth -ErrorAction SilentlyContinue) { throw "the service is still there" }
             if (-not (Test-Path $env:ProgramData\Hearth)) { throw "uninstalling removed the data" }
             Write-Host "installed, answered, uninstalled; the data stays"
