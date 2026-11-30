@@ -40,9 +40,23 @@ HEARTH_DOCKER=only tests/run.sh           # only those
 HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release, skip the unit tests
 ```
 
-- **Docker suites** (`layoutshots`, `wasmplugins`, `wasmhooks`, `knob`, `knobnavgui`,
-  `roomcorrection`, `roomcorrectiongui`) need Docker: a headless browser for the screenshots and
-  the WASM plugin builds. Without Docker they're left out.
+- **Docker suites** (`DOCKER_SUITES` in `run.sh`: `layoutshots`, `e2ecrawl`, `e2eflow`,
+  `wasmplugins`, `wasmhooks`, `mcp`, `knob`, `knobnavgui`, `roomcorrection`,
+  `roomcorrectiongui`, `mixes`, `mixesgui`, `mixesha`) need Docker: a headless Chromium (image
+  `hearth-shot`, `tools/ui-shot`) and the WASM plugin builds. Without Docker they're left out.
+  - `e2ecrawl` (`e2e/crawl.mjs`): every page and Settings tab in the real browser, with no
+    accounts, then as admin, user, listener and guest; fails on JS errors, failed or refused
+    requests, the error screen or an empty page (screenshots of failures in the log folder).
+  - `e2eflow` (`e2e/flow.mjs`): the main flows with real mouse clicks and typing, from the
+    first-run wizard to logging out (play, group, EQ, a playlist, Review, a plugin), and the
+    player bar's layout at 1440–900 px.
+- **Checks of the whole API:** `permmatrix` calls every route of every module as admin, user,
+  listener, guest, device and nobody and compares with the permission table; `upgrade` sets up a
+  database with the previous release (its archive is downloaded once from GitHub and checked
+  against SHA256SUMS, or `HEARTH_PREV_ARCHIVE`) and opens it with this server.
+- **Outside `run.sh`:** `tools/check_api_docs.py` and `tools/check_config_docs.py` (in CI's
+  Checks job), `tools/check_release.sh` (a published release from the outside), `tools/soak.sh`
+  (hours of busy playback watched for leaks; not in CI).
 - **The "local" group** runs only on a developer's machine and is left out with `HEARTH_CI=1`:
   the Pi builds under qemu (`*arm64`, only present after `tools/build_arm64.sh`), `groupsync`,
   which checks sync to a few milliseconds and needs an unloaded machine, and `cast`, whose fake

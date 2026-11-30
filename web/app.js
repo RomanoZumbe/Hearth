@@ -1936,7 +1936,8 @@ async function renderHistory(arg, token) {
   const [first, sub] = (arg || "").split("/");
   const tab = HIST_TABS.some(([k]) => k === first) && (first === "played" || featureOn("core.reports")) ? first : "played";
   if (tab === "year") return renderYear(sub, token);
-  if (first === "people") return renderPeople(token);
+  // People compares everyone's listening: admins only (others asking by address get Played)
+  if (first === "people" && ME.mode === "users" && ME.admin && meUser()) return renderPeople(token);
   if (tab !== "played") return renderReports(tab, token);
   const [settings] = await Promise.all([api("/plays/settings").catch(() => ({ paused: false, days: 0 })), loadMedia()]);
   if (stale(token)) return;
@@ -11682,7 +11683,7 @@ function setupAdmin(body) {
     return;
   }
   const name = h("input", { class: "rename-input", placeholder: "Your name", autocomplete: "username", "aria-label": "Name", "data-field": "name" });
-  const pw = h("input", { class: "rename-input", type: "password", placeholder: "Password (8 characters or more)", autocomplete: "new-password", "aria-label": "Password", "data-field": "password" });
+  const pw = h("input", { class: "rename-input", type: "password", placeholder: "Password (6 characters or more)", autocomplete: "new-password", "aria-label": "Password", "data-field": "password" });
   const err = h("div", { class: "small setup-err" });
   body.append(h("h2", {}, "Admin account"),
     h("p", { class: "muted" }, "Without accounts, everyone on your network can use and change Hearth. With an admin account, people log in, and you decide what others may do. You can also add one later (Settings → Users)."),
