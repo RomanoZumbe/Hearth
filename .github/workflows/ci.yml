@@ -107,9 +107,16 @@ jobs:
         with:
           shared-key: windows
       - name: Build (release)
-        run: cargo build --release --workspace
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --release --workspace 2>&1 | tee build.log || { grep -E "^error" -A6 build.log | head -40 | cut -c1-300 | sed 's/^/::error title=build::/'; exit 1; }
+      # failing tests also as annotations (readable without the logs)
       - name: Unit tests
-        run: cargo test --release --workspace --lib
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --release --workspace --lib 2>&1 | tee unit.log || { grep -E "panicked at|^test .* FAILED|^error" -A3 unit.log | head -40 | cut -c1-300 | sed 's/^/::error title=unit tests::/'; exit 1; }
       - name: clippy (report only)
         continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -W clippy::all
@@ -140,25 +147,28 @@ jobs:
           wix extension add -g WixToolset.Firewall.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
       - name: MSI
         shell: pwsh
-        run: contrib\windows\build.ps1 -Version 0.0.0-ci -Out dist
+        run: |
+          try { contrib\windows\build.ps1 -Version 0.0.0-ci -Out dist } catch { Write-Host "::error title=MSI build::$_"; throw }
       - name: Install, answer, uninstall
         shell: pwsh
         run: |
-          $msi = (Get-Item dist\*.msi).FullName
-          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
-          Get-Service Hearth | Format-List Name, Status, StartType
-          $ok = $false
-          foreach ($i in 1..60) {
-            try { Invoke-RestMethod http://127.0.0.1:9330/api/status | ConvertTo-Json -Depth 2; $ok = $true; break } catch { Start-Sleep 1 }
-          }
-          if (-not $ok) { Get-ChildItem -Recurse $env:ProgramData\Hearth\logs -ErrorAction SilentlyContinue | Get-Content -Tail 60; throw "the service didn't answer" }
-          if (-not (Get-NetFirewallRule -DisplayName "Hearth music server" -ErrorAction SilentlyContinue)) { throw "no firewall rule" }
-          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
-          if (Get-Service Hearth -ErrorAction SilentlyContinue) { throw "the service is still there" }
-          if (-not (Test-Path $env:ProgramData\Hearth)) { throw "uninstalling removed the data" }
-          Write-Host "installed, answered, uninstalled; the data stays"
+          try {
+            $msi = (Get-Item dist\*.msi).FullName
+            $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+            Get-Service Hearth | Format-List Name, Status, StartType
+            $ok = $false
+            foreach ($i in 1..60) {
+              try { Invoke-RestMethod http://127.0.0.1:9330/api/status | ConvertTo-Json -Depth 2; $ok = $true; break } catch { Start-Sleep 1 }
+            }
+            if (-not $ok) { Get-ChildItem -Recurse $env:ProgramData\Hearth\logs -ErrorAction SilentlyContinue | Get-Content -Tail 60; throw "the service didn't answer" }
+            if (-not (Get-NetFirewallRule -DisplayName "Hearth music server" -ErrorAction SilentlyContinue)) { throw "no firewall rule" }
+            $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
+            if (Get-Service Hearth -ErrorAction SilentlyContinue) { throw "the service is still there" }
+            if (-not (Test-Path $env:ProgramData\Hearth)) { throw "uninstalling removed the data" }
+            Write-Host "installed, answered, uninstalled; the data stays"
+          } catch { Write-Host "::error title=installer::$_"; throw }
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v4

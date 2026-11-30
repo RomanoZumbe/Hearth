@@ -41,9 +41,14 @@ if (-not $NoMsi) {
     # MSI versions are numbers only: 0.9.0-rc.1 → 0.9.0
     $msiVersion = ($Version -split "[-+]")[0]
     $msi = Join-Path $Out "$name.msi"
-    wix build contrib\windows\hearth.wxs -arch x64 `
+    $log = & wix build contrib\windows\hearth.wxs -arch x64 `
         -ext WixToolset.Firewall.wixext -ext WixToolset.Util.wixext `
-        -d "Version=$Version" -d "MsiVersion=$msiVersion" -d "Stage=$stage" -o $msi
-    if ($LASTEXITCODE -ne 0) { throw "wix failed" }
+        -d "Version=$Version" -d "MsiVersion=$msiVersion" -d "Stage=$stage" -o $msi 2>&1
+    $log | Write-Host
+    if ($LASTEXITCODE -ne 0) {
+        # on GitHub Actions the errors also as annotations
+        if ($env:GITHUB_ACTIONS) { $log | Where-Object { "$_" -match "error" } | Select-Object -First 10 | ForEach-Object { Write-Host "::error title=wix::$_" } }
+        throw "wix failed"
+    }
     Write-Host "built $msi"
 }

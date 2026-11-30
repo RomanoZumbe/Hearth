@@ -143,7 +143,9 @@ run() {
     last=$(tail -1 "$log")
     case "$last" in
         *'"failures":0'* | *'"fail": 0'* | *'"fail":0'* | *'ALL PASSED'*) PASSED="$PASSED $SUITE"; printf '  ok    %-10s %s\n' "$SUITE" "$(grep -c '^PASS' "$log") checks" ;;
-        *) FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s see %s\n' "$SUITE" "$log"; grep -E '^FAIL|ERRORS|Error' "$log" | head -5 | sed 's/^/          /' ;;
+        *) FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s see %s\n' "$SUITE" "$log"; grep -E '^FAIL|ERRORS|Error' "$log" | head -5 | sed 's/^/          /'
+            # on GitHub Actions also as an annotation (readable without the logs)
+            [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error title=suite $SUITE failed::$( (grep -E '^FAIL|ERRORS|Error|Traceback' "$log" || tail -3 "$log") | head -5 | cut -c1-300 | tr '\n' '|')" ;;
     esac
 }
 
