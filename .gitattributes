@@ -1,0 +1,6 @@
+# Text files with LF everywhere, also in Windows checkouts: Git Bash runs tests/run.sh, and
+# tests read sources as text (Windows plan).
+* text=auto eol=lf
+# batch files need CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -116,7 +116,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --release --workspace --lib 2>&1 | tee unit.log || { grep -E "panicked at|^test .* FAILED|^error" -A3 unit.log | head -40 | cut -c1-300 | sed 's/^/::error title=unit tests::/'; exit 1; }
+          cargo test --release --workspace --lib --no-fail-fast 2>&1 | tee unit.log || { grep -E "panicked at|^test .* FAILED|^error" -A3 unit.log | head -40 | cut -c1-300 | sed 's/^/::error title=unit tests::/'; exit 1; }
       - name: clippy (report only)
         continue-on-error: true
         run: cargo clippy --workspace --all-targets -- -W clippy::all

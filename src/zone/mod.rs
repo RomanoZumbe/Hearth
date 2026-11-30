@@ -738,6 +738,17 @@ impl ZoneManager {
         Ok(())
     }
 
+    /// Open an output's sink again (its zone goes on), e.g. after the card's mode changed.
+    pub fn reopen_output(&self, output_id: &str) {
+        if let Some(zone_id) = self.zone_of_output(output_id) {
+            let outputs: Vec<Arc<Output>> = {
+                let zones = self.zones.lock();
+                zones[&zone_id].state.lock().outputs.clone()
+            };
+            let _ = self.send(&zone_id, Cmd::SetOutputs(outputs));
+        }
+    }
+
     /// Take an output out of whatever zone it's in.
     fn detach(&self, output_id: &str) {
         if let Some(zone_id) = self.zone_of_output(output_id) {

@@ -487,6 +487,12 @@ impl Sink for LocalSink {
     }
 
     fn write(&mut self, play_at: i64, samples: &[f32]) -> Result<()> {
+        if self.stream.is_none() && self.pull.is_some() {
+            // a card released at a stop or seek (exclusive mode): open it again
+            if let Some(src) = self.src {
+                self.open_stream(src)?;
+            }
+        }
         let (src, dev) = (self.src.expect("configured"), self.dev.expect("configured"));
         if self.shared.anchor.load(Ordering::Acquire) == UNSET {
             self.shared.anchor.store(play_at, Ordering::Release);
@@ -524,6 +530,14 @@ impl Sink for LocalSink {
     fn flush(&mut self) {
         self.end_at = 0;
         if self.stream.is_none() {
+            return;
+        }
+        if self.pull.is_some() {
+            // a card that is Hearth's alone (exclusive mode) is let go at a stop, so other apps
+            // can play; the next write opens it again
+            self.stream = None;
+            self.producer = None;
+            self.shared.anchor.store(UNSET, Ordering::SeqCst);
             return;
         }
         self.shared.anchor.store(UNSET, Ordering::SeqCst);
@@ -647,6 +661,10 @@ mod pull_tests {
         assert_eq!((st.device_rate, st.device_bits, st.bit_perfect), (Some(96_000), Some(24), Some(false)), "48 kHz resampled to the card's 96 kHz");
         let steps = s.signal_steps();
         assert!(steps.iter().any(|x| x.label == "exclusive") && steps.iter().any(|x| x.kind == "resample"), "{steps:?}");
+        s.flush();
+        assert!(s.stats().device_rate.is_none(), "let go at a stop");
+        s.write(clock::now_ns() + 50_000_000, &tone).unwrap();
+        assert_eq!(s.stats().device_rate, Some(96_000), "opened again by the next write");
         s.flush();
         s.configure(Format { rate: 96_000, channels: 2 }).unwrap();
         assert!(s.bit_perfect());

@@ -857,6 +857,7 @@ fn this_server(zones: &ZoneManager, server_name: &str) -> Value {
                 "dev": e.info.id.strip_prefix("local:").unwrap_or(&e.info.id), "name": e.info.name, "device_name": e.info.name,
                 "enabled": e.enabled, "output_id": e.info.id, "connected": true,
                 "volume_control": e.info.volume_control, "device_volume": e.info.device_volume,
+                "exclusive_available": e.info.exclusive.is_some(), "exclusive": e.info.exclusive.unwrap_or(false),
             })
         })
         .collect();
@@ -1031,6 +1032,8 @@ fn set_server_device(zones: &ZoneManager, dev: &str, p: DevicePatch) -> Result<(
             }
             zones.settings().set_output_exclusive(&oid, x)?;
             crate::output::local::setup_exclusive(&o, x);
+            // the zone opens the card again, in the new mode
+            zones.reopen_output(&oid);
         }
         if let Some(n) = &p.name {
             zones.rename_output(&oid, n)?;
