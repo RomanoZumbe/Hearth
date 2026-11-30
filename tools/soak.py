@@ -111,6 +111,11 @@ knob_send({"t": "hello", "proto": 1, "fw": "0.2.0", "id": "soak", "board": "crow
 
 albums = call("GET", "/api/albums")[1] or []
 presets = call("GET", "/api/eq/presets")[1] or []
+if not presets:  # the built-in presets live in the web app: two of our own
+    band = lambda kind, f, g: {"kind": kind, "freq": f, "gain_db": g, "q": 0.7, "enabled": True}
+    for name, bands in (("Soak warm", [band("low_shelf", 120, 4), band("peak", 3000, -2)]), ("Soak bright", [band("high_shelf", 8000, 3)])):
+        call("POST", "/api/eq/presets", {"name": name, "eq": {"enabled": True, "preamp_db": 0, "auto_preamp": True, "bands": bands}})
+    presets = call("GET", "/api/eq/presets")[1] or []
 outputs = [o for o in (call("GET", "/api/outputs")[1] or []) if o.get("enabled", True)]
 print(f"soak: {len(albums)} albums, {len(outputs)} outputs ({', '.join(o['id'] for o in outputs)}), {len(presets)} EQ presets, {SECS / 3600:.1f} h", flush=True)
 
