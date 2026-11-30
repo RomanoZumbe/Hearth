@@ -1,0 +1,110 @@
+<!--
+  Hearth for Windows (plan/windows.md, phase 5), built with WiX 5 by contrib/windows/build.ps1.
+
+  Installs into Program Files\Hearth and sets up one service through the program itself
+  (`hearth service install` / `hearth-bridge service install`, which keep a service that is
+  already there, so updates keep the bridge's flags: the virtual account, the data
+  folder in %ProgramData% that only it and administrators may use, restart after a crash):
+    msiexec /i hearth-<version>-windows-x86_64.msi                      the server (default)
+    msiexec /i hearth-<version>-windows-x86_64.msi ROLE=bridge BRIDGE_NAME=Office [BRIDGE_SERVER=host]
+  Firewall rules for both programs, private networks only. A Start menu link opens the web app
+  (server). Updates in place (a newer MSI over the old one). Uninstalling keeps the data;
+  PURGE=1 removes it too.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fire="http://wixtoolset.org/schemas/v4/wxs/firewall"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Hearth" Manufacturer="Hearth" Version="$(var.MsiVersion)" UpgradeCode="7d3b6f4e-2a51-4c8e-9a0f-5b1e3c9d7a21" Scope="perMachine" InstallerVersion="500">
+    <SummaryInformation Description="Hearth music server and bridge $(var.Version)" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Hearth is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- server or bridge; an update keeps what was installed (remembered in the registry) -->
+    <Property Id="ROLE" Value="server" Secure="yes">
+      <RegistrySearch Id="RoleSearch" Root="HKLM" Key="Software\Hearth" Name="Role" Type="raw" />
+    </Property>
+    <Property Id="BRIDGE_NAME" Secure="yes" />
+    <Property Id="BRIDGE_SERVER" Secure="yes" />
+    <Property Id="PURGE" Secure="yes" />
+    <Launch Condition="Installed OR ROLE = &quot;server&quot; OR ROLE = &quot;bridge&quot;" Message="ROLE must be server or bridge." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Hearth">
+        <Component Id="Programs" Guid="5e0a9c3b-1f7d-4b62-8a4e-2c9d1b7f3e60">
+          <File Id="HearthExe" Source="$(var.Stage)\hearth.exe" KeyPath="yes">
+            <fire:FirewallException Id="HearthFw" Name="Hearth music server" Scope="any" Profile="private" />
+          </File>
+          <File Id="BridgeExe" Source="$(var.Stage)\hearth-bridge.exe">
+            <fire:FirewallException Id="BridgeFw" Name="Hearth bridge" Scope="any" Profile="private" />
+          </File>
+          <File Id="Readme" Source="$(var.Stage)\README.txt" />
+          <File Id="License" Source="$(var.Stage)\LICENSE.txt" />
+          <File Id="Example" Source="$(var.Stage)\hearth.example.toml" />
+        </Component>
+        <Component Id="RoleKey" Guid="0c6d2e8f-7a13-4b59-8e21-d4f60a9b3c75">
+          <RegistryValue Root="HKLM" Key="Software\Hearth" Name="Role" Type="string" Value="[ROLE]" KeyPath="yes" />
+        </Component>
+        <Directory Id="WebDir" Name="web" />
+        <Directory Id="ThemesDir" Name="themes" />
+        <Directory Id="PluginsDir" Name="plugins" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="OpenLink" Guid="b2c4e6a8-3d5f-4a1b-9c7e-6f8a0b2d4c19" Condition="ROLE = &quot;server&quot;">
+        <util:InternetShortcut Id="OpenHearth" Name="Open Hearth" Target="http://localhost:9330/" />
+        <RegistryValue Root="HKLM" Key="Software\Hearth" Name="StartMenuLink" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Hearth">
+      <ComponentRef Id="Programs" />
+      <ComponentRef Id="RoleKey" />
+      <ComponentRef Id="OpenLink" />
+      <Files Directory="WebDir" Include="$(var.Stage)\web\**" />
+      <Files Directory="ThemesDir" Include="$(var.Stage)\themes\**" />
+      <Files Directory="PluginsDir" Include="$(var.Stage)\plugins\**" />
+    </Feature>
+
+    <!-- The services, set up by the programs themselves (deferred, as SYSTEM). The server's
+         web app, themes and plugins are found next to hearth.exe (HEARTH_* defaults). -->
+    <SetProperty Id="ServerInstall" Value="&quot;[INSTALLFOLDER]hearth.exe&quot; service install" Before="ServerInstall" Sequence="execute" />
+    <CustomAction Id="ServerInstall" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="ServerStart" Value="&quot;[INSTALLFOLDER]hearth.exe&quot; service start" Before="ServerStart" Sequence="execute" />
+    <CustomAction Id="ServerStart" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="ServerStop" Value="&quot;[INSTALLFOLDER]hearth.exe&quot; service stop" Before="ServerStop" Sequence="execute" />
+    <CustomAction Id="ServerStop" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="ServerRemove" Value="&quot;[INSTALLFOLDER]hearth.exe&quot; service uninstall" Before="ServerRemove" Sequence="execute" />
+    <CustomAction Id="ServerRemove" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --name &quot;[BRIDGE_NAME]&quot;" Before="BridgeInstall" Sequence="execute" Condition="BRIDGE_NAME AND NOT BRIDGE_SERVER" />
+    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --name &quot;[BRIDGE_NAME]&quot; --server &quot;[BRIDGE_SERVER]&quot;" Before="BridgeInstall" Sequence="execute" Condition="BRIDGE_NAME AND BRIDGE_SERVER" />
+    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install" Before="BridgeInstall" Sequence="execute" Condition="NOT BRIDGE_NAME AND NOT BRIDGE_SERVER" />
+    <SetProperty Id="BridgeInstall" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service install --server &quot;[BRIDGE_SERVER]&quot;" Before="BridgeInstall" Sequence="execute" Condition="NOT BRIDGE_NAME AND BRIDGE_SERVER" />
+    <CustomAction Id="BridgeInstall" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="BridgeStart" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service start" Before="BridgeStart" Sequence="execute" />
+    <CustomAction Id="BridgeStart" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="BridgeStop" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service stop" Before="BridgeStop" Sequence="execute" />
+    <CustomAction Id="BridgeStop" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="BridgeRemove" Value="&quot;[INSTALLFOLDER]hearth-bridge.exe&quot; service uninstall" Before="BridgeRemove" Sequence="execute" />
+    <CustomAction Id="BridgeRemove" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="PurgeData" Value="&quot;[System64Folder]cmd.exe&quot; /c rmdir /s /q &quot;[CommonAppDataFolder]Hearth&quot; &amp; rmdir /s /q &quot;[CommonAppDataFolder]HearthBridge&quot;" Before="PurgeData" Sequence="execute" />
+    <CustomAction Id="PurgeData" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- before files are replaced or removed: an update only stops the service (the new
+           version starts it again), uninstalling removes it -->
+      <Custom Action="ServerStop" Before="RemoveFiles" Condition="REMOVE = &quot;ALL&quot; AND UPGRADINGPRODUCTCODE" />
+      <Custom Action="BridgeStop" Before="RemoveFiles" Condition="REMOVE = &quot;ALL&quot; AND UPGRADINGPRODUCTCODE" />
+      <Custom Action="ServerRemove" Before="RemoveFiles" Condition="REMOVE = &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="BridgeRemove" Before="RemoveFiles" Condition="REMOVE = &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="ServerInstall" After="InstallFiles" Condition="NOT REMOVE AND ROLE = &quot;server&quot;" />
+      <Custom Action="ServerStart" After="ServerInstall" Condition="NOT REMOVE AND ROLE = &quot;server&quot;" />
+      <Custom Action="BridgeInstall" After="InstallFiles" Condition="NOT REMOVE AND ROLE = &quot;bridge&quot;" />
+      <Custom Action="BridgeStart" After="BridgeInstall" Condition="NOT REMOVE AND ROLE = &quot;bridge&quot;" />
+      <Custom Action="PurgeData" After="RemoveFiles" Condition="REMOVE = &quot;ALL&quot; AND PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+
+</Wix>

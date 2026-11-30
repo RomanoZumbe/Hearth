@@ -1,6 +1,6 @@
 //! Windows: WASAPI through cpal (shared mode) and Hearth's own exclusive-mode sink, the
 //! endpoint volume, loopback capture, media sessions, the native CD reader, USB serial ports,
-//! the computer's names and folders, drive letters and ACLs.
+//! the service manager, the computer's names and folders, drive letters and ACLs.
 //! The Pi-only parts (buttons, the backlight) aren't offered.
 
 mod audio;
@@ -9,6 +9,7 @@ mod com;
 mod exclusive;
 mod loopback;
 mod media;
+mod service;
 mod system;
 mod volume;
 
@@ -19,13 +20,6 @@ use super::serial::UsbSerial;
 
 fn always() -> bool {
     true
-}
-
-/// Stop requests come from Ctrl+C (the caller's) for now.
-struct Console;
-
-impl super::Service for Console {
-    fn on_stop(&self, _f: Box<dyn Fn() + Send + Sync>) {}
 }
 
 pub fn platform() -> Platform {
@@ -40,7 +34,7 @@ pub fn platform() -> Platform {
         input_events: Box::new(NoInputEvents),
         display: Box::new(NoDisplay),
         system: Box::new(system::WindowsSystem),
-        service: Box::new(Console),
+        service: Box::new(service::ServiceManager),
         faked_devices: false,
     }
 }

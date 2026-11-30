@@ -132,12 +132,42 @@ jobs:
           export HEARTH_TEST_DIR="$RUNNER_TEMP/hearth-tests"
           tests/run.sh --list | tr '\n' ' '
           tests/run.sh
+      # The installer round trip: the MSI installs, the service starts and answers, the MSI
+      # uninstalls and the service is gone.
+      - name: WiX
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Firewall.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+      - name: MSI
+        shell: pwsh
+        run: contrib\windows\build.ps1 -Version 0.0.0-ci -Out dist
+      - name: Install, answer, uninstall
+        shell: pwsh
+        run: |
+          $msi = (Get-Item dist\*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+          Get-Service Hearth | Format-List Name, Status, StartType
+          $ok = $false
+          foreach ($i in 1..60) {
+            try { Invoke-RestMethod http://127.0.0.1:9330/api/status | ConvertTo-Json -Depth 2; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $ok) { Get-ChildItem -Recurse $env:ProgramData\Hearth\logs -ErrorAction SilentlyContinue | Get-Content -Tail 60; throw "the service didn't answer" }
+          if (-not (Get-NetFirewallRule -DisplayName "Hearth music server" -ErrorAction SilentlyContinue)) { throw "no firewall rule" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
+          if (Get-Service Hearth -ErrorAction SilentlyContinue) { throw "the service is still there" }
+          if (-not (Test-Path $env:ProgramData\Hearth)) { throw "uninstalling removed the data" }
+          Write-Host "installed, answered, uninstalled; the data stays"
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: logs-windows
-          path: ${{ runner.temp }}/hearth-tests/logs
+          path: |
+            ${{ runner.temp }}/hearth-tests/logs
+            install.log
+            uninstall.log
           retention-days: 7
 
   suites:

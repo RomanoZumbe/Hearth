@@ -14,6 +14,7 @@ pub mod flac;
 pub mod flacfile;
 pub mod format;
 pub mod input;
+pub mod logfile;
 pub mod md5;
 pub mod mixer;
 pub mod now_playing;

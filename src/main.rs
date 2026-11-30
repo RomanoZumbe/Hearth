@@ -27,6 +27,13 @@ struct Args {
     /// List detected outputs and exit.
     #[arg(long)]
     list_outputs: bool,
+    /// The data folder (as HEARTH_DATA). The Windows service passes it.
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Write the log to daily files in DIR (kept 7 days) instead of the console. The Windows
+    /// service passes it.
+    #[arg(long, value_name = "DIR")]
+    log_dir: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -43,17 +50,125 @@ enum Cmd {
         #[arg(long)]
         token_file: Option<PathBuf>,
     },
+    /// Hearth as a system service (Windows; on Linux install.sh sets up systemd).
+    Service {
+        #[command(subcommand)]
+        action: ServiceCmd,
+    },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+#[derive(clap::Subcommand)]
+enum ServiceCmd {
+    /// Set up the "Hearth" service: started with the machine, as the virtual account
+    /// NT SERVICE\Hearth, data in %ProgramData%\Hearth (or --data-dir).
+    Install,
+    /// Stop and remove the service (the data stays).
+    Uninstall,
+    Start,
+    Stop,
+}
+
+const SERVICE: &str = "Hearth";
+
+fn service(action: &ServiceCmd, data_dir: Option<PathBuf>) -> Result<()> {
+    let svc = &hearth_core::platform::current().service;
+    match action {
+        ServiceCmd::Install => {
+            let data = data_dir.or_else(|| hearth_core::platform::current().system.service_data_dir(SERVICE)).ok_or_else(|| anyhow::anyhow!("give the data folder with --data-dir"))?;
+            let logs = data.join("logs");
+            svc.install(&hearth_core::platform::ServiceSpec {
+                name: SERVICE.into(),
+                display_name: "Hearth music server".into(),
+                description: "Hearth, the local music server: plays your music library on the speakers at home.".into(),
+                args: vec!["--data-dir".into(), data.to_string_lossy().into_owned(), "--log-dir".into(), logs.to_string_lossy().into_owned()],
+                data_dir: Some(data.clone()),
+            })?;
+            println!("service {SERVICE} installed (data in {}); start it with: hearth service start", data.display());
+        }
+        ServiceCmd::Uninstall => {
+            svc.uninstall(SERVICE)?;
+            println!("service {SERVICE} removed; the data stays");
+        }
+        ServiceCmd::Start => svc.start(SERVICE)?,
+        ServiceCmd::Stop => svc.stop(SERVICE)?,
+    }
+    Ok(())
+}
+
+/// `--data-dir` (how the Windows service runs, like install.sh's layout on Linux): the data
+/// there (also the working folder), the program's own files (web app, themes and plugins that
+/// come with Hearth) next to the program; the bundled themes and plugins are copied into the
+/// data folder, refreshed on every start, so users' own stay beside them. Variables already set
+/// win. Runs before any thread starts (the configuration reads these variables).
+fn service_layout(data: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(data)?;
+    let exe_dir = std::env::current_exe()?.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let set = |k: &str, v: PathBuf| {
+        if std::env::var_os(k).is_none() {
+            unsafe { std::env::set_var(k, v) };
+        }
+    };
+    set("HEARTH_DATA", data.to_path_buf());
+    set("HEARTH_WEB_ROOT", exe_dir.join("web"));
+    set("HEARTH_THEMES_DIR", data.join("themes"));
+    set("HEARTH_PLUGINS", data.join("plugins"));
+    set("HEARTH_BRIDGE_BUILDS", data.join("bridge-builds"));
+    for dir in ["themes", "plugins"] {
+        copy_tree(&exe_dir.join(dir), &data.join(dir));
+    }
+    std::env::set_current_dir(data)?;
+    Ok(())
+}
+
+/// Copy a folder's files over another's (missing source: nothing).
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    for e in walkdir::WalkDir::new(from).into_iter().filter_map(|e| e.ok()) {
+        let Ok(rel) = e.path().strip_prefix(from) else { continue };
+        let dst = to.join(rel);
+        let _ = if e.file_type().is_dir() { std::fs::create_dir_all(&dst) } else { std::fs::copy(e.path(), &dst).map(|_| ()) };
+    }
+}
+
+fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(Cmd::Service { action }) = &args.cmd {
+        return service(action, args.data_dir.clone());
+    }
+    if let Some(d) = &args.data_dir {
+        service_layout(d)?;
+    }
+    // run as the system's service when it started us (Windows), else directly
+    let result = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let r2 = result.clone();
+    hearth_core::platform::current().service.run(
+        SERVICE,
+        Box::new(move || {
+            let r = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt| rt.block_on(run(args)));
+            if let Err(e) = &r {
+                tracing::error!("{e:#}");
+                hearth_core::platform::current().service.log_event(SERVICE, true, &format!("Hearth stopped: {e:#}"));
+            }
+            *r2.lock().unwrap() = Some(r);
+        }),
+    );
+    let r = result.lock().unwrap().take();
+    r.unwrap_or(Ok(()))
+}
+
+async fn run(args: Args) -> Result<()> {
     // the MCP proxy: stdout belongs to the protocol, so no logging set up at all
     if let Some(Cmd::McpStdio { url, token_file }) = &args.cmd {
         let (url, token_file) = (url.clone(), token_file.clone());
         return tokio::task::spawn_blocking(move || hearth::mcpstdio::run(&url, token_file.as_deref())).await?;
     }
-    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))).init();
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    match &args.log_dir {
+        Some(dir) => {
+            let file = hearth_core::logfile::DailyFile::new(dir, "hearth")?;
+            tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(file)).init();
+        }
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
     tracing::info!("Hearth {}", hearth::version::full());
     let loaded = config::Config::resolve(args.config.as_deref())?;
     let mut cfg = loaded.cfg;

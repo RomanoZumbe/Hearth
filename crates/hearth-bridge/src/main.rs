@@ -68,13 +68,93 @@ struct Args {
     /// List sound cards and inputs and exit.
     #[arg(long)]
     list_devices: bool,
+    /// Write the log to daily files in DIR (kept 7 days). The Windows service passes it.
+    #[arg(long, value_name = "DIR")]
+    log_dir: Option<std::path::PathBuf>,
+    /// Run the bridge as a child and start it again when it ends, the newest build from
+    /// --update-dir first (what the Pi's start script does; the Windows service uses it).
+    #[arg(long, requires = "update_dir")]
+    supervise: bool,
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(clap::Subcommand)]
+enum Cmd {
+    /// The bridge as a system service (Windows; on Linux install.sh sets up systemd).
+    Service {
+        #[command(subcommand)]
+        action: ServiceCmd,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum ServiceCmd {
+    /// Set up the "HearthBridge" service with these bridge flags, e.g.
+    /// `service install --name Office --server hearth.local`. Its state, updates and logs go to
+    /// %ProgramData%\HearthBridge.
+    Install {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        flags: Vec<String>,
+    },
+    /// Stop and remove the service.
+    Uninstall,
+    Start,
+    Stop,
+}
+
+const SERVICE: &str = "HearthBridge";
+
+fn service(action: ServiceCmd) -> anyhow::Result<()> {
+    let p = hearth_core::platform::current();
+    match action {
+        ServiceCmd::Install { flags } => {
+            let data = p.system.service_data_dir(SERVICE).ok_or_else(|| anyhow::anyhow!("no folder for the service's data on this system"))?;
+            let at = |f: &str| data.join(f).to_string_lossy().into_owned();
+            let mut args = flags;
+            args.extend(["--state".into(), at("state.json"), "--update-dir".into(), at("update"), "--log-dir".into(), at("logs"), "--supervise".into()]);
+            p.service.install(&hearth_core::platform::ServiceSpec {
+                name: SERVICE.into(),
+                display_name: "Hearth bridge".into(),
+                description: "Offers this machine's sound cards and system sound to a Hearth server.".into(),
+                args,
+                data_dir: Some(data.clone()),
+            })?;
+            println!("service {SERVICE} installed (data in {}); start it with: hearth-bridge service start", data.display());
+        }
+        ServiceCmd::Uninstall => p.service.uninstall(SERVICE)?,
+        ServiceCmd::Start => p.service.start(SERVICE)?,
+        ServiceCmd::Stop => p.service.stop(SERVICE)?,
+    }
+    Ok(())
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))).init();
     let a = Args::parse();
+    if let Some(Cmd::Service { action }) = a.cmd {
+        if let Err(e) = service(action) {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    match a.log_dir.as_deref().map(|d| hearth_core::logfile::DailyFile::new(d, "hearth-bridge")) {
+        Some(Ok(file)) => tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(file)).init(),
+        _ => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
     if a.list_devices {
         hearth_bridge::print_devices(a.all_devices);
+        return;
+    }
+    hearth_core::platform::current().service.run(SERVICE, Box::new(move || start(a)));
+}
+
+fn start(a: Args) {
+    if a.supervise {
+        // the same flags for the child, without this one
+        let args: Vec<String> = std::env::args().skip(1).filter(|x| x != "--supervise").collect();
+        hearth_bridge::update::supervise(a.update_dir.as_deref().expect("required by clap"), args);
         return;
     }
     hearth_bridge::run(hearth_bridge::Options {

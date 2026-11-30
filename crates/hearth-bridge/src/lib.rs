@@ -350,7 +350,7 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
         host: client::machine_id(),
         kiosk: opts.kiosk_url_file.is_some(),
         features: features(opts),
-        arch: Some(std::env::consts::ARCH.to_string()),
+        arch: Some(platform::current().system.build_arch()),
     };
     proto::write_msg(&mut &stream, &Msg::Hello(hello))?;
     let writer = stream.try_clone()?;

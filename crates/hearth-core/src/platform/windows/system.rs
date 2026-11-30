@@ -178,6 +178,15 @@ impl System for WindowsSystem {
         v
     }
 
+    fn build_arch(&self) -> String {
+        format!("{}_windows", std::env::consts::ARCH)
+    }
+
+    /// `%ProgramData%\<name>`.
+    fn service_data_dir(&self, name: &str) -> Option<PathBuf> {
+        std::env::var_os("ProgramData").map(|d| PathBuf::from(d).join(name))
+    }
+
     fn case_insensitive_paths(&self) -> bool {
         true
     }

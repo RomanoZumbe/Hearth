@@ -8,9 +8,11 @@
 //!   `hearth-bridge-start`). The new build removes it once it is connected to the server, or
 //!   exits after a while without that, so a build that hangs counts as failed too.
 //!
-//! Then the bridge exits and its supervisor (systemd) starts it again, now with the new build.
-//! Something has to start `DIR/hearth-bridge` when it exists: the bridge doesn't replace its
-//! own program file.
+//! Then the bridge exits and its supervisor starts it again, now with the new build. Something
+//! has to start `DIR/hearth-bridge` when it exists: the bridge doesn't replace its own program
+//! file. On the Pi that's `hearth-bridge-start` (with systemd); on Windows the service runs
+//! the bridge as `--supervise`, which does the same ([`supervise`]). On Windows the files end in
+//! `.exe`.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -102,13 +104,19 @@ fn stage(server: SocketAddr, dir: &Path, u: &proto::Update) -> Result<()> {
     install(dir, &data, &u.version)
 }
 
+/// A build's file name in the update folder ("hearth-bridge", "hearth-bridge.prev"; on
+/// Windows with `.exe`).
+fn file(dir: &Path, kind: &str) -> PathBuf {
+    dir.join(format!("hearth-bridge{kind}{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Put a checked build in place as the one to try next; what ran so far becomes the previous.
 fn install(dir: &Path, data: &[u8], version: &str) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let new = dir.join("hearth-bridge.new");
+    let new = file(dir, ".new");
     write_exec(&new, data)?;
-    let current = dir.join("hearth-bridge");
-    let prev = dir.join("hearth-bridge.prev");
+    let current = file(dir, "");
+    let prev = file(dir, ".prev");
     if current.exists() {
         std::fs::rename(&current, &prev).context("keeping the previous build")?;
     } else if prev.exists() {
@@ -147,6 +155,80 @@ fn write_exec(path: &PathBuf, data: &[u8]) -> Result<()> {
 fn sync_dir(dir: &Path) {
     if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();
+    }
+}
+
+/// The program to start next, as the Pi's start script picks it: a new build on trial counts
+/// its starts in `trying`; after three failed starts it goes back to the previous build (or the
+/// built-in one) and leaves the failed version in `rolled-back` for the bridge to report.
+pub fn pick(dir: &Path, builtin: &Path) -> PathBuf {
+    let trying = dir.join("trying");
+    if trying.exists() {
+        let n = std::fs::read_to_string(&trying).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+        if n > 3 {
+            tracing::warn!("the new build failed {} times; going back", n - 1);
+            let (cur, prev) = (file(dir, ""), file(dir, ".prev"));
+            if prev.exists() {
+                let _ = std::fs::rename(&prev, &cur);
+            } else {
+                let _ = std::fs::rename(&cur, file(dir, ".failed"));
+            }
+            if std::fs::rename(dir.join("trying.version"), dir.join("rolled-back")).is_err() {
+                let _ = std::fs::write(dir.join("rolled-back"), "?\n");
+            }
+            let _ = std::fs::remove_file(&trying);
+        } else {
+            let _ = std::fs::write(&trying, format!("{n}\n"));
+        }
+    }
+    let cur = file(dir, "");
+    if cur.is_file() { cur } else { builtin.to_path_buf() }
+}
+
+/// Run the bridge as a child (the built-in program, or an update from `dir`) and start it again
+/// whenever it ends, until the service is stopped. For services without a start script
+/// (Windows): an update ends the bridge, and the next start picks the new build.
+pub fn supervise(dir: &Path, args: Vec<String>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let builtin = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hearth-bridge"));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let child: Arc<Mutex<Option<std::process::Child>>> = Arc::new(Mutex::new(None));
+    {
+        let (stopping, child) = (stopping.clone(), child.clone());
+        hearth_core::platform::current().service.on_stop(Box::new(move || {
+            stopping.store(true, Ordering::SeqCst);
+            if let Some(c) = child.lock().unwrap().as_mut() {
+                let _ = c.kill();
+            }
+        }));
+    }
+    while !stopping.load(Ordering::SeqCst) {
+        let program = pick(dir, &builtin);
+        tracing::info!("starting {}", program.display());
+        match std::process::Command::new(&program).args(&args).spawn() {
+            Ok(c) => {
+                *child.lock().unwrap() = Some(c);
+                loop {
+                    let done = child.lock().unwrap().as_mut().map(|c| c.try_wait());
+                    match done {
+                        Some(Ok(None)) => std::thread::sleep(Duration::from_millis(200)),
+                        Some(Ok(Some(st))) => {
+                            if !stopping.load(Ordering::SeqCst) {
+                                tracing::info!("the bridge ended ({st}); starting it again");
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                *child.lock().unwrap() = None;
+            }
+            Err(e) => tracing::error!("can't start {}: {e}", program.display()),
+        }
+        if !stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
 }
 
@@ -235,17 +317,33 @@ mod tests {
     }
 
     #[test]
+    fn picking_goes_back_after_three_failed_starts() {
+        let dir = std::env::temp_dir().join(format!("hearth-pick-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let builtin = PathBuf::from("builtin");
+        assert_eq!(pick(&dir, &builtin), builtin, "no update: the built-in program");
+        install(&dir, b"A", "a").unwrap();
+        for n in 1..=3 {
+            assert_eq!(pick(&dir, &builtin), file(&dir, ""), "start {n} of the new build");
+        }
+        assert_eq!(pick(&dir, &builtin), builtin, "three failed starts: back to the built-in one");
+        assert_eq!(std::fs::read_to_string(dir.join("rolled-back")).unwrap().trim(), "a");
+        assert!(!dir.join("trying").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn staging_keeps_the_previous_build() {
         let dir = std::env::temp_dir().join(format!("hearth-update-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         // built-in program → A, then A → B
-        std::fs::write(dir.join("hearth-bridge.prev"), "stale").unwrap();
+        std::fs::write(file(&dir, ".prev"), "stale").unwrap();
         install(&dir, b"A", "a").unwrap();
-        assert!(!dir.join("hearth-bridge.prev").exists(), "from the built-in program: nothing to go back to but it");
+        assert!(!file(&dir, ".prev").exists(), "from the built-in program: nothing to go back to but it");
         assert_eq!(std::fs::read_to_string(dir.join("trying")).unwrap(), "0\n");
         install(&dir, b"B", "b").unwrap();
-        assert_eq!(std::fs::read(dir.join("hearth-bridge")).unwrap(), b"B");
-        assert_eq!(std::fs::read(dir.join("hearth-bridge.prev")).unwrap(), b"A");
+        assert_eq!(std::fs::read(file(&dir, "")).unwrap(), b"B");
+        assert_eq!(std::fs::read(file(&dir, ".prev")).unwrap(), b"A");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

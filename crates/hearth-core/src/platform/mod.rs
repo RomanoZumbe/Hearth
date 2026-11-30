@@ -292,6 +292,15 @@ pub trait System: Send + Sync {
     fn end_with_parent(&self, cmd: &mut std::process::Command);
     /// Programs that can show the Spotify page (a Chromium-like browser with Widevine).
     fn browsers(&self) -> Vec<String>;
+    /// The name of this machine type for bridge updates ("x86_64", "aarch64"; Windows:
+    /// "x86_64_windows"): the server offers the build of that name.
+    fn build_arch(&self) -> String {
+        std::env::consts::ARCH.to_string()
+    }
+    /// Where a service keeps its data when nothing else says so.
+    fn service_data_dir(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
     /// Whether file names on this system ignore case (the scanner and watcher then compare so).
     fn case_insensitive_paths(&self) -> bool {
         false
@@ -301,6 +310,19 @@ pub trait System: Send + Sync {
     fn unreliable_watch(&self, _dir: &Path) -> bool {
         false
     }
+}
+
+/// A system service to set up (`hearth service install`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceSpec {
+    /// "Hearth", "HearthBridge".
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+    /// The program's arguments when the service manager starts it.
+    pub args: Vec<String>,
+    /// A folder only the service (and administrators) may use: its data.
+    pub data_dir: Option<PathBuf>,
 }
 
 /// Starting and stopping.
@@ -313,6 +335,23 @@ pub trait Service: Send + Sync {
     fn run(&self, _name: &str, main: Box<dyn FnOnce() + Send>) {
         main()
     }
+    /// Set the service up (it starts with the machine). Not every system: Linux uses the
+    /// systemd units of `install.sh`.
+    fn install(&self, _spec: &ServiceSpec) -> Result<()> {
+        anyhow::bail!("on this system Hearth's service is set up by install.sh (systemd)")
+    }
+    fn uninstall(&self, _name: &str) -> Result<()> {
+        anyhow::bail!("on this system Hearth's service is removed by uninstall.sh")
+    }
+    fn start(&self, _name: &str) -> Result<()> {
+        anyhow::bail!("on this system: systemctl start")
+    }
+    fn stop(&self, _name: &str) -> Result<()> {
+        anyhow::bail!("on this system: systemctl stop")
+    }
+    /// A line for the system's own log (Windows: the Event Log). Elsewhere the journal already
+    /// has Hearth's output.
+    fn log_event(&self, _source: &str, _error: bool, _text: &str) {}
 }
 
 // ---------- the set ----------
