@@ -2591,13 +2591,24 @@ function placePopover(pop, anchor) {
   // an anchor that is gone (redrawn meanwhile) would put the popover in the top left corner:
   // keep it where it is
   if (!anchor.isConnected && pop.style.left) return;
+  // the part of the page on screen: a pinch-zoomed phone shows only a piece of the layout,
+  // and a popover placed by innerWidth/innerHeight would open outside it
+  const vv = window.visualViewport;
+  const vl = vv ? vv.offsetLeft : 0, vt = vv ? vv.offsetTop : 0;
+  const vw = vv ? vv.width : innerWidth, vh = vv ? vv.height : innerHeight;
+  pop.style.maxWidth = vv && vv.scale > 1.01 ? `${Math.max(160, vw - 24)}px` : "";
+  pop.style.maxHeight = vv && vv.scale > 1.01 ? `${Math.max(120, vh - 24)}px` : "";
+  if (vv && vv.scale > 1.01) pop.style.minWidth = "0";
+  else pop.style.minWidth = "";
   const r = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  const left = Math.min(Math.max(12, r.right - pw), innerWidth - pw - 12);
+  const left = Math.min(Math.max(vl + 12, r.right - pw), vl + vw - pw - 12);
   let top = r.top - ph - 8;
-  if (top < 12) top = Math.min(r.bottom + 8, innerHeight - ph - 12);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${Math.max(12, top)}px`;
+  if (top < vt + 12) top = Math.min(r.bottom + 8, vt + vh - ph - 12);
+  // an anchor outside the zoomed-in part (the player bar below it): keep the whole popover on screen
+  top = Math.min(top, vt + vh - ph - 12);
+  pop.style.left = `${Math.max(vl + 12, left)}px`;
+  pop.style.top = `${Math.max(vt + 12, top)}px`;
 }
 function closePopover() { ZP = null; $("#popover-root").replaceChildren(); }
 
