@@ -74,11 +74,14 @@ RUN apt-get update \
 # ---------- the bridge: this machine's sound cards as Hearth speakers ----------
 FROM runtime AS bridge
 COPY --from=build /out/bin/hearth-bridge /usr/local/bin/hearth-bridge
+COPY contrib/docker/bridge-entrypoint.sh /usr/local/bin/bridge-entrypoint.sh
 ENV HOME=/data
+# owned by hearth, so a fresh volume is writable; the entrypoint fixes bind-mounted folders
+RUN mkdir -p /data && chown hearth:hearth /data
 VOLUME /data
-USER hearth
 # --server is optional (found by broadcast on the host network); add --name, --device, …
-ENTRYPOINT ["hearth-bridge", "--state", "/data/state.json"]
+# Starts as root only to hand /data and the sound devices to the hearth user, then runs as it.
+ENTRYPOINT ["/usr/local/bin/bridge-entrypoint.sh"]
 
 # ---------- the server (default) ----------
 FROM runtime AS server

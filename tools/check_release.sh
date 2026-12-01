@@ -90,9 +90,13 @@ fi
 # ---- 5. the Docker image
 if docker pull -q "$IMAGE:$VERSION" > /dev/null 2>&1; then
     check "docker pull $IMAGE:$VERSION" 0
-    out=$(tools/docker_smoke.sh "$IMAGE:$VERSION" 2>&1); rc=$?
+    # the bridge image of the same release, started against it (skipped when it can't be pulled)
+    bridge=""
+    docker pull -q "$IMAGE-bridge:$VERSION" > /dev/null 2>&1 && bridge="$IMAGE-bridge:$VERSION"
+    check "docker pull $IMAGE-bridge:$VERSION" "$([ -n "$bridge" ]; echo $?)"
+    out=$(tools/docker_smoke.sh "$IMAGE:$VERSION" $bridge 2>&1); rc=$?
     echo "$out" | grep -E '^(PASS|FAIL)' | sed 's/^/  /'
-    check "the image starts, scans and serves the app (tools/docker_smoke.sh)" $rc "$(echo "$out" | grep FAIL | head -3)"
+    check "the image starts, scans and serves the app; the bridge image connects (tools/docker_smoke.sh)" $rc "$(echo "$out" | grep FAIL | head -3)"
     digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$VERSION" | grep "^$IMAGE@" | head -1 | cut -d@ -f2)
     if gh_ok; then
         out=$(gh attestation verify "oci://$IMAGE:$VERSION" -R "$REPO" 2>&1); check "attestation of the image (gh)" $? "$(echo "$out" | tail -2)"

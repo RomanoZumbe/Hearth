@@ -199,6 +199,25 @@ check("on a phone: its own style (compact)", m && m.compact && m.chips === 0, m)
 check("…nothing wider than the screen", m && !m.hscroll, m);
 await setProfile({ layout: null });
 
+// Phones: the page itself never scrolls (only the view inside it); the hidden icon sprite once
+// added 20 px below the app, so the whole app could be dragged up on a phone
+const pageProbe = `() => ({ docH: document.documentElement.scrollHeight, docW: document.documentElement.scrollWidth, vw: innerWidth, vh: innerHeight })`;
+m = await page("page-height-390", `${BASE}/#/albums`, 390, 844, pageProbe, 2500);
+check("on a phone the page is exactly the screen (nothing to drag the app out of view)", m && m.docH <= m.vh && m.docW <= m.vw, m);
+// A pinch-zoomed phone shows only part of the page: a panel opens inside that part
+const zoomPopProbe = `() => { ${H} const p = box(q(".popover")); const v = visualViewport;
+  return { pop: p, vv: { l: v.offsetLeft, t: v.offsetTop, r: v.offsetLeft + v.width, b: v.offsetTop + v.height, scale: v.scale } }; }`;
+m = await page("zoomed-zone-panel-390", `${BASE}/#/albums`, 390, 844, zoomPopProbe, 2500, {
+  before: async (send, ev) => {
+    // headless Chromium ignores a synthesized pinch: zoom the page as a pinch would
+    await send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    await sleep(500);
+    await ev(`document.querySelector(".zone-btn")?.click(), 1`); await sleep(600);
+  },
+});
+check("pinch-zoomed phone: the zone panel opens inside the zoomed-in part of the screen",
+  m?.pop && m.vv.scale > 1.5 && m.pop.l >= m.vv.l - 1 && m.pop.r <= m.vv.r + 1 && m.pop.t >= m.vv.t - 1 && m.pop.b <= m.vv.b + 1, m);
+
 // wide, short screens: the right side (up next, album tracks, clock, VU meters) and the
 // spectrum behind; other screens don't show the right side
 const sideProbe = `() => { ${H}

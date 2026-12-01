@@ -306,7 +306,7 @@ Plans built after this one was written append their checks here, and phase 1 fol
      provenance attestations verified with sigstore (issuer, repository and tag pinned; gh
      isn't installed here), the archive installed in a clean container, the image pulled,
      smoke-tested and its attestation verified: all passed.
-   - `tools/soak.sh` / `tools/soak.py`: run once for 2 h (server, bridge with a virtual card and the fake knob, 3 virtual outputs): server 73 → 89 MB (flat from about 70 min), 49–53 threads, 37 → 49 open files (flat after the first hour), bridge 6 → 9 MB, no dropouts in any sample through minute 113 (the final verdict lines are in ~/.cache/hearth-soak/agent-fin/soak.log). Many samples found no zone playing (short test albums ending between actions), so it's lighter than an evening of music.
+   - `tools/soak.sh` / `tools/soak.py`: run once for 2 h (server, bridge with a virtual card and the fake knob, 3 virtual outputs): server 83 → 89 MB (from the first quarter hour; flat from about 70 min), 52–53 threads, 40 → 49 open files (flat after the first hour), bridge 9 MB and 11 open files throughout, no dropouts in any of the 120 samples; all 6 checks passed. 132 actions found no zones: `/api/zones` was empty or failed, which the soak didn't tell apart then (it ran alongside a full test run, so 20 s timeouts are likely). The soak now records the status; a 15-minute rerun found none. Many samples found no zone playing (short test albums ending between actions), so it's lighter than an evening of music.
 
 4. **Manual checks, one by one with you,** in the order above. Fixes and re-checks as they
    come. This phase takes as long as it takes: one area per session.

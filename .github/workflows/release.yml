@@ -194,11 +194,23 @@ jobs:
             HEARTH_RELEASE=${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
+      - name: Build the amd64 bridge for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: bridge
+          platforms: linux/amd64
+          load: true
+          tags: hearth-ci:smoke-bridge
+          build-args: |
+            HEARTH_BUILD=${{ needs.meta.outputs.build }}
+            HEARTH_RELEASE=${{ needs.meta.outputs.publish == 'true' && '1' || '' }}
+          cache-from: type=gha,scope=server
       - name: Smoke test
         run: |
           # its test music is generated with ffmpeg (tests/gen_music.sh)
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg flac > /dev/null
-          tools/docker_smoke.sh hearth-ci:smoke
+          tools/docker_smoke.sh hearth-ci:smoke hearth-ci:smoke-bridge
       - name: Tags
         id: tags
         run: |
