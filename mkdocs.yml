@@ -1,0 +1,120 @@
+# The project website (GitHub Pages): the pages in docs/ with a landing page in front.
+#   uv run --with mkdocs-material==9.8.2 mkdocs serve        a preview at http://127.0.0.1:8000
+#   uv run --with mkdocs-material==9.8.2 mkdocs build --strict   what CI runs (site/)
+# Published by .github/workflows/pages.yml on every push to main that changes the docs.
+site_name: Hearth
+site_description: A local-first music server for your own library, in every room, in sync.
+site_url: https://romanozumbe.github.io/Hearth/
+repo_url: https://github.com/RomanoZumbe/Hearth
+repo_name: RomanoZumbe/Hearth
+edit_uri: edit/main/docs/
+copyright: MIT licensed. Made for people who own their music.
+
+docs_dir: docs
+site_dir: site
+# docs/README.md is the overview when browsing the repository; on the site it's "overview.md"
+# (tools/site/hooks.py), the landing page is docs/index.md
+exclude_docs: |
+  /README.md
+hooks:
+  - tools/site/hooks.py
+
+theme:
+  name: material
+  logo: assets/flame.svg
+  favicon: assets/flame.svg
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-sunny, name: Light mode }
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: { icon: material/weather-night, name: Dark mode }
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - toc.follow
+
+extra_css:
+  - assets/site.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  # GitHub's heading anchors ("Settings → Users" is #settings--users), so links work in both
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify { kwds: { case: lower } }
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.details
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: info
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Setting up:
+      - Overview: overview.md
+      - Installing: install.md
+      - Getting started: getting-started.md
+      - Versions and releases: releases.md
+      - Configuration: configuration.md
+      - Settings: settings.md
+      - Plugins: plugins.md
+  - Listening:
+      - Library: library.md
+      - Mixes, smart playlists and radio: for-you.md
+      - Search: search.md
+      - Tags and genres: tags.md
+      - Playback: playback.md
+      - Zones and grouping: zones.md
+      - EQ: eq.md
+      - History and reports: history.md
+      - Streaming and radio: streaming-and-radio.md
+  - Speakers and devices:
+      - Speakers: speakers.md
+      - Correction and speaker setup: room-correction.md
+      - Bridges: bridges.md
+      - Android app: android.md
+      - Raspberry Pi image: pi-image.md
+      - Rotary knob: knob.md
+      - AI tools (MCP): ai-mcp.md
+      - Home Assistant: home-assistant.md
+  - Music in:
+      - Live inputs: inputs.md
+      - Recording and ripping: recording-and-ripping.md
+      - Covers and metadata: metadata.md
+  - Look and people:
+      - Appearance: appearance.md
+      - Users and roles: users.md
+  - Under the hood:
+      - How Hearth works: architecture.md
+      - HTTP API: api.md
+      - Development: development.md
+      - Writing plugins:
+          - plugins/README.md
+          - Getting started: plugins/getting-started.md
+          - Manifest: plugins/manifest.md
+          - Web parts: plugins/frontend-api.md
+          - Server parts (WebAssembly): plugins/backend.md
+          - Plugin databases: plugins/database.md
+          - Examples: plugins/examples.md

@@ -1,0 +1,41 @@
+/* The website's colours: Hearth's own warm dark and its ember accent (web/app.css) */
+:root, [data-md-color-scheme="default"] {
+  --md-primary-fg-color: #c45a24;
+  --md-primary-fg-color--light: #e8743b;
+  --md-primary-fg-color--dark: #9c4418;
+  --md-accent-fg-color: #c45a24;
+  --md-typeset-a-color: #b0501f;
+}
+[data-md-color-scheme="slate"] {
+  --md-hue: 30;
+  --md-default-bg-color: #16130f;
+  --md-default-bg-color--light: #1f1b16;
+  --md-primary-fg-color: #1f1b16;
+  --md-primary-bg-color: #f3ece4;
+  --md-accent-fg-color: #e8743b;
+  --md-typeset-a-color: #f0915e;
+  --md-code-bg-color: #221d18;
+}
+[data-md-color-scheme="slate"] .md-header, [data-md-color-scheme="slate"] .md-tabs { background-color: #1f1b16; }
+
+/* landing page */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 2.4rem; align-items: center; margin: 1rem 0 2.4rem; }
+.hero h1 { font-size: 2.6rem; font-weight: 800; line-height: 1.1; margin: 0 0 .8rem; color: var(--md-default-fg-color); }
+.hero p.lead { font-size: 1.05rem; color: var(--md-default-fg-color--light); margin: 0 0 1.4rem; }
+.hero img { border-radius: 12px; box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .7); }
+.hero .md-button { margin: 0 .4rem .6rem 0; }
+.md-typeset .md-button--primary { background-color: #e8743b; border-color: #e8743b; color: #16130f; }
+.md-typeset .md-button--primary:hover { background-color: #f0915e; border-color: #f0915e; color: #16130f; }
+.shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin: 1.2rem 0 2rem; }
+.shots figure { margin: 0; }
+.shots img { border-radius: 8px; }
+.shots figcaption { font-size: .72rem; color: var(--md-default-fg-color--light); margin-top: .3rem; }
+@media (max-width: 60em) {
+  .hero { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 2rem; }
+  .shots { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 30em) { .shots { grid-template-columns: 1fr; } }
+/* outlined buttons: the header colour (their default) is too dark on the dark page */
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary) { color: #f0915e; border-color: #f0915e; }
+[data-md-color-scheme="slate"] .md-typeset .md-button:not(.md-button--primary):hover { background-color: #f0915e; color: #16130f; }

@@ -61,6 +61,13 @@ jobs:
         run: |
           python3 tools/check_api_docs.py
           python3 tools/check_config_docs.py
+      # the website (pages.yml) from docs/: a broken link or anchor fails here, before main
+      - name: Website builds
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: |
+          pip install -q mkdocs-material==9.8.2
+          mkdocs build --strict -d /tmp/site
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
