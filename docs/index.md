@@ -1,5 +1,5 @@
 ---
-title: Hearth, your music in every room
+title: Your music, in every room
 hide:
   - navigation
   - toc
