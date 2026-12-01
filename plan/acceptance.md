@@ -401,3 +401,9 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
   (all passed), `tools/docker_smoke.sh` with the bridge (passed), `bridgeupdatearm64` after
   `tools/build_arm64.sh` (passed). Full run: 191 suites ok; `reordergui` (flaky), `soundfeatures`
   and `groupsync` failed (the known load failures, load around 5 from another container).
+- **Android app: a drag on the player bar moved the whole app out of view** (the user's phone,
+  not the emulator's WebView). The page could scroll and the app scrolled with it; likely that
+  WebView makes 100dvh taller than the view it has. Fixed: the app is pinned (`position: fixed;
+  inset: 0`), the page doesn't scroll, the bars take no drags (`touch-action: none`). The user
+  confirmed on the phone. `layoutshots` makes the page taller and scrolls it (the old CSS moves
+  the app 300 px). Full run: 192 ok; `groupsync` (load) and `roomcorrectiongui` (passed alone).
