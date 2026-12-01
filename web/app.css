@@ -76,7 +76,15 @@ svg { width: 20px; height: 20px; fill: currentColor; flex: none; }
 /* the hidden icon sprite: the rule above would give it 20 px below the app, which made the whole
    page scroll by that much on phones */
 #icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-html, body { overscroll-behavior: none; }
+/* the page itself never scrolls; only the view and panels inside it do */
+html, body { overflow: hidden; overscroll-behavior: none; }
+.view, .popover, .modal { overscroll-behavior: contain; }
+/* a drag on the bars has nothing to scroll: don't let it move anything (taps still work; the zone
+   chips scroll sideways on their own) */
+.player, .sidebar, .topbar { touch-action: none; }
+.zc-chips { touch-action: pan-x; }
+/* the bottom bar on phones is a row of links; on desktop the sidebar's links scroll */
+@media (min-width: 761px) { .sidebar { touch-action: pan-y; } }
 .muted { color: var(--text-2); }
 .small { font-size: calc(12px * var(--font-scale)); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -85,13 +93,15 @@ html, body { overscroll-behavior: none; }
 .hearth-focus { outline: 3px solid var(--accent) !important; outline-offset: 3px; border-radius: var(--radius-sm); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); position: relative; z-index: 1; }
 
 /* ---------- layout ---------- */
+/* Pinned to the screen: some Android WebViews make 100dvh taller than the view they have (the
+   app pads it for the system bars), so the page grew taller than the screen and a drag on the
+   player bar moved the whole app out of view. Fixed, the app can't move even if the page does. */
 .app {
-  position: relative; z-index: 1;
+  position: fixed; inset: 0; z-index: 1;
   display: grid;
   grid-template-columns: var(--sidebar) 1fr;
   grid-template-rows: 1fr var(--player);
   grid-template-areas: "side main" "player player";
-  height: 100dvh;
 }
 .sidebar {
   grid-area: side;

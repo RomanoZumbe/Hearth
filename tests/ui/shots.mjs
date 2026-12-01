@@ -204,6 +204,20 @@ await setProfile({ layout: null });
 const pageProbe = `() => ({ docH: document.documentElement.scrollHeight, docW: document.documentElement.scrollWidth, vw: innerWidth, vh: innerHeight })`;
 m = await page("page-height-390", `${BASE}/#/albums`, 390, 844, pageProbe, 2500);
 check("on a phone the page is exactly the screen (nothing to drag the app out of view)", m && m.docH <= m.vh && m.docW <= m.vw, m);
+// Some Android WebViews make the page taller than the screen (100dvh larger than the view);
+// a drag on the player bar then scrolled the page and the whole app went out of view. Even with
+// a page taller than the screen and scrolled, the app stays on screen, and the bars take no drags.
+const pinnedProbe = `() => { ${H}
+  const extra = document.createElement("div"); extra.style.height = "400px"; document.body.append(extra);
+  window.scrollTo(0, 300); document.scrollingElement.scrollTop = 300;
+  const app = box(q(".app")), player = box(q(".player")), nav = box(q(".sidebar"));
+  const ta = (s) => getComputedStyle(q(s)).touchAction;
+  return { app, player, nav, vh: innerHeight, scrolled: document.scrollingElement.scrollTop, touch: { player: ta(".player"), nav: ta(".sidebar"), topbar: ta(".topbar") } }; }`;
+m = await page("pinned-app-390", `${BASE}/#/albums`, 390, 844, pinnedProbe, 2500);
+check("phone, page made taller and scrolled: the app stays on screen (player and bottom bar at the bottom)",
+  m?.app && m.scrolled === 0 && m.app.t === 0 && Math.abs(m.nav.b - m.vh) <= 1 && m.player.b <= m.nav.t + 1, m);
+check("…a drag on the player bar, bottom bar or top bar moves nothing (touch-action none)",
+  m && m.touch.player === "none" && m.touch.nav === "none" && m.touch.topbar === "none", m?.touch);
 // A pinch-zoomed phone shows only part of the page: a panel opens inside that part
 const zoomPopProbe = `() => { ${H} const p = box(q(".popover")); const v = visualViewport;
   return { pop: p, vv: { l: v.offsetLeft, t: v.offsetTop, r: v.offsetLeft + v.width, b: v.offsetTop + v.height, scale: v.scale } }; }`;
