@@ -100,7 +100,9 @@ docker buildx build --platform linux/amd64,linux/arm64 -t you/hearth .   # both 
 ```
 The build compiles everything inside the container, so nothing is installed on your machine.
 For arm64 it cross-compiles on the build machine. `tools/docker_smoke.sh` builds the image and
-checks it: it starts, scans test music, lists its plugins, logs no errors and is healthy.
+checks it: it starts, scans test music, lists its plugins, logs no errors and is healthy. It
+also builds the bridge image and starts it next to the server with a silent virtual card: the
+server must list it online, with the same version.
 
 ### Limits
 

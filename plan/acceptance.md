@@ -30,7 +30,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Updating (per install type) | getting-started#updating, install#updating | `updates` (steps per type) | passed | M11 | |
 | Docker image, compose file, options, limits | install#docker (all subsections) | `tools/docker_smoke.sh` | passed | M11 | the v0.9.0-rc.1 image (check_release); this tree: see phase 2 notes |
 | Sound cards and CD drives in Docker | install#sound-cards-cd-drives | manual | open | M11 | needs devices passed in |
-| Bridge in Docker | install#a-bridge-in-docker | `tools/docker_smoke.sh` | open | | the bridge image isn't started by any script yet |
+| Bridge in Docker | install#a-bridge-in-docker | `tools/docker_smoke.sh` | passed after fix | | 2026-12-01: started next to the server (virtual card); state in `/data` fixed |
 | Building the image yourself | install#building-the-image-yourself | `tools/docker_smoke.sh` (builds it) | passed | | see phase 2 notes |
 | Release archives (Linux), installer | install#release-archives-linux, releases#release-archives | `tools/test_install.sh`, `check_release` | passed | M11 | the v0.9.0-rc.1 archive installs, updates, uninstalls (check_release → test_install.sh) |
 | Versions, release vs development builds | releases#what-the-numbers-mean | `unit` (`version`), CI `tools/check_versions.sh` | passed | | |
@@ -378,3 +378,26 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
   searches, playback stays smooth during the re-analysis), For you and the Mixes plugin after
   a few days of listening and an evening of radio, and the AI tools (MCP) steps 1–6 of the
   finalization plan.
+
+## Found between the phases (2026-12-01)
+
+- **Phones: the app could be dragged out of view, panels opened off screen.** Reproduced in the
+  emulator's Chrome: a pinch-zoomed page pans as a whole (player and bottom bar too), and
+  popovers were placed by `innerWidth`/`innerHeight`, so they opened outside the zoomed-in part
+  (zone panel at x 12–400 with only 150–356 visible). Also the hidden icon sprite took 20 px
+  below the app (the global `svg` size beat its `width="0"`), so the page itself was 20 px taller
+  than the screen. Fixed: popovers are placed in the visual viewport (and stay inside it when
+  their anchor is outside), the sprite takes no space, `overscroll-behavior: none` on the page.
+  `layoutshots` checks both (they fail on the old code). Not reproduced in the Android app's
+  WebView (no pinch zoom there); open: which browser the report came from.
+- Radio Browser unreachable answered 400; now 502 like MusicBrainz (`permmatrix` checks it).
+- Bridge in Docker: `tools/docker_smoke.sh` builds and starts the bridge image next to the server
+  (virtual card) and checks it's listed online with the same version; CI's release workflow and
+  `tools/check_release.sh` pass the bridge image to it. It found a bug: the bridge image ran as
+  `hearth` with a root-owned `/data` (fresh volume or bind-mounted `./bridge-data`), so it
+  couldn't save its state and got a new id on every start. Fixed with an entrypoint like the
+  server's (hands `/data` and the sound devices' group to `hearth`, then drops to it).
+- Checked on the current tree: `tools/build_release.sh x86_64` + `tools/test_install.sh x86_64`
+  (all passed), `tools/docker_smoke.sh` with the bridge (passed), `bridgeupdatearm64` after
+  `tools/build_arm64.sh` (passed). Full run: 191 suites ok; `reordergui` (flaky), `soundfeatures`
+  and `groupsync` failed (the known load failures, load around 5 from another container).
