@@ -2626,7 +2626,9 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
 
 async fn radio_search(Query(q): Query<ListQuery>) -> ApiResult<Value> {
     let text = q.q.unwrap_or_default();
-    Ok(Json(json!(blocking(move || crate::services::radio::search(&text)).await?)))
+    // Radio Browser not answering is its failure, not the caller's: 502 like MusicBrainz
+    let r = blocking(move || crate::services::radio::search(&text)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("Radio Browser: {}", e.1)))?;
+    Ok(Json(json!(r)))
 }
 
 async fn radio_stations(State(s): State<AppState>) -> ApiResult<Value> {

@@ -290,6 +290,9 @@ for method, path in routes:
         elif not want and o != "refused":
             wrong.append(f"{caller} {method} {path}: {code} (should be refused)")
 check(f"every route as admin, user, listener, guest and device: as the table says ({len(grid)} requests)", not wrong, "\n".join(wrong))
+# an online directory that doesn't answer is its failure: 502, not the caller's 400
+code, body = req("/api/radio/search?q=jazz", cookie=admin)
+check("Radio Browser unreachable: 502 (like MusicBrainz)", code == 502 and "Radio Browser" in str(body), (code, body))
 
 # ---- nobody: guests off, no login
 req("/api/settings/access", "PUT", {"guests": False}, cookie=admin)
