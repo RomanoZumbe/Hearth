@@ -1,5 +1,7 @@
 # Build output
 /target/
+# The website (mkdocs build)
+/site/
 
 # Local runtime state
 hearth.db

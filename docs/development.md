@@ -19,6 +19,14 @@ Other builds:
 | `tools/publish_bridge.sh` | Both bridges, published to `bridge_builds` as updates |
 | `tools/pi-image/build.sh` | The Raspberry Pi card image (privileged Docker) |
 | `cd android && ./gradlew assembleDebug` | The Android app |
+| `uv run --with mkdocs-material==9.8.2 mkdocs serve` | The website (`docs/` with `mkdocs.yml`), a preview at http://127.0.0.1:8000 |
+
+The website at [romanozumbe.github.io/Hearth](https://romanozumbe.github.io/Hearth/) is built from
+`docs/` by `.github/workflows/pages.yml` on every push to `main` that changes the docs; CI's
+checks build it with `--strict`, so a broken link or anchor fails there first. `docs/index.md`
+is its landing page, `docs/README.md` its Overview page (`tools/site/hooks.py`), and links that
+leave `docs/` go to the files on GitHub. Write links between pages as relative `.md` links, as
+before; they work on GitHub and on the website.
 
 ## Tests
 

@@ -143,7 +143,8 @@ archives, the Windows installer, the Pi image, the Android app and the Home Assi
 
 ## Documentation
 
-The full documentation is in [`docs/`](docs/README.md):
+The full documentation is on the website, **[romanozumbe.github.io/Hearth](https://romanozumbe.github.io/Hearth/)**,
+and in [`docs/`](docs/README.md):
 
 | | |
 |---|---|
