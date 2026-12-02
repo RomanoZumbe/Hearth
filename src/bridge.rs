@@ -592,7 +592,7 @@ pub fn serve(hello: proto::Hello, conn: Arc<EndpointConn>, zones: &ZoneManager, 
                 })?,
                 Msg::CdDrives(d) => {
                     if with(|r| Ok(ours(r)))? {
-                        crate::ripper::bridge_drives(&key, &hello.name, d.drives);
+                        crate::ripper::bridge_drives(&key, &hello.name, d.drives, d.tools_missing);
                     }
                 }
                 m @ (Msg::CdEvent(_) | Msg::CdAudio { .. }) => crate::ripper::from_bridge(&key, m),

@@ -134,6 +134,9 @@ pub struct DriveState {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job: Option<Job>,
+    /// On a bridge without libcdio's programs: shown, but it can't rip.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tools_missing: bool,
 }
 
 struct Drive {
@@ -146,6 +149,8 @@ struct Drive {
     cancel: Arc<AtomicBool>,
     /// A disc that was there at startup or was ripped: not ripped (again) by itself.
     seen: bool,
+    /// On a bridge without libcdio's programs (it can't rip until they're installed).
+    tools_missing: bool,
 }
 
 struct Ctx {
@@ -185,6 +190,7 @@ pub fn list() -> Vec<DriveState> {
             state: d.state.clone(),
             message: d.message.clone(),
             job: d.job.clone(),
+            tools_missing: d.tools_missing,
         })
         .collect();
     v.sort_by(|a, b| a.id.cmp(&b.id));
@@ -232,7 +238,17 @@ fn poll(first: bool) {
             let present = cd.disc_present(&dev);
             let d = ds.entry(id.clone()).or_insert_with(|| {
                 changed = true;
-                Drive { name: cd.name(&dev), io: Io::Local(dev.clone()), disc: false, state: "idle".into(), message: None, job: None, cancel: Arc::new(AtomicBool::new(false)), seen: false }
+                Drive {
+                    name: cd.name(&dev),
+                    io: Io::Local(dev.clone()),
+                    disc: false,
+                    state: "idle".into(),
+                    message: None,
+                    job: None,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    seen: false,
+                    tools_missing: false,
+                }
             });
             if disc_changed(d, present, first) {
                 changed = true;
@@ -296,7 +312,7 @@ fn remote_id(key: &str, dev: &str) -> String {
 }
 
 /// A bridge's drives (on connecting and on every change).
-pub fn bridge_drives(key: &str, bridge_name: &str, list: Vec<hearth_core::proto::CdDrive>) {
+pub fn bridge_drives(key: &str, bridge_name: &str, list: Vec<hearth_core::proto::CdDrive>, tools_missing: bool) {
     let off = CTX.get().map(|c| settings(&c.settings).off).unwrap_or_default();
     let mut start = Vec::new();
     {
@@ -316,13 +332,19 @@ pub fn bridge_drives(key: &str, bridge_name: &str, list: Vec<hearth_core::proto:
                 cancel: Arc::new(AtomicBool::new(false)),
                 // a disc already in when the bridge connects waits for Rip (unless a rip waits for it)
                 seen: cd.disc,
+                tools_missing,
             });
+            // the programs got installed: a disc that's in now waits for Rip, like one at startup
+            if d.tools_missing && !tools_missing {
+                d.seen = true;
+            }
+            d.tools_missing = tools_missing;
             if !new {
                 disc_changed(d, cd.disc, false);
             } else {
                 d.disc = cd.disc;
             }
-            if cd.disc && !d.seen && d.state == "idle" && !off.contains(&id) {
+            if cd.disc && !d.seen && d.state == "idle" && !off.contains(&id) && !tools_missing {
                 d.seen = true;
                 start.push(id.clone());
             }
@@ -494,6 +516,7 @@ pub fn rip(id: &str) -> Result<()> {
     let (io, cancel) = {
         let mut ds = drives().lock();
         let d = ds.get_mut(id).ok_or_else(|| anyhow!("no such drive"))?;
+        ensure!(!d.tools_missing, "{} can't rip: install cd-info and cd-paranoia there (Debian and Raspberry Pi OS: libcdio-utils and cd-paranoia)", d.name);
         ensure!(d.disc, "there is no disc in {}", d.name);
         ensure!(!matches!(d.state.as_str(), "reading" | "ripping"), "{} is already ripping", d.name);
         d.state = "reading".into();

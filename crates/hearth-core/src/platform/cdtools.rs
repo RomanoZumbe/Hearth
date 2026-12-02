@@ -36,13 +36,22 @@ fn command(spec: &str) -> Command {
 }
 
 /// libcdio's programs are there and answer (checked once: a program that's missing can still
-/// seem to start, e.g. under an emulator).
+/// seem to start, e.g. under an emulator). See [`tools_present`].
 fn tools_available() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(|| {
-        let ok = |spec: String| command(&spec).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        ok(tool("HEARTH_CDINFO", "cd-info")) && ok(tool("HEARTH_CDPARANOIA", "cd-paranoia"))
-    })
+    *OK.get_or_init(tools_present)
+}
+
+/// libcdio's programs are there, checked now. Each must answer `--version` with success or with
+/// its version banner: cd-info 2.2 (Debian 13) prints the banner and then exits with 100 when
+/// there's no disc in the drive ("No CD-ROM device found").
+fn tools_present() -> bool {
+    answers(&tool("HEARTH_CDINFO", "cd-info"), "cd-info version") && answers(&tool("HEARTH_CDPARANOIA", "cd-paranoia"), "paranoia III release")
+}
+
+fn answers(spec: &str, banner: &str) -> bool {
+    let Ok(out) = command(spec).arg("--version").stdin(Stdio::null()).output() else { return false };
+    out.status.success() || String::from_utf8_lossy(&out.stdout).contains(banner) || String::from_utf8_lossy(&out.stderr).contains(banner)
 }
 
 /// `cd-info`'s output for the disc in a drive (without looking it up online).
@@ -80,6 +89,10 @@ pub fn is_problem(line: &str) -> bool {
 impl<D: DriveList> CdDrives for ToolCd<D> {
     fn available(&self) -> bool {
         tools_available()
+    }
+
+    fn recheck(&self) -> bool {
+        tools_present()
     }
 
     fn drives(&self) -> Vec<CdDrive> {
@@ -203,6 +216,33 @@ mod tests {
         assert!(is_problem("##: 12 [skip] @ 1000") && !is_problem("Done."));
         let args: Vec<String> = paranoia(Path::new("/x/sr0"), 3, false, Some(6)).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.join(" ").ends_with("-d /x/sr0 -e -Z -O 6 -r 3 -"), "{args:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    fn script(dir: &Path, name: &str, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.to_string_lossy().to_string()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn version_check_reads_the_banner_not_only_the_exit_code() {
+        let dir = std::env::temp_dir().join(format!("hearth-cdtools-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // cd-info 2.2.0 without a disc: banner, then exit 100
+        let info = script(&dir, "cd-info", "echo 'cd-info version 2.2.0 aarch64-unknown-linux-gnu'; echo 'No CD-ROM device found.'; exit 100");
+        assert!(answers(&info, "cd-info version"));
+        // cd-paranoia prints its banner on stderr
+        let par = script(&dir, "cd-paranoia", "echo 'cdparanoia III release 10.2 libcdio 2.1.0' >&2; exit 0");
+        assert!(answers(&par, "paranoia III release"));
+        // something else that fails without the banner, and a program that isn't there
+        let other = script(&dir, "broken", "echo 'qemu: could not open cd-info' >&2; exit 1");
+        assert!(!answers(&other, "cd-info version"));
+        assert!(!answers(&dir.join("missing").to_string_lossy(), "cd-info version"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

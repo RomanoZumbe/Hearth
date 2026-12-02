@@ -408,7 +408,8 @@ fn session(addr: SocketAddr, opts: &Options, id: &str, name: &str) -> Result<()>
                     }
                     send_devices(&sh, &mut max_rates, true)?;
                     spawn_device_watch(sh.clone(), max_rates.clone());
-                    if cd::available() {
+                    // drives are reported even without libcdio's programs (the server shows what's missing)
+                    {
                         let (s1, s2) = (sh.clone(), sh.clone());
                         cd::watch(Arc::new(move |m| s1.send(m).is_ok()), Arc::new(move || s2.running.load(Ordering::Relaxed)));
                     }

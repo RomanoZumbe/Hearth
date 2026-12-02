@@ -184,6 +184,10 @@ pub trait TrackRead: Read + Send {
 pub trait CdDrives: Send + Sync {
     /// Whether this machine can rip.
     fn available(&self) -> bool;
+    /// Whether it can rip, checked again now (the programs it needs may have been installed).
+    fn recheck(&self) -> bool {
+        self.available()
+    }
     fn drives(&self) -> Vec<CdDrive>;
     /// The drive's vendor and model, for showing.
     fn name(&self, d: &CdDrive) -> String;

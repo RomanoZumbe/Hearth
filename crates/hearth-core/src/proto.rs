@@ -157,6 +157,10 @@ pub struct Control {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CdDrives {
     pub drives: Vec<CdDrive>,
+    /// The bridge can't rip: libcdio's programs (`cd-info`, `cd-paranoia`) aren't installed.
+    /// Older bridges don't send their drives at all then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tools_missing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1159,7 +1163,7 @@ mod tests {
             Msg::Control(Control { action: "volume".into(), steps: -3 }),
             Msg::Control(Control { action: "next".into(), steps: 0 }),
             Msg::InputMeta(InputMeta { dev: "system".into(), title: "Song".into(), artist: "Band".into(), duration_ms: Some(180_000), playing: true, art: Some("AAEC".into()), ..Default::default() }),
-            Msg::CdDrives(CdDrives { drives: vec![CdDrive { id: "sr0".into(), name: "A drive".into(), disc: true }] }),
+            Msg::CdDrives(CdDrives { drives: vec![CdDrive { id: "sr0".into(), name: "A drive".into(), disc: true }], tools_missing: true }),
             Msg::CdCommand(CdCommand { drive: "sr0".into(), action: "read".into(), track: 3, secure: true, offset: Some(6) }),
             Msg::CdEvent(CdEvent { drive: "sr0".into(), kind: "toc".into(), cdinfo: Some("x".into()), ..Default::default() }),
             Msg::CdAudio { drive: 0, track: 3, offset: 1 << 33, crc: crc32(b"abc"), data: vec![1, 2, 3, 4] },
