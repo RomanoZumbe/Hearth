@@ -86,8 +86,20 @@ pub fn set_settings(s: &Settings, r: RipSettings) -> Result<RipSettings> {
 
 use hearth_core::cdrom;
 
+/// libcdio's programs are there. Missing ones are looked for again every 30 s, so installing
+/// them needs no restart (like on a bridge).
 pub fn tools_available() -> bool {
-    cdrom::tools_available()
+    static LAST: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock();
+    match *last {
+        Some((true, _)) => true,
+        Some((false, at)) if at.elapsed() < Duration::from_secs(30) => false,
+        _ => {
+            let ok = if last.is_none() { cdrom::tools_available() } else { cdrom::tools_present() };
+            *last = Some((ok, Instant::now()));
+            ok
+        }
+    }
 }
 
 /// Where a drive is: on this server, or on a bridge (its key and the drive's id there).
