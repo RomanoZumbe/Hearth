@@ -85,8 +85,21 @@ pub fn set_settings(s: &Settings, r: RipSettings) -> Result<RipSettings> {
 
 use hearth_core::platform::{self, CdDrive};
 
+/// libcdio's programs are there. Missing ones are looked for again every 30 s, so installing
+/// them needs no restart (like on a bridge).
 pub fn tools_available() -> bool {
-    platform::current().cd.available()
+    static LAST: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock();
+    match *last {
+        Some((true, _)) => true,
+        Some((false, at)) if at.elapsed() < Duration::from_secs(30) => false,
+        _ => {
+            let cd = &platform::current().cd;
+            let ok = if last.is_none() { cd.available() } else { cd.recheck() };
+            *last = Some((ok, Instant::now()));
+            ok
+        }
+    }
 }
 
 /// A URL from the environment (tests point lookups at fakes), else the default.
