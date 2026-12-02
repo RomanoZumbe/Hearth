@@ -107,7 +107,8 @@ Drive cards in Review and on the Inputs page show the progress, with **Rip**, **
 | **Drive read offset** | Your drive's offset in samples, for exact AccurateRip matches (0 when unset) |
 
 The server needs libcdio's tools: `cd-info` and `cd-paranoia` (Debian `libcdio-utils` and
-`cd-paranoia`; Gentoo `dev-libs/libcdio` and `dev-libs/libcdio-paranoia`). A bridge needs them
+`cd-paranoia`; Gentoo `dev-libs/libcdio` and `dev-libs/libcdio-paranoia`, which names the
+program `libcdio-paranoia`: Hearth finds it under either name). A bridge needs them
 too, but no internet access: it only reads the disc and sends the audio.
 
 ## Settings → Import

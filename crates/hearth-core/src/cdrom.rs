@@ -63,6 +63,18 @@ pub fn tool(var: &str, default: &str) -> String {
     std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
 
+/// libcdio's cd-paranoia: `HEARTH_CDPARANOIA`, else `cd-paranoia` (Debian, Arch, Fedora), else
+/// `libcdio-paranoia` (Gentoo's name for it).
+pub fn paranoia_program() -> String {
+    if let Ok(v) = std::env::var("HEARTH_CDPARANOIA")
+        && !v.is_empty()
+    {
+        return v;
+    }
+    let on_path = |name: &str| std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()));
+    if !on_path("cd-paranoia") && on_path("libcdio-paranoia") { "libcdio-paranoia".into() } else { "cd-paranoia".into() }
+}
+
 /// A program given with arguments (tests: "python3 fake.py").
 pub fn command(spec: &str) -> Command {
     let mut parts = spec.split_whitespace();
@@ -82,7 +94,7 @@ pub fn tools_available() -> bool {
 /// its version banner: cd-info 2.2 (Debian 13) prints the banner and then exits with 100 when
 /// there's no disc in the drive ("No CD-ROM device found").
 pub fn tools_present() -> bool {
-    answers(&tool("HEARTH_CDINFO", "cd-info"), "cd-info version") && answers(&tool("HEARTH_CDPARANOIA", "cd-paranoia"), "paranoia III release")
+    answers(&tool("HEARTH_CDINFO", "cd-info"), "cd-info version") && answers(&paranoia_program(), "paranoia III release")
 }
 
 fn answers(spec: &str, banner: &str) -> bool {
@@ -105,7 +117,7 @@ pub fn cd_info(dev: &Path) -> Result<String> {
 
 /// cd-paranoia's arguments for one track (`out`: a WAV file, or "-" for raw PCM on stdout).
 pub fn paranoia(dev: &Path, track: u32, secure: bool, offset: Option<i32>, out: &str) -> Command {
-    let mut cmd = command(&tool("HEARTH_CDPARANOIA", "cd-paranoia"));
+    let mut cmd = command(&paranoia_program());
     cmd.arg("-d").arg(dev).arg("-e");
     if !secure {
         cmd.arg("-Z");
