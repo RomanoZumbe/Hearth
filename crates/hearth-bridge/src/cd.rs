@@ -27,14 +27,27 @@ fn list() -> Vec<CdDrive> {
     cdrom::devices().iter().map(|d| CdDrive { id: cdrom::drive_id(d), name: cdrom::drive_name(d), disc: cdrom::disc_present(d) }).collect()
 }
 
-/// Report the drives now and whenever they change, while `alive`.
+/// Report the drives now and whenever they change, while `alive`. Without libcdio's programs
+/// the drives are still reported (the server says what's missing), and the programs are looked
+/// for again every 30 s, so installing them needs no restart.
 pub fn watch(send: Sender, alive: Arc<dyn Fn() -> bool + Send + Sync>) {
     let _ = std::thread::Builder::new().name("cd-watch".into()).spawn(move || {
-        let mut last: Option<Vec<CdDrive>> = None;
+        let mut last: Option<CdDrives> = None;
+        let mut tools = available();
+        let mut checked = Instant::now();
         while alive() {
-            let now = list();
+            if !tools && checked.elapsed() >= Duration::from_secs(30) {
+                tools = cdrom::tools_present();
+                checked = Instant::now();
+                if tools {
+                    tracing::info!("cd-info and cd-paranoia found: CD drives can rip now");
+                }
+            }
+            let now = CdDrives { drives: list(), tools_missing: !tools };
+            // nothing to say about missing programs when there's no drive
+            let now = if now.drives.is_empty() { CdDrives::default() } else { now };
             if last.as_ref() != Some(&now) {
-                if !send(&Msg::CdDrives(CdDrives { drives: now.clone() })) {
+                if !send(&Msg::CdDrives(now.clone())) {
                     break;
                 }
                 last = Some(now);

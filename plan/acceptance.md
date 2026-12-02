@@ -407,3 +407,16 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
   inset: 0`), the page doesn't scroll, the bars take no drags (`touch-action: none`). The user
   confirmed on the phone. `layoutshots` makes the page taller and scrolls it (the old CSS moves
   the app 300 px). Full run: 192 ok; `groupsync` (load) and `roomcorrectiongui` (passed alone).
+
+## Found between the phases (2026-12-02)
+
+- **A CD drive on a bridge did nothing** (the user's KellerHifi, a Pi flashed before ripping
+  existed). Two causes: the image had no `cd-info`/`cd-paranoia` (installed there with the
+  user's OK, the documented `readonly = no` way), and the bridge then *still* turned CD support
+  off, without a word: Debian 13's `cd-info` 2.2.0 prints its version and exits with 100 when
+  no disc is in ("No CD-ROM device found"), and the check only looked at the exit code. Fixed:
+  a program counts when it succeeds or prints its version banner (also for the server's own
+  drives). A bridge without the programs now reports its drives anyway: the drive cards and
+  Settings → Import say what's missing, nothing rips by itself and Rip is refused; the bridge
+  looks for the programs again every 30 s, so installing them needs no restart. `bridgecd`
+  checks all of it (cd-info answering with exit 100, a bridge without it, installing it later).

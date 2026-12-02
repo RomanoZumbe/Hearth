@@ -6,7 +6,9 @@ The real hearth-bridge (or the arm64 build under qemu: HEARTH_BRIDGE_BIN) with a
    for bit (the audio comes over the bridge connection raw, in pieces with a CRC), ejected there;
 2. the bridge connection drops during a track and comes back: the track is read again and the
    rip finishes, bit for bit;
-3. the bridge goes away for good during a rip: the rip fails saying so.
+3. the bridge goes away for good during a rip: the rip fails saying so;
+4. cd-info 2.2 answers --version with exit 100 when no disc is in: still found; without
+   libcdio's programs the drive is listed but can't rip, until they're installed (no restart).
 argv: work dir, music folder."""
 import base64, hashlib, json, math, os, signal, struct, subprocess, sys, time, urllib.error, urllib.request
 
@@ -182,6 +184,40 @@ try:
     dr = wait(lambda: next((x for x in get("/api/drafts")["drafts"] if x["kind"] == "rip" and x["state"] == "problem"), None), 30)
     check("the bridge doesn't come back: the rip fails, and its draft says why", dr and "didn't come back" in (dr.get("problem") or ""), dr)
     check("…and the drive leaves the list once its rip has ended", wait(lambda: drive() is None, 10), drive())
+
+    # ---- 4. what libcdio's programs answer, and a bridge without them
+    take_out()
+    sh = lambda path, body: (open(path, "w").write("#!/bin/sh\n" + body + "\n"), os.chmod(path, 0o755))
+    real_info = fake("fake_cdinfo.py")
+    v22 = os.path.join(TMP, "cd-info-2.2")
+    sh(v22, 'case " $* " in *" --version "*) echo "cd-info version 2.2.0 (fake)"; echo "No CD-ROM device found."; exit 100;; esac\nexec ' + real_info + ' "$@"')
+    env["HEARTH_CDINFO"] = v22
+    br = start_bridge()
+    d = wait(drive, 20)
+    b = next((x for x in get("/api/bridges") if x["id"] == "pi"), None)
+    check("cd-info prints its version, then exits 100 (2.2 without a disc): the bridge still rips", b and "cd" in b["features"] and d and not d.get("tools_missing"), (b and b.get("features"), d))
+    br.send_signal(signal.SIGTERM)
+    br.wait(timeout=10)
+    wait(lambda: drive() is None, 10)
+
+    later = os.path.join(TMP, "cd-info-later")  # not there yet
+    env["HEARTH_CDINFO"] = later
+    br = start_bridge()
+    d = wait(lambda: (lambda x: x if x and x.get("tools_missing") else None)(drive()), 20)
+    b = next((x for x in get("/api/bridges") if x["id"] == "pi"), None)
+    check("no cd-info on the bridge: its drive is still listed, saying the programs are missing", d and b and "cd" not in b["features"], (d, b and b.get("features")))
+    disc([440], [2], known=True)
+    insert()
+    wait(lambda: drive()["disc"], 10)
+    time.sleep(3)
+    check("…a disc put in isn't ripped", drive()["state"] == "idle", drive())
+    code = post(f"/api/rips/{d['id']}/rip")
+    check("…and Rip is refused", code >= 400 and drive()["state"] == "idle", (code, drive()))
+    sh(later, "exec " + real_info + ' "$@"')
+    check("cd-info installed: the bridge finds it by itself (within 30 s)", wait(lambda: not drive().get("tools_missing"), 45), drive())
+    check("…the disc that's in waits for Rip", drive()["state"] == "idle" and drive()["disc"], drive())
+    check("…which works now", post(f"/api/rips/{d['id']}/rip") == 202 and wait(lambda: drive()["state"] in ("reading", "ripping", "done"), 10), drive())
+    wait(lambda: drive()["state"] not in ("reading", "ripping"), 40)
 finally:
     try:
         br.send_signal(signal.SIGTERM)

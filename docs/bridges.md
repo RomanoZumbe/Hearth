@@ -125,6 +125,12 @@ A USB CD drive on a bridge rips like one on the server: the bridge reads the dis
 audio; the server names, checks, encodes and files it. The bridge needs `cd-info` and
 `cd-paranoia`, but no internet access. See [ripping](recording-and-ripping.md#ripping-cds).
 
+Without them the drive still shows up, with "Can't rip: cd-info and cd-paranoia aren't
+installed there", and nothing is ripped. Install them (Debian and Raspberry Pi OS:
+`libcdio-utils` and `cd-paranoia`; on a Pi with the Hearth image, set `readonly = no` in
+`hearth.txt` first, see [updates](pi-image.md#updates-and-power)) and the bridge
+finds them within a minute, without a restart.
+
 ## Updates
 
 The server can update its bridges:

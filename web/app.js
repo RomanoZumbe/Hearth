@@ -7490,6 +7490,7 @@ async function loadRips() {
   }
   paintRipCards();
 }
+const RIP_TOOLS_MISSING = "Install libcdio's tools on that machine (Debian and Raspberry Pi OS: libcdio-utils and cd-paranoia). On the Hearth Pi image: readonly = no in hearth.txt, restart, install, readonly = yes, restart. The drive can rip within a minute, no restart of Hearth needed.";
 const RIP_STATE = { idle: "No rip", reading: "Reading the disc…", ripping: "Ripping", done: "Done", error: "Couldn't rip", cancelled: "Cancelled" };
 function ripCard(d) {
   const j = d.job;
@@ -7500,13 +7501,13 @@ function ripCard(d) {
     h("div", { class: "rip-icon" }, icon("album")),
     h("div", { class: "grow", style: { minWidth: 0 } },
       h("div", { class: "ellipsis rip-name" }, d.name, d.enabled ? "" : h("span", { class: "small muted" }, " · ripping off")),
-      h("div", { class: "small ellipsis rip-what" }, !d.disc && !busy ? "No disc" : busy && j
+      h("div", { class: "small ellipsis rip-what", title: d.tools_missing ? RIP_TOOLS_MISSING : null }, d.tools_missing ? "Can't rip: cd-info and cd-paranoia aren't installed there" : !d.disc && !busy ? "No disc" : busy && j
         ? [j.album ? `${j.album}: ` : "", `track ${j.track || 1} of ${j.tracks}`, j.speed ? ` · ${j.speed.toFixed(1)}×` : "", j.errors ? ` · ${j.errors} read problem${j.errors === 1 ? "" : "s"}` : ""].join("")
         : d.message || RIP_STATE[d.state] || d.state),
       busy ? h("div", { class: "rip-bar", role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 }, h("i", { style: { width: `${pct}%` } })) : null),
     h("div", { class: "rip-actions" },
       busy ? h("button", { class: "btn ghost small", "data-action": "cancel-rip", "data-need": "import", onclick: () => act("cancel", "Cancelled") }, "Cancel")
-        : d.disc ? h("button", { class: "btn small", "data-action": "rip", "data-need": "import", onclick: () => act("rip", null) }, "Rip") : null,
+        : d.disc && !d.tools_missing ? h("button", { class: "btn small", "data-action": "rip", "data-need": "import", onclick: () => act("rip", null) }, "Rip") : null,
       d.disc ? h("button", { class: "btn ghost small", "data-action": "eject", "data-need": "import", onclick: () => act("eject", null) }, "Eject") : null));
 }
 /// Where the drive cards go (Review, Inputs): filled now and whenever the drives change.
@@ -7552,7 +7553,8 @@ function rippingSettings() {
       rips.drives.length ? h("div", { class: "rip-drives" }, rips.drives.map((d) => {
         const on = h("input", { type: "checkbox", checked: d.enabled, "data-drive": d.id });
         on.addEventListener("change", () => save({ off: on.checked ? r.off.filter((x) => x !== d.id) : [...r.off, d.id] }));
-        return h("label", { class: "te-row small" }, on, `Rip discs put into ${d.name}`);
+        return h("label", { class: "te-row small" }, on, `Rip discs put into ${d.name}`,
+          d.tools_missing ? h("span", { class: "muted", title: RIP_TOOLS_MISSING }, " · can't rip yet: cd-info and cd-paranoia aren't installed there") : null);
       })) : h("p", { class: "small muted" }, "No CD drive on this server."),
       h("div", { class: "te-row small", style: { marginTop: "8px" } }, "Review rips", review),
       h("label", { class: "te-row small" }, eject, "Eject the disc when done"),
