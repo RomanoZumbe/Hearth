@@ -124,7 +124,13 @@ hearth.menus.track({
 ## Settings
 
 - `hearth.settings.values()`: the plugin's settings from its manifest, with defaults filled in.
-- `hearth.settings.tab({ title, render(box), id, need })`: a tab of its own in Settings.
+- `hearth.settings.tab({ title, render(box), id, need, group, page })`: the plugin's settings.
+  By default a page of its own under **Home and add-ons**. `group` puts the page in another of
+  Settings' groups: `"you"`, `"speakers"`, `"listening"`, `"library"`, `"home"` or `"household"`.
+  `page` puts it into one of Hearth's own pages as a section instead (its title as the heading),
+  e.g. `page: "appearance"`; where that page doesn't show (the person may not see it), it keeps
+  a page of its own. Something per speaker belongs on the speaker's page through the
+  `correction.actions` slot.
   `render` fills `box`, may be `async`, and is called when the tab opens. `id` (default
   `"main"`) tells several tabs apart; `need` names an ability (e.g. `"settings"`) the person
   must have to see it.

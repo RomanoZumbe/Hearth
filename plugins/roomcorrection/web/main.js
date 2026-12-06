@@ -148,6 +148,7 @@ export function activate(hearth) {
 
   hearth.settings.tab({
     title: "Room correction",
+    group: "speakers",
     async render(view) {
       const [info, outputs, inputs] = await Promise.all([be("info"), hearth.api("/outputs").catch(() => []), hearth.api("/inputs").catch(() => [])]);
       const outs = (Array.isArray(outputs) ? outputs : outputs.outputs || []).filter((o) => o.enabled !== false);
