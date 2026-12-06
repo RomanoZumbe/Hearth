@@ -44,6 +44,7 @@ export function activate(hearth) {
   }
   hearth.settings.tab({
     title: "Rotary knob",
+    group: "speakers",
     async render(view) {
       const store = hearth.storage;
       const paint = async () => {

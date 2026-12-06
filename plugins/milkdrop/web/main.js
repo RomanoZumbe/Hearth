@@ -331,6 +331,9 @@ export function activate(hearth) {
   hearth.settings.tab({
     title: "Milkdrop",
     need: "settings",
+    // its presets are part of how Hearth looks (Settings → Appearance)
+    group: "you",
+    page: "appearance",
     async render(box) {
       const list = h("div", { class: "md-presets" });
       const status = h("div", { class: "md-upload-status muted small", role: "status" });

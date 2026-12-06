@@ -8497,11 +8497,9 @@ const SETTINGS_GROUPS = [
     ["about", "About and updates", "about version updates release licence server"],
   ]],
 ];
-/// Plugin pages that belong somewhere particular (plugins plan; a plugin's own `group` later);
-/// any other plugin's page goes under Home and add-ons.
-const PLUGIN_GROUP = { milkdrop: "you", knob: "speakers", roomcorrection: "speakers", mcp: "home" };
-/// Where a plugin's settings page goes: its plugin id from its key ("p-<plugin>-<name>").
-const pluginGroupOf = (key) => PLUGIN_GROUP[(key.match(/^p-([a-z0-9_]+)-/) || [])[1]] || "home";
+/// Where a plugin's settings page goes: the group it asks for (`settings.tab({ group })`), else
+/// Home and add-ons.
+const pluginGroupOf = (t) => t.group || "home";
 /// Pages that moved (settings plan, phase 2): their old addresses still work (links in the docs
 /// and in the change log), and land on the section they became.
 const SETTINGS_MOVED = { eqpresets: ["playback", "eq-presets"], browser: ["device"], app: ["device"] };
@@ -8537,10 +8535,21 @@ function renderSettings() {
     if (id === "sonos" && !hasSonos) return false;
     return (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id);
   };
+  // a plugin's settings that go into one of these pages as a section (`settings.tab({ page })`),
+  // when that page shows here; the others get a page of their own in their group
+  const corePages = new Set(SETTINGS_GROUPS.flatMap(([, , pages]) => pages.map(([id]) => id)).filter(shown));
+  const inPage = (t) => (t.page && corePages.has(t.page) ? t.page : null);
+  const sectionsOf = (id) => plugTabs.filter((t) => inPage(t) === id);
+  // a plugin page that's now a section of a core page: its old address lands there
+  const nowSection = plugTabs.find((t) => t.key === route().arg && inPage(t));
+  if (nowSection) {
+    location.replace(`#/settings/${inPage(nowSection)}`);
+    return;
+  }
   // the groups with the pages this person sees here; plugin pages placed in their group
   const groups = SETTINGS_GROUPS.map(([gid, glabel, pages]) => [gid, glabel, [
-    ...pages.filter(([id]) => shown(id)).map(([id, label, words]) => ({ id, label, words })),
-    ...plugTabs.filter((t) => pluginGroupOf(t.key) === gid).map((t) => ({ id: t.key, label: t.title, words: "" })),
+    ...pages.filter(([id]) => shown(id)).map(([id, label, words]) => ({ id, label, words: [words, ...sectionsOf(id).map((t) => t.title)].join(" ") })),
+    ...plugTabs.filter((t) => !inPage(t) && pluginGroupOf(t) === gid).map((t) => ({ id: t.key, label: t.title, words: "" })),
   ]]).filter(([, , pages]) => pages.length);
   const all = groups.flatMap(([, , pages]) => pages);
   const arg = route().arg;
@@ -8588,7 +8597,7 @@ function renderSettings() {
     show(head, h("div", { class: "settings-wrap settings-list-only" }, bar));
     return;
   }
-  const plugTab = plugTabs.find((t) => t.key === tab);
+  const plugTab = plugTabs.find((t) => t.key === tab && !inPage(t));
   const body = speakerId && tab === "devices" ? settingsSpeaker(speakerId) : plugTab ? pluginTabBody(plugTab) : {
     layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices,
     playback: () => [settingsPlayback(), h("div", { class: "section-title", id: "eq-presets-title" }, "EQ presets"), settingsEqPresets()],
@@ -8598,6 +8607,8 @@ function renderSettings() {
     device: inApp ? settingsApp : settingsBrowser,
     users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout,
   }[tab]();
+  // a plugin's settings that belong on this page, as sections at its end
+  const extra = plugTab || speakerId ? [] : sectionsOf(tab).flatMap((t) => [h("div", { class: "section-title plugin-section", "data-plugin": t.owner }, t.title), pluginTabBody(t)]);
   // Re-rendering the same page (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === arg && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
@@ -8607,7 +8618,7 @@ function renderSettings() {
       speakerId ? h("a", { class: "settings-back speaker-back", href: "#/settings/devices", "aria-label": "All speakers" }, icon("chevron"), "Speakers")
         : h("a", { class: "settings-back", href: "#/settings", "aria-label": "All settings" }, icon("chevron"), "Settings"),
       h("h2", { class: "settings-page-title" }, page.label)),
-    body);
+    body, ...extra);
   show(head, h("div", { class: "settings-wrap" }, bar, panel));
   keep?.();
   if (same) search.blur?.();

@@ -12,6 +12,8 @@
 export const API_VERSION = 1;
 
 /** The fixed places a plugin can put content into (beyond routes, visualizers, tabs, menus). */
+/// Settings' groups a plugin's settings can go in (`settings.tab({ group })`).
+export const SETTINGS_GROUPS = ["you", "speakers", "listening", "library", "home", "household"];
 export const SLOTS = ["player.buttons", "now.actions", "now.panel", "now.overlay", "album.actions", "artist.actions", "queue.actions", "zone.panel", "correction.actions", "sonos.pair.actions", "foryou.rows"];
 
 const reg = {
@@ -233,7 +235,10 @@ export function makeApi(owner, extra = {}) {
     tab(opts = {}) {
       if (typeof opts.render !== "function" || !opts.title) throw new Error("settings.tab({ title, render }): both needed");
       const id = nameOk(opts.id) ? opts.id : "main";
-      return add(reg.tabs, `${owner}/${id}`, { owner, id, title: String(opts.title), render: opts.render, need: opts.need || null });
+      // where it goes (settings plan): one of Settings' groups, or a section of one of its pages
+      const group = SETTINGS_GROUPS.includes(opts.group) ? opts.group : null;
+      const page = nameOk(opts.page) ? opts.page : null;
+      return add(reg.tabs, `${owner}/${id}`, { owner, id, title: String(opts.title), render: opts.render, need: opts.need || null, group, page });
     },
   };
   const on = (map, entry) => { const k = `${owner}#${++seq}`; map.set(k, entry); return () => map.delete(k); };

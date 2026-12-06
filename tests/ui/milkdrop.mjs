@@ -126,9 +126,10 @@ await sleep(500);
 const n0 = BC.loaded.length;
 check("…a new preset within the time, blended as set", await until(() => BC.loaded.length > n0, 9000) && BC.loaded.at(-1).blend === 1, String(BC.loaded.length - n0));
 
-// ---- Settings → Milkdrop: uploading
+// ---- Settings → Appearance → Milkdrop (its own address lands there): uploading
 await go("#/settings/p-milkdrop-main"); await sleep(800);
-check("Settings → Milkdrop lists the presets that come with it", await until(() => $$(".md-preset-row").length === 3) && text($(".plugin-tab")).includes("WebGL 2"));
+check("Settings → Appearance has Milkdrop as a section, listing the presets that come with it", await until(() => w.location.hash === "#/settings/appearance" && !!$('.plugin-section[data-plugin="milkdrop"]') && $$(".md-preset-row").length === 3) && text($(".plugin-tab")).includes("WebGL 2"), w.location.hash);
+check("…and no page of its own", !$('.settings-nav a[data-page="p-milkdrop-main"]'));
 const milk = readFileSync(`${ROOT}/tests/fixtures/test-preset.milk`, "utf8");
 const json = readFileSync(`${PLUG}/presets/turntable.json`, "utf8");
 const file = (name, body) => ({ name, text: async () => body });

@@ -34,6 +34,7 @@ export function activate(hearth) {
   const { h, toast } = hearth.ui;
   hearth.settings.tab({
     title: "AI tools",
+    group: "home",
     async render(view) {
       const url = `${location.origin}/api/plugins/mcp/r/mcp`;
       let client = "claude-code";

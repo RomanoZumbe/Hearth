@@ -82,6 +82,7 @@ check("…and events reached it", await until(() => seen.events > 0));
 await go("#/settings"); await sleep(400);
 const tab = [...$$(".tabs a")].find((a) => text(a) === "Test plugin");
 check("Settings has its tab", !!tab);
+check("…under Home and add-ons (it names no group)", tab?.closest(".settings-group-nav")?.dataset.group === "home", tab?.closest(".settings-group-nav")?.dataset.group);
 await go(tab.getAttribute("href").replace(/^.*#/, "#")); await sleep(400);
 check("…which shows its page", text($(".tab-body .test-tab")) === "Test settings" && tab.getAttribute("href") === "#/settings/p-test-main");
 

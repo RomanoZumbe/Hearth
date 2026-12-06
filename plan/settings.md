@@ -1,6 +1,6 @@
 # Plan: Settings that are easy to find their way around
 
-Status: **in progress** (2026-12-06): phases 1–3 done (Milkdrop into Appearance moves with phase 4; Alarms keeps its name: there are no timer settings)
+Status: **in progress** (2026-12-06): phases 1–4 done (Milkdrop into Appearance moves with phase 4; Alarms keeps its name: there are no timer settings)
 
 ## Context
 Settings has grown to up to 24 tabs in one flat bar: 16 of Hearth's own (Appearance, Layout,
@@ -46,7 +46,8 @@ speaker levels and **Match by measuring…**; which zone it's in and its EQ. The
 
 ### Plugins
 `hearth.settings.tab()` gets an optional `group` ("you", "speakers", "listening", "library",
-"home", "household") and `section` (a speaker page section for per-speaker plugins).
+"home", "household") and `page` (a section of one of Hearth's own pages; done instead of a
+speaker-page `section`: per-speaker plugins already add buttons there through `correction.actions`).
 Without them a plugin's page goes under Home and add-ons → Plugins, as now under its own name.
 Room correction moves into the speaker page (Measure…) and keeps its own page for
 measurements, targets and imports; Milkdrop's tab becomes a section of Appearance; the knob's
