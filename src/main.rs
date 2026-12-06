@@ -143,7 +143,12 @@ fn main() -> Result<()> {
     hearth_core::platform::current().service.run(
         SERVICE,
         Box::new(move || {
-            let r = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt| rt.block_on(run(args)));
+            let r = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|rt| {
+                let r = rt.block_on(run(args));
+                // threads still serving a stream or waiting on a device don't hold up the end
+                rt.shutdown_timeout(std::time::Duration::from_secs(2));
+                r
+            });
             if let Err(e) = &r {
                 tracing::error!("{e:#}");
                 hearth_core::platform::current().service.log_event(SERVICE, true, &format!("Hearth stopped: {e:#}"));
@@ -472,22 +477,44 @@ async fn run(args: Args) -> Result<()> {
         let fresh = fresh_setup;
         tracing::info!("{} http://{host}:{http_port}{}", if fresh { "Open" } else { "Hearth is at" }, if fresh { " to set up Hearth" } else { "" });
     }
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .with_graceful_shutdown(async {
-            // Ctrl-C, or the system asking (SIGTERM from systemd or docker, the Windows service
-            // manager): stop cleanly so zones are saved.
-            let (tx, mut term) = tokio::sync::mpsc::unbounded_channel::<()>();
-            hearth_core::platform::current().service.on_stop(Box::new(move || {
-                let _ = tx.send(());
-            }));
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serve = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move {
+        // Ctrl-C, or the system asking (SIGTERM from systemd or docker, the Windows service
+        // manager): stop cleanly so zones are saved.
+        let (tx, mut term) = tokio::sync::mpsc::unbounded_channel::<()>();
+        hearth_core::platform::current().service.on_stop(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        tracing::info!("shutting down");
+        let _ = stopping.send(());
+    });
+    // Graceful shutdown waits for every open connection, and some never end by themselves (the
+    // web app's live updates, a speaker's stream): they get a few seconds, then Hearth stops.
+    tokio::select! {
+        r = serve => r?,
+        _ = async {
+            if stopped.await.is_ok() {
+                tokio::time::sleep(SHUTDOWN_GRACE).await;
+            } else {
+                std::future::pending::<()>().await;
             }
-            tracing::info!("shutting down");
-        })
-        .await?;
+        } => tracing::info!("connections still open after {} s (live updates, streams): closing them", SHUTDOWN_GRACE.as_secs()),
+    }
     let z = zones.clone();
     tokio::task::spawn_blocking(move || z.shutdown()).await?;
+    tracing::info!("stopped");
+    // Threads still serving a speaker's stream or waiting on a device would keep the runtime
+    // from ending; the zones are saved, so leave now. (Windows: main ends the runtime with a
+    // timeout, so the service manager is still told that Hearth stopped.)
+    #[cfg(not(windows))]
+    std::process::exit(0);
+    #[cfg(windows)]
     Ok(())
 }
+
+/// How long open connections get to finish when Hearth stops.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
