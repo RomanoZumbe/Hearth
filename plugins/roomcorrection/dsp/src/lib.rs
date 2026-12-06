@@ -7,6 +7,8 @@
 //!   Hearth's EQ and correction chain);
 //! - [`fit`]: target curves and fitting parametric bands towards a target, cuts free, boosts
 //!   limited and never into deep nulls;
+//! - [`levels`]: matching the two sides of a stereo pair by measuring (their perceptual levels,
+//!   the next speaker level to try);
 //! - [`import`]: filters made with other tools: REW / Equalizer APO / AutoEQ text, impulse
 //!   responses as WAV, a zip with one per sample rate, or a convolver `.cfg` matrix.
 //!
@@ -14,6 +16,7 @@
 
 pub mod fit;
 pub mod import;
+pub mod levels;
 pub mod measure;
 pub mod peq;
 

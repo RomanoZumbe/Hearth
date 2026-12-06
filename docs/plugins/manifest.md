@@ -56,7 +56,7 @@ stars = { kind = "num", label = "Most stars", min = 3, max = 10, default = 5 }
 | `library.write` | tag albums, artists and tracks, make and change playlists, add and remove favourites, through Hearth's API (`library::…`; not deleting tags or playlists, not metadata) |
 | `audio.capture` | record from a live input for a short time (`capture::start/take`; room correction measuring) |
 | `outputs.test_signal` | play a test signal on an idle speaker, under Hearth's level cap (`test_signal::play/stop`) |
-| `outputs.correction` | read and replace a speaker's room correction and filter (`correction::get/put/fir`) |
+| `outputs.correction` | read and replace a speaker's room correction and filter (`correction::get/put/fir`), and a Sonos stereo pair's speaker levels (`pair_levels::get/set`) |
 | `suggest` | file suggestions into Review → Suggestions (`suggest(json)`) and read them; nothing changes until a person accepts one |
 | `plugins.read` | use other plugins' routes (`get("/api/plugins/<other>/r/…")`; changes with `plugins::call` only with `act_as_caller`), as the person asking |
 

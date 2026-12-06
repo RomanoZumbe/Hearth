@@ -677,6 +677,7 @@ extern "ExtismHost" {
     fn hearth_capture(input: String, seconds: String) -> String;
     fn hearth_capture_take(handle: String) -> String;
     fn hearth_correction(output: String, action: String, body: String) -> String;
+    fn hearth_pair_levels(output: String, action: String, body: String) -> String;
 }
 
 fn pcm16(samples: &[f32]) -> String {
@@ -751,6 +752,24 @@ pub mod correction {
     pub fn fir(output: &str, name: &str, wav: &[u8]) -> Result<Value, Error> {
         let body = serde_json::json!({ "name": name, "wav": b64::encode(wav) });
         Ok(serde_json::from_str(&checked(unsafe { hearth_correction(output.into(), "fir".into(), body.to_string()) }?)?)?)
+    }
+}
+
+/// A Sonos stereo pair's speaker levels (`outputs.correction`): how loud each side plays under
+/// the pair's volume, 0–100 (Sonos' channel volumes; not dB).
+pub mod pair_levels {
+    use super::*;
+
+    /// `{"pair": {"name", "left", "right"} or null, "levels": {"left", "right"} or null}`:
+    /// `pair` is null for a speaker that isn't in a stereo pair.
+    pub fn get(output: &str) -> Result<Value, Error> {
+        Ok(serde_json::from_str(&checked(unsafe { hearth_pair_levels(output.into(), "get".into(), String::new()) }?)?)?)
+    }
+
+    /// Set both sides (0–100 each); answers as [`get`], with the levels the pair now has.
+    pub fn set(output: &str, left: u8, right: u8) -> Result<Value, Error> {
+        let body = serde_json::json!({ "left": left, "right": right });
+        Ok(serde_json::from_str(&checked(unsafe { hearth_pair_levels(output.into(), "put".into(), body.to_string()) }?)?)?)
     }
 }
 

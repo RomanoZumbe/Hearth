@@ -165,6 +165,28 @@ default, a setting) and the calibration. Several positions are averaged by power
 - **Apply** puts the bands into the speaker's correction for that channel (replacing that
   channel's bands; "both" replaces all), marked as measured. Measure again to check it.
 
+### Matching a stereo pair's sides
+
+For a **Sonos stereo pair**, the plugin can set the pair's speaker levels (Settings → Sonos) so
+both sides sound equally loud at your seat. Open it with **Match by measuring…** under the
+pair's levels, or pick the pair on the Measure page: **Match left and right** appears there.
+
+1. Confirm the level, hold the phone still at your seat and press **Match left and right**.
+   Nothing else may play on the pair; keep the room quiet. It takes about a minute.
+2. Hearth measures the left side, then the right, and compares how loud each sounds: the
+   level between 200 Hz and 6 kHz, weighted like a loudness meter (the presence region counts
+   a little more), so room modes in the bass and the phone's treble don't decide it. Both
+   sides are measured with the same phone at the same spot, so the phone's own colouring
+   cancels out.
+3. The louder side is turned down; the quieter one keeps its level. Sonos' levels aren't in dB,
+   so Hearth measures that side again and corrects, until the two are within 0.5 dB (at most
+   three corrections). The steps are listed on the page.
+4. It stops and keeps the closest result when the louder side would have to go below 50, or
+   when changing the level changes nothing the microphone hears (the phone was moved,
+   something else plays). **Back to before** restores the levels from before the match.
+
+The levels are kept in the speakers, so they also apply to what the Sonos app plays.
+
 ### Importing filters
 
 - **Parametric EQ** from REW, Equalizer APO or AutoEQ (`ParametricEQ.txt`): paste it or load the
@@ -175,8 +197,11 @@ default, a setting) and the calibration. Several positions are averaged by power
   (straight left→left and right→right only). It becomes the speaker's filter, as an upload
   above would.
 
-Not in the plugin yet: measuring with the Android app's microphone, and generating a FIR
-correction (bands only).
+Not in the plugin yet: measuring with the Android app's microphone, generating a FIR
+correction (bands only), and matching the sides of speakers other than Sonos stereo pairs.
+
+A network speaker (Sonos, UPnP, Cast, Home Assistant) starts a few seconds after it's told to
+play, so the recording is 5 s longer there.
 
 ## API
 

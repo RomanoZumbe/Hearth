@@ -36,6 +36,7 @@ check("pair listed in UI", text(box2).includes("Left: Fake Living") , text(box2)
 // each speaker's level under the pair's volume (Sonos channel volumes LF/RF)
 const lv = () => $("#sonos-pairs .pair-levels");
 check("speaker levels under the pair: both at 100 %", !!lv() && lv().querySelector('[data-side="left"]').value === "100" && lv().querySelector('[data-side="right"]').value === "100" && (await api("/sonos/household")).pairs[0]?.levels?.left === 100, lv() && text(lv()));
+check("…without the Room correction plugin: how to set them by measuring", /switch on the Room correction plugin/.test(text(lv().querySelector(".pair-level-measure"))), text(lv()));
 const volBefore = (await api("/zones")).flatMap((z) => z.outputs).find((o) => o.id === L)?.volume;
 const sl = lv().querySelector('[data-side="left"]');
 sl.value = "70"; sl.dispatchEvent(new w.Event("input")); sl.dispatchEvent(new w.Event("change"));

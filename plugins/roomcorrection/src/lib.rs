@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `GET /info` | sweep settings, the limits, the targets |
 //! | `GET /sweep` | the sweep as it is played (base64 16-bit mono 48 kHz) |
-//! | `POST /measure` | `{output, channel, level_db, confirm, mic: "browser" or "input:<id>", position, label}`: plays the sweep (and records the input) → `{id, sweep_seconds, record_seconds}` |
+//! | `POST /measure` | `{output, channel, level_db, confirm, mic: "browser" or "input:<id>", position, label, extra_seconds}`: plays the sweep (and records the input; `extra_seconds`, up to 10, for a speaker that starts late) → `{id, sweep_seconds, record_seconds}` |
 //! | `POST /measure/<id>/part` | `{part, samples}`: a piece of the browser's recording (base64 16-bit mono 48 kHz) |
 //! | `POST /measure/<id>/analyse` | `{calibrated}` → the measurement (202 while an input still records) |
 //! | `GET /measurements?output=` | the measurements of a speaker |
@@ -17,12 +17,16 @@
 //! | `POST /import/text` | `{text}` → the bands from REW / Equalizer APO / AutoEQ text, and their response |
 //! | `POST /upload/<token>/part` | `{part, data}`: a piece of a file (base64) |
 //! | `POST /import/fir` | `{token, name, output}` → the file (WAV, zip per rate, zip with .cfg) as the speaker's filter |
+//! | `GET /pair?output=` | whether the speaker is a Sonos stereo pair (`pair` or null), its speaker levels |
+//! | `PUT /pair/levels` | `{output, left, right}` (0–100): the pair's speaker levels |
+//! | `POST /levels/compare` | `{left, right}` (measurement ids, the same speaker's left and right) → each side's perceived level and `diff_db` (left − right) |
+//! | `POST /levels/next` | `{history: [{left, right, diff_db}]}` → `{action: "try"/"done"/"stuck", left, right, diff_db, why}` |
 
 use hearth_plugin::serde_json::{json, Value};
 use hearth_plugin::*;
 use rc_dsp::fit::{self, Extras, Options, Target};
 use rc_dsp::measure::{self, Calibration, Sweep};
-use rc_dsp::{import, peq};
+use rc_dsp::{import, levels, peq};
 
 const CAL_KEY: &str = "calibration";
 
@@ -101,7 +105,10 @@ fn measure(req: &Request) -> Result<String, Error> {
     let position = b["position"].as_i64().unwrap_or(1).clamp(1, 99);
     let label = b["label"].as_str().unwrap_or("").chars().take(80).collect::<String>();
     let s = sweep();
-    let record_seconds = s.seconds + 4.0;
+    // a network speaker (Sonos, UPnP, Cast…) starts seconds after it's told to play: the page
+    // asks for more recording then, so the end of the sweep isn't cut off
+    let extra = b["extra_seconds"].as_f64().unwrap_or(0.0).clamp(0.0, 10.0);
+    let record_seconds = s.seconds + 4.0 + extra;
     // Hearth's refusals (the level not confirmed, a grouped or busy speaker, an input that
     // can't be recorded) go back to the page as they are
     let capture = match mic.strip_prefix("input:") {
@@ -421,6 +428,82 @@ fn import_fir(req: &Request) -> Result<String, Error> {
     Ok(respond(200, &json!({ "name": fir.name, "rate": fir.rate, "channels": fir.channels, "note": fir.note, "correction": out })))
 }
 
+// ---------- matching a stereo pair's sides (level match plan) ----------
+
+fn pair_route(output: &str) -> Result<String, Error> {
+    if output.is_empty() {
+        return Ok(bad("output: the speaker"));
+    }
+    Ok(match pair_levels::get(output) {
+        Ok(v) => respond(200, &v),
+        Err(e) => bad(&e.to_string()),
+    })
+}
+
+fn set_pair_levels(req: &Request) -> Result<String, Error> {
+    let b = req.json();
+    let output = b["output"].as_str().unwrap_or("");
+    let (Some(l), Some(r)) = (b["left"].as_u64(), b["right"].as_u64()) else { return Ok(bad("left and right: 0 to 100")) };
+    if output.is_empty() || l > 100 || r > 100 {
+        return Ok(bad("output, left and right (0 to 100)"));
+    }
+    Ok(match pair_levels::set(output, l as u8, r as u8) {
+        Ok(v) => {
+            info(&format!("set the speaker levels of {output}: left {l}, right {r}"));
+            respond(200, &v)
+        }
+        Err(e) => bad(&e.to_string()),
+    })
+}
+
+/// A done measurement's own band level (from its unsmoothed response).
+fn side_level(id: i64) -> Result<Result<(String, String, f64), String>, Error> {
+    let Some(m) = measurement(id)? else { return Ok(Err(format!("no measurement {id}"))) };
+    if m["state"] != "done" {
+        return Ok(Err(format!("measurement {id} isn't finished")));
+    }
+    let freqs = floats(&m["freqs"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null));
+    let db = floats(&m["db"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null));
+    match levels::band_level(&freqs, &db) {
+        Some(l) => Ok(Ok((m["output"].as_str().unwrap_or("").to_string(), m["channel"].as_str().unwrap_or("").to_string(), l))),
+        None => Ok(Err(format!("measurement {id} has nothing between 200 Hz and 6 kHz"))),
+    }
+}
+
+fn compare(req: &Request) -> Result<String, Error> {
+    let b = req.json();
+    let (Some(li), Some(ri)) = (b["left"].as_i64(), b["right"].as_i64()) else { return Ok(bad("left and right: measurement ids")) };
+    let (l, r) = match (side_level(li)?, side_level(ri)?) {
+        (Ok(l), Ok(r)) => (l, r),
+        (Err(e), _) | (_, Err(e)) => return Ok(bad(&e)),
+    };
+    if l.0 != r.0 {
+        return Ok(bad("both measurements must be of the same speaker"));
+    }
+    if l.1 != "left" || r.1 != "right" {
+        return Ok(bad("the first must measure the left side, the second the right"));
+    }
+    Ok(respond(200, &json!({ "left_db": l.2, "right_db": r.2, "diff_db": l.2 - r.2 })))
+}
+
+fn next_route(req: &Request) -> Result<String, Error> {
+    let b = req.json();
+    let history: Vec<levels::Point> = b["history"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| Some(levels::Point { left: p["left"].as_u64()?.min(100) as u8, right: p["right"].as_u64()?.min(100) as u8, diff_db: p["diff_db"].as_f64().filter(|d| d.is_finite())? }))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(match levels::next(&history) {
+        None => bad("history: at least one measurement of both sides ({left, right, diff_db})"),
+        Some(levels::Next::Try { left, right }) => respond(200, &json!({ "action": "try", "left": left, "right": right })),
+        Some(levels::Next::Done { left, right, diff_db }) => respond(200, &json!({ "action": "done", "left": left, "right": right, "diff_db": diff_db })),
+        Some(levels::Next::Stuck { left, right, diff_db, why }) => respond(200, &json!({ "action": "stuck", "left": left, "right": right, "diff_db": diff_db, "why": why })),
+    })
+}
+
 // ---------- the routes ----------
 
 #[plugin_fn]
@@ -470,6 +553,10 @@ pub fn http(input: String) -> FnResult<String> {
         }
         ("POST", "/import/text") => import_text(&req)?,
         ("POST", "/import/fir") => import_fir(&req)?,
+        ("GET", "/pair") => pair_route(&unescape(&req.param("output").unwrap_or_default()))?,
+        ("PUT", "/pair/levels") => set_pair_levels(&req)?,
+        ("POST", "/levels/compare") => compare(&req)?,
+        ("POST", "/levels/next") => next_route(&req)?,
         _ => {
             if let Some((id, tail)) = id_from(p, "/measure/") {
                 match (m, tail.as_str()) {

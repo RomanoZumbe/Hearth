@@ -51,6 +51,8 @@ measureBtn()?.click();
 check("…it opens the plugin's tab on that speaker", await until(() => w.location.hash === "#/settings/p-roomcorrection-main" && $(".rc-output")?.value === out.id), w.location.hash);
 check("the tab: speaker, channel, microphone, level, positions, calibration, target, import", ["rc-channel", "rc-mic", "rc-level", "rc-position", "rc-cal-file", "rc-target", "rc-import-text"].every((c) => $(`.${c}`)), $$("select, input").map((e) => e.className).join(","));
 check("…no measurements yet", await until(() => /No measurements/.test(text($(".rc-list")))), text($(".rc-list")));
+await sleep(800);
+check("…a speaker that isn't a Sonos stereo pair: no \"Match left and right\"", !$(".rc-match h3") && !$('[data-action="rc-match"]'), text($(".rc-match")));
 
 // ---- measuring
 $('[data-action="rc-start"]').click(); await sleep(400);
