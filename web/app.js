@@ -1289,7 +1289,7 @@ async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
   refreshSpeakerSelects();
   const r = route().name;
-  if (r === "settings" && ["devices", "sonos", "browser", ""].includes(route().arg)) renderSettings();
+  if (r === "settings" && ["devices", "sonos", "device", ""].includes(route().arg)) renderSettings();
   else if (r === "zones") renderZones();
 }
 
@@ -1454,7 +1454,7 @@ function onEvent(m) {
       eqPresetsCache = null;
       EQFOR.clear(); renderPlayer();
       if (route().name === "eq") EQ.drawOwnPresets?.();
-      if (route().name === "settings" && route().arg === "eqpresets") renderSettings();
+      if (route().name === "settings" && route().arg === "playback") renderSettings();
       break;
     case "art_updated":
       onArtUpdated(m.kind, m.id);
@@ -7633,7 +7633,7 @@ function coverModal(album, cover, done, opts = {}) {
         title: x.available ? `Search ${x.name}` : "Needs your Discogs token (Settings → Streaming)",
         onclick: () => { on.has(x.id) ? on.delete(x.id) : on.add(x.id); b.classList.toggle("on", on.has(x.id)); b.setAttribute("aria-pressed", String(on.has(x.id))); search(); } }, x.name);
       return b;
-    }), sources.some((x) => x.id === "discogs" && !x.available) ? h("a", { class: "small", href: "#/settings/streaming", onclick: () => closeModal() }, "Add a Discogs token") : null);
+    }), sources.some((x) => x.id === "discogs" && !x.available) ? h("a", { class: "small", href: "#/settings/metadata", onclick: () => closeModal() }, "Add a Discogs token") : null);
     const search = async () => {
       const my = ++seq;
       picked = null; useBtn.disabled = true;
@@ -8469,8 +8469,7 @@ const SETTINGS_GROUPS = [
     ["account", "Account", "password pin sessions logged in api tokens notifications"],
     ["appearance", "Appearance", "themes theme editor colours colors fonts icon set icons cards backgrounds now playing display wave bar waveform"],
     ["layout", "Layout", "sidebar phone bottom bar start page player bar now playing zone control zone panel album cards track lists columns"],
-    ["browser", "This browser", "speaker this browser as a speaker name secure address https"],
-    ["app", "App", "phone as a speaker server calibration capture notifications up next updates"],
+    ["device", "This device", "this browser as a speaker speaker name secure address https phone app server calibration capture notifications up next updates"],
   ]],
   ["speakers", "Speakers", [
     ["devices", "Speakers", "devices sound cards shown hidden bridges snapcast buffer sync offset calibration network speakers upnp cast mpd endpoints virtual outputs"],
@@ -8479,14 +8478,14 @@ const SETTINGS_GROUPS = [
     ["sonos", "Sonos", "stereo pairs pair speaker levels balance left right households"],
   ]],
   ["listening", "Listening", [
-    ["playback", "Playback", "replaygain loudness preamp"],
-    ["eqpresets", "EQ presets", "equalizer presets curves"],
+    ["playback", "Playback", "replaygain loudness preamp eq presets equalizer curves"],
     ["alarms", "Alarms", "alarm wake up sleep timer"],
-    ["streaming", "Streaming and radio", "tidal spotify radio services discogs acoustid recognition"],
+    ["streaming", "Streaming and radio", "tidal spotify radio services"],
   ]],
   ["library", "Library", [
     ["library", "Music folders", "music folders scan sound analysis library"],
     ["tags", "Tags and genres", "tags categories genres"],
+    ["metadata", "Metadata and recognition", "discogs acoustid recognition metadata lookups token key"],
     ["import", "Recording and ripping", "importing recordings and rips recording ripping cds review naming pattern music folder drives accuraterip eject secure reading read offset"],
   ]],
   ["home", "Home and add-ons", [
@@ -8504,23 +8503,31 @@ const SETTINGS_GROUPS = [
 const PLUGIN_GROUP = { milkdrop: "you", knob: "speakers", roomcorrection: "speakers", mcp: "home" };
 /// Where a plugin's settings page goes: its plugin id from its key ("p-<plugin>-<name>").
 const pluginGroupOf = (key) => PLUGIN_GROUP[(key.match(/^p-([a-z0-9_]+)-/) || [])[1]] || "home";
+/// Pages that moved (settings plan, phase 2): their old addresses still work (links in the docs
+/// and in the change log), and land on the section they became.
+const SETTINGS_MOVED = { eqpresets: ["playback", "eq-presets"], browser: ["device"], app: ["device"] };
 /// The words search finds each page by, learned from the pages as they're shown (their section
 /// titles), on top of SETTINGS_GROUPS' own.
 const SETTINGS_SEEN = new Map();
 
 function renderSettings() {
   if (route().name !== "settings") return;
+  const moved = SETTINGS_MOVED[route().arg];
+  if (moved) {
+    renderSettings.focus = moved[1] || null;
+    location.replace(`#/settings/${moved[0]}`);
+    return;
+  }
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings", library: "settings" };
+  const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", metadata: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings", library: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
   const shown = (id) => {
     if (id === "account") return !!meUser();
     if (id === "users" || id === "changelog") return ME.admin && can("users");
     if (id === "plugins") return ME.admin && can("settings");
-    if (id === "app") return inApp;
-    if (id === "browser") return true;
+    if (id === "device") return true;
     if (id === "sonos" && !hasSonos) return false;
     return (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id);
   };
@@ -8532,7 +8539,7 @@ function renderSettings() {
   const all = groups.flatMap(([, , pages]) => pages);
   const arg = route().arg;
   const phone = window.matchMedia?.("(max-width: 760px)").matches;
-  const tab = all.some((p) => p.id === arg) ? arg : phone ? null : all[0]?.id || "browser";
+  const tab = all.some((p) => p.id === arg) ? arg : phone ? null : all[0]?.id || "device";
   const page = all.find((p) => p.id === tab);
 
   // the search: page names and the words they're found by
@@ -8573,7 +8580,15 @@ function renderSettings() {
     return;
   }
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout }[tab]();
+  const body = plugTab ? pluginTabBody(plugTab) : {
+    layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection,
+    playback: () => [settingsPlayback(), h("div", { class: "section-title", id: "eq-presets-title" }, "EQ presets"), settingsEqPresets()],
+    alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, metadata: () => [discogsSettings(), acoustidSettings()],
+    homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()],
+    // the phone's settings in the app, this browser's elsewhere
+    device: inApp ? settingsApp : settingsBrowser,
+    users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout,
+  }[tab]();
   // Re-rendering the same page (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
@@ -8584,6 +8599,12 @@ function renderSettings() {
   show(head, h("div", { class: "settings-wrap" }, bar, panel));
   keep?.();
   if (same) search.blur?.();
+  // an old address of what's now a section here: show that section
+  if (renderSettings.focus) {
+    const id = renderSettings.focus;
+    renderSettings.focus = null;
+    setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block: "start" }), 300);
+  }
   // what this page shows becomes findable (section titles that load later too)
   const learn = () => { if (panel.isConnected) SETTINGS_SEEN.set(tab, [...panel.querySelectorAll(".section-title, h3, label, .dname")].map((e) => e.textContent).join(" ").slice(0, 4000)); };
   setTimeout(learn, 1500);
@@ -8823,7 +8844,7 @@ function settingsHomeAssistant() {
 function settingsStreaming() {
   const box = h("div", { class: "settings-group", id: "services" });
   renderServicesSettings(box);
-  return [box, discogsSettings(), acoustidSettings()];
+  return box; // Discogs and AcoustID: Metadata and recognition
 }
 
 function settingsSonos() {
@@ -12100,7 +12121,7 @@ function wepRefresh() {
   webEndpointBanner();
   if (WEP.autoSelect && myZone()) { WEP.autoSelect = false; selectZone(myZone().id); toast("Playing here: This Browser is selected"); }
   renderPlayer();
-  if (route().name === "settings" && route().arg === "browser") renderSettings();
+  if (route().name === "settings" && route().arg === "device") renderSettings();
 }
 /// While audio is blocked: a banner asking for the click browsers need before they play.
 function webEndpointBanner() {
@@ -12165,7 +12186,7 @@ function settingsBrowser() {
       h("button", { class: "btn ghost small", onclick: () => selectZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
   }
   if (!window.isSecureContext && S.httpsPort && location.protocol === "http:") {
-    const url = `https://${location.hostname}:${S.httpsPort}/#/settings/browser`;
+    const url = `https://${location.hostname}:${S.httpsPort}/#/settings/device`;
     rows.push(h("div", { class: "device-row wep-https" },
       h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Secure address available"),

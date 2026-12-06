@@ -105,7 +105,7 @@ check("user: appearance, alarms and account, no admin tabs", ["appearance", "ala
 const listenerTabs = await crawl("listener", listener, extra);
 check("listener: no tabs that need abilities they lack", !["appearance", "alarms", "devices", "users"].some((t) => listenerTabs.includes(t)) && listenerTabs.includes("account"), listenerTabs);
 const guestTabs = await crawl("guest", null, extra.filter((x) => x !== "#/activity"));
-check("guest: This Browser only among the settings, no account", guestTabs.includes("browser") && !guestTabs.includes("account") && !guestTabs.includes("devices"), guestTabs);
+check("guest: This device only among the settings, no account", guestTabs.includes("device") && !guestTabs.includes("account") && !guestTabs.includes("devices"), guestTabs);
 
 b.stop();
 done();

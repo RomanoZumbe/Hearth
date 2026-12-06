@@ -50,6 +50,12 @@ check("every section title is findable through its page's words", missing.length
 // old addresses
 await go("#/settings/devices"); await sleep(400);
 check("old addresses still open their page (#/settings/devices → Speakers)", text($(".settings-page-title")) === "Speakers");
+await go("#/settings/eqpresets"); await sleep(600);
+check("…moved pages forward: EQ presets → Playback, its section", w.location.hash === "#/settings/playback" && text($(".settings-page-title")) === "Playback" && !!$("#eq-presets"), w.location.hash);
+await go("#/settings/browser"); await sleep(500);
+check("…This browser → This device", w.location.hash === "#/settings/device" && text($(".settings-page-title")) === "This device", w.location.hash);
+check("…Discogs and AcoustID in Metadata and recognition, not in Streaming", (await find("acoustid")).join() === "metadata" && (await find("discogs")).join() === "metadata", await find("acoustid"));
+await find("");
 
 // a phone: the list first, then a page with a way back
 w.matchMedia = (q) => ({ matches: /max-width: 760px/.test(q), addEventListener() {}, removeEventListener() {} });
