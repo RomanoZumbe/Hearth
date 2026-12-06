@@ -80,7 +80,7 @@ as a bridge card. That covers the many Pi audio systems that include snapclient.
   the timestamps. Speaker calibration works as it does for bridges.
 - **Discovery:** advertise `_snapcast._tcp` over mDNS (`mdns-sd`, as `src/mpd.rs` already uses).
 - **Settings:** Snapcast server on/off, port, codec, buffer; connected clients listed under
-  Settings → Devices.
+  Settings → Speakers.
 - **Returning clients:** keep volume, group and enabled state, using the existing 10-minute
   return logic in `src/zone/mod.rs`.
 - **Auth:** none in phase 1. Optional later as Hello `Auth`, tied to Hearth's auth.
@@ -300,7 +300,7 @@ The approach is unchanged from the first draft.
 ## Critical files
 - **Part A:** new `src/snapcast.rs`; `src/output/mod.rs` (new kind);
   `crates/hearth-core/src/flac.rs`; `src/config.rs` / `src/settings.rs`; `src/api.rs`;
-  `web/app.js` (Settings → Devices).
+  `web/app.js` (Settings → Speakers).
 - **Part B:** new `src/devsync.rs`; `src/zone/player.rs`; `src/output/{mod,mpd,upnp}.rs`;
   `src/mpd.rs`; `src/upnp.rs`; `src/stream.rs`; `src/calibrate.rs`.
 

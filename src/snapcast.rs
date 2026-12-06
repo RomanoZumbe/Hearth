@@ -290,7 +290,7 @@ impl Client {
     }
 }
 
-/// Settings → Devices: whether the Snapcast server runs, on which port, how audio is sent and
+/// Settings → Speakers: whether the Snapcast server runs, on which port, how audio is sent and
 /// whether the server announces itself on the network (mDNS) so clients find it on their own.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
@@ -364,7 +364,7 @@ fn state() -> &'static parking_lot::Mutex<State> {
 const KV: &str = "snapcast";
 const KV_LEVELS: &str = "snapcast_levels";
 
-/// Start the Snapcast server as configured: the setting saved in Settings → Devices wins over
+/// Start the Snapcast server as configured: the setting saved in Settings → Speakers wins over
 /// hearth.toml (`snapcast`, `snapcast_port`, `snapcast_announce`). `lead_ms` is the zones' lead
 /// time; chunks are sent up to lead + 0.5 s ahead, so `bufferMs` covers that.
 pub fn init(zones: Arc<ZoneManager>, enabled: bool, port: u16, announce: bool, lead_ms: u64, name: &str) {
@@ -380,7 +380,7 @@ pub fn init(zones: Arc<ZoneManager>, enabled: bool, port: u16, announce: bool, l
     apply(cfg);
 }
 
-/// Change and save the configuration (Settings → Devices).
+/// Change and save the configuration (Settings → Speakers).
 pub fn set(patch: Patch) -> Result<()> {
     let ctx = CTX.get().ok_or_else(|| anyhow!("Snapcast server not initialised"))?;
     let mut cfg = state().lock().cfg;

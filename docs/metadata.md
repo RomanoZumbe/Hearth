@@ -11,7 +11,7 @@ The pencil on an album's cover (or **Change cover…**) opens the cover dialog:
 
 - **Upload:** pick a file or drop one. Large pictures are scaled to 3000 px in the browser.
 - **Search:** filled in with the artist and album. Sources are the Cover Art Archive, iTunes,
-  Deezer and, with a personal token in Settings → Streaming, Discogs. Results show their size
+  Deezer and, with a personal token in Settings → Metadata and recognition, Discogs. Results show their size
   and source; click one to preview and **Use this cover** to take it.
 - **Restore original** goes back to the cover from the files, the folder or the online
   lookup.

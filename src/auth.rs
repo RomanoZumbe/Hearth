@@ -110,7 +110,7 @@ pub fn home_network(ip: Option<IpAddr>) -> bool {
     ip.is_some_and(|ip| cfg().guest_nets.iter().any(|n| in_net(ip, *n)))
 }
 
-/// Guests allowed (Settings → Users; on unless switched off).
+/// Guests allowed (Settings → Users and roles; on unless switched off).
 pub fn guests_on(settings: &Settings) -> bool {
     settings.kv("guests").as_deref() != Some("0")
 }

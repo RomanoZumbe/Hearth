@@ -176,13 +176,13 @@ try:
     while time.time() < t and not (bridge("pi") and bridge("den")):
         time.sleep(0.2)
     pi = bridge("pi")
-    check("Settings → Devices: the older bridge is offered the build from the release", pi and pi["update"] == {"version": "1.2.0", "size": len(want_arm)}, pi)
+    check("Settings → Speakers: the older bridge is offered the build from the release", pi and pi["update"] == {"version": "1.2.0", "size": len(want_arm)}, pi)
     den = bridge("den")
     check("…a bridge that runs this version isn't", den and den["update"] is None, den)
     code, body, _ = api("/api/bridges/pi/update", "POST", {})
     check("…updating it hands over that build", code == 202 and body == {"version": "1.2.0"}, (code, body))
 
-    # switched off in Settings → About
+    # switched off in Settings → About and updates
     code, u, _ = api("/api/updates", "PUT", {"enabled": False})
     check("switched off in the app: no notice", code == 200 and u["enabled"] is False and u["config_off"] is False and u["available"] is False and u["latest"] is None, u)
     n = len(fake("/_log"))

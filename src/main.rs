@@ -95,7 +95,7 @@ async fn run() -> Result<()> {
         }
     }
     if lib.music_dirs().is_empty() {
-        tracing::info!("no music folder yet: add one in the web app (setup or Settings → Library), or set HEARTH_MUSIC");
+        tracing::info!("no music folder yet: add one in the web app (setup or Settings → Music folders), or set HEARTH_MUSIC");
     }
     hearth::drafts::init(cfg.staging_dir.clone().unwrap_or_else(|| cfg.database.parent().map(|p| p.join("staging")).unwrap_or_else(|| "staging".into())));
     if args.scan_only {

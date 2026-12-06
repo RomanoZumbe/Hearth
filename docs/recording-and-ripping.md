@@ -47,7 +47,7 @@ to stop. A recording also stops by itself:
 - at the longest length (4 hours by default);
 - when the disk is getting full.
 
-Both limits are in Settings → Import → Recording.
+Both limits are in Settings → Recording and ripping → Recording.
 
 ### Tracks and names
 
@@ -96,7 +96,7 @@ itself. A disc that's already in when Hearth starts waits for you to press **Rip
 Drive cards in Review and on the Inputs page show the progress, with **Rip**, **Cancel** and
 **Eject**. Each track in Review gets an AccurateRip chip, and read problems are noted.
 
-**Settings → Import → Ripping:**
+**Settings → Recording and ripping → Ripping:**
 
 | Setting | Choices |
 |---|---|
@@ -111,9 +111,9 @@ The server needs libcdio's tools: `cd-info` and `cd-paranoia` (Debian `libcdio-u
 program `libcdio-paranoia`: Hearth finds it under either name). A bridge needs them
 too, but no internet access: it only reads the disc and sends the audio.
 
-## Settings → Import
+## Settings → Recording and ripping
 
-![Settings → Import](images/settings-import.png)
+![Settings → Recording and ripping](images/settings-import.png)
 
 - **Music folder:** which of your `music_dirs` imports go to.
 - **Files:** the naming pattern, `{albumartist}/{album}/{track} {title}` by default. Available:

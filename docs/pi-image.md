@@ -44,7 +44,7 @@ It needs Docker, about 15 GB of free space and network access. pi-gen runs in a
    | `encoder`, `encoder_button`, `buttons`, `ir`, `ir_protocols`, `ir_keymap` | A volume knob, buttons and an IR remote |
 
 3. **First start:** the Pi makes a `/data` partition from the rest of the card, switches the
-   system to read-only and restarts once. It then appears in Hearth under Settings → Devices;
+   system to read-only and restarts once. It then appears in Hearth under Settings → Speakers;
    switch its sound cards on there.
 
 ## A screen
@@ -61,7 +61,7 @@ Hearth's Now Playing for its own zone, expanded to fill the screen:
   Playing. Logged-in people can switch in with their PIN.
 - On a Pi 3 it uses lighter effects.
 
-Set it up in **Settings → Devices**, under the Pi's name:
+Set it up in **Settings → Speakers**, under the Pi's name:
 
 | Setting | What it does |
 |---|---|
@@ -97,10 +97,10 @@ also drive that screen (**Drive the screen** in the knob's menu).
 ## Updates and power
 
 - **Update:** when the server offers a newer bridge (a server from a release takes it from its
-  release; otherwise `tools/publish_bridge.sh`), Settings → Devices shows **Update**. The Pi downloads it, checks it, keeps it on `/data` and restarts
+  release; otherwise `tools/publish_bridge.sh`), Settings → Speakers shows **Update**. The Pi downloads it, checks it, keeps it on `/data` and restarts
   with it. A version that fails three starts, or doesn't reach the server within two minutes,
   is replaced by the previous one.
-- **Restart / Shut down** from Settings → Devices.
+- **Restart / Shut down** from Settings → Speakers.
 - **System updates with apt:** set `readonly = no` in `hearth.txt`, restart, update, and set it
   back to `yes`.
 

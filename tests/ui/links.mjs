@@ -1,4 +1,4 @@
-// UI test "linksgui" (Home Assistant plan, phase 1): Settings → Users → Linked apps. An app asks
+// UI test "linksgui" (Home Assistant plan, phase 1): Settings → Users and roles → Linked apps. An app asks
 // for access: admins get a toast, the request shows with its code and a person to act as;
 // Approve links it (the app's poll gets a token that works), Unlink ends it, Deny refuses.
 import "./lib.mjs";

@@ -112,7 +112,7 @@ users together. Separately, the current queue can be saved as a playlist.
    - **Web:**
      - a login page and the setup page;
      - the user menu (avatar, switch user, log out);
-     - **Settings → Users** for admins: add, role, reset password or PIN, revoke sessions,
+     - **Settings → Users and roles** for admins: add, role, reset password or PIN, revoke sessions,
        disable a user.
    - **Android app:** login in the WebView; device tokens for the speaker and phone
      sharing.
@@ -141,7 +141,7 @@ users together. Separately, the current queue can be saved as a playlist.
    - The role matrix on every API route.
    - **Playback rules:** replacing what plays is for admins; pausing is for everyone;
      adding goes in as allowed.
-   - The web app hides or disables what a role can't do, with hints. **Settings → Users →
+   - The web app hides or disables what a role can't do, with hints. **Settings → Users and roles →
      Permissions** lets admins adjust the matrix.
    - **Tests:** every route against every role (a table-driven API suite), the playback
      rules on silent outputs, and the UI per role.
@@ -150,7 +150,7 @@ users together. Separately, the current queue can be saved as a playlist.
    - `src/permissions.rs`: 15 abilities (play in an idle zone, replace, add, reorder, pause,
      skip/seek/volume, zones, playlists, favourites, library, alarms, appearance, metadata,
      history, settings) plus people and devices (admins only). The matrix for users and
-     listeners is in the settings table; Settings → Users → Permissions edits it.
+     listeners is in the settings table; Settings → Users and roles → Permissions edits it.
    - One check in the guard by the route's pattern; write routes not in the table need admin.
      The playback routes decide in their handlers (idle zone: play; busy: replace; adding;
      pause vs. skip; clearing a stopped queue is tidying).
@@ -281,7 +281,7 @@ users together. Separately, the current queue can be saved as a playlist.
      until when).
    - `/api/me` has `limits` (the rule per speaker for the person asking). The player bar shows
      "View only" or "Quiet hours until 07:00 · volume up to 20", turns its controls off, and
-     the volume sliders stop at the limit. Settings → Users → Zone limits edits the rules.
+     the volume sliders stop at the limit. Settings → Users and roles → Zone limits edits the rules.
    - **Decided for you:** devices (kiosk screens, bridges) follow the "users" rules, guests the
      "listeners" rules; the buttons and knob on a bridge (HEP Control) are not limited (they
      are in the room).

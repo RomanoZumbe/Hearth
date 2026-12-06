@@ -24,7 +24,7 @@ in [`android/`](../android/) as a standalone Gradle project.
   matching a Sonos stereo pair's sides): the app records with the phone's microphone itself,
   unprocessed, so it works without HTTPS ([measuring](room-correction.md#measuring)).
 - **Updates:** once a day the app asks the server whether a newer APK is available (from the
-  server's `app_dir`) and offers to install it. Settings → App → *Check for updates* asks right
+  server's `app_dir`) and offers to install it. Settings → This device → *Check for updates* asks right
   away.
 
 Inside the app, Hearth's Settings get an **App** tab for these switches and for changing the

@@ -20,10 +20,10 @@ await go("#/settings/correction"); await sleep(700);
 check("the old Correction address: the first speaker's page, at its correction", w.location.hash === `#/settings/speaker/${encodeURIComponent(first.id)}` && text($(".tabs a.active")) === "Speakers" && text($(".settings-page-title")) === first.name && !!$("#speaker-correction"), w.location.hash);
 check("…nothing set yet, no bands", /Nothing set yet/.test(text($(".corr-status"))) && /No bands yet/.test(text($(".corr-bands"))), text($(".corr-status")));
 
-// from Settings → Devices, for a chosen speaker
+// from Settings → Speakers, for a chosen speaker
 await go("#/settings/devices"); await sleep(500);
 const btn = [...$$(".device-row")].find((r) => r.dataset.output === second.id)?.querySelector(".corr-btn");
-check("each speaker in Settings → Devices has a Correction button", !!btn && $$(".device-row .corr-btn").length >= 2);
+check("each speaker in Settings → Speakers has a Correction button", !!btn && $$(".device-row .corr-btn").length >= 2);
 btn.click(); await sleep(700);
 check("…it opens that speaker's page, with its correction", w.location.hash === `#/settings/speaker/${encodeURIComponent(second.id)}` && text($(".settings-page-title")) === second.name && !!$(".corr-bands"), w.location.hash);
 
@@ -55,7 +55,7 @@ await until(async () => (await corr(second.id)).active);
 // the device list says so
 await go("#/settings/devices"); await sleep(600);
 const drow = [...$$(".device-row")].find((r) => r.dataset.output === second.id);
-check("Settings → Devices: \"correction on\" and the button marked", /correction on/.test(text(drow?.querySelector(".dmeta"))) && drow.querySelector(".corr-btn.on"), text(drow?.querySelector(".dmeta")));
+check("Settings → Speakers: \"correction on\" and the button marked", /correction on/.test(text(drow?.querySelector(".dmeta"))) && drow.querySelector(".corr-btn.on"), text(drow?.querySelector(".dmeta")));
 
 // speaker setup (phase 2)
 drow.querySelector(".corr-btn").click(); await sleep(700);

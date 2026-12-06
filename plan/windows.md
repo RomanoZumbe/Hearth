@@ -123,7 +123,7 @@ on Windows drives aren't noticed. Windows users need a native `hearth.exe`.
     from the device's mix format.
 - **Hardware volume:** Hearth's slider moves the device's own volume (`IAudioEndpointVolume`),
   and Windows' volume keys stay in step, as `wpctl` does on Linux.
-- **Exclusive mode** (per speaker: Settings → Devices → *Exclusive (bit-perfect)*):
+- **Exclusive mode** (per speaker: Settings → Speakers → *Exclusive (bit-perfect)*):
   - a Hearth `Sink` of its own on WASAPI exclusive, event-driven: the file's rate and bit depth
     go to the DAC unchanged when the device supports them, the next supported format
     otherwise;

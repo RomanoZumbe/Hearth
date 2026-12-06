@@ -1,7 +1,7 @@
 // UI test "permissionsgui" (multi-user phase 2): the web app follows what the role may do. A
 // listener: editing, settings, the Equalizer and rescans are hidden; skip, seek and volume are
 // dimmed and can't be used; only the allowed Settings tabs; Play on a busy zone adds to the
-// queue (and says why); the queue can't be reordered. An admin: Settings → Users →
+// queue (and says why); the queue can't be reordered. An admin: Settings → Users and roles →
 // Permissions changes the matrix, and back to the defaults. jsdom can't reload: the test asks
 // the app what a reload would show (window.hearthMe).
 import "./lib.mjs";
@@ -70,7 +70,7 @@ await login("Admin", "admin-pass-1");
 check("an admin sees everything", !hidden($('#nav a[data-route="eq"]')) && !dimmed($(".player button[title='Next']")));
 await go("#/settings/users"); await sleep(900);
 const box = $(".permissions");
-check("Settings → Users → Permissions: abilities by role", !!box && box.querySelectorAll("tbody tr").length === 18 && box.querySelector('[data-role="listener"][data-cap="play"]').checked && !box.querySelector('[data-role="listener"][data-cap="control"]').checked);
+check("Settings → Users and roles → Permissions: abilities by role", !!box && box.querySelectorAll("tbody tr").length === 18 && box.querySelector('[data-role="listener"][data-cap="play"]').checked && !box.querySelector('[data-role="listener"][data-cap="control"]').checked);
 const cb = box.querySelector('[data-role="listener"][data-cap="control"]');
 cb.checked = true; cb.dispatchEvent(new w.Event("change", { bubbles: true })); await sleep(800);
 check("ticking a box saves it", (await call("/permissions", { cookie: admin })).json.matrix.listener.includes("control"));

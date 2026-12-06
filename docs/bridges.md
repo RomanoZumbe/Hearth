@@ -32,7 +32,7 @@ hearth-bridge --list-devices                    # what this machine offers
 ```
 
 The bridge finds the server on its own (UDP broadcast on port 9332), connects, and appears in
-**Settings → Devices** under its name. Its sound cards then become speakers in Hearth: system
+**Settings → Speakers** under its name. Its sound cards then become speakers in Hearth: system
 sound and cards on, audio inputs off until you switch them on.
 
 As a user service, for a source build (the archive's `install.sh` already set up a system
@@ -71,9 +71,9 @@ tries that server.
 
 ## Setting it up in Hearth
 
-Each bridge has a section in Settings → Devices:
+Each bridge has a section in Settings → Speakers:
 
-![A bridge in Settings → Devices](images/settings-devices-kitchen.png)
+![A bridge in Settings → Speakers](images/settings-devices-kitchen.png)
 
 - **Status:** online, or when it was last seen, and its version.
 - **Rename** it. A bridge that isn't connected can be **forgotten**.
@@ -107,7 +107,7 @@ artist and cover like a library track. See [inputs](inputs.md#what-plays-on-an-i
 ## A screen
 
 With `--display-file` (and `--kiosk-url-file`) a screen on the bridge shows Hearth's Now
-Playing for the bridge's zone, and Settings → Devices sets it up: on or off, which zone it
+Playing for the bridge's zone, and Settings → Speakers sets it up: on or off, which zone it
 shows, rotation, brightness, screen off when idle, and the cover or VU meters. The Pi image
 does all of this; see [Raspberry Pi image](pi-image.md#a-screen).
 
@@ -139,11 +139,11 @@ The server can update its bridges:
    - **A server from a release** (Docker, the release archive, the Pi image) takes them from
      its own release by itself: the archives for Raspberry Pis (aarch64) and x86-64, checked
      against the release's `SHA256SUMS`. This happens with the daily update check, so not
-     when that's off ([update notice](releases.md#update-notice)). Settings → About shows
+     when that's off ([update notice](releases.md#update-notice)). Settings → About and updates shows
      whether they're ready.
    - **A server built from source:** run `tools/publish_bridge.sh` on the server's machine.
      It builds the bridge for both and puts the builds in the server's `bridge_builds` folder.
-2. Settings → Devices shows **Update** for bridges running an older version.
+2. Settings → Speakers shows **Update** for bridges running an older version.
 3. The bridge downloads the new build, checks its checksum, keeps it in its `--update-dir` and
    exits; whatever starts it (systemd, the Pi image) starts the new one.
 
@@ -152,7 +152,7 @@ minutes, is replaced by the previous one, and Hearth says so.
 
 ## Restart and shut down
 
-With `--power-cmd`, Settings → Devices has **Restart** and **Shut down** for the machine. The Pi
+With `--power-cmd`, Settings → Speakers has **Restart** and **Shut down** for the machine. The Pi
 image lets its `hearth` user run exactly `systemctl reboot` and `systemctl poweroff`.
 
 ## Coming from hearth-endpoint

@@ -205,7 +205,7 @@ even when the server is small. It is the last phase, optional.
      - recording it is refused.
 
    **Done, as built (2026-11-28), against fakes; phase 1 is still to do:**
-   - **Which devices:** Settings → Streaming → Spotify → *Speakers in the Spotify app* lists
+   - **Which devices:** Settings → Streaming and radio → Spotify → *Speakers in the Spotify app* lists
      every zone with a switch and a name (default "Hearth – <zone>"), at most 8. A device is
      anchored to the zone's first **output id** (kv `spotify_devices`), because zone ids change
      when speakers are grouped; which zone plays it is phase 4.

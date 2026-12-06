@@ -1,4 +1,4 @@
-// UI test "bridgesgui": Settings → Devices with this server and a (fake) bridge. This server's
+// UI test "bridgesgui": Settings → Speakers with this server and a (fake) bridge. This server's
 // card with a mixer offers device/software volume; the bridge's section shows status, cards
 // (on/off, rename, format, volume source) and inputs; renaming any output; the page follows
 // changes live; an offline bridge can be forgotten.

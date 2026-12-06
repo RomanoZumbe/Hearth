@@ -2,7 +2,7 @@
 // generated tones come from the test-only route. The nav link with its count; the list; a
 // draft's editor: album fields and tracks saved as they change, a track left out, Fill from
 // MusicBrainz (fake), the cover window searching for the draft; Import (into the music folder),
-// an existing folder (asked: new folder), Discard; Settings → Import; hidden from listeners.
+// an existing folder (asked: new folder), Discard; Settings → Recording and ripping; hidden from listeners.
 import "./lib.mjs";
 import { existsSync, readdirSync } from "node:fs";
 
@@ -86,10 +86,10 @@ $('[data-action="discard"]').click();
 check("Discard: gone, the list is empty", await until(async () => (await call("/drafts")).json.drafts.length === 0) && await until(() => w.location.hash === "#/review" && /Nothing to review/.test(text($(".view")))));
 check("…no count", await until(() => nav().querySelector(".nav-badge").hidden));
 
-// ---- Settings → Import
+// ---- Settings → Recording and ripping
 await go("#/settings/import"); await sleep(700);
 const pat = $("#import-settings input.rename-input");
-check("Settings → Import: the music folder and the naming pattern", text($(".tabs a.active")) === "Recording and ripping" && pat?.value === "{albumartist}/{album}/{track} {title}" && $$("#import-settings select option").length === 1);
+check("Settings → Recording and ripping: the music folder and the naming pattern", text($(".tabs a.active")) === "Recording and ripping" && pat?.value === "{albumartist}/{album}/{track} {title}" && $$("#import-settings select option").length === 1);
 pat.value = "{albumartist}/{year} - {album}/{track} {title}";
 [...$$("#import-settings button")].find((b) => text(b) === "Save").click();
 check("…saved", await until(async () => (await call("/settings/import")).json.settings.pattern === "{albumartist}/{year} - {album}/{track} {title}"));

@@ -77,7 +77,7 @@ environment variable.
 
 ### Home Assistant (Assist)
 
-Add the **Model Context Protocol** integration (Settings → Devices & services → Add
+Add the **Model Context Protocol** integration (Settings → Speakers & services → Add
 integration) with the address and `?key=<token>` on the end, since that integration can't send
 headers. The token is then part of the address, so keep it to your home network. Then let your
 AI conversation agent for Assist use the Hearth tools.

@@ -227,7 +227,7 @@ From your list of ideas (cluster C): playlists that make and update themselves.
      `camelot:` (enharmonics match through the Camelot code), `mood:`. It matches the sound mood
      *or* tags of a "Mood" tag category, if one exists, so existing searches keep working.
    - **Web:** track details show tempo, key (Camelot), energy, danceability, moods.
-     Settings → Library has a "Sound analysis" line with progress.
+     Settings → Music folders has a "Sound analysis" line with progress.
    - **Measured on generated material:**
      - clicks at 80/120/174 BPM → 80.0/120.2/173.8 BPM (confidence 1.0);
      - C major, A minor, G major, D minor progressions all right (confidence 0.90–0.94);

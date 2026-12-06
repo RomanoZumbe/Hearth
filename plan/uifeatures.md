@@ -98,7 +98,7 @@ You asked for:
 1. **Inputs get their own view** (small, and it unblocks the nav changes).
    - New route `#/inputs` ("Inputs"): every live input (bridge and server audio inputs,
      system sound, phone audio), with play-in-zone, as `liveInputsSection` does today.
-     Settings → Devices links there.
+     Settings → Speakers links there.
    - Radio shows only internet radio (favourites, search), plus a small "Live inputs →"
      link while any exist.
    - Nav: a new item `inputs` with its own icon in `NAV_ITEMS`, the start pages, the

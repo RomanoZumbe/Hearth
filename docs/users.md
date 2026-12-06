@@ -13,10 +13,10 @@ with one shared key, or give everyone in the household an account.
 
 ## Accounts
 
-Create the first admin in **Settings → Users**. From then on people log in with their name and
+Create the first admin in **Settings → Users and roles**. From then on people log in with their name and
 password, and Hearth keeps favourites, history, appearance and the default zone per person.
 
-![Settings → Users](images/settings-users.png)
+![Settings → Users and roles](images/settings-users.png)
 
 | Role | Can |
 |---|---|
@@ -37,10 +37,10 @@ queue instead. Everyone may pause.
 - **PIN:** on shared screens (a tablet, a Pi kiosk) people switch in with a 4–6 digit PIN
   instead of their password. PINs work only from the home network.
 - **Guests:** visitors on the home network can listen without logging in, as listeners.
-  Settings → Users → *Guests can listen without logging in* switches that off. The home network
+  Settings → Users and roles → *Guests can listen without logging in* switches that off. The home network
   is the private address ranges and the server itself, or `guest_networks` in `hearth.toml`.
 
-### Settings → Users (admins)
+### Settings → Users and roles (admins)
 
 - **People:** add someone (name, role, password, optional PIN), change a role, reset a password
   or PIN, end someone's logins, disable an account.
@@ -125,7 +125,7 @@ who are there come first and take turns among themselves; the others' follow.
 
 ## Zone limits
 
-In **Settings → Users → Zone limits**, admins set rules per speaker, for *listeners and
+In **Settings → Users and roles → Zone limits**, admins set rules per speaker, for *listeners and
 guests*, *users and devices*, or one person:
 
 | Setting | Effect |

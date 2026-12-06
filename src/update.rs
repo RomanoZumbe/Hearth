@@ -5,7 +5,7 @@
 //!   request goes out, with a User-Agent naming Hearth's version (GitHub asks for one); nothing
 //!   about this server or its library is sent.
 //! - **Switched off** by `update_check = false` (`HEARTH_UPDATE_CHECK=false`), which wins, or in
-//!   Settings → About (the settings table `update_check`). Then no request is made at all, also
+//!   Settings → About and updates (the settings table `update_check`). Then no request is made at all, also
 //!   none for bridge builds.
 //! - **The notice:** the newest release offered to this server, when it is newer by SemVer, with
 //!   its notes and how to update this install type (`install_type`, or detected: Docker, the
@@ -14,7 +14,7 @@
 //! - **Bridge builds:** the release of this very version (release builds only) carries the
 //!   archives for aarch64 and x86_64. Their `hearth-bridge` is downloaded, checked against the
 //!   release's `SHA256SUMS`, and put into `bridge_builds` (`hearth-bridge-<arch>` and `.version`,
-//!   like `tools/publish_bridge.sh`), so Settings → Devices offers it to bridges that run an older
+//!   like `tools/publish_bridge.sh`), so Settings → Speakers offers it to bridges that run an older
 //!   version. A build already there that is newer (published by hand) is kept.
 //! - **API:** `GET /api/updates`, `PUT /api/updates {enabled}`, `POST /api/updates/check`, all
 //!   for admins.
@@ -282,7 +282,7 @@ fn install_steps(kind: &str, r: Option<&Release>) -> Value {
                 format!("Write hearth-pi-{v}-arm64.img.xz to the card (Raspberry Pi Imager)"),
                 "Put hearth.db back into /data/hearth/ and start the Pi".into(),
             ],
-            "A new image replaces the whole card. Pis that are bridges update from Settings → Devices instead.",
+            "A new image replaces the whole card. Pis that are bridges update from Settings → Speakers instead.",
         ),
         _ => ("Built from source", vec!["git pull".into(), "cargo build --release".into(), "restart Hearth".into()], "Or switch to Docker or a release archive (see docs/install.md)."),
     };

@@ -196,7 +196,7 @@ pub struct Library {
     conn: Mutex<Connection>,
     /// Music folders from the config file or `HEARTH_MUSIC`.
     config_dirs: Vec<PathBuf>,
-    /// Music folders added in the web app (Settings → Library), kept in the settings table.
+    /// Music folders added in the web app (Settings → Music folders), kept in the settings table.
     added_dirs: parking_lot::RwLock<Vec<PathBuf>>,
 }
 

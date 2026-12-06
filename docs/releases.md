@@ -29,14 +29,14 @@ up (see `plan/release.md`).
 | Development | `0.9.0-dev+1e4bbee` | any other build: the commit it was built from, plus a time stamp (`.d20261129…`) when it had uncommitted changes |
 
 A development build sorts *before* its release (`0.9.0-dev+… < 0.9.0`). The number shows in:
-- Settings → About;
+- Settings → About and updates;
 - `/api/status` (`version`, `release`);
 - `hearth --version` and `hearth-bridge --version`;
 - the first line of the log.
 
 ### Bridge updates
 
-The server offers a bridge an update (Settings → Devices) only when its build for that
+The server offers a bridge an update (Settings → Speakers) only when its build for that
 bridge is **newer**, or the same version but another build. The second case covers
 development builds, which differ only in their build id. Hearth never offers an older build.
 
@@ -50,7 +50,7 @@ Once a day, starting a minute after it starts, Hearth asks GitHub's releases API
 releases exist. Only that request goes out (with a User-Agent naming Hearth's version);
 nothing about your server or your music is sent.
 
-- **Settings → About** (admins) shows **Hearth X is available**, the release notes, a link to
+- **Settings → About and updates** (admins) shows **Hearth X is available**, the release notes, a link to
   the release, and how to update this install:
   - **Docker:** `docker compose pull`, then `docker compose up -d`;
   - **release archive:** download the new archive, unpack it, run its `install.sh --server`;
@@ -61,10 +61,10 @@ nothing about your server or your music is sent.
   script and the Pi image), or guesses it.
 - **Pre-releases** (`X.Y.Z-rc.N`) are offered only to a server that runs a pre-release itself
   (a release candidate or a development build). A release install only hears about releases.
-- **Switching it off:** the checkbox in Settings → About, or `update_check = false`
+- **Switching it off:** the checkbox in Settings → About and updates, or `update_check = false`
   (`HEARTH_UPDATE_CHECK=false`), which also keeps it off in the app. Then nothing is asked,
   and bridge builds aren't fetched either.
-- **Check now** in Settings → About asks at once.
+- **Check now** in Settings → About and updates asks at once.
 - API: `GET /api/updates`, `PUT /api/updates {"enabled": false}`, `POST /api/updates/check`
   (admins).
 
@@ -75,7 +75,7 @@ releases:
 
 | What | Number now | Where | Rule |
 |---|---|---|---|
-| Bridge protocol (HEP) | 1 | `crates/hearth-core/src/proto.rs` (`proto::VERSION`), shown in Settings → About | A server talks to bridges of the same protocol. New messages are optional features announced in the bridge's hello, so older bridges keep working. Only a new protocol number needs bridges updated, and that only comes with a new MAJOR version. |
+| Bridge protocol (HEP) | 1 | `crates/hearth-core/src/proto.rs` (`proto::VERSION`), shown in Settings → About and updates | A server talks to bridges of the same protocol. New messages are optional features announced in the bridge's hello, so older bridges keep working. Only a new protocol number needs bridges updated, and that only comes with a new MAJOR version. |
 | Plugin API | 1 | `src/plugins.rs` (`API_VERSION`), a plugin's `hearth = 1` | A plugin written for API 1 runs on every Hearth that supports API 1. New host functions and slots are additions. A new API number comes only with a new MAJOR version, and Hearth then says which plugins need updating. |
 | Database schema | grows by itself | the `meta` table (`schema`) and the migrations in `src/library/` | Upgrading migrates the database when the server starts. Going back to an older version after that isn't supported. Back up `hearth.db` first if you might. |
 

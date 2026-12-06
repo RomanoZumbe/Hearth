@@ -7,7 +7,7 @@
 //! - [`playback`]: what a device plays, its zone following it, controls and volume.
 //! - [`webapi`]: Spotify's Web API for starting playback from Hearth, the library, shuffle
 //!   and repeat.
-//! - [`web`]: the HTTP routes for Settings → Streaming → Spotify, the login and the player
+//! - [`web`]: the HTTP routes for Settings → Streaming and radio → Spotify, the login and the player
 //!   pages' WebSocket.
 //!
 //! Catalog search and browsing (`crate::services::spotify`) read with this account's token.

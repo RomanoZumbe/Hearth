@@ -416,7 +416,7 @@ export function activate(hearth) {
 
       const row = (...kids) => h("div", { class: "corr-row" }, ...kids);
       view.replaceChildren(
-        h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } }, "Measure a speaker where you listen, then let Hearth correct it towards a target. Measure several positions around your seat; they're averaged. The result goes into the speaker's correction (Settings → Correction), where you can switch it off to compare."),
+        h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } }, "Measure a speaker where you listen, then let Hearth correct it towards a target. Measure several positions around your seat; they're averaged. The result goes into the speaker's correction (its page in Settings → Speakers), where you can switch it off to compare."),
         h("h3", {}, "Measure"),
         row(h("span", {}, "Speaker"), outSel, h("span", {}, "Channel"), chanSel),
         row(h("span", {}, "Microphone"), micSel, h("span", {}, "Position"), pos),

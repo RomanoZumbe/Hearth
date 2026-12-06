@@ -1873,7 +1873,7 @@ html.np-expanded .np-viz { padding: 0; }
 .p-plugins:empty, .zp-plugins:empty { display: none; }
 .zp-plugins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
-/* room correction plan, part A: Settings → Correction */
+/* room correction plan, part A: a speaker's correction (its page in Settings → Speakers) */
 .corr-pick { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .corr-head { display: flex; align-items: center; gap: 10px; }
 .corr-on { display: flex; align-items: center; gap: 8px; font-weight: 600; }

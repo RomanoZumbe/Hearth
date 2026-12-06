@@ -51,8 +51,8 @@ app opens **Set up Hearth** for admins:
 5. **Phones & apps:** the address to open, https, the Android app, Home Assistant.
 6. **Done:** the library scan is already running.
 
-"Skip setup" closes it, and **Settings → About** opens it again. Music folders are managed
-later in **Settings → Library**:
+"Skip setup" closes it, and **Settings → About and updates** opens it again. Music folders are managed
+later in **Settings → Music folders**:
 - **Folders added there** are kept in the database.
 - **Folders from the config file or `HEARTH_MUSIC`** are marked "from the config" and changed
   there.
@@ -73,7 +73,7 @@ then the periodic rescan covers it.
 | `mdns_announce` | `true` | Announce Hearth on the network (mDNS `_hearth._tcp`), so apps such as [Home Assistant](home-assistant.md)'s integration find it by themselves. |
 | `plugins_dir` | `"plugins"` | Folder with [plugins](plugins.md), one folder per plugin named by its id. Uploaded plugins are unpacked here. |
 | `themes_dir` | `"themes"` | Folder with UI themes and wave themes ([appearance](appearance.md)). Themes made in the app are saved here as `custom-…`. |
-| `update_check` | `true` | Look for new Hearth versions once a day (GitHub's releases list; nothing else is sent) and take this version's bridge builds from its release. `false` (or `HEARTH_UPDATE_CHECK=false`): never asked, and it can't be switched on in Settings → About ([update notice](releases.md#update-notice)). |
+| `update_check` | `true` | Look for new Hearth versions once a day (GitHub's releases list; nothing else is sent) and take this version's bridge builds from its release. `false` (or `HEARTH_UPDATE_CHECK=false`): never asked, and it can't be switched on in Settings → About and updates ([update notice](releases.md#update-notice)). |
 | `release_api` | `"https://api.github.com/repos/RomanoZumbe/Hearth"` | Where releases are asked for. Tests point it at a fake. |
 | `install_type` | detected | How this server was installed, for the update steps: `docker`, `archive`, `pi` or `source`. The Docker image, the release archive's start script and the Pi image set it (`HEARTH_INSTALL_TYPE`). |
 
@@ -81,7 +81,7 @@ then the periodic rescan covers it.
 
 | Option | Default | What it does |
 |---|---|---|
-| `music_dirs` | – | Your music folders, e.g. `["/home/you/Music", "/mnt/nas/music"]`. More can be added in Settings → Library. Imports from Review go to the folder chosen in Settings → Import (the first writable one when none is chosen). |
+| `music_dirs` | – | Your music folders, e.g. `["/home/you/Music", "/mnt/nas/music"]`. More can be added in Settings → Music folders. Imports from Review go to the folder chosen in Settings → Recording and ripping (the first writable one when none is chosen). |
 | `database` | `"hearth.db"` (`data/hearth.db` without a config file) | The SQLite database: library, settings, history, accounts. |
 | `rescan_minutes` | `60` | Rescan every this many minutes. Local folders are also watched for changes (inotify, 5 s delay); network shares don't report changes, so they need the periodic rescan. `0` switches it off. |
 | `audio_analysis` | `true` | Analyse every track once in the background (about 0.5 s per track): waveform seek bar, loudness, peaks, silence, and measured ReplayGain for files without ReplayGain tags. |
@@ -126,7 +126,7 @@ device up for an announcement. Announcements are never recorded and never count 
 | `local_outputs` | `true` | Offer this machine's sound cards: the shared system output plus each `hw:` device (exclusive, bit-perfect). |
 | `all_alsa_devices` | `false` | Also list ALSA aliases (plughw, front, surround…). |
 | `capture` | `true` | Offer this machine's system sound (what plays on its default output) as a [live input](inputs.md). Needs `pw-record` or `parec`. Audio is only captured while a zone plays it. |
-| `inputs` | `true` | Offer this machine's audio inputs (line in, microphones, USB ADCs). Each is off until you switch it on in Settings → Devices. |
+| `inputs` | `true` | Offer this machine's audio inputs (line in, microphones, USB ADCs). Each is off until you switch it on in Settings → Speakers. |
 | `null_outputs` | `0` | This many silent virtual outputs, for trying out zones and grouping. |
 
 ## Network speakers
@@ -140,13 +140,13 @@ device up for an announcement. Announcements are never recorded and never count 
 | `mpd_hosts` | `[]` | MPD players that don't announce themselves: `"host"`, `"host:port"` or `"password@host:port"`. |
 | `cast` | `true` | Find Google Cast devices (mDNS `_googlecast._tcp`). |
 | `cast_devices` | `[]` | Cast devices mDNS doesn't reach: `"host"` or `"host:port"`. |
-| `snapcast` | `false` | Run a Snapcast server so Snapcast clients become synced speakers. Settings → Devices can switch it too, and that choice wins. |
+| `snapcast` | `false` | Run a Snapcast server so Snapcast clients become synced speakers. Settings → Speakers can switch it too, and that choice wins. |
 | `snapcast_port` | `1704` | Port for Snapcast clients. |
 | `snapcast_announce` | `true` | Announce the Snapcast server over mDNS (`_snapcast._tcp`), so clients find it without an address. |
 
 ## Spotify devices
 
-Speakers picked in Settings → Streaming → Spotify appear in the Spotify app
+Speakers picked in Settings → Streaming and radio → Spotify appear in the Spotify app
 ([streaming](streaming-and-radio.md#tidal-and-spotify)). Each runs Spotify's player in a hidden
 browser whose sound Hearth captures.
 
@@ -162,7 +162,7 @@ browser whose sound Hearth captures.
 | Option | Default | What it does |
 |---|---|---|
 | `endpoint_port` | `9331` | TCP port for [bridges](bridges.md), the Android app and browser speakers. Discovery answers on UDP 9332. `0` switches both off. |
-| `lead_ms` | `400` | Time from decoding to playing for Hearth's own outputs: their "Balanced" buffer. Each speaker can choose another in Settings → Devices ([buffer per speaker](speakers.md#buffer-per-speaker)). |
+| `lead_ms` | `400` | Time from decoding to playing for Hearth's own outputs: their "Balanced" buffer. Each speaker can choose another in Settings → Speakers ([buffer per speaker](speakers.md#buffer-per-speaker)). |
 | `network_buffer_ms` | `8000` | The "Balanced" buffer of network speakers (Sonos/UPnP, MPD, Cast): this much audio ahead, so their own buffers ride out Wi-Fi stalls. EQ changes on them are heard this much later. |
 | `browser_buffer_ms` | `3000` | The "Balanced" buffer of browsers, so a background tab doesn't run dry. |
 | `bridge_builds` | `"target/bridge-builds"` | Folder with bridge builds offered as updates ([bridges](bridges.md#updates)). A release server fills it from its release; otherwise `tools/publish_bridge.sh`. |

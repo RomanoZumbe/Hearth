@@ -223,7 +223,7 @@ processing stages and importers").
    - The chain's latency comes from the config and is added to `effective_latency_ms`, which
      `delay_plan` uses.
    - The page is a new Settings tab, **Correction**, with a speaker picker (Settings has no
-     Speakers tab; each speaker in Settings → Devices got a *Correction* button). A signal path
+     Speakers tab; each speaker in Settings → Speakers got a *Correction* button). A signal path
      step "Room correction · N bands".
    - Tests: unit tests in `src/correction/mod.rs`; suites `correction` (levels measured at
      the fake MPD speaker) and `correctiongui`.

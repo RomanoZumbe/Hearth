@@ -252,7 +252,7 @@ impl Account {
             let s = self.stored.lock();
             (s.client_id.clone(), s.refresh_token.clone())
         };
-        let refresh = refresh.ok_or_else(|| anyhow!("Spotify is not connected (Settings → Streaming → Spotify)"))?;
+        let refresh = refresh.ok_or_else(|| anyhow!("Spotify is not connected (Settings → Streaming and radio → Spotify)"))?;
         let r = token_request(&form(&[("grant_type", "refresh_token"), ("refresh_token", &refresh), ("client_id", &client_id)]));
         let v = match r {
             Ok(v) => v,

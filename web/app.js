@@ -748,7 +748,7 @@ function tokenBox(token, note) {
     h("div", { class: "small muted", style: { flexBasis: "100%" } }, note));
 }
 
-/// Settings → Users. Before there are users: create the first admin. After: guests, people,
+/// Settings → Users and roles. Before there are users: create the first admin. After: guests, people,
 /// device tokens (admins only).
 function settingsUsers() {
   const box = h("div", { class: "users-settings" });
@@ -898,7 +898,7 @@ function settingsUsers() {
   return box;
 }
 
-/// Settings → Users → Linked apps (Home Assistant plan, phase 1): apps that asked for access
+/// Settings → Users and roles → Linked apps (Home Assistant plan, phase 1): apps that asked for access
 /// (approve them for a person after comparing the code the app shows), and those linked so far.
 const LINKS = { reload: null };
 function linkedAppsEditor() {
@@ -935,7 +935,7 @@ function linkedAppsEditor() {
   return box;
 }
 
-/// Settings → Users → Permissions: what users and listeners may do (admins: everything).
+/// Settings → Users and roles → Permissions: what users and listeners may do (admins: everything).
 /// Guests are listeners; devices (bridges, kiosk screens, the app's speaker) act as users.
 function permissionsEditor() {
   const box = h("div", { class: "settings-group permissions" }, h("div", { class: "section-title" }, "Permissions"));
@@ -968,7 +968,7 @@ function permissionsEditor() {
   return box;
 }
 
-/// Settings → Users → Zone limits (multi-user phase 7): per speaker, for a role or a person:
+/// Settings → Users and roles → Zone limits (multi-user phase 7): per speaker, for a role or a person:
 /// whether they may control it, the highest volume, quiet hours (a lower volume, no playing).
 function zoneLimitsEditor() {
   const box = h("div", { class: "settings-group zone-limits" }, h("div", { class: "section-title" }, "Zone limits"));
@@ -1247,13 +1247,13 @@ const KIOSK = (() => {
     // how often to look for a new version of the web app (it reloads itself: nobody is there to)
     updateMs: Math.max(1, +q.get("update") || 60) * 1000,
     // the screen looks like an appliance: the VU view fills it, edge to edge, without buttons
-    // (Settings → Devices → its screen → Appliance look)
+    // (Settings → Speakers → its screen → Appliance look)
     appliance: q.get("appliance") === "1",
     // a view this screen always shows, whatever the appearance profile says (Settings →
     // Devices → its screen → View): "cover" or "vu"
     view: ["cover", "vu"].includes(q.get("view")) ? q.get("view") : null,
     // the bridge whose screen this is: its view and appliance look come from the server and
-    // change live (Settings → Devices, or the Display panel on another device)
+    // change live (Settings → Speakers, or the Display panel on another device)
     screen: q.get("screen"),
     // a Pi 3 (1 GB): lighter wave effects
     light: (navigator.deviceMemory ?? 8) <= 1,
@@ -1289,7 +1289,10 @@ async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
   refreshSpeakerSelects();
   const r = route().name;
-  if (r === "settings" && (["devices", "sonos", "device", ""].includes(route().arg) || route().arg.startsWith("speaker/"))) renderSettings();
+  if (r === "settings" && ["devices", "sonos", "device", ""].includes(route().arg)) renderSettings();
+  // a speaker's page: only its row follows (redrawing the page would rebuild the correction
+  // editor while it's being used: saving a band changes the speaker too)
+  else if (r === "settings" && route().arg.startsWith("speaker/")) refreshSpeakerRow(route().arg.slice(8));
   else if (r === "zones") renderZones();
 }
 
@@ -1484,7 +1487,7 @@ function onEvent(m) {
       // an app asked to be linked: admins hear about it wherever they are
       if (ME.admin && ME.mode === "users") {
         if (LINKS.reload) LINKS.reload();
-        else api("/links").then((r) => { if (r.pending.length > (onEvent.linksWaiting || 0)) toast(`${r.pending.at(-1).app} asks to be linked: Settings → Users → Linked apps`); onEvent.linksWaiting = r.pending.length; }).catch(() => {});
+        else api("/links").then((r) => { if (r.pending.length > (onEvent.linksWaiting || 0)) toast(`${r.pending.at(-1).app} asks to be linked: Settings → Users and roles → Linked apps`); onEvent.linksWaiting = r.pending.length; }).catch(() => {});
       }
       break;
     case "suggestions_changed":
@@ -1826,7 +1829,7 @@ function liveInputsSection() {
   if (!liveInputs.length) {
     return [h("div", { class: "empty inputs-empty" },
       h("h2", {}, "No live inputs yet"),
-      h("p", { class: "muted" }, "Switch on an audio input of this server or of a bridge in ", h("a", { href: "#/settings/devices" }, "Settings → Devices"),
+      h("p", { class: "muted" }, "Switch on an audio input of this server or of a bridge in ", h("a", { href: "#/settings/devices" }, "Settings → Speakers"),
         ", or share a computer's or phone's system audio (hearth-bridge, the Android app)."))];
   }
   return [inputList()];
@@ -3593,7 +3596,7 @@ const ACT = { reload: null };
 const ACT_ICON = { play: "play", add: "plus", request: "next-up", approve: "check", request_skip: "x", request_back: "undo", remove: "x", move: "move", clear: "x", skip: "next", stop: "stop",
   playlist_create: "list", playlist_add: "plus", playlist_remove: "x", playlist_move: "move", playlist_rename: "pencil", playlist_visibility: "users", playlist_delete: "x" };
 async function renderActivity(_arg, token) {
-  if (ME.mode !== "users") return show(h("div", { class: "empty" }, h("h2", {}, "Activity"), "The activity feed needs accounts: create an admin under Settings → Users."));
+  if (ME.mode !== "users") return show(h("div", { class: "empty" }, h("h2", {}, "Activity"), "The activity feed needs accounts: create an admin under Settings → Users and roles."));
   const zoneSel = h("select", { class: "select", "aria-label": "Zone" }, h("option", { value: "" }, "All zones"),
     [...S.zones.values()].sort((a, b) => zoneLabel(a).localeCompare(zoneLabel(b))).map((z) => h("option", { value: z.id }, zoneLabel(z))));
   const userSel = ME.admin ? h("select", { class: "select", "aria-label": "Person" }, h("option", { value: "" }, "Everyone"),
@@ -3974,7 +3977,7 @@ async function renderStreamingAlbum(svc, id, token) {
           h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
           linkBtn),
         svc === "spotify" ? h("div", { class: "small muted", style: { marginTop: "10px" } },
-          "Plays on the current zone's Spotify device (Settings → Streaming → Spotify).")
+          "Plays on the current zone's Spotify device (Settings → Streaming and radio → Spotify).")
           : z && !z.streaming ? h("div", { class: "small muted", style: { marginTop: "10px" } },
             `${SERVICE_NAME[svc]} plays on Sonos speakers using the account linked in the Sonos app. The current zone (${z.name}) can't play it.`) : null))),
     h("table", { class: "tracks" }, tbody));
@@ -7538,7 +7541,7 @@ function arChip(t) {
     n.accuraterip === true ? `accurate ${n.confidence}` : n.accuraterip === false ? "not accurate" : "not in AccurateRip", n.problems ? ` · ${n.problems} problem${n.problems === 1 ? "" : "s"}` : "");
 }
 
-/// Settings → Import: ripping.
+/// Settings → Recording and ripping: ripping.
 function rippingSettings() {
   const box = h("div", { class: "settings-group", id: "ripping-settings" });
   const draw = async () => {
@@ -7571,7 +7574,7 @@ function rippingSettings() {
   return box;
 }
 
-/// Settings → Import: when a recording stops by itself.
+/// Settings → Recording and ripping: when a recording stops by itself.
 function recordingSettings() {
   const box = h("div", { class: "settings-group", id: "recording-settings" });
   const draw = async () => {
@@ -7589,7 +7592,7 @@ function recordingSettings() {
   return box;
 }
 
-/// Settings → Library: where imports go and how files are named.
+/// Settings → Music folders: where imports go and how files are named.
 function importSettings() {
   const box = h("div", { class: "settings-group", id: "import-settings" });
   const draw = async () => {
@@ -7630,7 +7633,7 @@ function coverModal(album, cover, done, opts = {}) {
     let token = null, picked = null, seq = 0;
     const chips = h("div", { class: "cv-sources" }, sources.map((x) => {
       const b = h("button", { type: "button", class: `chip${on.has(x.id) ? " on" : ""}`, "data-source": x.id, disabled: !x.available, "aria-pressed": String(on.has(x.id)),
-        title: x.available ? `Search ${x.name}` : "Needs your Discogs token (Settings → Streaming)",
+        title: x.available ? `Search ${x.name}` : "Needs your Discogs token (Settings → Metadata and recognition)",
         onclick: () => { on.has(x.id) ? on.delete(x.id) : on.add(x.id); b.classList.toggle("on", on.has(x.id)); b.setAttribute("aria-pressed", String(on.has(x.id))); search(); } }, x.name);
       return b;
     }), sources.some((x) => x.id === "discogs" && !x.available) ? h("a", { class: "small", href: "#/settings/metadata", onclick: () => closeModal() }, "Add a Discogs token") : null);
@@ -7703,7 +7706,7 @@ function coverModal(album, cover, done, opts = {}) {
   }, "cover-edit");
 }
 
-/// Settings → Streaming: AcoustID, to recognise what plays on line inputs (turntable, CD).
+/// Settings → Metadata and recognition: AcoustID, to recognise what plays on line inputs (turntable, CD).
 function acoustidSettings() {
   const box = h("div", { class: "settings-group", id: "acoustid" });
   const draw = async () => {
@@ -7730,7 +7733,7 @@ function acoustidSettings() {
   return box;
 }
 
-/// Settings → Streaming: the Discogs token for the cover search (never shown again once saved).
+/// Settings → Metadata and recognition: the Discogs token for the cover search (never shown again once saved).
 function discogsSettings() {
   const box = h("div", { class: "settings-group", id: "discogs" });
   const draw = async () => {
@@ -8774,7 +8777,7 @@ function settingsAppearance() {
   return box;
 }
 
-/// Settings → EQ presets: your own presets (rename, delete, start one from a built-in).
+/// Settings → Playback, EQ presets: your own presets (rename, delete, start one from a built-in).
 function settingsEqPresets() {
   const box = h("div", { class: "settings-group", id: "eq-presets" });
   const draw = async () => {
@@ -8965,7 +8968,7 @@ function settingsDevices() {
   ];
 }
 
-/// Settings → Devices: Hearth as a Snapcast server, and the Snapcast clients connected to it.
+/// Settings → Speakers: Hearth as a Snapcast server, and the Snapcast clients connected to it.
 let snapCache = null;
 async function fillSnapcast(box) {
   const draw = (st) => {
@@ -9017,7 +9020,7 @@ async function fillSnapcast(box) {
   }
 }
 
-/// Set while Settings → Devices is open: refills this server's and the bridges' devices.
+/// Set while Settings → Speakers is open: refills this server's and the bridges' devices.
 let refreshDevices = null;
 
 /// Change a card (`kind: "output"`) or input of a bridge or this server. The kind matters: ALSA
@@ -9355,12 +9358,12 @@ async function renderServicesSettings(box) {
   box.replaceChildren(
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Streaming services"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. TIDAL plays on Sonos speakers, which stream it with the account linked in the Sonos app (Settings → Services in the Sonos app). Spotify plays through Hearth itself: your zones appear as speakers in the Spotify app."),
+      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. TIDAL plays on Sonos speakers, which stream it with the account linked in the Sonos app (Settings → Streaming and radio in the Sonos app). Spotify plays through Hearth itself: your zones appear as speakers in the Spotify app."),
     h("div", { class: "service-cards" }, cards, spotify));
   renderSpotifySettings(spotify);
 }
 
-/// Settings → Streaming → Spotify: your Spotify developer app's client ID, the address to
+/// Settings → Streaming and radio → Spotify: your Spotify developer app's client ID, the address to
 /// register in it, and the account login (Spotify's own page; Hearth never sees the password).
 async function renderSpotifySettings(card) {
   let info;
@@ -10903,7 +10906,7 @@ function correctionButton(o) {
 
 // ---------- correction and speaker setup (room correction plan, part A) ----------
 // Per speaker: the correction chain after the content EQ — headroom, parametric EQ per channel,
-// later speaker setup and convolution. Settings → Correction; the speaker is picked on the page.
+// later speaker setup and convolution. On each speaker's page (Settings → Speakers → the speaker).
 
 const CORR_KINDS = [["peak", "Peak"], ["low_shelf", "Low shelf"], ["high_shelf", "High shelf"], ["low_pass", "Low pass"], ["high_pass", "High pass"]];
 const CORR_CHANNELS = [["both", "Both"], ["left", "Left"], ["right", "Right"]];
@@ -10932,6 +10935,15 @@ function correctionFor(id) {
   try { localStorage.setItem("hearth.correction.output", id); } catch { /* storage blocked */ }
   fillCorrection(body, id);
   return box;
+}
+
+/// The speaker's row at the top of its page, redrawn when the speaker changed (shown, name,
+/// buffer, sync); a speaker that's gone redraws the page, which then says so.
+function refreshSpeakerRow(id) {
+  const box = view().querySelector(".speaker-row");
+  const o = S.outputs.find((x) => x.id === id);
+  if (!box || !o) { renderSettings(); return; }
+  box.replaceChildren(deviceRow(o, { page: false }));
 }
 
 /// Everything about one speaker in one place (settings plan, phase 3): shown or hidden, its name,
@@ -11085,7 +11097,7 @@ async function fillCorrection(body, id) {
     corrSpeakersSection(c, info, id, () => changed()));
 }
 
-/// Settings → Correction, speaker setup: what the speaker is (full range, mains, sub), the
+/// A speaker's correction, speaker setup: what the speaker is (full range, mains, sub), the
 /// crossover, per-channel level, distance and polarity, routing, and the level test signal.
 function corrSpeakersSection(c, info, id, changed) {
   const s = c.speakers = { role: "full", crossover: { freq: 80, order: 4 }, channels: [], swap: false, mono: false, ...(c.speakers || {}) };
@@ -11146,7 +11158,7 @@ function corrTestTone(s, info, id, names) {
     h("span", { class: "small muted" }, `at most ${t.max_level_db} dBFS and ${t.max_seconds} s; the speaker must be alone and not playing`));
 }
 
-/// Settings → Correction, convolution: upload an impulse response (WAV/FLAC), see it, switch it
+/// A speaker's correction, convolution: upload an impulse response (WAV/FLAC), see it, switch it
 /// off, remove it.
 function corrFirSection(c, info, id, changed, reload) {
   const box = h("div", { class: "settings-group corr-fir" });
@@ -11855,7 +11867,7 @@ const boot = () => {
 
 // ---------- first-run setup and the music folders (release plan, phase 2) ----------
 /// A fresh server (nothing set up, no music) opens the setup wizard once, for admins, not on
-/// kiosk screens or in the Android app; Settings → About opens it again.
+/// kiosk screens or in the Android app; Settings → About and updates opens it again.
 async function maybeOpenSetup() {
   if (KIOSK || window.HearthApp || !ME.admin || (ME.mode === "users" && !ME.who)) return;
   if (route().name === "setup") return;
@@ -11883,7 +11895,7 @@ async function renderSetup() {
   const nav = h("div", { class: "setup-nav" },
     SETUP.step > 0 ? h("button", { class: "btn ghost", "data-action": "back", onclick: () => go(SETUP.step - 1) }, "Back") : null,
     h("span", { class: "spacer" }),
-    step !== "done" ? h("button", { class: "btn ghost small", "data-action": "skip", title: "Close the setup; Settings → About opens it again", onclick: finish }, "Skip setup") : null,
+    step !== "done" ? h("button", { class: "btn ghost small", "data-action": "skip", title: "Close the setup; Settings → About and updates opens it again", onclick: finish }, "Skip setup") : null,
     step !== "done" ? h("button", { class: "btn primary", "data-action": "next", onclick: () => go(SETUP.step + 1) }, "Next") : h("button", { class: "btn primary", "data-action": "finish", onclick: finish }, "Start listening"));
   const fill = { admin: setupAdmin, music: setupMusic, name: setupName, speakers: setupSpeakers, phones: setupPhones, done: setupDone }[step];
   show(h("div", { class: "setup-view" },
@@ -11894,14 +11906,14 @@ async function renderSetup() {
 
 function setupAdmin(body) {
   if (ME.mode === "users") {
-    body.append(h("h2", {}, "Admin account"), h("p", { class: "muted" }, `Logins are on${meUser() ? `: you're ${meUser().name}` : ""}. People and their roles are in Settings → Users.`));
+    body.append(h("h2", {}, "Admin account"), h("p", { class: "muted" }, `Logins are on${meUser() ? `: you're ${meUser().name}` : ""}. People and their roles are in Settings → Users and roles.`));
     return;
   }
   const name = h("input", { class: "rename-input", placeholder: "Your name", autocomplete: "username", "aria-label": "Name", "data-field": "name" });
   const pw = h("input", { class: "rename-input", type: "password", placeholder: "Password (6 characters or more)", autocomplete: "new-password", "aria-label": "Password", "data-field": "password" });
   const err = h("div", { class: "small setup-err" });
   body.append(h("h2", {}, "Admin account"),
-    h("p", { class: "muted" }, "Without accounts, everyone on your network can use and change Hearth. With an admin account, people log in, and you decide what others may do. You can also add one later (Settings → Users)."),
+    h("p", { class: "muted" }, "Without accounts, everyone on your network can use and change Hearth. With an admin account, people log in, and you decide what others may do. You can also add one later (Settings → Users and roles)."),
     h("div", { class: "setup-form" }, name, pw,
       h("button", { class: "btn small", "data-action": "create-admin", onclick: async () => {
         err.textContent = "";
@@ -11971,10 +11983,10 @@ async function setupName(body) {
 async function setupSpeakers(body) {
   const outs = await api("/outputs").catch(() => []);
   body.append(h("h2", {}, "Speakers"),
-    h("p", { class: "muted" }, "These are the speakers Hearth found so far. More appear as they're found (Sonos, Chromecast, network players, Hearth bridges); Settings → Devices manages them."),
+    h("p", { class: "muted" }, "These are the speakers Hearth found so far. More appear as they're found (Sonos, Chromecast, network players, Hearth bridges); Settings → Speakers manages them."),
     h("div", { class: "setup-speakers" }, outs.length ? outs.map((o) => h("div", { class: "device-row", "data-output": o.id }, icon("speaker"),
       h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, o.name), h("div", { class: "small muted" }, o.kind))))
-      : h("p", { class: "muted" }, "None yet. A Raspberry Pi with the Hearth image, the Android app, or this browser (Settings → This Browser) can be one.")));
+      : h("p", { class: "muted" }, "None yet. A Raspberry Pi with the Hearth image, the Android app, or this browser (Settings → This device) can be one.")));
 }
 
 function setupPhones(body) {
@@ -11992,7 +12004,7 @@ function setupPhones(body) {
 function setupDone(body) {
   const st = SETUP.state || {};
   body.append(h("h2", {}, "Ready"),
-    h("p", { class: "muted" }, st.music_dirs ? `Hearth is reading your music (${st.tracks || 0} tracks so far); albums appear as they're found.` : "No music folder yet: you can add one later in Settings → Library."));
+    h("p", { class: "muted" }, st.music_dirs ? `Hearth is reading your music (${st.tracks || 0} tracks so far); albums appear as they're found.` : "No music folder yet: you can add one later in Settings → Music folders."));
 }
 
 function settingsLibrary() {
@@ -12023,7 +12035,7 @@ function analysisProgress() {
   return box;
 }
 
-/** Settings → About (release plan, phases 1–2): which Hearth this is (release builds show the
+/** Settings → About and updates (release plan, phases 1–2): which Hearth this is (release builds show the
  *  plain version, 0.9.0; other builds the build they come from, 0.9.0-dev+<commit>), the
  *  library, the protocol and plugin API numbers, and the setup wizard for admins. */
 function settingsAbout() {
@@ -12048,7 +12060,7 @@ function settingsAbout() {
   return box;
 }
 
-/** Settings → About, for admins (release plan, phase 7): whether a newer Hearth is out (a daily
+/** Settings → About and updates, for admins (release plan, phase 7): whether a newer Hearth is out (a daily
  *  look at the GitHub releases, which can be switched off), how to update this kind of install,
  *  and the bridge builds taken from this version's release. */
 function updatesCard(link) {
@@ -12069,7 +12081,7 @@ function updatesCard(link) {
       h("p", { class: "small muted" }, u.install.note)) : null;
     const state = (b) => b.state === "ready" ? `${b.arch} ready` : b.state === "kept" ? `${b.arch}: ${b.message}` : `${b.arch} failed: ${b.message}`;
     const bridges = u.bridges?.length ? h("p", { class: "small muted", "data-update-bridges": "" },
-      `Bridge builds from the ${u.bridges[0].version} release: ${u.bridges.map(state).join(" · ")}. Settings → Devices offers them to bridges that run an older version.`) : null;
+      `Bridge builds from the ${u.bridges[0].version} release: ${u.bridges.map(state).join(" · ")}. Settings → Speakers offers them to bridges that run an older version.`) : null;
     const toggle = h("input", { type: "checkbox", checked: u.enabled, disabled: u.config_off, "aria-label": "Check for new versions" });
     toggle.addEventListener("change", async () => {
       const r = await attempt(() => api("/updates", { method: "PUT", body: { enabled: toggle.checked } }), toggle.checked ? "Update checks on" : "Update checks off");
@@ -12175,7 +12187,7 @@ function settingsBrowser() {
   const intro = h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
     "Use this browser as a speaker: it shows up as a zone on every device, plays in sync with your other Hearth speakers, and has volume, EQ and the signal path like any other. Keep this page open; it keeps playing in a background tab.");
   if (window.HearthApp) {
-    box.append(intro, h("p", { class: "muted small" }, "In the Hearth app, use Settings → App → \"Use this phone as a speaker\" instead: it keeps playing with the screen off."));
+    box.append(intro, h("p", { class: "muted small" }, "In the Hearth app, use Settings → This device → \"Use this phone as a speaker\" instead: it keeps playing with the screen off."));
     return box;
   }
   if (!(window.AudioContext || window.webkitAudioContext)) {

@@ -1,7 +1,7 @@
 //! Hearth's Spotify Connect devices: one per chosen speaker (output), each a hidden browser
 //! running Spotify's Web Playback SDK on Hearth's player page (`web/spotify/player.html`).
 //!
-//! - **Which:** Settings → Streaming → Spotify picks speakers and names ("Hearth – Kitchen"),
+//! - **Which:** Settings → Streaming and radio → Spotify picks speakers and names ("Hearth – Kitchen"),
 //!   kept in the settings database (kv `spotify_devices`). A device is anchored to an output id,
 //!   because zone ids change when speakers are grouped.
 //! - **Browser:** started with `sh -c` from `spotify_browser` (hearth.toml), Chromium headless

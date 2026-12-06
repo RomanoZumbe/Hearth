@@ -190,7 +190,7 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
      - `hearth-kiosk` applies the screen file every second: `wlr-randr --on/--off
        --transform`, `bl_power` and `brightness`. Without a rotate line, hearth.txt's
        rotation applies.
-   - **Web:** Settings → Devices, per bridge: a Screen row (shows Hearth on/off, which zone,
+   - **Web:** Settings → Speakers, per bridge: a Screen row (shows Hearth on/off, which zone,
      rotation, off when idle, brightness slider) and Restart / Shut down buttons with a
      confirmation.
    - **Tests:**
@@ -236,7 +236,7 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
        one);
      - `StartLimitIntervalSec=0` on the service, so systemd never stops restarting it;
      - hearth-setup passes `--update-dir /data/hearth/update`.
-   - **Web:** Settings → Devices shows "Update to …" (what runs, what the server offers, the
+   - **Web:** Settings → Speakers shows "Update to …" (what runs, what the server offers, the
      size), then the progress, or why it failed.
    - **Tests:**
      - suite `bridgeupdate` (25 checks) plus `bridgeupdatearm64`: the real bridge started by
@@ -282,7 +282,7 @@ with a screen shows Hearth's UI: Now Playing, expanded, with its own zone select
      - `ir-keytable` is installed, and there is an example `hearth-remote.toml` (NEC) on
        the boot partition;
      - the bridge always runs with `--controls`.
-   - **Web:** Settings → Devices shows a "Buttons, knob and remote" row with a switch, the
+   - **Web:** Settings → Speakers shows a "Buttons, knob and remote" row with a switch, the
      zone it controls and the last one used.
    - **Tests:**
      - suite `controls` (18 checks) plus `controlsarm64`: the real bridge with a FIFO as

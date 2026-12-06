@@ -8,7 +8,7 @@ helps you find music. There is one shared list of tags, sorted into **categories
 ## Categories
 
 - **Genre** and **Other** are built in.
-- Add your own in Settings → Tags, e.g. *Mood*, *Occasion* or *Decade*.
+- Add your own in Settings → Tags and genres, e.g. *Mood*, *Occasion* or *Decade*.
 - A tag's name is unique within its category. Tags and categories can have colours.
 - Every category is also a [search field](search.md): `mood:calm`, `occasion:party`.
 
@@ -39,7 +39,7 @@ Your changes stick:
 ## The tags view
 
 **Tags** shows every tag by category. Filter by category at the top, and sort A–Z or by most
-used. **Manage** opens Settings → Tags; **New tag** adds one.
+used. **Manage** opens Settings → Tags and genres; **New tag** adds one.
 
 ## A tag's page
 
@@ -52,7 +52,7 @@ all of them. Admins can give a tag:
 - a **description** (up to 10 000 characters);
 - **links** (up to 10, http and https only), e.g. to a Wikipedia article.
 
-## Settings → Tags
+## Settings → Tags and genres
 
 Categories (add, rename, colour, icon) and every tag with where it comes from ("from genres",
 "set by hand") and how many albums and tracks carry it. Edit renames, recolours or moves a tag

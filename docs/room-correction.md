@@ -5,8 +5,8 @@ correction filters, a subwoofer crossover, levels, polarity and distances. It co
 [EQ](eq.md) (album, track and speaker EQ, which is about taste). The correction is about the
 room and the speakers.
 
-Open it in **Settings → Correction** and pick the speaker. You can also use the
-**Correction** button next to each speaker in Settings → Devices.
+It's on each speaker's own page: **Settings → Speakers**, then the speaker's name, section
+**Correction and speaker setup**. The **Correction** button next to each speaker leads there too.
 
 ```
 album/track/speaker EQ → headroom → parametric EQ → convolution
@@ -26,7 +26,7 @@ The status line under the switch shows:
 The signal path shows a **Room correction** step and a **Speaker setup** step while they are
 on.
 
-![Settings → Correction](images/settings-correction.png)
+![A speaker's correction](images/settings-correction.png)
 
 ## Level
 

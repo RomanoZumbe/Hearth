@@ -4,9 +4,9 @@ Hearth plays to many kinds of devices at once, and any of them can be [grouped](
 This page covers each kind. Machines that run Hearth's own bridge program have a page of their
 own: [bridges](bridges.md).
 
-All of them are listed in **Settings → Devices**:
+All of them are listed in **Settings → Speakers**:
 
-![Settings → Devices](images/settings-devices.png)
+![Settings → Speakers](images/settings-devices.png)
 
 For each speaker you can:
 
@@ -91,7 +91,7 @@ yet against real hardware. Cast devices aren't measured while they play, so
 Hearth can act as a Snapcast server. Snapcast clients (`snapclient` on HiFiBerry OS, moOde,
 Raspberry Pi players, phones) then become speakers that play in sync with Hearth's own.
 
-- Switch it on in Settings → Devices (or `snapcast = true`). The port (1704), the audio format
+- Switch it on in Settings → Speakers (or `snapcast = true`). The port (1704), the audio format
   and the mDNS announcement are set there too.
 - Audio goes out as FLAC (24-bit, Hearth's own encoder) or as 16-bit PCM.
 - Volume and mute work both ways and are remembered per client.
@@ -109,10 +109,10 @@ MPD players. Details in [Home Assistant](home-assistant.md#home-assistants-playe
 
 ## Browsers
 
-Any browser with Hearth open can be a speaker: **Settings → This Browser → Use this browser as
+Any browser with Hearth open can be a speaker: **Settings → This device → Use this browser as
 a speaker**.
 
-![Settings → This Browser](images/settings-browser.png)
+![Settings → This device](images/settings-browser.png)
 
 - It shows up as a zone on every device and plays in sync with the other Hearth speakers. It
   has volume, EQ and a signal path like any other.
@@ -143,7 +143,7 @@ MPD devices yet.
 
 ## Buffer per speaker
 
-Each speaker has a **Buffer** button in Settings → Devices: how much audio it gets
+Each speaker has a **Buffer** button in Settings → Speakers: how much audio it gets
 ahead of time. More is steadier on weak Wi-Fi, less makes volume and EQ changes heard sooner.
 
 | Speaker kind | Fast | Balanced (default) | Stable | Auto |
@@ -169,8 +169,8 @@ Changing it needs the *settings* permission. API: `GET`/`PUT /api/outputs/{id}/b
 ## Correction and speaker setup
 
 Each speaker can have room correction (parametric EQ, a convolution filter) and a speaker setup
-(a subwoofer crossover, levels, polarity, distances), set in **Settings → Correction** or with
-the speaker's **Correction** button in Settings → Devices. The delay they add (about 5 ms for
+(a subwoofer crossover, levels, polarity, distances), set on the speaker's page (**Settings → Speakers** → the speaker) or with
+the speaker's **Correction** button in Settings → Speakers. The delay they add (about 5 ms for
 convolution, the farthest speaker's travel time) is counted by group sync. See
 [Correction and speaker setup](room-correction.md).
 

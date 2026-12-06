@@ -38,7 +38,7 @@ that runs containers, or a Raspberry Pi 4/5. The image works on x86-64 and arm64
 |---|---|
 | `network_mode: host` | Hearth finds speakers on your network (mDNS, SSDP, UDP broadcast), Sonos speakers fetch their stream from it, and bridges find it by broadcast. All of that needs the host's network; with port mapping only, the web app works but most speakers don't. |
 | `./data:/data` | Everything Hearth keeps: database, covers, settings, accounts, plugins, themes made in the app, HTTPS certificates. Back up this folder. |
-| `/path/to/your/music:/music:ro` | Your music, read-only. Subfolders are fine. More folders: mount each one below `/music` (e.g. `/mnt/nas:/music/nas:ro`) and add it in Settings → Library. |
+| `/path/to/your/music:/music:ro` | Your music, read-only. Subfolders are fine. More folders: mount each one below `/music` (e.g. `/mnt/nas:/music/nas:ro`) and add it in Settings → Music folders. |
 | `TZ` | Your time zone, for alarms, quiet hours and the history. |
 
 Hearth runs as an unprivileged user (`hearth`, uid 1000) inside the container. On its first
@@ -80,7 +80,7 @@ bridge image. It finds the server by itself on the same network. See the comment
 
 ### Updating
 
-Settings → About says when a new version is out (a daily check you can switch off, see
+Settings → About and updates says when a new version is out (a daily check you can switch off, see
 [releases](releases.md#update-notice)). Then:
 
 ```sh
@@ -157,7 +157,7 @@ it by hand: `sudo -u hearth /opt/hearth/hearth-server`.
 - `libcdio-utils` and `eject`: ripping CDs;
 - `chromium`: Spotify devices.
 
-**Updating:** Settings → About says when a new version is out and shows the commands. Unpack the
+**Updating:** Settings → About and updates says when a new version is out and shows the commands. Unpack the
 newer archive and run its `install.sh` again. Your data and settings stay.
 The themes and plugins that come with Hearth are refreshed; themes you made and plugins you
 uploaded stay.

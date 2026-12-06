@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Is a newer app build on the server? (`/api/app`, from the APK it was built with.) On its
-     * own once a day; `manual` (Settings → App → Check for updates) at once, and the result goes
+     * own once a day; `manual` (Settings → This device → Check for updates) at once, and the result goes
      * back to the page (`window.hearthUpdateResult({state, version})`: "available", "current"
      * or "failed").
      */
@@ -316,7 +316,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { EndpointService.sync(this@MainActivity) }
         }
 
-        /** Settings → App → Check for updates: look now (the answer comes back to the page). */
+        /** Settings → This device → Check for updates: look now (the answer comes back to the page). */
         @JavascriptInterface
         fun checkForUpdates() = runOnUiThread { checkForUpdate(manual = true) }
 

@@ -25,7 +25,7 @@ const tiles = () => [...modal().querySelectorAll(".cv-tile")];
 check("…each with a thumbnail through the server, title and source with size", tiles().every((t) => t.querySelector("img").getAttribute("src").startsWith("/api/covers/search/")) &&
   text(tiles()[0].querySelector(".cv-badge")) === "Cover Art Archive" && text(tiles()[0].querySelector(".cv-size")).includes("1200"));
 const discogs = modal().querySelector('.cv-sources .chip[data-source="discogs"]');
-check("…Discogs greyed out without a token, with a hint", discogs.disabled && /token/i.test(discogs.title) && !!modal().querySelector('.cv-sources a[href="#/settings/streaming"]'));
+check("…Discogs greyed out without a token, with a hint", discogs.disabled && /token/i.test(discogs.title) && !!modal().querySelector('.cv-sources a[href="#/settings/metadata"]'));
 const use = () => [...modal().querySelectorAll(".cv-actions button")].find((b) => text(b).includes("Use this cover"));
 check("…'Use this cover' waits for a choice", use().disabled);
 
@@ -70,9 +70,9 @@ c = await info();
 check("…the page follows (no own-cover note, a new version)", await until(() => !$(".cover-note") && imgs().every((i) => i.getAttribute("src").endsWith(`?v=${c.v}`))), imgs().map((i) => i.getAttribute("src")));
 
 // Settings: the Discogs token
-await go("#/settings/streaming"); await sleep(900);
+await go("#/settings/metadata"); await sleep(900);
 const tok = $("#discogs input");
-check("Settings → Streaming: a Discogs token field (a password field)", !!tok && tok.type === "password");
+check("Settings → Metadata and recognition: a Discogs token field (a password field)", !!tok && tok.type === "password");
 tok.value = "good-token";
 [...$$("#discogs button")].find((b) => text(b) === "Save").click();
 check("…saved: the field says a token is saved, never shows it", await until(() => $("#discogs input")?.placeholder === "A token is saved" && !$("#discogs").textContent.includes("good-token")));

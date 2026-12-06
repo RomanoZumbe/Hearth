@@ -213,7 +213,7 @@ alignment are right without phone calibration.
   (frames written − frames presented) and Bluetooth state if known.
 - Server: store on the `EndpointConn` / `Output` (`Output::reported_delay_ms`), use in
   `output::delay_plan` when there is no calibration (`latency_ms == 0`), show in the signal
-  path output step ("output delay 38 ms") and in Settings → Devices.
+  path output step ("output delay 38 ms") and in Settings → Speakers.
 - **Correction (found while implementing):** Hearth endpoints already compensate their own
   DAC latency (they play at `play_at` minus it), so the reported delay must NOT go into
   `delay_plan` (that would compensate twice). It is shown as information/diagnostics only;
@@ -265,7 +265,7 @@ top of calibration/reported delay, like Roon's per-device sync adjustment.
 **Design.** `output_settings.sync_offset_ms` column (`src/settings.rs`, like `latency_ms`),
 `PATCH /api/outputs/{id}` or `POST /api/outputs/{id}/sync-offset`, used in
 `output::delay_plan` (effective latency = calibrated or reported + offset). UI: slider in
-Settings → Devices and in the zone panel for grouped zones ("Fine-tune sync"). Show in the
+Settings → Speakers and in the zone panel for grouped zones ("Fine-tune sync"). Show in the
 signal path output step.
 
 **Note.** Roon's "clock master priority" doesn't apply: Hearth's reference is always the

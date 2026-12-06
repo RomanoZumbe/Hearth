@@ -10,8 +10,8 @@ grouped zones, and Hearth can recognise and record what it hears.
 
 | Input | Where it comes from | Switched on |
 |---|---|---|
-| **Audio inputs of the server** | Line in, microphones, USB ADCs (`inputs = true`) | In Settings → Devices, one by one |
-| **Audio inputs of a bridge** | The same, on a [bridge](bridges.md) machine | In Settings → Devices, under the bridge |
+| **Audio inputs of the server** | Line in, microphones, USB ADCs (`inputs = true`) | In Settings → Speakers, one by one |
+| **Audio inputs of a bridge** | The same, on a [bridge](bridges.md) machine | In Settings → Speakers, under the bridge |
 | **System sound of the server** | What plays on the server's default output (`capture = true`; needs `pw-record` or `parec`) | Always offered |
 | **System sound of a bridge** | What plays on that machine | On unless the bridge runs with `--no-system-sound` |
 | **A phone's audio** | Music and video apps on a phone with the [Android app](android.md) | *Share this phone's audio* in the app |
@@ -61,7 +61,7 @@ For line inputs Hearth can fingerprint the music and look it up at AcoustID and 
 1. Install `fpcalc` (Chromaprint's tool; Debian `libchromaprint-tools`, Gentoo
    `media-libs/chromaprint[tools]`; the Pi image has it).
 2. Get a free API key at [acoustid.org](https://acoustid.org/new-application) and enter it in
-   **Settings → Streaming**. The silence threshold and length that separate tracks are set
+   **Settings → Metadata and recognition**. The silence threshold and length that separate tracks are set
    there too.
 3. On the Inputs page, the recognition button next to each line input switches it on or off
    for that input.

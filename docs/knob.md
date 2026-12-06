@@ -45,7 +45,7 @@ off after twice that. The LED ring can show the accent colour, the volume or the
    found where it is; otherwise copy the `plugins/knob` folder (`plugin.toml`, `plugin.wasm`,
    `web/`) into your plugins folder.
 3. **The bridge.** The knob goes into a USB port of a bridge that is new enough for serial
-   passthrough (it shows `serial` among its features; update it in Settings → Devices). The
+   passthrough (it shows `serial` among its features; update it in Settings → Speakers). The
    Pi image gives the bridge access to USB serial devices.
 4. **Switch it on.** In Settings → Plugins, switch **Rotary knob** on and approve its
    permissions:

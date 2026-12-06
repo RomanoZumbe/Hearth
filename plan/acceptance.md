@@ -34,12 +34,12 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Building the image yourself | install#building-the-image-yourself | `tools/docker_smoke.sh` (builds it) | passed | | see phase 2 notes |
 | Release archives (Linux), installer | install#release-archives-linux, releases#release-archives | `tools/test_install.sh`, `check_release` | passed | M11 | the v0.9.0-rc.1 archive installs, updates, uninstalls (check_release → test_install.sh) |
 | Versions, release vs development builds | releases#what-the-numbers-mean | `unit` (`version`), CI `tools/check_versions.sh` | passed | | |
-| Compatibility (protocol, plugin API) | releases#compatibility | `bridgeprog`, `plugins`, Settings → About in `setupgui` | passed | | |
+| Compatibility (protocol, plugin API) | releases#compatibility | `bridgeprog`, `plugins`, Settings → About and updates in `setupgui` | passed | | |
 | Changelog (git-cliff) | releases#the-changelog | phase 5 (docs pass) | open | | |
 | Making a release, release candidates, dry run, contents | releases#making-a-release (subsections) | `check_release` (v0.9.0-rc.1 assets) | passed | | release workflow itself ran for rc.1 |
 | Verifying a download (SHA256SUMS, attestations) | releases#verifying-a-download | `check_release` | passed | | |
 | Android release key, Docker images' visibility | releases#the-android-release-key, #the-docker-images-visibility | `check_release` (image pull) | passed | | |
-| Update notice (Settings → About, check now, daily check off) | releases#update-notice, release ph7, `/api/updates*` | `updates`, `setupgui` | passed | M11 (3 checks in finalization "Release plan phase 7") | |
+| Update notice (Settings → About and updates, check now, daily check off) | releases#update-notice, release ph7, `/api/updates*` | `updates`, `setupgui` | passed | M11 (3 checks in finalization "Release plan phase 7") | |
 | Bridge builds from the server's release, SHA256SUMS checked | releases#bridge-updates, release ph7, `/api/bridge-builds`, `/bridge/{arch}/hearth-bridge` | `updates`, `bridgeupdate`, `bridgeupdatearm64` | passed | M2 | bridgeupdatearm64 passes after rebuilding target/arm64 (tools/build_arm64.sh) |
 | Upgrade from 0.9.0-rc.1 (migrations, nothing lost, settings apply) | finalization "Upgrade path" | `upgrade` | passed | | new check |
 | CI green on main | release ph5 | GitHub Actions | failed | | main (7d6c153, 4996bf9) is red: the Docker job and one shard; the logs need a GitHub login (see the report) |
@@ -162,7 +162,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 
 | Feature | Source | Check | Status | Manual | Notes |
 |---|---|---|---|---|---|
-| This browser as a speaker (Settings → This Browser) | speakers#browsers, browser-endpoint plan | `webendpoint`, `webplayer`, `thisbrowsergui` | passed | M1 (optional) | |
+| This browser as a speaker (Settings → This device) | speakers#browsers, browser-endpoint plan | `webendpoint`, `webplayer`, `thisbrowsergui` | passed | M1 (optional) | |
 
 ## 11. Inputs, recording, ripping, Review
 
@@ -177,7 +177,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Recording, tracks and names, the recording editor | inputs#recording, recording-and-ripping#recording (subsections), `/api/inputs/{id}/record`, `/api/recordings` | `recording`, `recordinggui`, `draftedit`, `drafteditgui` | passed | M6 | |
 | Ripping CDs (AccurateRip, MusicBrainz) | recording-and-ripping#ripping-cds, `/api/rips*` | `ripping`, `rippinggui`, `bridgecd` | passed | M6 | |
 | Review (drafts: edit, cover, MusicBrainz, import, discard) | recording-and-ripping#review, `/api/drafts*` | `drafts`, `draftsgui`, `wasmhooks`, `e2eflow` (opens Review) | passed | M6 | |
-| Settings → Import | recording-and-ripping#settings--import, `/api/settings/import`, `/recording`, `/ripping` | `drafts`, `recording`, `ripping` | passed | | |
+| Settings → Recording and ripping | recording-and-ripping#settings--import, `/api/settings/import`, `/recording`, `/ripping` | `drafts`, `recording`, `ripping` | passed | | |
 
 ## 12. Metadata, covers, tags
 
@@ -188,7 +188,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Editing an album | metadata#editing-an-album, `/api/albums/{id}/meta` | `metaedit`, `metaeditgui` | passed | | |
 | Editing several tracks at once, MusicBrainz releases | metadata#editing-several-tracks-at-once, `/api/tracks/meta*`, `/api/musicbrainz/*` | `metamulti`, `metamultigui` | passed | | |
 | Writing to files | metadata#writing-to-files, `/api/tracks/write*` | `writeback`, `writebackgui` | passed | | |
-| Tags and genres (categories, genres fill themselves, tagging, tags view, tag page, Settings → Tags) | metadata#tags-and-genres, tags.md (all sections), `/api/tags*` | `tags`, `tagsgui`, `tagextras`, `tagextrasgui` | passed | | |
+| Tags and genres (categories, genres fill themselves, tagging, tags view, tag page, Settings → Tags and genres) | metadata#tags-and-genres, tags.md (all sections), `/api/tags*` | `tags`, `tagsgui`, `tagextras`, `tagextrasgui` | passed | | |
 | Suggestions (Review → Suggestions) | ai-mcp, `/api/suggestions*` | `suggestions` | passed | finalization "AI through MCP" 4 | |
 
 ## 13. History and reports
@@ -230,7 +230,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Without accounts: open, shared key | users#without-accounts | `auth`, `login`, `usersupgrade` | passed | | |
 | Accounts, roles | users#accounts, `/api/users*` | `users`, `usersgui` | passed | M5 | |
 | Logging in: passwords, slow-down, lockout, PIN, guests, guest networks | users#logging-in, `/api/login`, `/api/logout` | `users`, `usersaway`, `login`, `e2eflow` | passed | M5 | |
-| Settings → Users: people, permissions, zone limits, device tokens | users#settings--users-admins, `/api/permissions`, `/api/devices*` | `users`, `usersgui`, `permissions`, `permissionsgui` | passed | M5 | |
+| Settings → Users and roles: people, permissions, zone limits, device tokens | users#settings--users-admins, `/api/permissions`, `/api/devices*` | `users`, `usersgui`, `permissions`, `permissionsgui` | passed | M5 | |
 | Settings → Account: picture, colour, password, PIN, sessions, API tokens, up-next switch | users#settings--account-everyone, `/api/me*` | `users`, `usersgui`, `activity` | passed | M5 | |
 | Devices (bridges, kiosks, the app) | users#devices | `users`, `kiosk` | passed | | |
 | What's per person | users#whats-per-person | `foryou`, `people`, `collab`, `eqown` | passed | M5 | |
@@ -371,7 +371,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
    mixes), TTS announcements, HA players as outputs; Assist through MCP.
 10. **M10 Spotify** with a real account (Spotify plan phase 1), if you want it now.
 11. **M11 Installing fresh:** Docker on another machine or a VM from the README alone; a
-    release download; on that install: Settings → About → Check now, the daily check off and
+    release download; on that install: Settings → About and updates → Check now, the daily check off and
     on, bridge builds offered to an older Pi bridge.
 12. **M12 Kiosk and Pi image:** only if you flash a card now.
 - Also, whenever convenient: the sound features (BPM and key on 5–10 known tracks, the `mood:`
@@ -417,6 +417,6 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
   no disc is in ("No CD-ROM device found"), and the check only looked at the exit code. Fixed:
   a program counts when it succeeds or prints its version banner (also for the server's own
   drives). A bridge without the programs now reports its drives anyway: the drive cards and
-  Settings → Import say what's missing, nothing rips by itself and Rip is refused; the bridge
+  Settings → Recording and ripping say what's missing, nothing rips by itself and Rip is refused; the bridge
   looks for the programs again every 30 s, so installing them needs no restart. `bridgecd`
   checks all of it (cd-info answering with exit 100, a bridge without it, installing it later).

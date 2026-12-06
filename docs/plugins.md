@@ -16,7 +16,7 @@ permission an admin approves. Writing one: [the plugin guides](plugins/README.md
 2. In **Settings → Plugins**, switch it on. Hearth asks you to approve what it asks for (for
    example "keep its own data").
 3. Choose **who may use it**: admins always, users by default, listeners if you tick them. The
-   same choice is in **Settings → Users → Permissions**.
+   same choice is in **Settings → Users and roles → Permissions**.
 
 A plugin's **Settings** (in its row) are a form built from what the plugin declares. **Remove**
 deletes its files, and its stored values unless you keep them.

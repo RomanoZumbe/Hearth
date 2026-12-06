@@ -11,7 +11,7 @@ full reference. The API is version 0 and may change.
 
 **Who may call what:** reading is open to everyone let in, except what only admins may see
 (people, devices, access, the matrix, Home Assistant's settings, Review). Every write needs the
-ability the [permission table](users.md#settings--users-admins) gives it; a write route not in
+ability the [permission table](users.md#settings--users-and-roles-admins) gives it; a write route not in
 that table needs admin. A refusal answers 403 with `{error, need}`.
 
 ## Server, setup and accounts
