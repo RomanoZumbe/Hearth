@@ -45,8 +45,16 @@ enum Cmd {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    let r = rt.block_on(run());
+    // threads still serving a speaker's stream or waiting on a device don't hold up the end
+    // (the zones are saved by then)
+    rt.shutdown_timeout(std::time::Duration::from_secs(2));
+    r
+}
+
+async fn run() -> Result<()> {
     let args = Args::parse();
     // the MCP proxy: stdout belongs to the protocol, so no logging set up at all
     if let Some(Cmd::McpStdio { url, token_file }) = &args.cmd {
@@ -381,9 +389,7 @@ async fn main() -> Result<()> {
     let z = zones.clone();
     tokio::task::spawn_blocking(move || z.shutdown()).await?;
     tracing::info!("stopped");
-    // Threads still serving a speaker's stream or waiting on a device would keep the runtime
-    // from ending; the zones are saved, so leave now.
-    std::process::exit(0);
+    Ok(())
 }
 
 /// How long open connections get to finish when Hearth stops.

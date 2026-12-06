@@ -294,5 +294,8 @@ them is set by the plugin's `routes` rule ([manifest](plugins/manifest.md)).
 | `roomcorrection` | POST | `/api/plugins/roomcorrection/r/fit`, `/api/plugins/roomcorrection/r/apply` | fit a correction towards a target; apply it to the speaker |
 | `roomcorrection` | GET / PUT / DELETE | `/api/plugins/roomcorrection/r/calibration` | the microphone's calibration file |
 | `roomcorrection` | POST | `/api/plugins/roomcorrection/r/import/text`, `/api/plugins/roomcorrection/r/import/fir` | import filters (REW and others; a FIR) |
+| `roomcorrection` | GET | `/api/plugins/roomcorrection/r/pair` | `?output=`: whether the speaker is a Sonos stereo pair, its speaker levels |
+| `roomcorrection` | PUT | `/api/plugins/roomcorrection/r/pair/levels` | `{output, left, right}`: the pair's speaker levels (0–100) |
+| `roomcorrection` | POST | `/api/plugins/roomcorrection/r/levels/compare`, `/api/plugins/roomcorrection/r/levels/next` | matching a pair's sides: each side's level from two measurements; the next levels to try |
 | `knob` | POST | `/api/plugins/knob/r/flash` | update the knob's firmware |
 | `mcp` | POST | `/api/plugins/mcp/r/mcp` | the MCP server (JSON-RPC) for AI tools ([AI tools](ai-mcp.md)) |
