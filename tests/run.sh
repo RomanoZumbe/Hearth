@@ -745,6 +745,23 @@ suite_roomcorrection() {
     HEARTH_TEST_LEVELS=1 HEARTH_CAPTURE_CMD=$TONE server long "null_outputs = 2" "capture = true" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
     run python3 tests/api/roomcorrection.py
 }
+# level match plan: a Sonos stereo pair's sides matched by measuring (the plugin, the fake Sonos)
+suite_levelmatch() {
+    d=$(rc_plugin_dir) || { FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return; }
+    data="$WORK/lm-data-$$"; mkdir -p "$data"
+    fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
+    server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    sleep 4
+    run python3 tests/api/levelmatch.py "$WORK/sonos-fake.json"
+}
+suite_levelmatchgui() {
+    d=$(rc_plugin_dir) || { FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return; }
+    data="$WORK/lmgui-data-$$"; mkdir -p "$data"
+    fake python3 tests/fakes/fake_sonos.py "$WORK/sonos-fake.json"
+    server basic "null_outputs = 1" "upnp = true" 'upnp_allow = ["127.0.0.1"]' "$SONOS_DEVICES" "plugins_dir = \"$d\"" "database = \"$data/hearth.db\""
+    sleep 4
+    run node tests/ui/levelmatch.mjs web
+}
 suite_roomcorrectiongui() {
     d=$(rc_plugin_dir) || { FAILED="$FAILED $SUITE"; printf '  FAIL  %-10s building the plugin failed, see %s\n' "$SUITE" "$WORK/logs/$SUITE-build.log"; return; }
     data="$WORK/rcgui-data-$$"; mkdir -p "$data"
@@ -951,7 +968,7 @@ ALL="client shutdown themes cardsgui profilesgui iconsgui layoutgui themeeditorg
 [ "${ONLINE:-0}" = 1 ] && ALL="$ALL details"
 [ -x "$ROOT/target/arm64/qemu/hearth-bridge" ] && command -v qemu-aarch64 > /dev/null && ALL="$ALL bridgearm64 kioskarm64 bridgeupdatearm64 controlsarm64 serverarm64 bridgecdarm64 serialbridgearm64"
 # suites that need Docker (a headless browser for screenshots, the WASM plugin builds)
-DOCKER_SUITES="layoutshots e2ecrawl e2eflow wasmplugins wasmhooks mcp knob knobnavgui roomcorrection roomcorrectiongui mixes mixesgui mixesha"
+DOCKER_SUITES="layoutshots e2ecrawl e2eflow wasmplugins wasmhooks mcp knob knobnavgui roomcorrection roomcorrectiongui levelmatch levelmatchgui mixes mixesgui mixesha"
 case "${HEARTH_DOCKER:-auto}" in
     0) ;;
     only) ALL="$DOCKER_SUITES" ;;

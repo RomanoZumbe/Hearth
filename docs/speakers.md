@@ -48,7 +48,9 @@ Sonos speakers are found automatically (`upnp = true`).
 - **Speaker levels** of a stereo pair, in the same place: how loud the left and the right
   speaker play under the pair's volume (100 % = fully). Turn the nearer or louder one down
   when one sits closer to where you listen. The pair's volume in the player stays as it is;
-  the levels are kept in the speakers (like the balance in the Sonos app).
+  the levels are kept in the speakers (like the balance in the Sonos app). With the Room
+  correction plugin on, **Match by measuring…** sets them from a measurement with your phone
+  ([matching a stereo pair](room-correction.md#matching-a-stereo-pairs-sides)).
 - **TIDAL** plays on Sonos through the speakers' own linked account
   ([streaming](streaming-and-radio.md)). Hearth shows and controls what plays, and records it
   in the history. Spotify plays through Hearth instead, like any other source.

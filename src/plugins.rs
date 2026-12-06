@@ -59,7 +59,7 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("notify", "Show notifications"),
     ("audio.capture", "Record from an input while its own tool runs"),
     ("outputs.test_signal", "Play test signals on a speaker (under Hearth's volume cap)"),
-    ("outputs.correction", "Change a speaker's room correction (its EQ bands and filter)"),
+    ("outputs.correction", "Change a speaker's room correction (its EQ bands and filter, a Sonos stereo pair's speaker levels)"),
     ("devices.serial", "Use the USB devices it names on bridges (and update their firmware)"),
     ("suggest", "File suggestions into Review (nothing changes until someone accepts them)"),
     ("plugins.read", "Use other plugins' pages (their routes), as the person asking"),

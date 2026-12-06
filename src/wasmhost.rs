@@ -87,6 +87,7 @@
 //! | `hearth_capture(input, seconds)` | `audio.capture` | record a live input (≤ 40 s, mono) → a handle |
 //! | `hearth_capture_take(handle)` | `audio.capture` | → `{"state": "recording"}` or `{"state": "done", "rate", "samples"}` (base64 16-bit) |
 //! | `hearth_correction(output, action, body)` | `outputs.correction` | `get`, `put` (a correction as the API takes it; its filter is kept) or `fir` (`{"name", "wav": base64}`) → the correction |
+//! | `hearth_pair_levels(output, action, body)` | `outputs.correction` | a Sonos stereo pair's speaker levels: `get` → `{pair, levels}` (`pair` null when the speaker isn't in one); `put` `{left, right}` (0–100) → the levels it now has |
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -700,6 +701,7 @@ fn host_functions(ctx: Ctx) -> Vec<Function> {
         func("hearth_capture", 2, &data, hearth_capture),
         func("hearth_capture_take", 1, &data, hearth_capture_take),
         func("hearth_correction", 3, &data, hearth_correction),
+        func("hearth_pair_levels", 3, &data, hearth_pair_levels),
         func("hearth_act_via", 1, &data, hearth_act_via),
         func("hearth_suggest", 1, &data, hearth_suggest),
     ]
@@ -1784,6 +1786,43 @@ host_fn!(hearth_correction(data: Ctx; output: String, action: String, body: Stri
             "test_signal": { "max_level_db": crate::correction::testtone::MAX_LEVEL_DB, "max_seconds": crate::correction::testtone::MAX_SECONDS },
         })
         .to_string()
+    })
+});
+
+// A Sonos stereo pair's speaker levels (`outputs.correction`): "get" → {pair: {name, left,
+// right} or null, levels}; "put" with {left, right} (0–100 each) → the levels it now has.
+host_fn!(hearth_pair_levels(data: Ctx; output: String, action: String, body: String) -> String {
+    with_ctx(&data, |c| {
+        if !c.may("outputs.correction") {
+            return "error: needs the outputs.correction permission".into();
+        }
+        if !output_id_ok(&output) {
+            return "error: not an output id".into();
+        }
+        if c.zones.output(&output).is_none() {
+            return format!("error: no such output: {output}");
+        }
+        let Some(upnp) = crate::upnp::handle() else { return json!({ "pair": null, "levels": null }).to_string() };
+        let pair = match upnp.pair_of(&output) {
+            Ok(p) => p,
+            Err(e) => return format!("error: {e:#}"),
+        };
+        let Some(pair) = pair else { return json!({ "pair": null, "levels": null }).to_string() };
+        let levels = match action.as_str() {
+            "get" => pair.levels,
+            "put" => match serde_json::from_str::<crate::upnp::PairLevels>(&body) {
+                Ok(lv) => match upnp.set_pair_levels(&output, lv) {
+                    Ok(now) => {
+                        c.plugins.backend_log(&c.id, format!("set the levels of the stereo pair {}: left {}, right {}", pair.name, now.left, now.right));
+                        Some(now)
+                    }
+                    Err(e) => return format!("error: {e:#}"),
+                },
+                Err(e) => return format!("error: the levels: {e}"),
+            },
+            _ => return "error: action is get or put".into(),
+        };
+        json!({ "pair": { "name": pair.name, "left": pair.left, "right": pair.right }, "levels": levels }).to_string()
     })
 });
 

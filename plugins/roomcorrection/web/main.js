@@ -8,6 +8,7 @@
 
 const PART = 192_000; // samples per uploaded piece (4 s)
 let pendingOutput = null; // set by the "Measure" button on the core Correction page
+let pendingMatch = false; // opened from Settings → Sonos: show the pair's level match first
 
 /** Mono samples at 48 kHz as base64 16-bit little-endian. */
 export function pcm16(samples) {
@@ -112,6 +113,13 @@ export function activate(hearth) {
   hearth.slots.add("correction.actions", ({ output }) =>
     h("button", { class: "btn small", "data-action": "rc-measure", onclick: () => { pendingOutput = output; location.hash = "#/settings/p-roomcorrection-main"; } }, "Measure…"));
 
+  // Settings → Sonos, a stereo pair's speaker levels: "Match by measuring" opens this tab there
+  // (a Hearth from before this slot doesn't know it: the rest of the plugin works anyway)
+  try {
+    hearth.slots.add("sonos.pair.actions", ({ output }) =>
+      h("button", { class: "btn ghost small", "data-action": "rc-match-open", onclick: () => { pendingOutput = output; pendingMatch = true; location.hash = "#/settings/p-roomcorrection-main"; } }, "Match by measuring…"));
+  } catch { /* older Hearth */ }
+
   hearth.settings.tab({
     title: "Room correction",
     async render(view) {
@@ -122,6 +130,9 @@ export function activate(hearth) {
       pendingOutput = null;
       if (!st.output) { view.replaceChildren(h("p", { class: "muted" }, "No speakers.")); return; }
       const name = () => outs.find((o) => o.id === st.output)?.name || st.output;
+      // network speakers (Sonos, UPnP, Cast, Home Assistant…) start seconds after they're told to
+      // play: record longer, so the end of the sweep isn't cut off
+      const extraSeconds = (id) => (["local", "endpoint", "browser"].includes(outs.find((o) => o.id === id)?.kind) ? 0 : 5);
 
       // ---- 1. measuring
       const outSel = h("select", { class: "rc-output", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id, selected: o.id === st.output }, o.name)));
@@ -139,36 +150,43 @@ export function activate(hearth) {
 
       const say = (t, warn) => { status.textContent = t; status.classList.toggle("error-text", !!warn); };
 
-      async function runMeasure() {
-        if (!confirmBox.checked) { say("Confirm the level first: the speaker plays a sweep.", true); return; }
+      /** One measurement of `channel` on the picked speaker, with the picked mic; the result. */
+      async function measureOnce(channel, sayer, label = "") {
         const lvl = Math.min(Number(level.value), info.max_level_db);
         const mic = micSel.value;
+        const side = channel === "both" ? "" : `the ${channel} side `;
+        let rec = null;
+        if (mic === "browser") {
+          sayer(`Recording ${side}… the sweep plays in a moment.`);
+          rec = recordBrowser(info.record_seconds + extraSeconds(st.output) + 2);
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        const m = await be("measure", { method: "POST", body: { output: st.output, channel, level_db: lvl, confirm: true, mic, position: Number(pos.value) || 1, extra_seconds: extraSeconds(st.output), label } });
+        sayer(`Sweep playing on ${name()}${channel === "both" ? "" : `, ${channel} side`} (${m.sweep_seconds.toFixed(0)} s)…`);
+        let result;
+        if (rec) {
+          const samples = await rec;
+          sayer("Analysing…");
+          for (let i = 0, part = 0; i < samples.length; i += PART, part++) {
+            await be(`measure/${m.id}/part`, { method: "POST", body: { part, samples: pcm16(samples.subarray(i, i + PART)) } });
+          }
+          result = await be(`measure/${m.id}/analyse`, { method: "POST", body: {} });
+        } else {
+          const until = Date.now() + (m.record_seconds + 20) * 1000;
+          do {
+            await new Promise((r) => setTimeout(r, 1000));
+            result = await be(`measure/${m.id}/analyse`, { method: "POST", body: {} });
+          } while (result.state === "recording" && Date.now() < until);
+        }
+        if (result.state !== "done") throw new Error(result.error || "the measurement didn't finish");
+        return result;
+      }
+
+      async function runMeasure() {
+        if (!confirmBox.checked) { say("Confirm the level first: the speaker plays a sweep.", true); return; }
         measureBtn.disabled = true;
         try {
-          let rec = null;
-          if (mic === "browser") {
-            say("Recording… the sweep plays in a moment.");
-            rec = recordBrowser(info.record_seconds + 2);
-            await new Promise((r) => setTimeout(r, 300));
-          }
-          const m = await be("measure", { method: "POST", body: { output: st.output, channel: chanSel.value, level_db: lvl, confirm: true, mic, position: Number(pos.value) || 1 } });
-          say(`Sweep playing on ${name()} (${m.sweep_seconds.toFixed(0)} s)…`);
-          let result;
-          if (rec) {
-            const samples = await rec;
-            say("Analysing…");
-            for (let i = 0, part = 0; i < samples.length; i += PART, part++) {
-              await be(`measure/${m.id}/part`, { method: "POST", body: { part, samples: pcm16(samples.subarray(i, i + PART)) } });
-            }
-            result = await be(`measure/${m.id}/analyse`, { method: "POST", body: {} });
-          } else {
-            const until = Date.now() + (m.record_seconds + 20) * 1000;
-            do {
-              await new Promise((r) => setTimeout(r, 1000));
-              result = await be(`measure/${m.id}/analyse`, { method: "POST", body: {} });
-            } while (result.state === "recording" && Date.now() < until);
-          }
-          if (result.state !== "done") throw new Error(result.error || "the measurement didn't finish");
+          const result = await measureOnce(chanSel.value, say);
           say(`Measured position ${result.position}: direct sound after ${result.delay_ms.toFixed(1)} ms, ${result.snr_db.toFixed(0)} dB above the noise.${(result.warnings || []).length ? " " + result.warnings.join("; ") : ""}`, (result.warnings || []).length > 0);
           pos.value = String((Number(pos.value) || 1) + 1);
           await loadList();
@@ -180,6 +198,74 @@ export function activate(hearth) {
         }
       }
       measureBtn.addEventListener("click", runMeasure);
+
+      // ---- 1b. a Sonos stereo pair: match its sides (level match plan)
+      const matchBox = h("div", { class: "rc-match" });
+      const matchStatus = h("div", { class: "small rc-match-status", role: "status" });
+      const matchLog = h("ol", { class: "small rc-match-log" });
+      const sayM = (t, warn) => { matchStatus.textContent = t; matchStatus.classList.toggle("error-text", !!warn); };
+      const fmtDb = (d) => `${Math.abs(d).toFixed(1)} dB`;
+      const louder = (d) => (Math.abs(d) <= 0.5 ? "both sides equally loud" : `the ${d > 0 ? "left" : "right"} side ${fmtDb(d)} louder`);
+      const undoBtn = h("button", { class: "btn ghost small", "data-action": "rc-match-undo", hidden: true, onclick: async () => {
+        const b = st.matchBefore;
+        if (!b) return;
+        try { await be("pair/levels", { method: "PUT", body: { output: b.output, left: b.left, right: b.right } }); sayM(`Back to before: left ${b.left}, right ${b.right}.`); undoBtn.hidden = true; } catch (e) { sayM(e.message, true); }
+      } }, "Back to before");
+      async function runMatch(btn) {
+        if (!confirmBox.checked) { sayM("Confirm the level first (above): both speakers play sweeps.", true); return; }
+        btn.disabled = true;
+        undoBtn.hidden = true;
+        matchLog.replaceChildren();
+        const out = st.output;
+        const note = (t) => matchLog.append(h("li", {}, t));
+        try {
+          const p = await be(`pair?output=${encodeURIComponent(out)}`);
+          if (!p.pair || !p.levels) throw new Error("this speaker isn't a Sonos stereo pair any more");
+          st.matchBefore = { output: out, ...p.levels };
+          let lv = { ...p.levels };
+          const sides = { left: await measureOnce("left", sayM, "level match"), right: null };
+          sides.right = await measureOnce("right", sayM, "level match");
+          let c = await be("levels/compare", { method: "POST", body: { left: sides.left.id, right: sides.right.id } });
+          const history = [{ left: lv.left, right: lv.right, diff_db: c.diff_db }];
+          note(`Left ${lv.left}, right ${lv.right}: ${louder(c.diff_db)}.`);
+          for (;;) {
+            const n = await be("levels/next", { method: "POST", body: { history } });
+            if (n.action !== "try") {
+              if (n.left !== lv.left || n.right !== lv.right) await be("pair/levels", { method: "PUT", body: { output: out, left: n.left, right: n.right } });
+              const msg = `Left ${n.left}, right ${n.right}: ${louder(n.diff_db)}.`;
+              sayM(n.action === "done" ? `Done. ${msg}` : `Stopped: ${n.why}. Kept the closest: ${msg}`, n.action !== "done");
+              break;
+            }
+            const side = n.left !== lv.left ? "left" : "right";
+            await be("pair/levels", { method: "PUT", body: { output: out, left: n.left, right: n.right } });
+            lv = { left: n.left, right: n.right };
+            sides[side] = await measureOnce(side, sayM, "level match");
+            c = await be("levels/compare", { method: "POST", body: { left: sides.left.id, right: sides.right.id } });
+            history.push({ left: lv.left, right: lv.right, diff_db: c.diff_db });
+            note(`${side === "left" ? "Left" : "Right"} turned to ${lv[side]}: ${louder(c.diff_db)}.`);
+          }
+          undoBtn.hidden = false;
+          await loadList();
+        } catch (e) {
+          sayM(e.message, true);
+        } finally {
+          btn.disabled = false;
+          confirmBox.checked = false;
+        }
+      }
+      async function paintMatch() {
+        const out = st.output;
+        const p = await be(`pair?output=${encodeURIComponent(out)}`).catch(() => ({}));
+        if (out !== st.output) return;
+        if (!p.pair || !p.levels) { matchBox.replaceChildren(); return; }
+        const btn = h("button", { class: "btn", "data-action": "rc-match" }, "Match left and right");
+        btn.addEventListener("click", () => runMatch(btn));
+        matchBox.replaceChildren(
+          h("h3", {}, "Match left and right"),
+          h("p", { class: "small muted", style: { maxWidth: "680px" } },
+            `${p.pair.name} is a Sonos stereo pair (now left ${p.levels.left}, right ${p.levels.right}). Hearth measures each side from your seat and turns the louder one down until both sound equally loud, measuring again to check. Hold the phone still at your seat the whole time (about a minute), keep the room quiet, and make sure nothing else plays on the pair. Confirm the level above first.`),
+          h("div", { class: "corr-row" }, btn, undoBtn), matchStatus, matchLog);
+      }
 
       // ---- 2. calibration of the measurement mic
       const calStatus = h("span", { class: "small muted rc-cal-status" });
@@ -297,7 +383,7 @@ export function activate(hearth) {
         } catch (e) { impBox.replaceChildren(h("p", { class: "error-text rc-import-error" }, e.message)); }
       });
 
-      outSel.addEventListener("change", () => { st.output = outSel.value; st.fit = null; fitBox.replaceChildren(); loadList(); });
+      outSel.addEventListener("change", () => { st.output = outSel.value; st.fit = null; fitBox.replaceChildren(); loadList(); paintMatch(); });
 
       const row = (...kids) => h("div", { class: "corr-row" }, ...kids);
       view.replaceChildren(
@@ -307,6 +393,7 @@ export function activate(hearth) {
         row(h("span", {}, "Microphone"), micSel, h("span", {}, "Position"), pos),
         row(h("span", {}, "Level (dBFS)"), level, h("label", { class: "small" }, confirmBox, ` I turned the amplifier down; play the sweep at this level (Hearth never goes above ${info.max_level_db} dBFS).`)),
         row(measureBtn), status,
+        matchBox,
         row(h("span", {}, "Calibration"), calFile, calStatus),
         h("h3", {}, "Measurements"), listBox, curveBox,
         h("h3", {}, "Target and correction"),
@@ -319,6 +406,7 @@ export function activate(hearth) {
         impText, row(impFile), impBox);
       paintCal();
       loadList();
+      paintMatch().then(() => { if (pendingMatch && matchBox.firstChild) matchBox.scrollIntoView?.({ block: "start" }); pendingMatch = false; });
     },
   });
 }

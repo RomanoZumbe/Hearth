@@ -10646,7 +10646,11 @@ function pairLevels(pr, l, r) {
     note.textContent = lv.left === lv.right ? (lv.left === 100 ? "Both speakers play at the pair's volume." : `Both play at ${lv.left} % of the pair's volume.`)
       : `The ${lv.left < lv.right ? "left" : "right"} speaker plays quieter. The pair's volume (player, zone) stays as it is.`;
   };
-  box.append(h("div", { class: "small", style: { fontWeight: 600 } }, "Speaker levels"), L.row, R.row, h("div", { class: "pair-level-foot" }, note, even));
+  // measuring them: the Room correction plugin (when it's on) adds "Match by measuring…"
+  const measure = Plugins.hasSlot("sonos.pair.actions")
+    ? h("span", { class: "pair-level-measure" }, Plugins.slot("sonos.pair.actions", { output: pr.output_id }))
+    : h("span", { class: "muted small pair-level-measure" }, "To set them by measuring from your seat with a phone, switch on the Room correction plugin (Settings → Plugins).");
+  box.append(h("div", { class: "small", style: { fontWeight: 600 } }, "Speaker levels"), L.row, R.row, h("div", { class: "pair-level-foot" }, note, h("span", {}, even, measure)));
   paint();
   return box;
 }

@@ -62,6 +62,8 @@ hearth.slots.add("album.actions", (ctx) => h("button", { class: "btn small" }, "
 | `queue.actions` | the queue page's header | `{ zone }` |
 | `zone.panel` | the zone panel | `{ zone }` |
 | `foryou.rows` | under the rows on **For you** (the start page) | `{}` |
+| `correction.actions` | the buttons of a speaker's correction (Settings → Correction) | `{ output }` (its id) |
+| `sonos.pair.actions` | a Sonos stereo pair's speaker levels (Settings → Sonos) | `{ output }` (the pair's id) |
 
 `item` is what the zone plays (as in the zone's `now_playing`).
 

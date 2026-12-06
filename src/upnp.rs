@@ -642,9 +642,18 @@ pub struct Handle {
 /// `allow`: if not empty, only renderers at these addresses are used (tests, or to keep
 /// Hearth away from some devices).
 /// `fixed`: description URLs to use without SSDP (devices on other subnets, tests).
+/// The running discovery's handle (for the plugin host: a Sonos pair's levels).
+static HANDLE: std::sync::OnceLock<Arc<Handle>> = std::sync::OnceLock::new();
+
+/// The handle of the running discovery, if `upnp` is on.
+pub fn handle() -> Option<Arc<Handle>> {
+    HANDLE.get().cloned()
+}
+
 pub fn start(zones: Arc<ZoneManager>, hub: Arc<StreamHub>, http_port: u16, allow: Vec<IpAddr>, fixed: Vec<String>) -> Arc<Handle> {
     let (poke, poked) = unbounded::<()>();
     let handle = Arc::new(Handle { zones: zones.clone(), poke });
+    let _ = HANDLE.set(handle.clone());
     std::thread::Builder::new()
         .name("upnp-discovery".into())
         .spawn(move || {
@@ -861,6 +870,14 @@ impl Handle {
         tracing::info!("created stereo pair: {} (left) + {} (right)", l.renderer.name, r.renderer.name);
         self.rescan();
         Ok(())
+    }
+
+    /// The stereo pair `output_id` belongs to (with its levels), or None for a speaker that
+    /// isn't in one (or isn't a Sonos speaker at all).
+    pub fn pair_of(&self, output_id: &str) -> Result<Option<SonosPair>> {
+        let Ok(c) = self.controller_for(output_id) else { return Ok(None) };
+        let hh = self.household()?;
+        Ok(hh.pairs.into_iter().find(|p| p.left == c.renderer.udn || p.right == c.renderer.udn))
     }
 
     /// Set how loud each side of the stereo pair that `output_id` belongs to plays, under the
