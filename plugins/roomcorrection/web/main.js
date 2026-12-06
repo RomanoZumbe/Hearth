@@ -33,10 +33,36 @@ export function fromPcm16(b64) {
   return out;
 }
 
-/** Record `seconds` from this browser's microphone, mono 48 kHz, no processing. */
+/** Inside the Hearth Android app: the app records (its page is plain HTTP, where a WebView has
+ * no getUserMedia), unprocessed, 48 kHz mono. */
+const inApp = () => typeof window.HearthApp?.canRecord === "function" && (() => { try { return window.HearthApp.canRecord(); } catch { return false; } })();
+const appRecordings = new Map(); // id → resolve / reject
+let appRecordingId = 0;
+function recordInApp(seconds) {
+  if (!window.hearthRecording) {
+    window.hearthRecording = (id, json) => {
+      const p = appRecordings.get(id);
+      if (!p) return;
+      appRecordings.delete(id);
+      let r;
+      try { r = JSON.parse(json); } catch { return p.reject(new Error("the app sent no recording")); }
+      if (r.error) return p.reject(new Error(`the app's microphone: ${r.error}`));
+      if (r.rate !== 48000) return p.reject(new Error(`the app recorded at ${r.rate} Hz; measuring needs 48 kHz`));
+      p.resolve(fromPcm16(r.samples));
+    };
+  }
+  const id = `rec-${++appRecordingId}-${Date.now()}`;
+  return new Promise((resolve, reject) => {
+    appRecordings.set(id, { resolve, reject });
+    try { window.HearthApp.record(seconds, id); } catch (e) { appRecordings.delete(id); reject(e); }
+  });
+}
+
+/** Record `seconds` from this browser's microphone (or the app's), mono 48 kHz, no processing. */
 async function recordBrowser(seconds) {
   // tests (and a simulated room) put their own microphone here
   if (typeof globalThis.__hearthRoomMic === "function") return globalThis.__hearthRoomMic(seconds);
+  if (inApp()) return recordInApp(seconds);
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("this browser can't record (it needs HTTPS, or localhost)");
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
   const ctx = new AudioContext({ sampleRate: 48000 });
@@ -132,13 +158,13 @@ export function activate(hearth) {
       const name = () => outs.find((o) => o.id === st.output)?.name || st.output;
       // network speakers (Sonos, UPnP, Cast, Home Assistant…) start seconds after they're told to
       // play: record longer, so the end of the sweep isn't cut off
-      const extraSeconds = (id) => (["local", "endpoint", "browser"].includes(outs.find((o) => o.id === id)?.kind) ? 0 : 5);
+      const extraSeconds = (id) => (["local", "endpoint", "browser", "null"].includes(outs.find((o) => o.id === id)?.kind) ? 0 : 5);
 
       // ---- 1. measuring
       const outSel = h("select", { class: "rc-output", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id, selected: o.id === st.output }, o.name)));
       const chanSel = h("select", { class: "rc-channel", "aria-label": "Channel" }, [["left", "Left"], ["right", "Right"], ["both", "Both"]].map(([v, l]) => h("option", { value: v }, l)));
       const micSel = h("select", { class: "rc-mic", "aria-label": "Microphone" },
-        h("option", { value: "browser" }, "This browser's microphone"),
+        h("option", { value: "browser" }, inApp() ? "This phone's microphone (the Hearth app)" : "This browser's microphone"),
         ins.map((i) => h("option", { value: `input:${i.id}` }, `${i.name}${i.device ? ` (${i.device})` : ""}`)));
       const level = h("input", { type: "number", class: "rc-level", min: -60, max: info.max_level_db, step: 1, value: info.level_db, style: { width: "5em" } });
       const pos = h("input", { type: "number", class: "rc-position", min: 1, max: 99, value: 1, style: { width: "4em" } });
@@ -159,6 +185,7 @@ export function activate(hearth) {
         if (mic === "browser") {
           sayer(`Recording ${side}… the sweep plays in a moment.`);
           rec = recordBrowser(info.record_seconds + extraSeconds(st.output) + 2);
+          rec.catch(() => {}); // a refusal is reported where it's awaited, below
           await new Promise((r) => setTimeout(r, 300));
         }
         const m = await be("measure", { method: "POST", body: { output: st.output, channel, level_db: lvl, confirm: true, mic, position: Number(pos.value) || 1, extra_seconds: extraSeconds(st.output), label } });
@@ -187,8 +214,9 @@ export function activate(hearth) {
         measureBtn.disabled = true;
         try {
           const result = await measureOnce(chanSel.value, say);
-          say(`Measured position ${result.position}: direct sound after ${result.delay_ms.toFixed(1)} ms, ${result.snr_db.toFixed(0)} dB above the noise.${(result.warnings || []).length ? " " + result.warnings.join("; ") : ""}`, (result.warnings || []).length > 0);
+          confirmBox.checked = false; // the next sweep is confirmed again
           pos.value = String((Number(pos.value) || 1) + 1);
+          say(`Measured position ${result.position}: direct sound after ${result.delay_ms.toFixed(1)} ms, ${result.snr_db.toFixed(0)} dB above the noise.${(result.warnings || []).length ? " " + result.warnings.join("; ") : ""}`, (result.warnings || []).length > 0);
           await loadList();
         } catch (e) {
           say(e.message, true);

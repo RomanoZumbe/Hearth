@@ -20,6 +20,9 @@ in [`android/`](../android/) as a standalone Gradle project.
 - **Speaker calibration** (App tab → *Speaker calibration* → *Measure*): hold the phone near a
   speaker; the server plays five chirps, the phone times them, and Hearth stores the speaker's
   delay so mixed groups play together ([zones](zones.md#calibrating-with-a-phone)).
+- **Measuring speakers** with the Room correction plugin (Settings → Room correction, and
+  matching a Sonos stereo pair's sides): the app records with the phone's microphone itself,
+  unprocessed, so it works without HTTPS ([measuring](room-correction.md#measuring)).
 - **Updates:** once a day the app asks the server whether a newer APK is available (from the
   server's `app_dir`) and offers to install it. Settings → App → *Check for updates* asks right
   away.

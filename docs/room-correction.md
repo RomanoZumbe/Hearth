@@ -131,6 +131,9 @@ Room correction**.
      echo cancellation, noise suppression and automatic gain switched off, which needs HTTPS
      (or localhost) and a browser that records at 48 kHz. Phone microphones aren't flat; a
      calibration file helps;
+   - **in the Android app:** *this phone's microphone (the Hearth app)*. The app records
+     itself (Android's unprocessed source, 48 kHz), so it works over plain HTTP; it asks for
+     the microphone permission the first time;
    - **a live input of Hearth:** a USB measurement microphone (a UMIK-1 and the like) on the
      server or on a bridge, switched on under Inputs. Hearth records it itself; the most
      accurate.
@@ -197,8 +200,8 @@ The levels are kept in the speakers, so they also apply to what the Sonos app pl
   (straight left→left and right→right only). It becomes the speaker's filter, as an upload
   above would.
 
-Not in the plugin yet: measuring with the Android app's microphone, generating a FIR
-correction (bands only), and matching the sides of speakers other than Sonos stereo pairs.
+Not in the plugin yet: generating a FIR correction (bands only), and matching the sides of
+speakers other than Sonos stereo pairs.
 
 A network speaker (Sonos, UPnP, Cast, Home Assistant) starts a few seconds after it's told to
 play, so the recording is 5 s longer there.
