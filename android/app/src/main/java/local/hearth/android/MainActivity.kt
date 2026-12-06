@@ -85,6 +85,23 @@ class MainActivity : ComponentActivity() {
         web?.evaluateJavascript("window.hearthCalibration && window.hearthCalibration(${JSONObject.quote(result.toString())})", null)
     }
 
+    // measuring with the phone's microphone (the Room correction plugin): recorded natively
+    private var pendingRecording: Pair<Double, String>? = null
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val (secs, id) = pendingRecording ?: return@registerForActivityResult
+        pendingRecording = null
+        if (granted) startRecording(secs, id) else deliverRecording(id, JSONObject().put("error", "microphone permission denied"))
+    }
+
+    private fun startRecording(seconds: Double, id: String) {
+        thread(name = "mic-recording") { deliverRecording(id, MicRecorder.record(seconds)) }
+    }
+
+    /** Hand a recording to the page (window.hearthRecording(id, json)). */
+    private fun deliverRecording(id: String, result: JSONObject) = runOnUiThread {
+        web?.evaluateJavascript("window.hearthRecording && window.hearthRecording(${JSONObject.quote(id)}, ${JSONObject.quote(result.toString())})", null)
+    }
+
     private val recordPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         Prefs.setCaptureEnabled(this, granted)
         EndpointService.sync(this)
@@ -332,6 +349,21 @@ class MainActivity : ComponentActivity() {
         fun calibrate(outputId: String) = runOnUiThread {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startCalibration(outputId)
             else { pendingCalibration = outputId; calibrationPermission.launch(Manifest.permission.RECORD_AUDIO) }
+        }
+
+        /** The page can record the microphone through the app (for measuring speakers). */
+        @JavascriptInterface
+        fun canRecord(): Boolean = true
+
+        /**
+         * Record the microphone for measuring (48 kHz mono, unprocessed), at most 40 s; the result
+         * arrives via window.hearthRecording(id, json): {rate, samples (base64 16-bit LE)} or {error}.
+         */
+        @JavascriptInterface
+        fun record(seconds: Double, id: String) = runOnUiThread {
+            if (id.length !in 1..64 || !id.all { it.isLetterOrDigit() || it == '-' }) return@runOnUiThread
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording(seconds, id)
+            else { pendingRecording = seconds to id; micPermission.launch(Manifest.permission.RECORD_AUDIO) }
         }
 
         /** Offer the phone's audio as a live input (needs the microphone permission for capture). */

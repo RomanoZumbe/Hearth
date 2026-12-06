@@ -86,6 +86,38 @@ $(".rc-import-text").value = "nothing here";
 $(".rc-import-text").dispatchEvent(new w.Event("change", { bubbles: true }));
 check("…text without filters says so", await until(() => /no filters found/.test(text($(".rc-import-error")))), text($(".rc-import")));
 
+// ---- inside the Android app: the app records (its page is plain HTTP, no getUserMedia)
+const roomMic = globalThis.__hearthRoomMic;
+delete globalThis.__hearthRoomMic;
+const appCalls = [];
+w.HearthApp = {
+  canRecord: () => true,
+  record: (seconds, id) => {
+    appCalls.push({ seconds, id });
+    roomMic(seconds).then((out) => {
+      const b = Buffer.alloc(out.length * 2);
+      for (let i = 0; i < out.length; i++) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(out[i] * 32767))), 2 * i);
+      w.hearthRecording(id, JSON.stringify({ rate: 48000, samples: b.toString("base64") }));
+    });
+  },
+};
+await go("#/settings/correction"); await sleep(600);
+await go("#/settings/p-roomcorrection-main"); await sleep(1500);
+check("in the app: the microphone is the phone's, through the app", /This phone's microphone \(the Hearth app\)/.test(text($(".rc-mic"))), text($(".rc-mic")));
+$(".rc-level").value = "-30";
+$(".rc-confirm").checked = true;
+$('[data-action="rc-start"]').click();
+check("…a measurement recorded by the app", await until(() => /Measured position/.test(text($(".rc-status"))), 40000) && appCalls.length === 1 && /^rec-\d+-\d+$/.test(appCalls[0].id), text($(".rc-status")) + " " + JSON.stringify(appCalls));
+check("…for as long as the page asks (the sweep, 4 s and 2 s)", Math.abs(appCalls[0]?.seconds - (8 + 4 + 2)) < 0.01, appCalls[0]);
+w.HearthApp.record = (seconds, id) => { appCalls.push({ seconds, id }); setTimeout(() => w.hearthRecording(id, JSON.stringify({ error: "microphone permission denied" })), 50); };
+await until(() => !$('[data-action="rc-start"]').disabled, 10000);
+await call(`/zones/${out.zone_id}/control`, "POST", { action: "stop" });
+$(".rc-confirm").checked = true;
+$('[data-action="rc-start"]').click();
+check("…the app's refusal is shown", await until(() => /the app's microphone: microphone permission denied/.test(text($(".rc-status"))), 8000), text($(".rc-status")));
+delete w.HearthApp;
+globalThis.__hearthRoomMic = roomMic;
+
 check("no JS errors", errors.length === 0, errors.join(" | "));
 console.log(JSON.stringify({ failures }));
 process.exit(0);
