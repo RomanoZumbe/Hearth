@@ -507,12 +507,6 @@ async fn run(args: Args) -> Result<()> {
     let z = zones.clone();
     tokio::task::spawn_blocking(move || z.shutdown()).await?;
     tracing::info!("stopped");
-    // Threads still serving a speaker's stream or waiting on a device would keep the runtime
-    // from ending; the zones are saved, so leave now. (Windows: main ends the runtime with a
-    // timeout, so the service manager is still told that Hearth stopped.)
-    #[cfg(not(windows))]
-    std::process::exit(0);
-    #[cfg(windows)]
     Ok(())
 }
 
