@@ -45,6 +45,10 @@ Sonos speakers are found automatically (`upnp = true`).
 - S2 speakers get 24-bit audio. Sonos takes at most 48 kHz; higher rates are converted.
 - **Settings → Sonos** (shown when there are Sonos speakers) creates and separates **stereo
   pairs** from two identical speakers. Several Sonos households work.
+- **Speaker levels** of a stereo pair, in the same place: how loud the left and the right
+  speaker play under the pair's volume (100 % = fully). Turn the nearer or louder one down
+  when one sits closer to where you listen. The pair's volume in the player stays as it is;
+  the levels are kept in the speakers (like the balance in the Sonos app).
 - **TIDAL** plays on Sonos through the speakers' own linked account
   ([streaming](streaming-and-radio.md)). Hearth shows and controls what plays, and records it
   in the history. Spotify plays through Hearth instead, like any other source.

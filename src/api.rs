@@ -209,6 +209,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/zones/{id}/spectrum", get(zone_spectrum))
         .route("/api/sonos/household", get(sonos_household))
         .route("/api/sonos/pair", post(sonos_pair))
+        .route("/api/sonos/pair/levels", axum::routing::put(sonos_pair_levels))
         .route("/api/sonos/separate", post(sonos_separate))
         .route("/api/spotify", get(crate::spotify::web::status).put(crate::spotify::web::set_client))
         .route("/api/spotify/login", get(crate::spotify::web::login))
@@ -2469,6 +2470,19 @@ async fn sonos_pair(State(s): State<AppState>, Json(b): Json<PairBody>) -> Resul
     let h = upnp_handle(&s)?;
     blocking(move || h.create_pair(&b.left, &b.right)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct LevelsBody {
+    output: String,
+    left: u8,
+    right: u8,
+}
+
+async fn sonos_pair_levels(State(s): State<AppState>, Json(b): Json<LevelsBody>) -> ApiResult<Value> {
+    let h = upnp_handle(&s)?;
+    let lv = blocking(move || h.set_pair_levels(&b.output, crate::upnp::PairLevels { left: b.left, right: b.right })).await?;
+    Ok(Json(json!(lv)))
 }
 
 #[derive(Deserialize)]

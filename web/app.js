@@ -10590,9 +10590,9 @@ async function loadHousehold(box) {
   for (const p of eligible) models.set(p.model, (models.get(p.model) || 0) + 1);
   const canPair = [...models.values()].some((n) => n >= 2);
 
-  const rows = hh.pairs.map((pr) => {
+  const rows = hh.pairs.flatMap((pr) => {
     const l = byUuid.get(pr.left), r = byUuid.get(pr.right);
-    return h("div", { class: "device-row" },
+    return [h("div", { class: "device-row" },
       icon("speaker"),
       h("div", { class: "dbody" },
         h("div", { class: "dname ellipsis" }, pr.name),
@@ -10603,7 +10603,7 @@ async function loadHousehold(box) {
           attempt(() => post("/sonos/separate", { output: pr.output_id }), "Separating… the second speaker reappears in a few seconds")
             .then(() => setTimeout(() => loadHousehold(box), 2500));
         } }, icon("unlink"), "Separate")
-        : null);
+        : null), pr.output_id && pr.levels ? pairLevels(pr, l, r) : null].filter(Boolean);
   });
 
   box.replaceChildren(...[
@@ -10618,6 +10618,37 @@ async function loadHousehold(box) {
     }, icon("link"), "Create stereo pair"),
     !canPair ? h("span", { class: "muted small", style: { marginLeft: "10px" } }, "Needs two unpaired speakers of the same model.") : null,
   ].filter(Boolean));
+}
+
+/// How loud each speaker of a stereo pair plays, under the pair's volume (Sonos' channel
+/// volumes: 100 = fully). Turn the nearer or louder one down; the pair's volume stays as it is.
+function pairLevels(pr, l, r) {
+  const lv = { ...pr.levels };
+  const box = h("div", { class: "pair-levels", "data-pair": pr.output_id });
+  const save = async () => {
+    const got = await attempt(() => api("/sonos/pair/levels", { method: "PUT", body: { output: pr.output_id, left: lv.left, right: lv.right } }), null);
+    if (got) { lv.left = got.left; lv.right = got.right; paint(); }
+  };
+  const side = (key, label) => {
+    const slider = h("input", { type: "range", min: 0, max: 100, step: 1, value: lv[key], "data-side": key, "aria-label": `${label} speaker level` });
+    const val = h("span", { class: "pair-level-val small" });
+    slider.addEventListener("input", () => { lv[key] = +slider.value; paint(); });
+    slider.addEventListener("change", save);
+    return { slider, val, row: h("label", { class: "pair-level" }, h("span", { class: "small" }, label), slider, val) };
+  };
+  const L = side("left", `Left${l?.name && l.name !== pr.name ? ` (${l.name})` : ""}`);
+  const R = side("right", `Right${r?.visible && r.name !== pr.name ? ` (${r.name})` : ""}`);
+  const even = h("button", { class: "btn ghost small", "data-action": "even", onclick: () => { lv.left = lv.right = 100; paint(); save(); } }, "Both 100 %");
+  const note = h("div", { class: "muted small" });
+  const paint = () => {
+    for (const [s, k] of [[L, "left"], [R, "right"]]) { s.slider.value = lv[k]; setRangeFill(s.slider); s.val.textContent = `${lv[k]} %`; }
+    even.hidden = lv.left === 100 && lv.right === 100;
+    note.textContent = lv.left === lv.right ? (lv.left === 100 ? "Both speakers play at the pair's volume." : `Both play at ${lv.left} % of the pair's volume.`)
+      : `The ${lv.left < lv.right ? "left" : "right"} speaker plays quieter. The pair's volume (player, zone) stays as it is.`;
+  };
+  box.append(h("div", { class: "small", style: { fontWeight: 600 } }, "Speaker levels"), L.row, R.row, h("div", { class: "pair-level-foot" }, note, even));
+  paint();
+  return box;
 }
 
 function pairPicker(anchor, eligible, done) {

@@ -21,6 +21,7 @@ P = {"A": 18501, "B": 18502, "C": 18503, "D": 18504}
 NAME = {"A": "Fake Living", "B": "Fake Kitchen", "C": "Fake Den", "D": "Fake Sub"}
 coord = {"A": "A", "B": "B", "C": "A", "D": "A"}   # current coordinator of each player
 volume = {k: 20 for k in P}
+chvol = {k: {} for k in P}   # channel volumes (LF, RF), 100 when never set
 uri = {}
 pair = {"map": None, "left": None, "right": None}
 queue = {k: [] for k in "ABCD"}
@@ -110,9 +111,15 @@ def handler_for(k):
             if action == "GetZoneGroupState":
                 out = f"<ZoneGroupState>{esc(zone_state())}</ZoneGroupState>"
             elif action == "GetVolume":
-                out = f"<CurrentVolume>{volume[k]}</CurrentVolume>"
+                ch = (re.search(r"<Channel>(\w+)<", data) or [None, "Master"])[1]
+                out = f"<CurrentVolume>{volume[k] if ch == 'Master' else chvol[k].get(ch, 100)}</CurrentVolume>"
             elif action == "SetVolume":
-                volume[k] = int(re.search(r"<DesiredVolume>(\d+)<", data).group(1)); log(ev="set_volume", who=k, v=volume[k])
+                ch = (re.search(r"<Channel>(\w+)<", data) or [None, "Master"])[1]
+                v = int(re.search(r"<DesiredVolume>(\d+)<", data).group(1))
+                if ch == "Master":
+                    volume[k] = v; log(ev="set_volume", who=k, v=v)
+                else:  # a channel's volume (LF/RF: a stereo pair's sides)
+                    chvol[k][ch] = v; log(ev="set_channel_volume", who=k, channel=ch, v=v)
             elif action == "SetAVTransportURI":
                 u = re.search(r"<CurrentURI>(.*?)</CurrentURI>", data).group(1).replace("&amp;", "&")
                 uri[k] = u
