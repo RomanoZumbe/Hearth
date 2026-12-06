@@ -1950,3 +1950,11 @@ html.np-expanded .np-viz { padding: 0; }
 .fy-mosaic.one { grid-template-columns: 1fr; }
 .fy-mosaic > * { width: 100%; height: 100%; min-width: 0; aspect-ratio: 1; }
 .fy-actions { display: flex; gap: 4px; margin-top: 2px; }
+
+/* Sonos stereo pairs: each speaker's level under the pair's volume */
+.pair-levels { display: grid; gap: 6px; padding: 8px 12px 12px 44px; border-bottom: 1px solid var(--line, rgba(127,127,127,.15)); }
+.pair-level { display: grid; grid-template-columns: minmax(90px, 220px) 1fr 48px; align-items: center; gap: 10px; }
+.pair-level input[type="range"] { width: 100%; }
+.pair-level-val { text-align: right; font-variant-numeric: tabular-nums; }
+.pair-level-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 760px) { .pair-levels { padding-left: 12px; } .pair-level { grid-template-columns: 1fr 48px; } .pair-level > span:first-child { grid-column: 1 / -1; } }

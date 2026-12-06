@@ -763,6 +763,21 @@ pub struct SonosPair {
     pub right: String,
     /// Output that represents the pair in Hearth (the left speaker).
     pub output_id: Option<String>,
+    /// Each side's level (0–100, Sonos' channel volumes LF and RF under the pair's volume);
+    /// `None` when the speaker didn't say.
+    pub levels: Option<PairLevels>,
+}
+
+/// The two sides of a stereo pair: how loud each plays under the pair's volume (100 = fully).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PairLevels {
+    pub left: u8,
+    pub right: u8,
+}
+
+fn channel_volume(rc: &Service, channel: &str) -> Option<u8> {
+    let xml = soap(rc, "GetVolume", &[("InstanceID", "0"), ("Channel", channel)]).ok()?;
+    response_value(&xml, "CurrentVolume")?.trim().parse::<u32>().ok().map(|v| v.min(100) as u8)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -814,7 +829,11 @@ impl Handle {
         for m in &members {
             if let Some((left, right)) = m.channel_map.as_deref().and_then(stereo_pair) {
                 if !pairs.iter().any(|p| p.left == left) {
-                    pairs.push(SonosPair { name: m.zone_name.clone(), output_id: self.zones.output(&output_id_for(&left)).map(|o| o.id.clone()), left, right });
+                    let levels = ctls.iter().find(|c| c.renderer.udn == left).and_then(|c| {
+                        let rc = c.renderer.rendering.as_ref()?;
+                        Some(PairLevels { left: channel_volume(rc, "LF")?, right: channel_volume(rc, "RF")? })
+                    });
+                    pairs.push(SonosPair { name: m.zone_name.clone(), output_id: self.zones.output(&output_id_for(&left)).map(|o| o.id.clone()), left, right, levels });
                 }
             }
         }
@@ -842,6 +861,24 @@ impl Handle {
         tracing::info!("created stereo pair: {} (left) + {} (right)", l.renderer.name, r.renderer.name);
         self.rescan();
         Ok(())
+    }
+
+    /// Set how loud each side of the stereo pair that `output_id` belongs to plays, under the
+    /// pair's volume (Sonos' channel volumes LF and RF, set on the left speaker, which leads
+    /// the pair; the Sonos app's balance does the same).
+    pub fn set_pair_levels(&self, output_id: &str, levels: PairLevels) -> Result<PairLevels> {
+        if levels.left > 100 || levels.right > 100 {
+            bail!("levels go from 0 to 100");
+        }
+        let c = self.controller_for(output_id)?;
+        let hh = self.household()?;
+        let pair = hh.pairs.iter().find(|p| p.left == c.renderer.udn || p.right == c.renderer.udn).ok_or_else(|| anyhow!("{} is not part of a stereo pair", c.renderer.name))?;
+        let lead = self.sonos_controllers().into_iter().find(|x| x.renderer.udn == pair.left).ok_or_else(|| anyhow!("the left speaker of {} isn't reachable", pair.name))?;
+        let rc = lead.renderer.rendering.clone().ok_or_else(|| anyhow!("{} has no RenderingControl service", lead.renderer.name))?;
+        soap(&rc, "SetVolume", &[("InstanceID", "0"), ("Channel", "LF"), ("DesiredVolume", &levels.left.to_string())])?;
+        soap(&rc, "SetVolume", &[("InstanceID", "0"), ("Channel", "RF"), ("DesiredVolume", &levels.right.to_string())])?;
+        tracing::info!("stereo pair {}: left {} %, right {} %", pair.name, levels.left, levels.right);
+        Ok(PairLevels { left: channel_volume(&rc, "LF").unwrap_or(levels.left), right: channel_volume(&rc, "RF").unwrap_or(levels.right) })
     }
 
     /// Split the stereo pair represented by `output_id` back into two speakers.

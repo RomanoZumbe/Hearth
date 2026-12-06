@@ -152,6 +152,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET | `/api/eq/assignments/track/{id}` | which EQ applies to a track |
 | GET | `/api/sonos/household` | Sonos players and stereo pairs (all households) |
 | POST | `/api/sonos/pair` | `{left, right}` output ids: bond two identical speakers |
+| PUT | `/api/sonos/pair/levels` | `{output, left, right}`: how loud each speaker of a stereo pair plays under the pair's volume (0–100 each; the household lists them as `levels`) |
 | POST | `/api/sonos/separate` | `{output}`: split a stereo pair |
 | GET / PUT | `/api/settings/snapcast` | Snapcast server: `{enabled, port, codec: flac\|pcm, announce}` (PUT: any of them); GET adds `running`, `announced`, `error` and the connected `clients` |
 | GET | `/api/endpoint` | the browser-speaker page's connection details |
