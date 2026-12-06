@@ -64,7 +64,7 @@ You want:
   - **A release build** is `0.9.0`.
   - **Any other build** is `0.9.0-dev+<git>[.dirty]`: SemVer with build metadata, replacing
     `build_id.sh`'s scheme.
-  - Shown in `/api/status`, Settings → About and the log at start.
+  - Shown in `/api/status`, Settings → About and updates and the log at start.
 - **Bridge updates compare SemVer:** a bridge is offered an update only when the server's
   version is newer, with dev builds handled as today.
 - **Kept separate, each documented in `docs/releases.md` with a compatibility table:**
@@ -105,7 +105,7 @@ You want:
   - optionally `hearth.toml`.
 
   Existing setups keep working: their paths still apply when set.
-- **Music folders become editable in the web app** (Settings → Library). They're stored in the
+- **Music folders become editable in the web app** (Settings → Music folders). They're stored in the
   settings database. Config or env values are the starting list and are marked "from the
   config".
 - **A first-run wizard in the web app:**
@@ -118,7 +118,7 @@ You want:
   5. optional: https for phones and Spotify, and the Android app link;
   6. done, and the library scan starts.
 
-  It can be skipped and reopened from Settings → About.
+  It can be skipped and reopened from Settings → About and updates.
 - **Start-up message:** the server prints its address (`Open http://<ip>:9330 to set up
   Hearth`).
 
@@ -204,7 +204,7 @@ You want:
   goes into the workflow files.
 
 ### Keeping up to date
-- **Update notice:** Settings → About shows "Hearth 0.10.0 is available" with the release notes.
+- **Update notice:** Settings → About and updates shows "Hearth 0.10.0 is available" with the release notes.
   - It's a daily check of the GitHub releases API, which sends no data beyond the request.
   - It can be switched off, and it's off by default in tests.
 - **How to update,** shown per install type:
@@ -287,7 +287,7 @@ You want:
    - Optional `hearth.toml`, env variables, the data folder, music folders in Settings →
      Library (settings DB), the startup message.
    - The first-run wizard (admin, folders with a folder browser, name, speakers, https/app),
-     reopenable from Settings → About.
+     reopenable from Settings → About and updates.
    - **Tests:**
      - a server started with no config and only env vars;
      - folders added in the UI get scanned;
@@ -559,7 +559,7 @@ You want:
        label, steps, note}, bridges [{arch, version, state, message}], source),
        `PUT /api/updates {enabled}` (409 when off in the config), `POST /api/updates/check`
        (409 when off). Admins only.
-     - **Web:** Settings → About, for admins: "Hearth X is available" with the release name,
+     - **Web:** Settings → About and updates, for admins: "Hearth X is available" with the release name,
        a link, the notes (folded), how to update, the bridge builds' state, **Check now**, and
        the daily check's checkbox (disabled when the config switched it off).
      - **Tests never ask GitHub:** `tests/run.sh` exports `HEARTH_UPDATE_CHECK=false`;
@@ -599,7 +599,7 @@ You want:
   - `src/config.rs` (optional file, env, data folder);
   - `src/library/` (folders from settings);
   - `src/bridge.rs` / `crates/hearth-bridge` (SemVer updates);
-  - `web/app.js` (wizard, Settings → Library folders, About);
+  - `web/app.js` (wizard, Settings → Music folders folders, About);
   - `android/app/build.gradle.kts`;
   - `custom_components/hearth/manifest.json`, `hacs.json`;
   - `tools/pi-image`, `tools/build_id.sh` (replaced);

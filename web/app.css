@@ -285,7 +285,7 @@ select.select {
 .device-row .dname { font-weight: 600; }
 .device-row .dmeta { font-size: calc(12px * var(--font-scale)); color: var(--text-2); }
 .device-row svg { color: var(--text-3); }
-/* Rows with a second line of controls (Settings → Devices). */
+/* Rows with a second line of controls (Settings → Speakers). */
 .device-row.stack { flex-direction: column; align-items: stretch; gap: calc(8px * var(--space)); }
 .device-row .drow-main { display: flex; align-items: center; gap: calc(14px * var(--space)); min-width: 0; }
 .device-row .dcontrols { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8px * var(--space)); padding-left: calc(24px + 14px * var(--space)); }
@@ -1683,7 +1683,7 @@ a.rank-row:hover { background: var(--bg-sunk); }
 .queue-list li.dragging, .pl-tracks tr.dragging { background: var(--bg-raised); box-shadow: var(--shadow); opacity: .95; position: relative; z-index: 2; }
 .pl-tracks .drag-cell { width: 28px; padding-right: 0; }
 
-/* Settings → Users → Permissions */
+/* Settings → Users and roles → Permissions */
 .pm-table { border-collapse: collapse; max-width: 720px; width: 100%; font-size: calc(13px * var(--font-scale)); }
 .pm-table th { text-align: center; font-weight: 600; color: var(--text-2); padding: 6px 8px; }
 .pm-table th:first-child, .pm-table td:first-child { text-align: left; }
@@ -1873,7 +1873,7 @@ html.np-expanded .np-viz { padding: 0; }
 .p-plugins:empty, .zp-plugins:empty { display: none; }
 .zp-plugins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
-/* room correction plan, part A: Settings → Correction */
+/* room correction plan, part A: a speaker's correction (its page in Settings → Speakers) */
 .corr-pick { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .corr-head { display: flex; align-items: center; gap: 10px; }
 .corr-on { display: flex; align-items: center; gap: 8px; font-weight: 600; }

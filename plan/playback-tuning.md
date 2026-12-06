@@ -44,7 +44,7 @@ From your list of ideas (cluster B), two things:
 ## Design
 
 ### Buffer per speaker
-- **The setting:** per output, in Settings → Devices (speaker page) and the zone panel's speaker
+- **The setting:** per output, in Settings → Speakers (speaker page) and the zone panel's speaker
   menu: `fast | balanced | stable | auto | <ms>`. The default is **balanced** for every speaker,
   which equals today's values, so nothing changes until you choose.
 
@@ -178,7 +178,7 @@ From your list of ideas (cluster B), two things:
      their play times, and the lead is the same for every Hearth output of a zone.
    - `GET`/`PUT /api/outputs/{id}/buffer` (Settings ability), `buffer_mode`/`buffer_ms` in the
      outputs list, the stream's `lead_ms`.
-   - **UI:** a Buffer button per speaker in Settings → Devices with a popover (presets, Custom,
+   - **UI:** a Buffer button per speaker in Settings → Speakers with a popover (presets, Custom,
      Auto's value and history, the reaction time). The zone panel's speaker menu doesn't have it
      yet (the Devices page is one click away; left for later to keep the zone panel small).
    - **Signal path:** the existing "buffer" step carries the mode and the reaction time; Hearth

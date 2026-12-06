@@ -274,7 +274,7 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
   in `api.rs` `browser_endpoint_session` both call it), `endpoint::new_conn`/`next_outgoing`
   are used by both transports, `ZoneManager::remove_output_if` only removes the exact
   output (so a replaced connection's cleanup can't remove the new one). Status JSON gained
-  `needs_gesture` (optional). Web UI: "Browsers" group in Settings → Devices, health line in
+  `needs_gesture` (optional). Web UI: "Browsers" group in Settings → Speakers, health line in
   the signal path. Suite `webendpoint` (`tests/api/webendpoint.mjs`, 21 checks).
 - **Tests**: new suite `webendpoint` (Node script with the global `WebSocket`):
   - connects, sends Hello `{kind:"browser", format:"s24"}`;
@@ -409,7 +409,7 @@ The OS mixer and the browser's resampler are outside Hearth's control. The path 
      "Firefox on Linux", "Chrome on Mac"), with a browser icon.
    - If several browsers would get the same default name, the server appends a number
      ("Firefox on Linux 2").
-   - The name can be changed in Settings → This Browser (e.g. "Office laptop") or, like
-     every output, in Settings → Devices; that name is shown everywhere else.
+   - The name can be changed in Settings → This device (e.g. "Office laptop") or, like
+     every output, in Settings → Speakers; that name is shown everywhere else.
    - In "This Browser" the real name appears as a subtitle ("This Browser · Office laptop"),
      so it's clear what others see.

@@ -77,7 +77,7 @@ Name in the UI: **Bridge** ("Kitchen bridge"). Program: `hearth-bridge`. It repl
   calibration latency, sync offset, enabled/disabled (`settings.disabled_outputs`), zone
   membership, signal path and health (from `SinkStats`). A bridge output that is an `Output`
   backed by `NetSink` gets all of these for free.
-- **Settings → Devices** groups outputs by kind. The "Hearth endpoints" group is described as
+- **Settings → Speakers** groups outputs by kind. The "Hearth endpoints" group is described as
   "Machines running hearth-endpoint…" in `web/app.js`. You can rename zones
   (`/api/zones/{id}/name`) but not outputs.
 - **Dependencies blocking a lean split.** `audio::Format` sits in `audio.rs`, next to the
@@ -192,7 +192,7 @@ New message types are only sent to peers that announced `kind: "bridge"` or `par
   dropout counts.
 - **Opened only while a zone plays it**, like system sound today. An input is never opened
   just to list it.
-- **Privacy default.** Each input is **off until switched on once** in Settings → Devices,
+- **Privacy default.** Each input is **off until switched on once** in Settings → Speakers,
   because a mic could otherwise be recorded from anywhere on the network. System sound keeps
   its current behaviour (offered when available). While an input records, the UI shows a
   recording dot on it, in Live inputs and in Devices.
@@ -260,7 +260,7 @@ hearth-bridge [--server host[:port]] [--name "Kitchen"] [--id kitchen] [--key �
   - `DELETE /api/bridges/{id}`: forget an offline bridge and its settings.
   - `PUT /api/outputs/{id}/name`: rename any output (new, useful for all kinds).
   - Event `bridges_changed`.
-- Settings → Devices: **Bridges** replaces "Hearth endpoints". Each bridge is a card with its
+- Settings → Speakers: **Bridges** replaces "Hearth endpoints". Each bridge is a card with its
   name (editable), host, version, online state and format, followed by its sound cards and
   inputs. Each row has a toggle, a name, its quality, and a recording dot when active.
   Old-style endpoints (the Android app, `hearth-endpoint` before upgrade) are listed as
@@ -318,7 +318,7 @@ on the new build. Commit only when asked.
   `input.rs` (native-rate capture). Server: `Source` with a `Format`, drift correction (§4.3),
   local inputs registered as sources, off until enabled, config `inputs`, hotplug of the
   server's own cards and inputs, recording indicator data in `/api/inputs`.
-- UI: inputs in Settings → Devices under "This server" (toggle and name), quality and
+- UI: inputs in Settings → Speakers under "This server" (toggle and name), quality and
   recording dot in Live inputs, mic feedback warning. Signal path step for inputs.
 - Tests:
   - suite `inputs`: a fake 96/24 input arrives bit-exact at a null output;
@@ -348,7 +348,7 @@ on the new build. Commit only when asked.
   - **API.** `GET /api/inputs` gains `kind, rate, channels, bits, enabled, own,
     device_name`; `?all=true` adds own inputs that are off. New:
     `POST /api/inputs/{id}/enabled|name`.
-  - **UI.** Settings → Devices gets an "Audio inputs" group above the output groups (switch,
+  - **UI.** Settings → Speakers gets an "Audio inputs" group above the output groups (switch,
     rename, format, feedback hint, recording dot; follows `inputs_changed`). Radio → Live
     inputs shows a mic icon and quality and updates live. New `i-mic` icon (60 symbols;
     the Lucide set keeps Hearth's mic until `build_lucide.py` maps one).
@@ -510,7 +510,7 @@ keys and Hearth's slider stay in step.
     in phase 5).
 
 ### Phase 5: Web UI for bridges
-- Settings → Devices "Bridges" (§4.5): bridge cards, device rows, rename for bridges and
+- Settings → Speakers "Bridges" (§4.5): bridge cards, device rows, rename for bridges and
   outputs, format, forget an offline bridge, and the duplicate-host note. Output rename
   everywhere (zone picker, signal path, health). The empty-zones text points at
   `hearth-bridge`.
@@ -520,7 +520,7 @@ keys and Hearth's slider stay in step.
   a phone.
 
 - *As built:*
-  - **Settings → Devices.**
+  - **Settings → Speakers.**
     - A "This server" section lists its sound cards (show/hide, rename, volume source,
       sync, range) and audio inputs (on/off, rename, quality, recording dot).
     - Then one section per bridge: status dot, name with rename, address and version (or

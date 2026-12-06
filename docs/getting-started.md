@@ -54,7 +54,7 @@ you may want to look at now:
 ## Accounts
 
 The setup creates the first admin. If you skipped that, Hearth stays open to everyone on your
-network until someone creates an account in **Settings → Users**. With accounts:
+network until someone creates an account in **Settings → Users and roles**. With accounts:
 
 - people log in with their own name and password;
 - visitors on the home network can still listen as guests (you can switch that off);

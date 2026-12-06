@@ -1,6 +1,6 @@
 // UI test "rippinggui" (ripping plan, phase 4): the CD drive in Review and on Inputs (no disc;
 // ripping with progress, Cancel; done), the toasts, a ripped draft's AccurateRip chips and the
-// choice between releases, Eject, Settings → Import → Ripping. The drive, the disc and the
+// choice between releases, Eject, Settings → Recording and ripping → Ripping. The drive, the disc and the
 // online services are fakes (see tests/api/ripping.py).
 import "./lib.mjs";
 import { createHash } from "node:crypto";
@@ -82,7 +82,7 @@ check("…choosing one names the tracks", await until(async () => (await call(`/
 // settings
 await go("#/settings/import"); await sleep(800);
 const box = $("#ripping-settings");
-check("Settings → Import → Ripping: the drive, review when unsure, not ejecting (as set), secure", !!box && box.querySelector(`input[data-drive="${DRIVE}"]`)?.checked && !!box.querySelector('.seg [data-value="unsure"].on') && !box.querySelector('[data-key="eject"]').checked && box.querySelector('[data-key="secure"]').checked);
+check("Settings → Recording and ripping → Ripping: the drive, review when unsure, not ejecting (as set), secure", !!box && box.querySelector(`input[data-drive="${DRIVE}"]`)?.checked && !!box.querySelector('.seg [data-value="unsure"].on') && !box.querySelector('[data-key="eject"]').checked && box.querySelector('[data-key="secure"]').checked);
 box.querySelector('.seg [data-value="always"]').click();
 check("…review always", await until(async () => (await call("/settings/ripping")).json.review === "always"));
 const on = $(`#ripping-settings input[data-drive="${DRIVE}"]`);

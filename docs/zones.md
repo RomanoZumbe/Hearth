@@ -45,7 +45,7 @@ and icons (20 to choose from: sofa, kitchen, bed, desk, garden, …) are kept pe
 speakers, so a group you make again gets its name back. Groups take a speaker's icon unless
 they have their own. Settings → Zones lists them all.
 
-Speakers themselves can be renamed in Settings → Devices; that name is used everywhere.
+Speakers themselves can be renamed in Settings → Speakers; that name is used everywhere.
 
 ## Staying in sync
 
@@ -66,7 +66,7 @@ plays early on speakers with Bluetooth-like delays. A calibrated group counts as
 
 ### Fine-tuning by ear
 
-The clock button next to a speaker (in Settings → Devices, and in the zone panel for grouped
+The clock button next to a speaker (in Settings → Speakers, and in the zone panel for grouped
 zones) shifts it from −500 to +2000 ms. Positive means it sounded late. The change applies while
 it plays, and a speaker tuned by ear counts as lined up.
 
@@ -77,5 +77,5 @@ it plays, and a speaker tuned by ear counts as lined up.
 - Speakers with their own volume control (many sound cards, the system volume, Sonos, MPD,
   Cast, Snapcast clients) use it, so the audio reaches them unchanged. Others use software
   volume.
-- **Volume ranges** (Settings → Devices → **Full range**): limit a speaker to part of its range.
+- **Volume ranges** (Settings → Speakers → **Full range**): limit a speaker to part of its range.
   Sliders stay 0–100 everywhere; 1–100 map onto the range you set, and 0 is always silent.

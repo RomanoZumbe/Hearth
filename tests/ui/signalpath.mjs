@@ -49,7 +49,7 @@ await control2("stop"); await sleep(1500);
 check("stopped: popover says nothing is playing", !!pop() && text(pop()).includes("Nothing is playing"));
 check("indicator cleared", text(fmt) === "");
 
-// sync fine-tuning from Settings → Devices (phase 4)
+// sync fine-tuning from Settings → Speakers (phase 4)
 await go("#/settings/devices"); await sleep(800);
 const devRow = () => [...$$(".device-row")].find((r) => text(r).includes("Virtual Output 1"));
 const syncBtn = [...devRow().querySelectorAll("button")].find((b) => text(b) === "Sync");

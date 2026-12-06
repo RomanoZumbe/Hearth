@@ -1,4 +1,4 @@
-// UI test "spotifygui" (Spotify Connect plan, phase 3): Settings → Streaming → Spotify's
+// UI test "spotifygui" (Spotify Connect plan, phase 3): Settings → Streaming and radio → Spotify's
 // speakers. Logged in to the fake Spotify; a fake browser instead of Chromium (tests/run.sh
 // spotify_server). The speakers listed with default names; one picked and renamed, saved, its
 // state followed until it is in the Spotify app; its input on the Inputs page without a record

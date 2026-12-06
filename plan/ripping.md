@@ -188,7 +188,7 @@ you correct metadata and pictures before they go into the music folder as `Artis
      - A new ability **import** ("Review and import recordings and rips"): admins; users only
        when allowed in the matrix; `/api/drafts*` needs it for reading too.
      - `staging_dir` in hearth.toml (default: `staging` next to the database); naming pattern,
-       music folder and folder cover in Settings → Import (kv `import`).
+       music folder and folder cover in Settings → Recording and ripping (kv `import`).
      - Import tags the staging files (lofty), copies each to `….flac.part` next to its place
        and renames it, so a scan never sees half a file; on an error the placed files are taken
        back and the draft stays.
@@ -220,7 +220,7 @@ you correct metadata and pictures before they go into the music folder as `Artis
        phase 3).
      - A new ability **record** (users and admins by default). Saved permission matrices now
        remember which abilities they knew (`known`): ones added later get their defaults.
-     - Safety stops in Settings → Import (`recording`: `silence_stop_s`, `max_s`); the reason
+     - Safety stops in Settings → Recording and ripping (`recording`: `silence_stop_s`, `max_s`); the reason
        is in the draft (`extra.stopped`). A server stopped mid-recording leaves the draft as
        "needs a look".
      - The MPRIS reader now reads the player's name before its position, so the position is
@@ -287,7 +287,7 @@ you correct metadata and pictures before they go into the music folder as `Artis
      - `folder.jpg`: the import setting "cover in the album folder" (written as cover.jpg).
      - Tests never see this machine's drives: `run.sh` sets `HEARTH_CD_DEVICES=""`.
      - Web: drive cards (progress, Rip, Cancel, Eject) in Review and Inputs, toasts, AccurateRip
-       chips per track, the release chooser, Settings → Import → Ripping.
+       chips per track, the release chooser, Settings → Recording and ripping → Ripping.
      - Suites `ripping` (API, 36 checks), `rippinggui`, the drive card in `layoutshots`.
 
 5. **Ripping on bridges.**

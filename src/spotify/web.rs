@@ -1,4 +1,4 @@
-//! Routes for Settings → Streaming → Spotify and the account login.
+//! Routes for Settings → Streaming and radio → Spotify and the account login.
 //!
 //! - `GET /api/spotify`: the account (no tokens) and where logins are sent back to.
 //! - `PUT /api/spotify`: the client ID of your Spotify developer app (admins).
@@ -68,9 +68,9 @@ pub async fn set_options(State(s): State<AppState>, axum::Extension(who): axum::
 /// The zone's Spotify device, ready in the Spotify app (its Spotify id), or why not.
 fn device_for(s: &AppState, zone: &str) -> Result<(std::sync::Arc<crate::spotify::devices::Device>, String), ApiError> {
     if !s.spotify.account.connected() {
-        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming → Spotify)".into()));
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming and radio → Spotify)".into()));
     }
-    let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| ApiError(StatusCode::CONFLICT, "this zone has no Spotify device: add one for its speaker in Settings → Streaming → Spotify".into()))?;
+    let dev = s.spotify.devices.for_zone(zone).ok_or_else(|| ApiError(StatusCode::CONFLICT, "this zone has no Spotify device: add one for its speaker in Settings → Streaming and radio → Spotify".into()))?;
     let sid = dev.status().spotify_id.ok_or_else(|| ApiError(StatusCode::CONFLICT, format!("{} isn't ready in Spotify yet", dev.conf.name)))?;
     Ok((dev, sid))
 }

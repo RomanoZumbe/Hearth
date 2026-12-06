@@ -60,7 +60,7 @@ Its 2 ms lookahead is the same on every speaker, so grouped speakers stay in ste
 
 ## Your own presets
 
-**Save as preset…** keeps the current curve. **Settings → EQ presets** lists your presets, with
+**Save as preset…** keeps the current curve. **Settings → Playback** lists your presets, with
 the same curve editor: rename, change, delete, or start a new one from a built-in preset.
 Built-in presets can't be changed.
 

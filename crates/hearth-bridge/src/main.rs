@@ -1,5 +1,5 @@
 //! hearth-bridge: offers this machine's sound cards, system sound and audio inputs to a Hearth
-//! server. What is used is set up in Hearth (Settings → Devices); the flags here can only
+//! server. What is used is set up in Hearth (Settings → Speakers); the flags here can only
 //! restrict what this machine offers.
 
 use clap::Parser;

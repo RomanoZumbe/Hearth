@@ -3,7 +3,7 @@
 //! TIDAL exposes its catalog to self-registered apps (client credentials); full-length TIDAL
 //! playback happens on Sonos speakers with their own licensed integration, see
 //! [`crate::zone::ZoneManager::play_streaming`]. Spotify's catalog is read with the account
-//! logged in under Settings → Streaming → Spotify, and Spotify plays through Hearth's own
+//! logged in under Settings → Streaming and radio → Spotify, and Spotify plays through Hearth's own
 //! Spotify Connect devices ([`crate::spotify`]). Internet radio plays through Hearth itself.
 
 pub mod radio;
@@ -315,7 +315,7 @@ impl Services {
     /// An empty secret keeps the stored one, so the UI never needs to read secrets back.
     pub fn configure(&self, service: Service, mut creds: Credentials) -> Result<()> {
         if service == Service::Spotify {
-            bail!("Spotify uses an account login now: enter your app's client ID and connect your account (Settings → Streaming → Spotify)");
+            bail!("Spotify uses an account login now: enter your app's client ID and connect your account (Settings → Streaming and radio → Spotify)");
         }
         creds.client_id = creds.client_id.trim().to_string();
         creds.client_secret = creds.client_secret.trim().to_string();
@@ -353,11 +353,11 @@ impl Services {
         }
         if service == Service::Spotify {
             if !self.spotify.connected() {
-                bail!("Spotify is not connected (Settings → Streaming → Spotify)");
+                bail!("Spotify is not connected (Settings → Streaming and radio → Spotify)");
             }
             return Ok(self.spotify_provider.clone());
         }
-        self.providers.read().get(&service).map(|(_, p)| p.clone()).ok_or_else(|| anyhow!("{} is not set up (Settings → Streaming services)", service.name()))
+        self.providers.read().get(&service).map(|(_, p)| p.clone()).ok_or_else(|| anyhow!("{} is not set up (Settings → Streaming and radio services)", service.name()))
     }
 
     pub fn configured(&self) -> Vec<Service> {

@@ -1,5 +1,5 @@
 //! Spotify catalog via the Web API, with the token of the account logged in under
-//! Settings → Streaming → Spotify (see [`crate::spotify::account`]). The catalog region is the
+//! Settings → Streaming and radio → Spotify (see [`crate::spotify::account`]). The catalog region is the
 //! account's own (`market=from_token`).
 //!
 //! Development-mode apps (2026) get at most 10 search results per page; artist pages page

@@ -34,7 +34,7 @@ A tour of the inside, for the curious and for contributors. For using Hearth, st
   min-RTT sample of the last 30) and play through the same synced local sink. They appear as
   outputs and zones on connect and disappear on disconnect.
 * **Snapcast clients** (`src/snapcast.rs`, written from the Snapcast protocol description only):
-  with `snapcast = true` (or Settings → Devices) Hearth listens on TCP 1704 like a Snapcast
+  with `snapcast = true` (or Settings → Speakers) Hearth listens on TCP 1704 like a Snapcast
   server. Each client becomes an output (`snap:<client ID>`) on Hearth's clock: chunks carry
   their play-at time minus `bufferMs`, clients find the server's clock from Time messages.
   FLAC (24-bit, Hearth's own encoder) or 16-bit PCM; a seek or skip sends a fresh Codec Header
@@ -120,7 +120,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
 - [x] Access key (`access_key`): API, WebSocket, web UI (login screen, HttpOnly cookie) and
       endpoints; `/stream/*` stays open with random ids so renderers can fetch it
 - [x] Accounts (`src/users.rs`, `src/auth.rs`; plan `plan/multiuser.md`): the first admin is
-      created in Settings → Users; then people log in with a password (Argon2id) or switch in
+      created in Settings → Users and roles; then people log in with a password (Argon2id) or switch in
       with a PIN on the home network, guests on the home network are listeners (switchable,
       `guest_networks`), sessions and API tokens are revocable, devices use device tokens or
       the old key
@@ -152,7 +152,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       its own queue entry again; volume via `setvol`. Probed every 30 s, removed after two misses.
       Not sample-synced with other outputs.
 - [x] Group sync (`plan/groupsync.md`, all phases done; real devices not yet tried): Snapcast server (clients as synced
-      outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Devices); Hearth
+      outputs, FLAC or PCM, volume both ways, mDNS announcement, Settings → Speakers); Hearth
       measures where MPD players (`elapsed`, ms) and Sonos/UPnP speakers (`RelTime`, timed at
       the second tick) really are while they play its stream: delay behind Hearth's clock and
       drift, shown in the signal path and at `/api/zones/{id}/sync` (`src/devsync.rs`); in
@@ -201,7 +201,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       mixer) come back to Hearth within a second. Per card it can be switched back to
       software volume (`PUT /api/bridges/{id|server}/devices/{dev}` `{device_volume}`); cards
       without a control (HDMI, many USB DACs) use software volume.
-- [x] Settings → Devices for bridges: "This server" (its cards with volume source and its
+- [x] Settings → Speakers for bridges: "This server" (its cards with volume source and its
       audio inputs) and one section per bridge (status, rename, forget when offline, cards
       on/off with name, format and volume source, inputs on/off). Any output can be renamed
       (`PUT /api/outputs/{id}/name`); the name is used everywhere (zones, signal path).
@@ -213,7 +213,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
 - [x] Audio inputs (`inputs`, `src/inputs.rs`, capture in `crates/hearth-core/src/input.rs`):
       line in, microphones and USB ADCs of the server as live inputs, captured at the device's
       native rate (direct `hw:` devices: the highest rate up to 192 kHz) and bit depth. Each
-      input is off until switched on in Settings → Devices (names can be changed there), is
+      input is off until switched on in Settings → Speakers (names can be changed there), is
       recorded only while a zone plays it, and shows a recording dot meanwhile. No feedback
       block (a turntable on the server's ADC may play through its DAC). Drift correction for
       every live input: the lowest arrival lateness over a few seconds shows the source's clock,
@@ -247,7 +247,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       `hearth-endpoint --device virtual`: silent device paced like a sound card, for tests.
 - [x] Sync fine-tuning per speaker (−500…+2000 ms, positive = it sounded late), added to the
       calibrated delay for lining up groups; a speaker tuned by ear counts as lined up. Clock
-      button in Settings → Devices and in the zone panel for grouped zones, applied live;
+      button in Settings → Speakers and in the zone panel for grouped zones, applied live;
       resyncs caused by tuning aren't counted as dropouts; shown in the signal path.
 - [x] Wave bar per place (plan in `plan/wavebar.md`, phase 1): Now Playing and the player bar
       each have their own source (waveform, live wave, plain), saved in the appearance profile
@@ -282,7 +282,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       browser-only zones get `browser_buffer_ms` (3 s) of audio ahead. Player
       (`web/endpoint.js`): clock sync over the WebSocket, Web Audio buffers scheduled back to
       back at their play time, drift corrected by ±0.05 % playback rate, hard correction above
-      20 ms, status reports. Settings → This Browser: switch (selects its zone), name (others
+      20 ms, status reports. Settings → This device: switch (selects its zone), name (others
       see it, duplicates numbered), click banner, "waiting for a click" on other devices, one
       playing tab per browser, OS media controls. HTTPS (`https_listen`, own or self-signed
       certificate, see above); on https the browser gets FLAC (WebCodecs; half the traffic).
@@ -308,7 +308,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
       Albums carry their tracks' genres. Renaming, moving, merging and deleting a genre tag is
       remembered through aliases, so rescans and lookups respect it; removing a genre tag from
       one item records an exclusion. Tags view (sections and filters per category), tag pages
-      (play a tag), Settings → Tags (categories and tags), tag editor on every
+      (play a tag), Settings → Tags and genres (categories and tags), tag editor on every
       album/track/playlist.
 - [x] Advanced search (`src/library/query.rs`, `/api/query`): words plus fields (title, artist,
       album, path, tag, every tag category by name, year, format, rate, bits, duration,
@@ -348,7 +348,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
 - [x] Artwork: covers from the Cover Art Archive and artist pictures from Wikimedia Commons
       (via MusicBrainz/Wikidata), stored in the database. Local art wins; exact-match only;
       wrong images can be removed. Compilations without album-artist tags are merged.
-- [x] Device volume ranges (Settings → Devices): sliders stay 0–100 everywhere, 1–100 map onto
+- [x] Device volume ranges (Settings → Speakers): sliders stay 0–100 everywhere, 1–100 map onto
       the device's min..max (0 is always silent). Stored per output; a device above the new
       maximum is turned down at once; device-reported levels are mapped back.
 - [x] Zone panel in the player bar: every zone with volume, mute and per-speaker volume; group

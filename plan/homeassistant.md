@@ -177,7 +177,7 @@ picking it up now.
      an app (`DELETE /api/linked/{id}`). The token is a session of kind `link`, acting as that
      person with their role and zone limits. At most 10 requests wait, 3 per address. A
      `links_changed` event toasts admins wherever they are.
-   - **Where (your call, conservative):** Linked apps sits in **Settings → Users** next to
+   - **Where (your call, conservative):** Linked apps sits in **Settings → Users and roles** next to
      devices and permissions, because only admins approve links. The plan said Settings →
      Account.
    - **Only with users:** a server without users has no link requests (409): it's open, or the

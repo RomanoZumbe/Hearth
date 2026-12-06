@@ -2,7 +2,7 @@
 // page an input gets a record button; recording shows a REC badge with the running time
 // (and the tracks so far), the draft shows live in Review; a zone playing the input shows the
 // badge in the player bar and on Now Playing; clicking it stops, the recording is cut and waits
-// in Review. Settings → Import has the recording limits. Listeners have no record button. The
+// in Review. Settings → Recording and ripping has the recording limits. Listeners have no record button. The
 // input plays a generated WAV (never to a speaker; the zone is a virtual output).
 import "./lib.mjs";
 
@@ -52,7 +52,7 @@ check("…Review lists it as ready", /2 tracks/.test(text($(".rv-card"))) && /Re
 await go("#/settings/import"); await sleep(700);
 const box = $("#recording-settings");
 const [sil, max] = box ? [...box.querySelectorAll("input")] : [];
-check("Settings → Import: the recording limits (10 minutes, 4 hours)", sil?.value === "10" && max?.value === "4");
+check("Settings → Recording and ripping: the recording limits (10 minutes, 4 hours)", sil?.value === "10" && max?.value === "4");
 sil.value = "5"; max.value = "2";
 [...box.querySelectorAll("button")].find((b) => text(b) === "Save").click();
 check("…saved", await until(async () => { const r = (await call("/settings/recording")).json; return r.silence_stop_s === 300 && r.max_s === 7200; }));

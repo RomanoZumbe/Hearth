@@ -34,9 +34,9 @@ Hearth can browse the TIDAL and Spotify catalogues next to your own library:
 
 ### Setting up
 
-Settings → Streaming. Each service needs an app of your own in its developer dashboard:
+Settings → Streaming and radio. Each service needs an app of your own in its developer dashboard:
 
-![Settings → Streaming](images/settings-streaming.png)
+![Settings → Streaming and radio](images/settings-streaming.png)
 
 - **TIDAL:** create an app at [developer.tidal.com](https://developer.tidal.com) and copy its
   Client ID and Client Secret. Pick the **country** of the catalogue and press **Connect**.
@@ -44,7 +44,7 @@ Settings → Streaming. Each service needs an app of your own in its developer d
 - **Spotify:** you need Spotify Premium and a free app of your own (up to 5 Spotify users):
   1. Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard),
      with the Web API and the Web Playback SDK.
-  2. Add the **Redirect URI** that Settings → Streaming → Spotify shows (it ends in
+  2. Add the **Redirect URI** that Settings → Streaming and radio → Spotify shows (it ends in
      `/api/spotify/callback`). Spotify only accepts https addresses there, or
      `http://127.0.0.1`, so open Hearth over https (`https_listen` in `hearth.toml`) to do this.
   3. Copy the app's **Client ID** into Hearth. No secret is needed.
@@ -55,7 +55,7 @@ Settings → Streaming. Each service needs an app of your own in its developer d
 
 ### Speakers in the Spotify app
 
-Under **Speakers in the Spotify app** (Settings → Streaming → Spotify), switch on the zones
+Under **Speakers in the Spotify app** (Settings → Streaming and radio → Spotify), switch on the zones
 that should appear in the Spotify app and give each a name. Each one runs Spotify's own player
 in a hidden browser on the server (150–250 MB of memory each; on a Raspberry Pi 3, pick one).
 
@@ -85,7 +85,7 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
   saved albums; **Move here** moves what Spotify plays elsewhere (your phone) to the current
   zone. A zone without a device says how to add one.
 
-## Other keys in Settings → Streaming
+## Keys in Settings → Metadata and recognition
 
 | Key | What for |
 |---|---|

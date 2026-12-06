@@ -1,5 +1,5 @@
 // UI test "tagsgui": genre tags, tag editor on albums/tracks/playlists, Tags view, tag page,
-// Settings → Tags (rename, colour, delete), search (run via tests/run.sh).
+// Settings → Tags and genres (rename, colour, delete), search (run via tests/run.sh).
 import "./lib.mjs";
 
 w.prompt = (_msg, def) => (w.__nextPrompt !== undefined ? w.__nextPrompt : def);
@@ -70,7 +70,7 @@ await type($(".popover .rename-input"), "sun");
 w.document.querySelector(".backdrop").click(); await sleep(200);
 check("playlist tagged", chips($(".tag-line")).includes("Sunday morning"));
 
-// Settings → Tags: colour, rename, delete
+// Settings → Tags and genres: colour, rename, delete
 await go("#/settings/tags"); await sleep(700);
 const tagRows = () => [...$$(".tag-admin-row")].filter((r) => r.querySelector(".tchip"));
 check("tags settings tab", text($(".tabs a.active")) === "Tags and genres" && tagRows().length === 3, tagRows().length);

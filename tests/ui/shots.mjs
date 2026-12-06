@@ -697,7 +697,7 @@ const peopleProbe = `() => { ${H}
 }`;
 for (const [w, hgt] of [[1280, 900], [390, 844]]) {
   m = await page(`users-setup-${w}`, `${BASE}/#/settings/users`, w, hgt, peopleProbe, 2500);
-  check(`Settings → Users before any user (${w}px): the setup form, nothing wider than the screen`, m && m.forms === 1 && !m.hscroll && m.maxR <= m.vw + 1 && !m.user, m);
+  check(`Settings → Users and roles before any user (${w}px): the setup form, nothing wider than the screen`, m && m.forms === 1 && !m.hscroll && m.maxR <= m.vw + 1 && !m.user, m);
 }
 const setup = await fetch(`${BASE}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Anna Example", password: "shots-pass-1", pin: "1357" }) });
 const sess = (setup.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).find((c) => c.startsWith("hearth_session="));
@@ -707,7 +707,7 @@ await asAdmin("/users", { name: "Lisa with a rather long name", role: "listener"
 await asAdmin("/devices", { label: "Kitchen Pi" });
 for (const [w, hgt] of [[1280, 900], [390, 844]]) {
   m = await page(`users-admin-${w}`, `${BASE}/#/settings/users`, w, hgt, peopleProbe, 2800, { cookie: sess });
-  check(`Settings → Users as admin (${w}px): people and devices fit the screen`, m && m.rows.length >= 5 && !m.hscroll && m.maxR <= m.vw + 1, m);
+  check(`Settings → Users and roles as admin (${w}px): people and devices fit the screen`, m && m.rows.length >= 5 && !m.hscroll && m.maxR <= m.vw + 1, m);
   check(`…the person in the top bar, beside the search box, not over it (${w}px)`, m?.user && m.search && m.user.l >= m.search.r - 1 && m.user.r <= m.vw + 1, m);
   m = await page(`account-${w}`, `${BASE}/#/settings/account`, w, hgt, peopleProbe, 2500, { cookie: sess });
   check(`Settings → Account (${w}px): fits the screen`, m && m.rows.length >= 2 && !m.hscroll && m.maxR <= m.vw + 1, m);

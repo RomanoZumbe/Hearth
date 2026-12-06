@@ -24,7 +24,7 @@ function snippet(client, url, token) {
         },
       }, null, 2) + (token ? `\n\n# save the token in /path/to/hearth-token.txt (only you should read it):\n${token}` : "");
     case "home-assistant":
-      return `Settings → Devices & services → Add integration → "Model Context Protocol"\nServer URL: ${url}${token ? `?key=${token}\n\n(Home Assistant's MCP client can't send headers; the token rides in the address, so keep it to your home network.)` : ""}\n\nThen pick an AI conversation agent for Assist and let it use the Hearth tools.`;
+      return `Settings → Speakers & services → Add integration → "Model Context Protocol"\nServer URL: ${url}${token ? `?key=${token}\n\n(Home Assistant's MCP client can't send headers; the token rides in the address, so keep it to your home network.)` : ""}\n\nThen pick an AI conversation agent for Assist and let it use the Hearth tools.`;
     default:
       return `MCP Streamable HTTP endpoint: ${url}${token ? `\nHeader: Authorization: ${auth}` : ""}`;
   }

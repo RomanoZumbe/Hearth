@@ -18,7 +18,7 @@ The integration lives in this repository (`custom_components/hearth/`) and insta
    `https://github.com/RomanoZumbe/Hearth` with the category **Integration**.
 2. Install **Hearth** and restart Home Assistant.
 3. Home Assistant finds Hearth by itself on the network (Hearth announces itself over mDNS,
-   see `mdns_announce` in [configuration](configuration.md)): Settings → Devices & services
+   see `mdns_announce` in [configuration](configuration.md)): Settings → Speakers & services
    shows **Hearth discovered**. Otherwise add it by hand with **Add integration → Hearth** and
    Hearth's address (e.g. `http://192.168.1.10:9330`).
 
@@ -29,13 +29,13 @@ folder and restart. Tested with Home Assistant 2026.10.
 
 ## Linking
 
-![A linked app waiting for approval (Settings → Users)](images/settings-linked-apps.png)
+![A linked app waiting for approval (Settings → Users and roles)](images/settings-linked-apps.png)
 
 
 How Home Assistant logs in depends on how Hearth is set up:
 
 - **With user accounts:** choose **Link**. Home Assistant asks Hearth for access and shows a
-  six-digit code. In Hearth, an admin gets a notice; open **Settings → Users → Linked apps**,
+  six-digit code. In Hearth, an admin gets a notice; open **Settings → Users and roles → Linked apps**,
   check that the code matches and choose who Home Assistant acts as. It then has that
   person's rights and zone limits. You can also paste an API token from Settings → Account
   instead.
@@ -150,7 +150,7 @@ How they play:
   `volume_set` and `volume_mute`, and changes made in Home Assistant (another app, a remote)
   show up in Hearth.
 - Like MPD and UPnP players, they buffer on their own, so they aren't sample-synced with
-  Hearth's own speakers. Calibrate them with the phone (Settings → Devices) to line them up in
+  Hearth's own speakers. Calibrate them with the phone (Settings → Speakers) to line them up in
   groups; where the player reports its position, Hearth measures the rest.
 - When another app takes a player over (it starts playing something else, or is switched
   off), Hearth lets go: the speaker leaves its zone instead of a false "playing", and Hearth

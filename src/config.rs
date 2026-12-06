@@ -61,7 +61,7 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub capture: bool,
     /// Offer this machine's audio inputs (line in, microphone, USB ADC) as live inputs. Each
-    /// one still has to be switched on once in Settings → Devices; it is only recorded while
+    /// one still has to be switched on once in Settings → Speakers; it is only recorded while
     /// a zone plays it.
     #[serde(default = "default_true")]
     pub inputs: bool,
@@ -86,7 +86,7 @@ pub struct Config {
     #[serde(default)]
     pub mpd_hosts: Vec<String>,
     /// Run a Snapcast-compatible server so Snapcast clients (snapclient) become outputs.
-    /// Settings → Devices can switch it on or off later; that choice is saved and wins.
+    /// Settings → Speakers can switch it on or off later; that choice is saved and wins.
     #[serde(default)]
     pub snapcast: bool,
     /// TCP port for Snapcast clients.
@@ -141,7 +141,7 @@ pub struct Config {
     pub bridge_builds: PathBuf,
     /// Look for new Hearth versions once a day (the GitHub releases API; nothing else is sent)
     /// and take this version's bridge builds from its release. False: no such request at all,
-    /// and it can't be switched on in Settings → About.
+    /// and it can't be switched on in Settings → About and updates.
     #[serde(default = "default_true")]
     pub update_check: bool,
     /// Where releases are asked for (a GitHub API repository address).
@@ -171,7 +171,7 @@ pub struct Config {
     /// Number of simulated outputs (real-time paced, discard audio). Useful for testing zones.
     #[serde(default)]
     pub null_outputs: u32,
-    /// How the hidden browser of each Spotify device is started (Settings → Streaming →
+    /// How the hidden browser of each Spotify device is started (Settings → Streaming and radio →
     /// Spotify), run with `sh -c`. Placeholders: `{url}` the device's player page, `{profile}`
     /// a folder for the browser's profile, `{sink}` its audio sink, `{alsa}` its ALSA loopback
     /// device (with `spotify_audio = "alsa-loopback"`). Unset: Chromium headless, from the PATH.
@@ -360,7 +360,7 @@ pub const DEFAULT_DATA_DIR: &str = "data";
 pub const ENV_VARS: &[(&str, &str)] = &[
     ("HEARTH_CONFIG", "the config file (default: hearth.toml here, else $HEARTH_DATA/hearth.toml; none is fine)"),
     ("HEARTH_DATA", "the data folder: database, caches, certificates, plugin data (default: ./data without a config file)"),
-    ("HEARTH_MUSIC", "music folders, separated by ':' (';' on Windows; more can be added in Settings → Library)"),
+    ("HEARTH_MUSIC", "music folders, separated by ':' (';' on Windows; more can be added in Settings → Music folders)"),
     ("HEARTH_PORT", "the web app's port (default 9330)"),
     ("HEARTH_NAME", "the server's name"),
     ("HEARTH_PLUGINS", "the plugins folder"),

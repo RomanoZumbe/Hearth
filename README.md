@@ -115,14 +115,14 @@ archives, the Windows installer, the Pi image, the Android app and the Home Assi
   sudo ./install.sh --bridge --bridge-args "--name Kitchen"
   ```
 
-  Then switch its sound cards on in Settings → Devices ([bridges](docs/bridges.md)).
+  Then switch its sound cards on in Settings → Speakers ([bridges](docs/bridges.md)).
 - **A Raspberry Pi 3/4/5:** flash `hearth-pi-<version>-arm64.img.xz` from the releases page,
   and set the name (and optionally the DAC, screen and buttons) in `hearth.txt` on the card
   ([Pi image](docs/pi-image.md)).
 - **An Android phone:** install the APK from the releases page for media controls, the phone
   as a speaker and sharing its audio ([Android app](docs/android.md)).
 - **Home Assistant:** install the integration through HACS ([Home Assistant](docs/home-assistant.md)).
-- **Any browser:** Settings → This Browser → *Use this browser as a speaker*.
+- **Any browser:** Settings → This device → *Use this browser as a speaker*.
 
 ## Using it
 

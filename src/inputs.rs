@@ -1,6 +1,6 @@
 //! The server's own audio inputs (line in, microphone, USB ADC) as live inputs.
 //!
-//! Every input the machine has is listed in Settings → Devices, but it only becomes a live
+//! Every input the machine has is listed in Settings → Speakers, but it only becomes a live
 //! input once switched on there (a microphone could otherwise be recorded from anywhere on the
 //! network). Even then it's recorded only while a zone plays it. The choice and custom names
 //! are kept in the settings table (`inputs` key). Inputs come and go with the device watcher.

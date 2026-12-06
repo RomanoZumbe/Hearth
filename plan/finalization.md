@@ -173,7 +173,7 @@ Plans built after this one was written append their checks here, and phase 1 fol
     re-analysis of older versions;
   - `analysis`, `analysisgui`, `query`, `searchgui` unchanged.
 - **Manual (you):**
-  - after the background re-analysis (Settings → Library → Sound analysis shows "All … tracks
+  - after the background re-analysis (Settings → Music folders → Sound analysis shows "All … tracks
     analysed"), open track details for 5–10 tracks whose tempo and key you know: are BPM and
     key right? Note any half/double tempo errors.
   - **Searches:** try `mood:calm`, `mood:energetic`, `mood:party`, `mood:melancholic` and
@@ -404,7 +404,7 @@ mode, the native CD reader, the MSI).
     `HEARTH_MUSIC=D:\Music;\\nas\music`;
   - shared mode: every playback device listed with its name; plugging a USB DAC in and out
     shows within seconds; the signal path says "Windows mixer";
-  - exclusive mode (Settings → Devices → Exclusive (bit-perfect)): 44.1/16, 96/24 and 192/24
+  - exclusive mode (Settings → Speakers → Exclusive (bit-perfect)): 44.1/16, 96/24 and 192/24
     files reach the DAC at their rate (the DAC's display); a rate the DAC lacks plays at the
     nearest one; another app can't play on the DAC meanwhile; after the zone stops, the other
     app plays again; sync against a second zone (a Sonos or another card) holds; the same for a
@@ -433,15 +433,15 @@ builds from the server's release).
     archive's update steps; switched off in the app, no notice and no request; admins only; a
     pre-release install is offered a newer release candidate with Docker's steps.
   - Unit tests in `update::tests` (pre-release rules, steps per install type, the tar reader).
-  - `setupgui`: Settings → About's update card says the check is off in the config.
+  - `setupgui`: Settings → About and updates's update card says the check is off in the config.
   - `bridgeupdate`, `bridgeupdatearm64`, `setup` unchanged; every suite runs with
     `HEARTH_UPDATE_CHECK=false`.
 - **Manual (yours):**
-  - [ ] On your server (a dev build, so pre-releases count): Settings → About → **Check now**
+  - [ ] On your server (a dev build, so pre-releases count): Settings → About and updates → **Check now**
     shows the newest release from GitHub (or "up to date"), with notes and the steps for how
     you installed it.
   - [ ] Untick the daily check, restart, and check nothing is asked (no "update check" lines in
     the log); tick it again.
   - [ ] On a Docker or release-archive install of a published release: after the first check,
-    Settings → About shows the bridge builds as ready, and Settings → Devices offers an older
+    Settings → About and updates shows the bridge builds as ready, and Settings → Speakers offers an older
     Pi bridge the update; update it and watch it come back on the new version.

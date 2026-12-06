@@ -1,4 +1,4 @@
-// UI test "zonelimitsgui" (multi-user phase 7): Settings → Users → Zone limits (adding a limit,
+// UI test "zonelimitsgui" (multi-user phase 7): Settings → Users and roles → Zone limits (adding a limit,
 // changing it, removing it), and what a listener sees: a speaker they may only look at (the
 // player bar dimmed, "View only"), the highest volume (the slider stops there), quiet hours
 // (no playing: play dimmed, the hint says until when; pausing still works).
@@ -47,7 +47,7 @@ await login("Admin", "admin-pass-1");
 // ---- the editor
 await go("#/settings/users"); await sleep(900);
 const box = () => $(".zone-limits");
-check("Settings → Users → Zone limits: none yet", !!box() && /No limits/.test(text(box())));
+check("Settings → Users and roles → Zone limits: none yet", !!box() && /No limits/.test(text(box())));
 box().querySelector('[data-action="add-rule"]').click();
 check("adding a limit saves a rule for listeners on a speaker", await until(async () => { const r = await rules(); return r.length === 1 && r[0].who === "role:listener" && outs.some((o) => o.id === r[0].output) && r[0].control === true; }));
 await until(() => !!box().querySelector("tbody tr"));

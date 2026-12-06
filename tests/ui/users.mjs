@@ -1,4 +1,4 @@
-// UI test "usersgui" (multi-user phase 1): creating the first admin in Settings → Users, the
+// UI test "usersgui" (multi-user phase 1): creating the first admin in Settings → Users and roles, the
 // person in the top bar and their menu, adding people, roles, passwords, device tokens, guests,
 // Settings → Account (colour, logins, API tokens), switching person with a PIN, logging out, the
 // login page (wrong and right password, "Continue as guest"). jsdom can't reload: after a login
@@ -34,7 +34,7 @@ w.confirm = () => true;
 await import(fileUrl(`${WEB}/app.js`));
 await sleep(1200);
 
-// ---- before any user: open; Settings → Users offers to create the admin
+// ---- before any user: open; Settings → Users and roles offers to create the admin
 check("open server: no person in the top bar", $("#user-btn").hidden === true);
 await go("#/settings/users"); await sleep(300);
 check("Settings has Users and roles (no Account tab yet)", tabs().includes("Users and roles") && !tabs().includes("Account"), tabs().join());
@@ -53,7 +53,7 @@ check("the person in the top bar: avatar with initials and name", !$("#user-btn"
 await go("#/settings/users"); await sleep(600);
 check("Settings: Account and Users", tabs().includes("Account") && tabs().includes("Users and roles"), tabs().join());
 
-// ---- Settings → Users: guests, people, devices
+// ---- Settings → Users and roles: guests, people, devices
 check("guests can listen (on by default), the home network named", $(".users-settings input[type=checkbox]").checked && /Home network: .*192\.168\.0\.0\/16/.test(text($(".users-settings"))));
 check("people: Anna (you)", await until(() => $$(".people-list [data-user]").length === 1 && /Anna \(you\)/.test(text($(".people-list")))));
 const af = $(".add-person");

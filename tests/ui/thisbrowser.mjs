@@ -1,4 +1,4 @@
-// UI test "thisbrowsergui": Settings → This Browser with a fake (silent) AudioContext: switching
+// UI test "thisbrowsergui": Settings → This device with a fake (silent) AudioContext: switching
 // on creates and selects the zone, the click banner, renaming, "This Browser" labels, switching
 // off, and the Android app note.
 import "./lib.mjs";

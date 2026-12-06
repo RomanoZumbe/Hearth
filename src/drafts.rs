@@ -354,7 +354,7 @@ pub fn music_dir(lib: &Library, s: &ImportSettings) -> Result<PathBuf> {
         .or_else(|| dirs.iter().find(|m| writable(m)))
         .or_else(|| dirs.first())
         .cloned()
-        .ok_or_else(|| anyhow!("there is no music folder to import into (add one in Settings → Library)"))
+        .ok_or_else(|| anyhow!("there is no music folder to import into (add one in Settings → Music folders)"))
 }
 
 /// A name that is safe as one file or folder name on any file system.

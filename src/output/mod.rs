@@ -43,7 +43,7 @@ pub struct Output {
     pub id: String,
     /// The name the device or its connection gives (shown next to a custom name).
     device_name: parking_lot::RwLock<String>,
-    /// Name shown everywhere: a custom name (Settings → Devices) or `device_name`.
+    /// Name shown everywhere: a custom name (Settings → Speakers) or `device_name`.
     name: parking_lot::RwLock<String>,
     pub kind: OutputKind,
     /// Manufacturer/model, when the device reports one.

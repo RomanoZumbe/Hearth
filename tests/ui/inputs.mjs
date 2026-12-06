@@ -1,5 +1,5 @@
 // UI test "inputsgui": this server's audio inputs (virtual devices from HEARTH_FAKE_DEVICES).
-// Settings → Devices lists them switched off, with their format; switching one on makes it a
+// Settings → Speakers lists them switched off, with their format; switching one on makes it a
 // live input under Radio with a microphone icon and its quality; a recording dot shows while a
 // zone plays it and goes away after; rename; changes made elsewhere arrive live.
 import "./lib.mjs";
@@ -17,7 +17,7 @@ const row = (id) => $(`.input-settings .device-row[data-input="${id}"]`);
 const liveRow = (id) => $(`.live-inputs li[data-input="${id}"]`);
 
 await go("#/settings/devices");
-check("Audio inputs group in Settings → Devices", await until(() => !!row("in:virtual-in-1")), text($(".tab-body")).slice(0, 200));
+check("Audio inputs group in Settings → Speakers", await until(() => !!row("in:virtual-in-1")), text($(".tab-body")).slice(0, 200));
 check("…switched off at first", !row("in:virtual-in-1").querySelector('input[type="checkbox"]').checked && row("in:virtual-in-1").classList.contains("off"));
 check("…with the native format", text(row("in:virtual-in-1")).includes("96 kHz · 24-bit"), text(row("in:virtual-in-1")));
 check("…and a mono mic", text(row("in:virtual-in-2")).includes("48 kHz · 16-bit · mono"), text(row("in:virtual-in-2")));

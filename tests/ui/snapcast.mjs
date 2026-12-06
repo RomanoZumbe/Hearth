@@ -1,4 +1,4 @@
-// UI test "snapcastgui": Settings → Devices, the Snapcast section (group sync plan, phase 1).
+// UI test "snapcastgui": Settings → Speakers, the Snapcast section (group sync plan, phase 1).
 // Server state and port, connected clients as speakers (address and version), switching the
 // server off and on, a port that is taken. A minimal client (Hello and Time) is written here.
 import "./lib.mjs";
@@ -31,7 +31,7 @@ await sleep(1200);
 await go("#/settings/devices"); await sleep(800);
 const section = () => $(".snapcast-settings");
 const serverRow = () => section()?.querySelector('[data-snapcast="server"]');
-check("Snapcast section in Settings → Devices", !!section() && text(section()).includes("Snapcast clients"));
+check("Snapcast section in Settings → Speakers", !!section() && text(section()).includes("Snapcast clients"));
 check("…server row: running on its port, no clients", await until(() => text(serverRow()).includes(`Running on port ${PORT}`) && text(serverRow()).includes("0 clients")), text(serverRow()));
 check("…port field and switch", section().querySelector('input[aria-label="Snapcast port"]').value === String(PORT) && section().querySelector('input[aria-label="Snapcast server"]').checked);
 // the announcement stays off in tests (a real client on the network must never find a test server)

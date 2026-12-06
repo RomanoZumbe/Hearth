@@ -44,7 +44,7 @@ query language: fields, comparisons, `AND`/`OR`/`NOT` and parentheses. The resul
 | `is:tagged` / `is:untagged` | Tracks (or their albums) with or without any tag |
 
 Tempo, energy, danceability, key and moods come from Hearth's own audio analysis, which runs in
-the background (Settings → Library shows how far it has got). Moods are relative to your
+the background (Settings → Music folders shows how far it has got). Moods are relative to your
 library: "energetic" is the energetic end of *your* music, so a library of quiet jazz has one
 too. Tracks the analysis hasn't reached yet don't match these fields.
 
