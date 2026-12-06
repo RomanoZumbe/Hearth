@@ -1958,3 +1958,24 @@ html.np-expanded .np-viz { padding: 0; }
 .pair-level-val { text-align: right; font-variant-numeric: tabular-nums; }
 .pair-level-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 @media (max-width: 760px) { .pair-levels { padding-left: 12px; } .pair-level { grid-template-columns: 1fr 48px; } .pair-level > span:first-child { grid-column: 1 / -1; } }
+
+/* Settings in groups (settings plan): a sidebar with search on wide screens; on phones the list,
+   and a page on its own with a way back */
+.settings-wrap { display: grid; grid-template-columns: minmax(190px, 230px) minmax(0, 1fr); gap: calc(28px * var(--space)); align-items: start; }
+.tabs.settings-nav { display: block; border-bottom: 0; margin: 0; overflow: visible; position: sticky; top: 0; }
+.settings-search { width: 100%; box-sizing: border-box; margin-bottom: 12px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-raised, transparent); color: var(--text); font: inherit; }
+.settings-group-nav { display: flex; flex-direction: column; margin-bottom: 14px; }
+.settings-group-title { font-size: calc(11px * var(--font-scale)); text-transform: uppercase; letter-spacing: .06em; color: var(--text-3, var(--text-2)); font-weight: 700; padding: 0 10px 4px; }
+.tabs.settings-nav a { padding: calc(6px * var(--space)) 10px; border-bottom: 0; border-left: 2px solid transparent; margin: 0; border-radius: 0 6px 6px 0; white-space: normal; }
+.tabs.settings-nav a.active { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.settings-page-head { display: flex; align-items: center; gap: 12px; margin: -4px 0 16px; }
+.settings-page-title { margin: 0; font-size: calc(20px * var(--font-scale)); }
+.settings-back { display: none; align-items: center; gap: 4px; color: var(--text-2); text-decoration: none; font-weight: 600; }
+.settings-back svg { transform: rotate(90deg); width: 16px; height: 16px; }
+@media (max-width: 760px) {
+  .settings-wrap { grid-template-columns: minmax(0, 1fr); }
+  .settings-wrap:not(.settings-list-only) > .settings-nav { display: none; }
+  .settings-back { display: inline-flex; }
+  .settings-page-head { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .tabs.settings-nav a { padding: 12px 10px; border-bottom: 1px solid var(--line); border-left: 0; border-radius: 0; }
+}

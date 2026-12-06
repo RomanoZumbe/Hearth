@@ -73,7 +73,7 @@ check("playlist tagged", chips($(".tag-line")).includes("Sunday morning"));
 // Settings → Tags: colour, rename, delete
 await go("#/settings/tags"); await sleep(700);
 const tagRows = () => [...$$(".tag-admin-row")].filter((r) => r.querySelector(".tchip"));
-check("tags settings tab", text($(".tabs a.active")) === "Tags" && tagRows().length === 3, tagRows().length);
+check("tags settings tab", text($(".tabs a.active")) === "Tags and genres" && tagRows().length === 3, tagRows().length);
 check("categories listed", [...$$(".tag-admin-row .cat-name")].map(text).join() === "Genre,Other");
 const row = () => tagRows().find((r) => text(r).includes("Sunday") || text(r).includes("Lazy"));
 btn(row(), "Edit").click(); await sleep(500);

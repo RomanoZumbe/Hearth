@@ -63,7 +63,7 @@ const own = (i) => qItems[i]?.added_by_name === "Leo";
 check("the queue: grips and remove only on what he queued, no Clear", $$(".queue-list li").every((li, i) => !!li.querySelector(".drag-handle") === own(i) && !!li.querySelector("[title='Remove']") === own(i))
   && qItems.some((q) => q.added_by_name === "Leo") && ![...$$(".view-head button")].some((b) => text(b) === "Clear"));
 await go("#/settings"); await sleep(500);
-check("Settings: only what a listener may use", tabs().join() === "This Browser,About,Account", tabs().join());
+check("Settings: only what a listener may use", tabs().join() === "Account,This browser,About and updates", tabs().join());
 
 // ---- an admin
 await login("Admin", "admin-pass-1");

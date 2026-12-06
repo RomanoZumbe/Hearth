@@ -1,0 +1,64 @@
+// UI test "settingsnavgui" (settings plan, phase 1): Settings in groups with a search. The groups
+// in order; a page opens with its name as the title; the search finds pages by name and by the
+// words they're found by (Enter opens the first); every section title of every page is findable
+// through its page's own words (SETTINGS_GROUPS in web/app.js); on a phone, the list of pages
+// first, then a page on its own with a way back.
+import "./lib.mjs";
+import { readFileSync } from "node:fs";
+
+// the words each page is found by, as web/app.js has them
+const src = readFileSync(`${WEB}/app.js`, "utf8");
+const block = src.slice(src.indexOf("const SETTINGS_GROUPS = ["), src.indexOf("];\n/// Plugin pages that belong"));
+const WORDS = new Map([...block.matchAll(/\["([a-z]+)", "([^"]+)", "([^"]*)"\]/g)].map((m) => [m[1], `${m[2]} ${m[3]}`.toLowerCase()]));
+
+await import(`${WEB}/app.js`);
+await sleep(1500);
+await go("#/settings"); await sleep(600);
+const groupTitles = () => $$(".settings-group-title").map(text);
+check("Settings in six groups, in order", groupTitles().join() === "You,Speakers,Listening,Library,Home and add-ons,Household", groupTitles().join());
+check("…the first page opens, its name as the title", text($(".tabs a.active")) === "Appearance" && text($(".settings-page-title")) === "Appearance" && !!$("#themes"), text($(".settings-page-title")));
+const pages = $$(".settings-nav a[data-page]").map((a) => a.dataset.page);
+check("…every page has its words", pages.every((id) => WORDS.has(id)), pages.filter((id) => !WORDS.has(id)));
+
+// the search
+const search = () => $(".settings-search");
+const find = async (q) => { search().value = q; search().dispatchEvent(new w.Event("input")); await sleep(50); return $$(".settings-results a[data-page]").map((a) => a.dataset.page); };
+check("search: ReplayGain finds Playback", (await find("replaygain")).join() === "playback", await find("replaygain"));
+check("…by a page's name, with its group", (await find("zones")).includes("zones") && /Speakers/.test(text($('.settings-results a[data-page="zones"]'))));
+check("…several words: all of them", (await find("naming pattern")).join() === "import", await find("naming pattern"));
+check("…nothing", (await find("xyzzy")).length === 0 && /Nothing found/.test(text($(".settings-groups"))));
+await find("replaygain");
+search().dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" }));
+const opened = async () => { for (let i = 0; i < 30; i++) { if (w.location.hash === "#/settings/playback" && text($(".settings-page-title")) === "Playback") return true; await sleep(100); } return false; };
+check("…Enter opens the first", await opened(), w.location.hash);
+await find("");
+
+// every section title is findable through its page's own words
+const missing = [];
+for (const id of pages) {
+  await go(`#/settings/${id}`); await sleep(700);
+  // text with a space between elements ("TIDAL" + "not set up" isn't one word)
+  const spaced = (el) => { const parts = []; const walk = (n) => { if (n.nodeType === 3) parts.push(n.nodeValue); else n.childNodes.forEach(walk); }; walk(el); return parts.join(" ").replace(/\s+/g, " ").trim(); };
+  const titles = $$(".tab-body .section-title, .tab-body h3").map(spaced).filter(Boolean);
+  for (const t of titles) {
+    const words = t.toLowerCase().match(/[a-z0-9]{4,}/g) || [];
+    if (words.length && !words.some((x) => WORDS.get(id).includes(x))) missing.push(`${id}: ${t}`);
+  }
+}
+check("every section title is findable through its page's words", missing.length === 0, missing.join(" | "));
+
+// old addresses
+await go("#/settings/devices"); await sleep(400);
+check("old addresses still open their page (#/settings/devices → Speakers)", text($(".settings-page-title")) === "Speakers");
+
+// a phone: the list first, then a page with a way back
+w.matchMedia = (q) => ({ matches: /max-width: 760px/.test(q), addEventListener() {}, removeEventListener() {} });
+await go("#/settings"); await sleep(500);
+check("phone: the list of pages, no page yet", !!$(".settings-list-only") && !$(".tab-body") && $$(".settings-nav a[data-page]").length === pages.length);
+$('.settings-nav a[data-page="playback"]').click(); await sleep(500);
+check("…a page opens on its own, with a way back", text($(".settings-page-title")) === "Playback" && $(".settings-back")?.getAttribute("href") === "#/settings", text($(".settings-page-head")));
+delete w.matchMedia;
+
+check("no JS errors", errors.filter((e) => !/getContext|Not implemented/.test(e)).length === 0, errors.join(" | "));
+console.log(JSON.stringify({ failures }));
+process.exit(0);

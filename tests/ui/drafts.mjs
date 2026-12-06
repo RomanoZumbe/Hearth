@@ -89,7 +89,7 @@ check("…no count", await until(() => nav().querySelector(".nav-badge").hidden)
 // ---- Settings → Import
 await go("#/settings/import"); await sleep(700);
 const pat = $("#import-settings input.rename-input");
-check("Settings → Import: the music folder and the naming pattern", text($(".tabs a.active")) === "Import" && pat?.value === "{albumartist}/{album}/{track} {title}" && $$("#import-settings select option").length === 1);
+check("Settings → Import: the music folder and the naming pattern", text($(".tabs a.active")) === "Recording and ripping" && pat?.value === "{albumartist}/{album}/{track} {title}" && $$("#import-settings select option").length === 1);
 pat.value = "{albumartist}/{year} - {album}/{track} {title}";
 [...$$("#import-settings button")].find((b) => text(b) === "Save").click();
 check("…saved", await until(async () => (await call("/settings/import")).json.settings.pattern === "{albumartist}/{year} - {album}/{track} {title}"));

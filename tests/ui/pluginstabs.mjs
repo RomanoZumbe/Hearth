@@ -33,7 +33,7 @@ check("the Plugins tab opens", active() === "Plugins", active());
 const before = counts.serial_changed || 0;
 await sleep(3000);
 check("…and doesn't keep redrawing itself (no stream of serial_changed)", (counts.serial_changed || 0) - before <= 2, JSON.stringify(counts));
-for (const label of ["Appearance", "Playback", "Plugins", "Devices"]) {
+for (const label of ["Appearance", "Playback", "Plugins", "Speakers"]) {
   const a = tab(label);
   if (!a) { check(`tab ${label} exists`, false, $$(".tabs a").map(text).join(",")); continue; }
   a.click();
@@ -42,7 +42,7 @@ for (const label of ["Appearance", "Playback", "Plugins", "Devices"]) {
 }
 // stays where it was put, even while plugin events come in
 await sleep(4000);
-check("…and stays there", active() === "Devices", active());
+check("…and stays there", active() === "Speakers", active());
 const knob = tab("Rotary knob");
 if (knob) {
   knob.click();
