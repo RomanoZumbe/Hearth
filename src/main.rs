@@ -355,18 +355,36 @@ async fn main() -> Result<()> {
         let fresh = fresh_setup;
         tracing::info!("{} http://{host}:{http_port}{}", if fresh { "Open" } else { "Hearth is at" }, if fresh { " to set up Hearth" } else { "" });
     }
-    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .with_graceful_shutdown(async {
-            // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
+    let (stopping, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serve = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move {
+        // Ctrl-C or SIGTERM (systemd, docker): stop cleanly so zones are saved.
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        tracing::info!("shutting down");
+        let _ = stopping.send(());
+    });
+    // Graceful shutdown waits for every open connection, and some never end by themselves (the
+    // web app's live updates, a speaker's stream): they get a few seconds, then Hearth stops.
+    tokio::select! {
+        r = serve => r?,
+        _ = async {
+            if stopped.await.is_ok() {
+                tokio::time::sleep(SHUTDOWN_GRACE).await;
+            } else {
+                std::future::pending::<()>().await;
             }
-            tracing::info!("shutting down");
-        })
-        .await?;
+        } => tracing::info!("connections still open after {} s (live updates, streams): closing them", SHUTDOWN_GRACE.as_secs()),
+    }
     let z = zones.clone();
     tokio::task::spawn_blocking(move || z.shutdown()).await?;
-    Ok(())
+    tracing::info!("stopped");
+    // Threads still serving a speaker's stream or waiting on a device would keep the runtime
+    // from ending; the zones are saved, so leave now.
+    std::process::exit(0);
 }
+
+/// How long open connections get to finish when Hearth stops.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
