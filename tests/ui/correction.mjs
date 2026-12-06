@@ -1,6 +1,6 @@
-// UI test "correctiongui" (room correction plan, part A, phase 1): Settings → Correction. The
-// tab and its speaker picker; a speaker's button in Settings → Devices opens it for that
-// speaker; adding a band, editing it and the channel are saved as they change; the curve has a
+// UI test "correctiongui" (room correction plan, part A, phase 1; settings plan, phase 3): a
+// speaker's correction, on its speaker page (Settings → Speakers → a speaker). The old address
+// lands on the speaker picked last; a speaker's Correction button in the list opens its page; adding a band, editing it and the channel are saved as they change; the curve has a
 // line per channel; headroom by hand; switching correction off (A/B) keeps the bands; the
 // device row says "correction on"; Remove all. Silent null outputs only.
 import "./lib.mjs";
@@ -15,8 +15,9 @@ const outs = await api("/outputs");
 const second = outs.filter((o) => o.enabled)[1];
 const corr = async (id) => (await api(`/outputs/${encodeURIComponent(id)}/correction`));
 
-await go("#/settings/correction"); await sleep(500);
-check("Settings → Correction: the tab, a speaker picker with every speaker", text($(".tabs a.active")) === "Correction" && $$(".corr-output option").length === outs.filter((o) => o.enabled).length, text($(".tabs a.active")));
+const first = outs.filter((o) => o.enabled)[0];
+await go("#/settings/correction"); await sleep(700);
+check("the old Correction address: the first speaker's page, at its correction", w.location.hash === `#/settings/speaker/${encodeURIComponent(first.id)}` && text($(".tabs a.active")) === "Speakers" && text($(".settings-page-title")) === first.name && !!$("#speaker-correction"), w.location.hash);
 check("…nothing set yet, no bands", /Nothing set yet/.test(text($(".corr-status"))) && /No bands yet/.test(text($(".corr-bands"))), text($(".corr-status")));
 
 // from Settings → Devices, for a chosen speaker
@@ -24,7 +25,7 @@ await go("#/settings/devices"); await sleep(500);
 const btn = [...$$(".device-row")].find((r) => r.dataset.output === second.id)?.querySelector(".corr-btn");
 check("each speaker in Settings → Devices has a Correction button", !!btn && $$(".device-row .corr-btn").length >= 2);
 btn.click(); await sleep(700);
-check("…it opens Correction for that speaker", w.location.hash === "#/settings/correction" && $(".corr-output")?.value === second.id, $(".corr-output")?.value);
+check("…it opens that speaker's page, with its correction", w.location.hash === `#/settings/speaker/${encodeURIComponent(second.id)}` && text($(".settings-page-title")) === second.name && !!$(".corr-bands"), w.location.hash);
 
 // a band
 [...$$(".corr-bands button")].find((b) => /Add band/.test(text(b))).click();

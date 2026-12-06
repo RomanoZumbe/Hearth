@@ -1,6 +1,6 @@
 # Plan: Settings that are easy to find their way around
 
-Status: **in progress** (2026-12-06): phases 1–2 done (Milkdrop into Appearance moves with phase 4; Alarms keeps its name: there are no timer settings)
+Status: **in progress** (2026-12-06): phases 1–3 done (Milkdrop into Appearance moves with phase 4; Alarms keeps its name: there are no timer settings)
 
 ## Context
 Settings has grown to up to 24 tabs in one flat bar: 16 of Hearth's own (Appearance, Layout,
