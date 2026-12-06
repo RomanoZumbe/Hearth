@@ -3456,10 +3456,16 @@ function renderPlayer() {
   renderZoneCtl();
   P.plug?.replaceChildren(...Plugins.slot("player.buttons", { zone: z, item: np }));
   Plugins.emitZone(z);
-  P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
+  // The cover stays the same element while it shows the same cover: the bar redraws on every
+  // zone event (about once a second while playing), and a new image each time flickers.
+  const artKey = np ? np.art_url || `album:${np.album_id || ""}:${coverV.get(np.album_id) ?? ""}:${np.album || np.title}` : "";
+  if (P.artKey !== artKey || !P.art.isConnected) {
+    P.art.replaceWith((P.art = np ? itemArt(np) : h("div", { class: "art" })));
+    P.artKey = artKey;
+    if (np) { P.art.title = "Now playing"; P.art.addEventListener("click", () => (location.hash = "#/now")); }
+  }
   markPlayingCards(np && !np.art_url ? np.album_id || null : null);
   updateBackdrop();
-  if (np) { P.art.title = "Now playing"; P.art.addEventListener("click", () => (location.hash = "#/now")); }
   P.title.textContent = np ? np.title : z ? "Nothing playing" : "";
   P.sub.replaceChildren();
   const live = np && isLive(np);

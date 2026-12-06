@@ -159,6 +159,19 @@ await sleep(800);
 const qNow = [...$$(".queue-list li .art")];
 check("…the page redrew but kept every cover element (no flicker)", qArts.length > 0 && qNow.length === qArts.length && qNow.every((a, i) => a === qArts[i]) && text($(".queue-list")) === qText);
 await go("#/"); await sleep(300);
+// the player bar: its cover stays the same element while the cover is the same
+const barArt = () => $("#player .np .art");
+const pArt = barArt();
+for (const z of zones.filter((z) => z.id === z1.id || z.id === z2.id)) await post(`/outputs/${z.outputs[0].id}/volume`, { volume: 46 });
+await sleep(800);
+check("player bar: redrawn (volume), the same cover element (no flicker)", !!pArt?.dataset.art && barArt() === pArt, pArt?.outerHTML.slice(0, 120));
+const other = (await api("/albums")).find((a) => a.id !== album.id);
+if (other) {
+  const sel = w.localStorage.getItem("hearth.zone");
+  await post(`/zones/${sel}/queue`, { album_id: other.id, mode: "replace" });
+  check("…another album: the new cover", await until(() => barArt() !== pArt && barArt()?.dataset.art === `album:${other.id}`, 6000), barArt()?.dataset.art);
+  await post(`/zones/${sel}/queue`, { album_id: album.id, mode: "replace" });
+}
 
 await post(`/zones/${z2.id}/control`, { action: "stop" });
 
