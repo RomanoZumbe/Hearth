@@ -1289,7 +1289,7 @@ async function loadOutputs() {
   try { S.outputs = await api("/outputs"); } catch { /* offline */ }
   refreshSpeakerSelects();
   const r = route().name;
-  if (r === "settings" && ["devices", "sonos", "device", ""].includes(route().arg)) renderSettings();
+  if (r === "settings" && (["devices", "sonos", "device", ""].includes(route().arg) || route().arg.startsWith("speaker/"))) renderSettings();
   else if (r === "zones") renderZones();
 }
 
@@ -8472,9 +8472,8 @@ const SETTINGS_GROUPS = [
     ["device", "This device", "this browser as a speaker speaker name secure address https phone app server calibration capture notifications up next updates"],
   ]],
   ["speakers", "Speakers", [
-    ["devices", "Speakers", "devices sound cards shown hidden bridges snapcast buffer sync offset calibration network speakers upnp cast mpd endpoints virtual outputs"],
+    ["devices", "Speakers", "devices sound cards shown hidden bridges snapcast buffer sync offset calibration network speakers upnp cast mpd endpoints virtual outputs room correction speaker setup parametric eq bands convolution filter crossover subwoofer level polarity distance test signal"],
     ["zones", "Zones", "zone names icons announcements groups"],
-    ["correction", "Correction", "room correction speaker setup parametric eq bands convolution filter crossover subwoofer level polarity distance test signal"],
     ["sonos", "Sonos", "stereo pairs pair speaker levels balance left right households"],
   ]],
   ["listening", "Listening", [
@@ -8512,6 +8511,13 @@ const SETTINGS_SEEN = new Map();
 
 function renderSettings() {
   if (route().name !== "settings") return;
+  if (route().arg === "correction") {
+    const outs = S.outputs.filter((o) => o.enabled);
+    const id = outs.some((o) => o.id === corrSel) ? corrSel : outs[0]?.id;
+    renderSettings.focus = "speaker-correction";
+    location.replace(id ? `#/settings/speaker/${encodeURIComponent(id)}` : "#/settings/devices");
+    return;
+  }
   const moved = SETTINGS_MOVED[route().arg];
   if (moved) {
     renderSettings.focus = moved[1] || null;
@@ -8539,8 +8545,11 @@ function renderSettings() {
   const all = groups.flatMap(([, , pages]) => pages);
   const arg = route().arg;
   const phone = window.matchMedia?.("(max-width: 760px)").matches;
-  const tab = all.some((p) => p.id === arg) ? arg : phone ? null : all[0]?.id || "device";
-  const page = all.find((p) => p.id === tab);
+  // one speaker's page (settings plan, phase 3): shown under Speakers
+  const speakerId = arg.startsWith("speaker/") ? arg.slice(8) : null;
+  const speaker = speakerId && all.some((p) => p.id === "devices") ? outs.find((o) => o.id === speakerId) : null;
+  const tab = speakerId && all.some((p) => p.id === "devices") ? "devices" : all.some((p) => p.id === arg) ? arg : phone ? null : all[0]?.id || "device";
+  const page = speakerId && tab === "devices" ? { id: "devices", label: speaker ? speaker.name : "Speaker" } : all.find((p) => p.id === tab);
 
   // the search: page names and the words they're found by
   const search = h("input", { type: "search", class: "settings-search", placeholder: "Find a setting", "aria-label": "Find a setting", value: renderSettings.query || "" });
@@ -8580,8 +8589,8 @@ function renderSettings() {
     return;
   }
   const plugTab = plugTabs.find((t) => t.key === tab);
-  const body = plugTab ? pluginTabBody(plugTab) : {
-    layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection,
+  const body = speakerId && tab === "devices" ? settingsSpeaker(speakerId) : plugTab ? pluginTabBody(plugTab) : {
+    layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices,
     playback: () => [settingsPlayback(), h("div", { class: "section-title", id: "eq-presets-title" }, "EQ presets"), settingsEqPresets()],
     alarms: settingsAlarms, tags: settingsTags, sonos: settingsSonos, streaming: settingsStreaming, metadata: () => [discogsSettings(), acoustidSettings()],
     homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()],
@@ -8590,11 +8599,14 @@ function renderSettings() {
     users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout,
   }[tab]();
   // Re-rendering the same page (a switch was toggled, a device came or went) keeps the place.
-  const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
+  const same = renderSettings.lastTab === arg && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
-  renderSettings.lastTab = tab;
+  renderSettings.lastTab = arg;
   const panel = h("div", { class: "tab-body", role: "tabpanel", "data-page": tab },
-    h("div", { class: "settings-page-head" }, h("a", { class: "settings-back", href: "#/settings", "aria-label": "All settings" }, icon("chevron"), "Settings"), h("h2", { class: "settings-page-title" }, page.label)),
+    h("div", { class: "settings-page-head" },
+      speakerId ? h("a", { class: "settings-back speaker-back", href: "#/settings/devices", "aria-label": "All speakers" }, icon("chevron"), "Speakers")
+        : h("a", { class: "settings-back", href: "#/settings", "aria-label": "All settings" }, icon("chevron"), "Settings"),
+      h("h2", { class: "settings-page-title" }, page.label)),
     body);
   show(head, h("div", { class: "settings-wrap" }, bar, panel));
   keep?.();
@@ -8621,10 +8633,10 @@ function keepScroll() {
 
 /// Speaker calibration (Android app): the phone's microphone measures each speaker's delay so
 /// mixed groups (e.g. Sonos with a sound card) play together.
-function calibrationRows() {
+function calibrationRows(only = null) {
   const box = h("div", { class: "device-row calib" });
   const paint = () => {
-    const outs = S.outputs.filter((o) => o.enabled);
+    const outs = S.outputs.filter((o) => o.enabled && (!only || o.id === only));
     box.replaceChildren(h("div", { class: "grow" },
       h("div", { style: { fontWeight: 600 } }, "Speaker calibration"),
       h("div", { class: "small muted", style: { margin: "4px 0 8px", maxWidth: "560px" } },
@@ -10824,7 +10836,7 @@ function rangeButton(o) {
 
 /// One output: show/hide, rename, and its controls on a second line (sync, volume range, and
 /// e.g. the volume source for sound cards).
-function deviceRow(o, { extra = [] } = {}) {
+function deviceRow(o, { extra = [], page = true } = {}) {
   const input = h("input", { type: "checkbox", checked: o.enabled, "aria-label": `Show ${o.name}` });
   input.addEventListener("change", async () => {
     input.disabled = true;
@@ -10845,7 +10857,7 @@ function deviceRow(o, { extra = [] } = {}) {
   return h("div", { class: `device-row stack${o.enabled ? "" : " off"}`, "data-output": o.id },
     h("div", { class: "drow-main" },
       icon("speaker"),
-      h("div", { class: "dbody" }, h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
+      h("div", { class: "dbody" }, page ? h("a", { class: "dname ellipsis speaker-link", href: `#/settings/speaker/${encodeURIComponent(o.id)}`, title: `Everything about ${o.name}` }, o.name) : h("div", { class: "dname ellipsis" }, o.name), h("div", { class: "dmeta ellipsis", title: o.id }, meta || o.id)),
       rename,
       h("label", { class: "switch" }, input, h("span", { class: "track" }))),
     h("div", { class: "dcontrols" }, ...extra.filter(Boolean), syncButton(o), rangeButton(o), bufferButton(o), correctionButton(o)));
@@ -10908,8 +10920,58 @@ try { corrSel = localStorage.getItem("hearth.correction.output"); } catch { /* s
 function openCorrection(outputId) {
   corrSel = outputId;
   try { localStorage.setItem("hearth.correction.output", outputId); } catch { /* storage blocked */ }
-  location.hash = "#/settings/correction";
-  if (route().arg === "correction") renderSettings();
+  const to = `#/settings/speaker/${encodeURIComponent(outputId)}`;
+  renderSettings.focus = "speaker-correction";
+  if (location.hash === to) renderSettings();
+  else location.hash = to;
+}
+
+/// One speaker's correction and speaker setup (on its speaker page), with a plugin's Measure….
+function correctionFor(id) {
+  const body = h("div", { class: "corr-body" }, h("p", { class: "muted" }, "Loading…"));
+  const box = h("div", { class: "correction-settings" },
+    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } },
+      "They apply after the album, track and speaker EQ, to everything this speaker plays. Switching correction off keeps the settings, so you can compare."),
+    Plugins.hasSlot("correction.actions") ? h("div", { class: "corr-pick" }, h("span", { class: "corr-plugin-actions" }, Plugins.slot("correction.actions", { output: id }))) : null,
+    body);
+  corrSel = id;
+  try { localStorage.setItem("hearth.correction.output", id); } catch { /* storage blocked */ }
+  fillCorrection(body, id);
+  return box;
+}
+
+/// Everything about one speaker in one place (settings plan, phase 3): shown or hidden, its name,
+/// buffer, sync and range (its row); its zone (name and icon, announcements, EQ); correction and
+/// speaker setup; a Sonos stereo pair's speaker levels; calibration inside the Android app.
+function settingsSpeaker(id) {
+  const o = S.outputs.find((x) => x.id === id);
+  if (!o) return h("p", { class: "muted" }, "This speaker isn't there (any more). ", h("a", { href: "#/settings/devices" }, "All speakers"));
+  const z = o.zone_id && S.zones.get(o.zone_id);
+  const parts = [h("div", { class: "device-list speaker-row" }, deviceRow(o, { page: false }))];
+  if (z) {
+    parts.push(h("div", { class: "section-title" }, "Zone"),
+      h("div", { class: "device-list" }, h("div", { class: "device-row speaker-zone" },
+        h("div", { class: "zone-row-icon" }, zoneIcon(z)),
+        h("div", { class: "grow", style: { minWidth: 0 } },
+          h("div", { class: "ellipsis", style: { fontWeight: 600 } }, z.name),
+          h("div", { class: "small muted" }, z.outputs.length > 1 ? `Grouped with ${z.outputs.length - 1} other speaker${z.outputs.length > 2 ? "s" : ""}` : "This speaker on its own")),
+        can("settings") ? h("button", { class: "btn ghost small zone-announce-btn", "data-zone": z.id, onclick: (e) => announcePopover(e.currentTarget, z) }, icon("mic"), "Announcements") : null,
+        h("button", { class: "btn ghost small", "data-action": "zone-edit", onclick: (e) => editZonePopover(e.currentTarget, z) }, icon("pencil"), "Name and icon"),
+        h("a", { class: "btn ghost small", href: `#/eq/${encodeURIComponent(o.id)}` }, icon("eq"), "EQ"))));
+  }
+  parts.push(h("div", { class: "section-title", id: "speaker-correction" }, "Correction and speaker setup"), correctionFor(o.id));
+  if (o.kind === "upnp") {
+    const box = h("div", { class: "speaker-pair" });
+    parts.push(box);
+    api("/sonos/household").then((hh) => {
+      const pr = (hh.pairs || []).find((p) => p.output_id === o.id);
+      if (!pr || !pr.levels || !box.isConnected) return;
+      const by = new Map(hh.players.map((p) => [p.uuid, p]));
+      box.replaceChildren(h("div", { class: "section-title" }, "Stereo pair"), pairLevels(pr, by.get(pr.left), by.get(pr.right)));
+    }).catch(() => { /* no Sonos household */ });
+  }
+  if (typeof window.HearthApp?.calibrate === "function") parts.push(h("div", { class: "section-title" }, "Calibration"), calibrationRows(o.id));
+  return parts;
 }
 
 /// The response of the bands on one channel (dB), as the server computes it.
@@ -10940,25 +11002,6 @@ function corrCurve(c) {
   add("path", { d: line(0), class: "left" });
   add("path", { d: line(1), class: "right" });
   return svg;
-}
-
-function settingsCorrection() {
-  const outs = S.outputs.filter((o) => o.enabled);
-  const box = h("div", { class: "correction-settings" });
-  if (!outs.length) return h("p", { class: "muted" }, "No speakers.");
-  if (!outs.some((o) => o.id === corrSel)) corrSel = outs[0].id;
-  const pick = h("select", { class: "corr-output", "aria-label": "Speaker" }, outs.map((o) => h("option", { value: o.id, selected: o.id === corrSel }, `${o.name}${o.correction_active ? " · correction on" : ""}`)));
-  pick.addEventListener("change", () => openCorrection(pick.value));
-  const body = h("div", { class: "corr-body" }, h("p", { class: "muted" }, "Loading…"));
-  box.append(
-    h("p", { class: "muted", style: { marginTop: 0, maxWidth: "680px" } },
-      "Room correction and speaker setup for one speaker. They apply after the album, track and speaker EQ, to everything this speaker plays. Switching correction off keeps the settings, so you can compare."),
-    h("div", { class: "corr-pick" }, h("span", {}, "Speaker"), pick,
-      // a plugin that measures (room correction plan, part B) adds its "Measure" here
-      Plugins.hasSlot("correction.actions") ? h("span", { class: "corr-plugin-actions" }, Plugins.slot("correction.actions", { output: corrSel })) : null),
-    body);
-  fillCorrection(body, corrSel);
-  return box;
 }
 
 async function fillCorrection(body, id) {

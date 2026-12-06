@@ -57,6 +57,18 @@ check("…This browser → This device", w.location.hash === "#/settings/device"
 check("…Discogs and AcoustID in Metadata and recognition, not in Streaming", (await find("acoustid")).join() === "metadata" && (await find("discogs")).join() === "metadata", await find("acoustid"));
 await find("");
 
+// a speaker's page: everything about one speaker (settings plan, phase 3)
+await go("#/settings/devices"); await sleep(500);
+const link = $(".device-row a.speaker-link");
+const spName = text(link);
+link.click(); await sleep(900);
+check("Speakers: a speaker's name opens its page", /^#\/settings\/speaker\//.test(w.location.hash) && text($(".settings-page-title")) === spName && text($(".tabs a.active")) === "Speakers", w.location.hash);
+const sections = $$(".tab-body .section-title").map(text);
+check("…its row, its zone (name and icon, EQ) and its correction", !!$(".tab-body .speaker-row .device-row") && sections.includes("Zone") && sections.includes("Correction and speaker setup") && !!$('.speaker-zone [data-action="zone-edit"]') && !!$(".corr-bands"), sections.join(","));
+check("…and a way back to the speakers", $(".speaker-back")?.getAttribute("href") === "#/settings/devices");
+await go("#/settings/speaker/nothing-here"); await sleep(400);
+check("…a speaker that isn't there says so", /isn't there/.test(text($(".tab-body"))));
+
 // a phone: the list first, then a page with a way back
 w.matchMedia = (q) => ({ matches: /max-width: 760px/.test(q), addEventListener() {}, removeEventListener() {} });
 await go("#/settings"); await sleep(500);
