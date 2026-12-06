@@ -18,7 +18,7 @@ await import(`${WEB}/app.js`);
 await sleep(1000);
 await go("#/settings/app"); await sleep(700);
 const row = () => $(".media-info-row");
-check("the App tab has 'Show what this phone plays'", !!row() && /Show what this phone plays/.test(text(row())));
+check("the App tab (now This device, the old address lands there) has 'Show what this phone plays'", w.location.hash === "#/settings/device" && !!row() && /Show what this phone plays/.test(text(row())), w.location.hash);
 check("…switched on by default", row().querySelector('input[type="checkbox"]').checked);
 check("…says notification access is needed, with Allow…", /Needs notification access/.test(text(row().querySelector(".media-info-state"))) && !row().querySelector("button").hidden);
 row().querySelector("button").click();

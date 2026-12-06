@@ -9,9 +9,9 @@ const until = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if
 await import(`${WEB}/app.js`);
 await sleep(1000);
 
-await go("#/settings/streaming"); await sleep(900);
+await go("#/settings/metadata"); await sleep(900);
 const box = () => $("#acoustid");
-check("Settings → Streaming has AcoustID: fpcalc found, a key field", /AcoustID/.test(text(box())) && /fpcalc \(Chromaprint\) found/.test(text(box())) && box().querySelector('input[type="password"]'));
+check("Settings → Metadata and recognition has AcoustID: fpcalc found, a key field", /AcoustID/.test(text(box())) && /fpcalc \(Chromaprint\) found/.test(text(box())) && box().querySelector('input[type="password"]'));
 box().querySelector('input[type="password"]').value = "test-key";
 [...box().querySelectorAll("button")].find((b) => text(b) === "Save").click();
 check("…the key saved: the field says so, the key never shows", await until(() => box()?.querySelector('input[type="password"]')?.placeholder === "A key is saved" && !text(box()).includes("test-key")));

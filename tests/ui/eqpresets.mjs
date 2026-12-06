@@ -41,9 +41,9 @@ $(".eq-update-preset").click();
 check("…pressing it saves the curve into the preset", await until(async () => (await call("GET", "/eq/presets"))[0].eq.preamp_db === -4));
 check("…and it's marked as in use again", await until(() => !!$(".eq-own-preset.on") && !$(".eq-update-preset")));
 
-// Settings → EQ presets
+// Settings → Playback → EQ presets (the old address lands there)
 await go("#/settings/eqpresets"); await sleep(900);
-check("Settings has an EQ presets tab listing it with its curve", !!$('nav.tabs a[href="#/settings/eqpresets"].active') && $$(".eq-preset-row").length === 1 && !!$(".eq-preset-row svg.eq-mini"));
+check("Settings → Playback has the EQ presets, listing it with its curve", w.location.hash === "#/settings/playback" && !!$('nav.tabs a[href="#/settings/playback"].active') && !!$("#eq-presets") && $$(".eq-preset-row").length === 1 && !!$(".eq-preset-row svg.eq-mini"), w.location.hash);
 const name = $(".eq-preset-row input.rename-input");
 name.value = "Evening"; name.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter" }));
 check("renamed there", await until(async () => (await call("GET", "/eq/presets"))[0].name === "Evening"));

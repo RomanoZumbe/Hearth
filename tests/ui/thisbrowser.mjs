@@ -14,8 +14,8 @@ await import(`${WEB}/app.js`);
 await sleep(1000);
 
 await go("#/settings/browser"); await sleep(400);
-const tab = [...$$(".tabs a")].find((a) => text(a) === "This browser");
-check("settings page This browser", !!tab && tab.classList.contains("active"));
+const tab = [...$$(".tabs a")].find((a) => text(a) === "This device");
+check("settings page This device (the old address lands there)", !!tab && tab.classList.contains("active") && w.location.hash === "#/settings/device", w.location.hash);
 let sw = $('input[aria-label="Use this browser as a speaker"]');
 check("switch, off at first", sw && !sw.checked && text($(".settings-group")).includes("Off"));
 
@@ -36,7 +36,7 @@ $("#wep-banner")?.click();
 await sleep(500);
 check("click → allowed, banner gone", ctx.state === "running" && !$("#wep-banner"));
 const https = $(".wep-https a");
-check("offers the secure address (HTTPS is on)", https && https.getAttribute("href") === "https://127.0.0.1:19445/#/settings/browser", https?.getAttribute("href"));
+check("offers the secure address (HTTPS is on)", https && https.getAttribute("href") === "https://127.0.0.1:19445/#/settings/device", https?.getAttribute("href"));
 check("status: ready", $("[data-wep-status]")?.dataset.wepStatus === "connected", $("[data-wep-status]")?.dataset.wepStatus);
 
 // rename: others see the new name, this browser keeps calling it This Browser
@@ -71,12 +71,12 @@ for (let i = 0; i < 30 && !gone; i++) { await sleep(150); gone = !(await api("/o
 check("switching off removes it", gone && w.localStorage.getItem("hearth.endpoint.enabled") === "0");
 
 // inside the Android app the app's own speaker setting applies
-w.HearthApp = {};
+w.HearthApp = { setSpeaker() {}, speakerEnabled: () => false, speakerStatus: () => "off" };
 // (already on this tab: setting the same address redraws nothing, so go elsewhere and back)
-await go("#/settings/appearance"); await go("#/settings/browser");
-const inApp = () => !$('input[aria-label="Use this browser as a speaker"]') && text($(".settings-group")).includes("Settings → App");
+await go("#/settings/appearance"); await go("#/settings/device");
+const inApp = () => !$('input[aria-label="Use this browser as a speaker"]') && !!$('input[aria-label="Use this phone as a speaker"]');
 for (let i = 0; i < 20 && !inApp(); i++) await sleep(100);
-check("in the app: a note instead of the switch", inApp());
+check("in the app: This device has the phone's settings instead of the browser's switch", inApp(), text($(".tab-body")).slice(0, 200));
 delete w.HearthApp;
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
