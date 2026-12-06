@@ -8460,47 +8460,133 @@ const DEVICE_GROUPS = [
   ["null", "Virtual outputs", "Silent test outputs."],
 ];
 
-const SETTINGS_TABS = [
-  ["appearance", "Appearance"],
-  ["layout", "Layout"],
-  ["zones", "Zones"],
-  ["playback", "Playback"],
-  ["alarms", "Alarms"],
-  ["tags", "Tags"],
-  ["eqpresets", "EQ presets"],
-  ["devices", "Devices"],
-  ["correction", "Correction"],
-  ["browser", "This Browser"],
-  ["sonos", "Sonos"],
-  ["streaming", "Streaming"],
-  ["homeassistant", "Home Assistant"],
-  ["import", "Import"],
-  ["library", "Library"],
-  ["about", "About"],
+/// Settings in groups (settings plan): each page's id (its address, #/settings/<id>), its name,
+/// and words the search finds it by (its section titles and main labels; tests check every
+/// section title of a page is in here). Which pages show depends on permissions, built-ins
+/// switched off, and whether there's a Sonos or the Android app (renderSettings).
+const SETTINGS_GROUPS = [
+  ["you", "You", [
+    ["account", "Account", "password pin sessions logged in api tokens notifications"],
+    ["appearance", "Appearance", "themes theme editor colours colors fonts icon set icons cards backgrounds now playing display wave bar waveform"],
+    ["layout", "Layout", "sidebar phone bottom bar start page player bar now playing zone control zone panel album cards track lists columns"],
+    ["browser", "This browser", "speaker this browser as a speaker name secure address https"],
+    ["app", "App", "phone as a speaker server calibration capture notifications up next updates"],
+  ]],
+  ["speakers", "Speakers", [
+    ["devices", "Speakers", "devices sound cards shown hidden bridges snapcast buffer sync offset calibration network speakers upnp cast mpd endpoints virtual outputs"],
+    ["zones", "Zones", "zone names icons announcements groups"],
+    ["correction", "Correction", "room correction speaker setup parametric eq bands convolution filter crossover subwoofer level polarity distance test signal"],
+    ["sonos", "Sonos", "stereo pairs pair speaker levels balance left right households"],
+  ]],
+  ["listening", "Listening", [
+    ["playback", "Playback", "replaygain loudness preamp"],
+    ["eqpresets", "EQ presets", "equalizer presets curves"],
+    ["alarms", "Alarms", "alarm wake up sleep timer"],
+    ["streaming", "Streaming and radio", "tidal spotify radio services discogs acoustid recognition"],
+  ]],
+  ["library", "Library", [
+    ["library", "Music folders", "music folders scan sound analysis library"],
+    ["tags", "Tags and genres", "tags categories genres"],
+    ["import", "Recording and ripping", "importing recordings and rips recording ripping cds review naming pattern music folder drives accuraterip eject secure reading read offset"],
+  ]],
+  ["home", "Home and add-ons", [
+    ["homeassistant", "Home Assistant", "connection players announcements media players"],
+    ["plugins", "Plugins", "plugins add-ons permissions built-ins features"],
+  ]],
+  ["household", "Household", [
+    ["users", "Users and roles", "people users accounts roles permissions device tokens multi-user"],
+    ["changelog", "Change log", "changes history audit who changed"],
+    ["about", "About and updates", "about version updates release licence server"],
+  ]],
 ];
+/// Plugin pages that belong somewhere particular (plugins plan; a plugin's own `group` later);
+/// any other plugin's page goes under Home and add-ons.
+const PLUGIN_GROUP = { milkdrop: "you", knob: "speakers", roomcorrection: "speakers", mcp: "home" };
+/// Where a plugin's settings page goes: its plugin id from its key ("p-<plugin>-<name>").
+const pluginGroupOf = (key) => PLUGIN_GROUP[(key.match(/^p-([a-z0-9_]+)-/) || [])[1]] || "home";
+/// The words search finds each page by, learned from the pages as they're shown (their section
+/// titles), on top of SETTINGS_GROUPS' own.
+const SETTINGS_SEEN = new Map();
 
 function renderSettings() {
   if (route().name !== "settings") return;
   const outs = S.outputs;
   const hasSonos = outs.some((o) => o.kind === "upnp");
   const inApp = !!window.HearthApp;
-  const people = [...(meUser() ? [["account", "Account"]] : []), ...(ME.admin && can("users") ? [["users", "Users"], ["changelog", "Change log"]] : [])];
   const TAB_NEED = { appearance: "appearance", layout: "appearance", zones: "settings", playback: "settings", alarms: "alarms", tags: "metadata", eqpresets: "settings", devices: "settings", correction: "settings", sonos: "settings", streaming: "settings", homeassistant: "settings", import: "settings", library: "settings" };
   const plugTabs = Plugins.settingsTabs().filter((t) => !t.need || can(t.need));
-  const plugAdmin = ME.admin && can("settings") ? [["plugins", "Plugins"]] : [];
-  const tabs = [...SETTINGS_TABS, ...(inApp ? [["app", "App"]] : []), ...people, ...plugAdmin, ...plugTabs.map((t) => [t.key, t.title])].filter(([id]) => (id !== "sonos" || hasSonos) && (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id));
-  const tab = tabs.some(([id]) => id === route().arg) ? route().arg : tabs[0]?.[0] || "browser";
-  const bar = h("nav", { class: "tabs", role: "tablist" }, tabs.map(([id, label]) =>
-    h("a", { href: `#/settings/${id}`, role: "tab", class: id === tab ? "active" : "", "aria-selected": String(id === tab) }, label)));
+  const shown = (id) => {
+    if (id === "account") return !!meUser();
+    if (id === "users" || id === "changelog") return ME.admin && can("users");
+    if (id === "plugins") return ME.admin && can("settings");
+    if (id === "app") return inApp;
+    if (id === "browser") return true;
+    if (id === "sonos" && !hasSonos) return false;
+    return (!TAB_NEED[id] || can(TAB_NEED[id])) && settingsTabOn(id);
+  };
+  // the groups with the pages this person sees here; plugin pages placed in their group
+  const groups = SETTINGS_GROUPS.map(([gid, glabel, pages]) => [gid, glabel, [
+    ...pages.filter(([id]) => shown(id)).map(([id, label, words]) => ({ id, label, words })),
+    ...plugTabs.filter((t) => pluginGroupOf(t.key) === gid).map((t) => ({ id: t.key, label: t.title, words: "" })),
+  ]]).filter(([, , pages]) => pages.length);
+  const all = groups.flatMap(([, , pages]) => pages);
+  const arg = route().arg;
+  const phone = window.matchMedia?.("(max-width: 760px)").matches;
+  const tab = all.some((p) => p.id === arg) ? arg : phone ? null : all[0]?.id || "browser";
+  const page = all.find((p) => p.id === tab);
+
+  // the search: page names and the words they're found by
+  const search = h("input", { type: "search", class: "settings-search", placeholder: "Find a setting", "aria-label": "Find a setting", value: renderSettings.query || "" });
+  const groupsBox = h("div", { class: "settings-groups" });
+  const link = (p, extra) => h("a", { href: `#/settings/${p.id}`, role: "tab", class: p.id === tab ? "active" : "", "aria-selected": String(p.id === tab), "data-page": p.id }, p.label, extra || null);
+  const hay = (p) => `${p.label} ${p.words} ${SETTINGS_SEEN.get(p.id) || ""}`.toLowerCase();
+  const paintGroups = () => {
+    const q = search.value.trim().toLowerCase();
+    renderSettings.query = search.value;
+    if (!q) {
+      groupsBox.replaceChildren(...groups.map(([gid, glabel, pages]) => h("div", { class: "settings-group-nav", "data-group": gid },
+        h("div", { class: "settings-group-title" }, glabel), ...pages.map((p) => link(p)))));
+      return;
+    }
+    const words = q.split(/\s+/);
+    const hits = all.filter((p) => words.every((w) => hay(p).includes(w)));
+    const groupOf = (p) => groups.find(([, , pages]) => pages.includes(p))?.[1];
+    groupsBox.replaceChildren(hits.length
+      ? h("div", { class: "settings-group-nav settings-results" }, h("div", { class: "settings-group-title" }, `${hits.length} found`), ...hits.map((p) => link(p, h("span", { class: "small muted" }, ` · ${groupOf(p)}`))))
+      : h("p", { class: "small muted settings-none" }, "Nothing found."));
+  };
+  search.addEventListener("input", paintGroups);
+  search.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const first = groupsBox.querySelector("a[data-page]");
+    if (first) { location.hash = first.getAttribute("href"); }
+  });
+  paintGroups();
+  const bar = h("nav", { class: "tabs settings-nav", role: "tablist", "aria-label": "Settings" }, search, groupsBox);
+
+  const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
+  const head = h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout);
+  if (!page) {
+    // a phone with no page picked: the list of pages
+    renderSettings.lastTab = null;
+    show(head, h("div", { class: "settings-wrap settings-list-only" }, bar));
+    return;
+  }
   const plugTab = plugTabs.find((t) => t.key === tab);
   const body = plugTab ? pluginTabBody(plugTab) : { layout: settingsLayout, appearance: settingsAppearance, zones: settingsZones, devices: settingsDevices, correction: settingsCorrection, playback: settingsPlayback, alarms: settingsAlarms, tags: settingsTags, eqpresets: settingsEqPresets, sonos: settingsSonos, streaming: settingsStreaming, homeassistant: settingsHomeAssistant, import: () => [importSettings(), recordingSettings(), rippingSettings()], app: settingsApp, browser: settingsBrowser, users: settingsUsers, account: settingsAccount, changelog: settingsChangelog, plugins: settingsPlugins, library: settingsLibrary, about: settingsAbout }[tab]();
-  const logout = S.auth && !KIOSK && ME.mode !== "users" ? h("button", { class: "btn ghost small", onclick: async () => { await fetch("/api/logout", { method: "POST" }); location.reload(); } }, "Log out") : null;
-  // Re-rendering the same tab (a switch was toggled, a device came or went) keeps the place.
+  // Re-rendering the same page (a switch was toggled, a device came or went) keeps the place.
   const same = renderSettings.lastTab === tab && view().querySelector(".tab-body");
   const keep = same ? keepScroll() : null;
   renderSettings.lastTab = tab;
-  show(h("div", { class: "view-head" }, h("h1", {}, "Settings"), h("span", { class: "spacer" }), logout), bar, h("div", { class: "tab-body", role: "tabpanel" }, body));
+  const panel = h("div", { class: "tab-body", role: "tabpanel", "data-page": tab },
+    h("div", { class: "settings-page-head" }, h("a", { class: "settings-back", href: "#/settings", "aria-label": "All settings" }, icon("chevron"), "Settings"), h("h2", { class: "settings-page-title" }, page.label)),
+    body);
+  show(head, h("div", { class: "settings-wrap" }, bar, panel));
   keep?.();
+  if (same) search.blur?.();
+  // what this page shows becomes findable (section titles that load later too)
+  const learn = () => { if (panel.isConnected) SETTINGS_SEEN.set(tab, [...panel.querySelectorAll(".section-title, h3, label, .dname")].map((e) => e.textContent).join(" ").slice(0, 4000)); };
+  setTimeout(learn, 1500);
 }
 
 /** Remember where the page is scrolled; the returned function scrolls back there. */

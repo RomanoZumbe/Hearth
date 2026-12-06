@@ -14,8 +14,8 @@ await import(`${WEB}/app.js`);
 await sleep(1000);
 
 await go("#/settings/browser"); await sleep(400);
-const tab = [...$$(".tabs a")].find((a) => text(a) === "This Browser");
-check("settings tab This Browser", !!tab && tab.classList.contains("active"));
+const tab = [...$$(".tabs a")].find((a) => text(a) === "This browser");
+check("settings page This browser", !!tab && tab.classList.contains("active"));
 let sw = $('input[aria-label="Use this browser as a speaker"]');
 check("switch, off at first", sw && !sw.checked && text($(".settings-group")).includes("Off"));
 

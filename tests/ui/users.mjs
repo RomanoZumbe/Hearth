@@ -37,7 +37,7 @@ await sleep(1200);
 // ---- before any user: open; Settings → Users offers to create the admin
 check("open server: no person in the top bar", $("#user-btn").hidden === true);
 await go("#/settings/users"); await sleep(300);
-check("Settings has a Users tab (no Account tab yet)", tabs().includes("Users") && !tabs().includes("Account"), tabs().join());
+check("Settings has Users and roles (no Account tab yet)", tabs().includes("Users and roles") && !tabs().includes("Account"), tabs().join());
 check("…which offers to create the first admin", /Create an admin account/.test(text($(".users-settings"))) && !!$(".users-settings form"));
 const sf = $(".users-settings form");
 const [sName, sPw, sPw2, sPin] = sf.querySelectorAll("input");
@@ -51,7 +51,7 @@ check("admin created, logged in (session cookie)", !!jar.hearth_session && (awai
 await reload();
 check("the person in the top bar: avatar with initials and name", !$("#user-btn").hidden && text($("#user-btn .ub-name")) === "Anna" && text($("#user-btn .avatar")) === "A");
 await go("#/settings/users"); await sleep(600);
-check("Settings: Account and Users", tabs().includes("Account") && tabs().includes("Users"), tabs().join());
+check("Settings: Account and Users", tabs().includes("Account") && tabs().includes("Users and roles"), tabs().join());
 
 // ---- Settings → Users: guests, people, devices
 check("guests can listen (on by default), the home network named", $(".users-settings input[type=checkbox]").checked && /Home network: .*192\.168\.0\.0\/16/.test(text($(".users-settings"))));
@@ -110,7 +110,7 @@ typeIn($(".pin-input"), "2468"); submit($(".login-card")); await sleep(900);
 await reload();
 check("switched to Ben", text($("#user-btn .ub-name")) === "Ben");
 await go("#/settings/appearance"); await sleep(300);
-check("Ben is a listener: Account, no Users tab", tabs().includes("Account") && !tabs().includes("Users"), tabs().join());
+check("Ben is a listener: Account, no Users and roles", tabs().includes("Account") && !tabs().includes("Users and roles"), tabs().join());
 check("…and can't open the people list", (await call("/users", { cookie: cookieHeader() })).status === 403);
 
 // ---- guests off, log out: the login page
@@ -143,7 +143,7 @@ check("…the login page can be closed, or continue as guest", !!$(".login-close
 $('.login-card [data-action="guest"]').click(); await sleep(100);
 check("…continuing as guest closes it", !$(".login-screen"));
 await go("#/settings/appearance"); await sleep(300);
-check("a guest has no Account or Users tab", !tabs().includes("Account") && !tabs().includes("Users"), tabs().join());
+check("a guest has no Account or Users tab", !tabs().includes("Account") && !tabs().includes("Users and roles"), tabs().join());
 
 check("no JS errors", errors.length === 0, errors.join(" | "));
 console.log(JSON.stringify({ failures }));
