@@ -1,4 +1,4 @@
-// UI test "acoustidgui" (recognition plan phase 4): Settings → Streaming and radio's AcoustID section (fpcalc
+// UI test "acoustidgui" (recognition plan phase 4): Settings → Metadata and recognition's AcoustID section (fpcalc
 // found, the key saved and never shown, the silence settings); the Inputs view's per-input switch;
 // "Listening…" while the first track plays, then the next track from the release in the player bar
 // and Now Playing ("via AcoustID"). Fake fpcalc and services, a fake record on this server's input.
@@ -6,7 +6,7 @@ import "./lib.mjs";
 
 const call = (method, path, body) => nativeFetch(`${BASE}/api${path}`, { method, headers: { "content-type": "application/json", ...authHeaders }, body: body ? JSON.stringify(body) : undefined }).then(async (r) => { const t = await r.text(); try { return JSON.parse(t); } catch { return t; } });
 const until = async (cond, ms = 8000) => { for (let t = 0; t < ms; t += 50) { if (await cond()) return true; await sleep(50); } return !!(await cond()); };
-await import(fileUrl(`${WEB}/app.js`));
+await import(`${WEB}/app.js`);
 await sleep(1000);
 
 await go("#/settings/metadata"); await sleep(900);
