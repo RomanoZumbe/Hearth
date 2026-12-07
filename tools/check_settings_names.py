@@ -15,7 +15,7 @@ pages = set(re.findall(r'\["[a-z]+", "([^"]+)", "[^"]*"\]', block))
 for f in glob.glob("plugins/*/web/*.js"):
     for m in re.finditer(r"settings\.tab\(\{\s*title:\s*\"([^\"]+)\"", open(f, encoding="utf-8").read()):
         pages.add(m.group(1))
-OTHERS = {"Developer", "Developers", "Apps"}  # other programs' settings, named in passing (Windows' Settings → Apps)
+OTHERS = {"Developer", "Developers", "Apps", "Services"}  # other programs' settings, named in passing (Windows' Settings → Apps, the Sonos app's Settings → Services)
 
 files = (glob.glob("docs/**/*.md", recursive=True) + ["README.md"] + glob.glob("web/*.js") + glob.glob("plugins/*/web/*.js")
          + glob.glob("src/**/*.rs", recursive=True) + glob.glob("crates/**/*.rs", recursive=True)

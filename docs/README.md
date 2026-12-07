@@ -9,7 +9,7 @@
   first music, HTTPS, updating, building from source.
 - [Configuration](configuration.md): environment variables, every option in `hearth.toml`
   (optional), the first-run setup.
-- [Settings](settings.md): a map of the web app's settings tabs.
+- [Settings](settings.md): a map of the web app's settings: six groups, the search, a page per speaker.
 - [Plugins](plugins.md): installing plugins, the parts built into Hearth you can switch off,
   Milkdrop, safe mode.
 

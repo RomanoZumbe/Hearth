@@ -83,7 +83,7 @@ releases:
 - **Plugins** carry their own `version` in `plugin.toml`.
 - **The plugin SDK crate** (`crates/hearth-plugin`) follows the plugin API, not Hearth's
   version.
-- **The knob's firmware** has its own version (shown on the knob and in its plugin tab).
+- **The knob's firmware** has its own version (shown on the knob and on its plugin page in Settings).
 
 ## The changelog
 

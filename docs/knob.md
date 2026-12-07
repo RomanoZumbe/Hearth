@@ -72,7 +72,7 @@ In Settings → Plugins → Rotary knob:
 
 ## Firmware updates
 
-The plugin's tab in Settings (**Rotary knob**) lists the knobs it found, with their firmware
+The plugin's page in Settings (**Speakers → Rotary knob**) lists the knobs it found, with their firmware
 version and zone. When the plugin carries a newer firmware than a knob runs, **Update** has
 the bridge flash it; progress shows there and in Settings → Plugins. The knob restarts and
 reconnects by itself.

@@ -55,7 +55,13 @@ async function visit(p, who, h, settle = 1500) {
   const state = await p.eval(`(() => {
     const v = document.querySelector("#view");
     const h2 = v?.querySelector(".empty h2");
-    return { error: h2 && /Something went wrong/.test(h2.textContent) ? v.textContent.slice(0, 200) : null,
+    // a value printed as text by mistake (replaceChildren and append turn null into "null")
+    const leaked = [];
+    for (const root of [v, document.querySelector("#player")].filter(Boolean)) {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode()); ) if (/^\\s*(null|undefined|NaN|\\[object Object\\])\\s*$/.test(n.nodeValue)) leaked.push(n.nodeValue.trim() + " in " + (n.parentElement?.className || n.parentElement?.tagName || "?"));
+    }
+    return { error: h2 && /Something went wrong/.test(h2.textContent) ? v.textContent.slice(0, 200) : leaked.length ? "shows " + leaked.slice(0, 3).join(", ") : null,
       empty: !v || v.children.length === 0, login: !!document.querySelector(".login-screen"), hash: location.hash };
   })()`).catch((e) => ({ error: e.message }));
   const problems = p.problems.slice(before).filter((x) => !expected(x));

@@ -5,7 +5,7 @@ These guides are for people who write Hearth plugins. Installing and managing pl
 
 A plugin is a folder with a `plugin.toml` and any of:
 - a **web part**: an ES module the web app loads in every browser that may use the plugin. It
-  adds pages, buttons, Now Playing views, Settings tabs and track actions through the `hearth`
+  adds pages, buttons, Now Playing views, Settings pages and track actions through the `hearth`
   object;
 - a **server part**: a WebAssembly module Hearth runs in a sandbox. It gets events and
   schedules, keeps data, talks to the internet hosts it names, controls zones, reads the

@@ -15,9 +15,9 @@ subscription.
 - **Zones and grouping:** every speaker is a zone; group any of them and they play in
   sample-accurate sync; move the music from room to room.
 - **Many kinds of speakers:** sound cards on the server (bit-perfect, with hardware volume),
-  other Linux machines with the `hearth-bridge` program, Raspberry Pis, Sonos (with native
-  grouping and stereo pairs), UPnP/DLNA renderers, MPD players, Google Cast, Snapcast clients,
-  Android phones and any browser.
+  other Linux machines with the `hearth-bridge` program, Raspberry Pis, Sonos (S1 and S2, native
+  grouping, stereo pairs with each side's level), UPnP/DLNA renderers, MPD players, Google Cast,
+  Snapcast clients, Home Assistant media players, Android phones and any browser.
 - **Mixed groups that stay together:** Hearth measures where Sonos and MPD players really are
   and lines them up with its own speakers; a phone calibrates the rest.
 - **Search that understands you:** `genre:jazz year:1955..1965 is:hires -tag:christmas`, or
@@ -28,16 +28,21 @@ subscription.
   seek bar, analog VU meters, a full-window mode for wall screens.
 - **Sound quality you can see:** a signal path from file to speaker, ReplayGain (measured when
   the files have none), parametric EQ per speaker and per album or track.
-- **Room correction and speaker setup:** measure a room with a microphone, fit a correction
-  towards a target curve or import filters (REW, Equalizer APO, AutoEQ, impulse responses),
-  set up subwoofers with crossovers, levels, distances and polarity per speaker.
+- **Room correction and speaker setup** (experimental): measure a room with a microphone
+  (a USB measurement mic, a browser's, or the phone in the Android app), fit a correction towards
+  a target curve or import filters (REW, Equalizer APO, AutoEQ, impulse responses), match a Sonos
+  stereo pair's sides, set up subwoofers with crossovers, levels, distances and polarity per
+  speaker.
 - **Live inputs:** turntables, line ins, a computer's or phone's sound, playable in any zone,
   with the track recognised (media players, phones, AcoustID).
-- **Recording and CD ripping:** record a record side and cut it into named tracks, or rip CDs
-  checked against AccurateRip, then review and import into your library.
+- **Recording and CD ripping:** record any input (a record side, a tape, the system audio of
+  the server or any computer running a bridge, a phone's sound) and cut it into named tracks, or
+  rip CDs checked against AccurateRip, then review and import into your library.
 - **Metadata editing:** fix names, numbers and covers, several tracks at once, with an
   optional write-back to the files.
 - **History and reports:** what you played, top lists, when you listen, a year in review.
+- **Settings you can find:** six groups with a search, and a page per speaker with everything
+  about it.
 - **People:** accounts with roles and permissions, guests, PIN login for shared screens,
   per-person favourites, history and EQ, party mode with fair requests and votes, limits per
   speaker (highest volume, quiet hours), listening together, an activity feed and a change log

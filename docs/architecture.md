@@ -380,7 +380,7 @@ option for UPnP renderers, and acoustic sync measurement across machines.
 - [x] Plugins (`plan/plugins.md`, all phases; `src/plugins.rs`, `src/wasmhost.rs`,
       `src/hooks.rs`, `web/plugins.js`, `crates/hearth-plugin`): packages with a manifest and
       admin-approved permissions; web parts through the `hearth` object (pages, slots,
-      visualizers, settings tabs, track actions, focus navigation); WebAssembly server parts on
+      visualizers, settings pages (in a group, or a section of a core page), track actions, focus navigation); WebAssembly server parts on
       Extism with limits and a fault counter, host functions for zones, the library, levels,
       covers, USB serial devices, storage, schedules and HTTP to listed hosts; synchronous hooks
       (queue_add, import, scan_track, search, track start/end), plugin routes, a database per

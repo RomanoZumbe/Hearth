@@ -19,7 +19,7 @@ in Settings → Plugins. A plugin's code runs with the page's rights, like Heart
 | `hearth.slots.add(slot, render)` | content in a fixed place |
 | `hearth.visualizers.add(v)` | a Now Playing view or background |
 | `hearth.menus.track(item)` | an action on track rows |
-| `hearth.settings.values()` / `.tab(opts)` | its settings; its own Settings tab |
+| `hearth.settings.values()` / `.tab(opts)` | its settings; its own Settings page (or a section of one of Hearth's) |
 | `hearth.events.on(type, fn)` | server events |
 | `hearth.messages.on(fn)` | messages from its own server part |
 | `hearth.zone()` / `hearth.onZone(fn)` | the selected zone |

@@ -5723,7 +5723,8 @@ function renderNow() {
         Plugins.slot("now.actions", { zone: z, item: np })),
       npPluginPanel(z, np)),
     npSidePanel(z, np)),
-  NP.ui.canvas, npPluginOverlay(z, np));
+  // (a plain append would print a null as "null": the canvas and the plugin overlay may be missing)
+  ...[NP.ui.canvas, npPluginOverlay(z, np)].filter(Boolean));
   show(root);
   const bgv = NP.ui.bgViz;
   npConnect(z.id, !!bgv && !!bgv.waveform && pluginMay(bgv.owner, "audio.waveform"));
@@ -8849,7 +8850,7 @@ function settingsHomeAssistant() {
         h("div", { style: { fontWeight: 600 } }, e.name),
         h("div", { class: "small muted" }, [e.entity_id, e.platform ? `integration ${e.platform}` : null, e.state].filter(Boolean).join(" · ")),
         e.native ? h("div", { class: "small ha-native" }, `Hearth already plays to ${e.native} speakers directly: use this only if Hearth doesn't find it itself.`) : null));
-    })) : (i.connected ? h("div", { class: "muted small" }, "Home Assistant has no media players Hearth could use.") : null);
+    })) : h("div", { class: "muted small ha-players-none" }, i.connected ? "Home Assistant has no media players Hearth could use." : "Connect Home Assistant above; its media players are listed here then.");
     box.replaceChildren(
       h("div", { class: "section-title" }, "Connection"),
       h("div", { class: "small muted", style: { maxWidth: "620px", margin: "0 0 10px" } },
@@ -9358,7 +9359,7 @@ async function renderServicesSettings(box) {
   box.replaceChildren(
     h("div", { class: "section-title", style: { marginTop: 0 } }, "Streaming services"),
     h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "720px" } },
-      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. TIDAL plays on Sonos speakers, which stream it with the account linked in the Sonos app (Settings → Streaming and radio in the Sonos app). Spotify plays through Hearth itself: your zones appear as speakers in the Spotify app."),
+      "Search and browse TIDAL and Spotify next to your library, and add albums and artists as links. TIDAL plays on Sonos speakers, which stream it with the account linked in the Sonos app (Settings → Services in the Sonos app). Spotify plays through Hearth itself: your zones appear as speakers in the Spotify app."),
     h("div", { class: "service-cards" }, cards, spotify));
   renderSpotifySettings(spotify);
 }
@@ -12092,8 +12093,9 @@ function updatesCard(link) {
       const r = await attempt(() => post("/updates/check"));
       if (r) paint(r); else check.disabled = false;
     } }, "Check now") : null;
-    box.replaceChildren(h("div", { class: "section-title" }, "Updates"), head, notes, how, bridges,
-      h("div", { class: "actions" }, h("label", { class: "check-row small" }, toggle, " Look for new versions daily (asks GitHub's releases; nothing else is sent)"), check));
+    // (replaceChildren would print a null as "null": leave out what isn't there)
+    box.replaceChildren(...[h("div", { class: "section-title" }, "Updates"), head, notes, how, bridges,
+      h("div", { class: "actions" }, h("label", { class: "check-row small" }, toggle, " Look for new versions daily (asks GitHub's releases; nothing else is sent)"), check)].filter(Boolean));
   };
   api("/updates").then(paint).catch(() => box.remove());
   return box;

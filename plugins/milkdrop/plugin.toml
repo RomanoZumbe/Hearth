@@ -6,7 +6,7 @@ id = "milkdrop"
 name = "Milkdrop"
 version = "1.0.0"
 hearth = 1
-description = "Winamp's Milkdrop visualizations in Now Playing, following the music on the speakers. Add your own .milk presets on its Settings tab."
+description = "Winamp's Milkdrop visualizations in Now Playing, following the music on the speakers. Add your own .milk presets in Settings → Appearance."
 permissions = ["audio.waveform", "storage"]
 
 [frontend]

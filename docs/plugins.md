@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins add to Hearth: pages, buttons, Now Playing views and Settings tabs in the **web app**,
+Plugins add to Hearth: pages, buttons, Now Playing views and Settings pages in the **web app**,
 and a **server part** in WebAssembly that can react to events, keep data, control zones, read
 the library, step into actions and use USB devices on bridges. Each thing a plugin may do is a
 permission an admin approves. Writing one: [the plugin guides](plugins/README.md).
@@ -127,8 +127,8 @@ frame rate. "Automatic" turns it on for devices with 1 GB of memory or less, suc
 **Presets.** Three presets made for Hearth come with it, plus the Milkdrop community packs
 (butterchurn-presets: the base, Extra, Extra2 and MD1 packs), which load in the background
 when Milkdrop starts. Switch the community packs off in the plugin's settings ("Include the
-Milkdrop community presets"). Add more on the **Milkdrop** tab in
-Settings: `.milk` files (Milkdrop 1 and 2), converted in the browser, or butterchurn `.json`
+Milkdrop community presets"). Add more in the **Milkdrop** section of
+Settings → Appearance: `.milk` files (Milkdrop 1 and 2), converted in the browser, or butterchurn `.json`
 files. Files that can't be used are listed with the reason; the rest are added. Uploaded presets
 are kept on the server for everyone, up to a few hundred (each at most 64 KB once converted).
 More packs are around the web.
