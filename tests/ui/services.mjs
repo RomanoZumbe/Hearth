@@ -92,7 +92,7 @@ check("streaming artist page", text($(".artist-hero h1")) === "Muse" && $$(".gri
 await go("#/album/spotify:abc"); await sleep(900);
 check("Spotify album page: the hint says it plays on the zone's Spotify device", text($(".album-meta")).includes("current zone's Spotify device") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
 [...$$(".album-meta button")].find((b) => text(b) === "Play").click(); await sleep(300);
-check("…Play on a zone without a Spotify device says how to add one", toastText().includes("no Spotify device") && toastText().includes("Settings → Streaming → Spotify"), toastText());
+check("…Play on a zone without a Spotify device says how to add one", toastText().includes("no Spotify device") && toastText().includes("Settings → Streaming and radio → Spotify"), toastText());
 // ---- radio
 await control2("stop");
 await pickZone("Virtual Output 1");

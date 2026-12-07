@@ -1,4 +1,4 @@
-// UI test "acoustidgui" (recognition plan phase 4): Settings → Streaming's AcoustID section (fpcalc
+// UI test "acoustidgui" (recognition plan phase 4): Settings → Metadata and recognition's AcoustID section (fpcalc
 // found, the key saved and never shown, the silence settings); the Inputs view's per-input switch;
 // "Listening…" while the first track plays, then the next track from the release in the player bar
 // and Now Playing ("via AcoustID"). Fake fpcalc and services, a fake record on this server's input.
