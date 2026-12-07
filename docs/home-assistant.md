@@ -169,7 +169,7 @@ Limits:
 ## Switching it off
 
 Home Assistant's players as Hearth speakers are a part of Hearth you can switch off: Settings →
-Plugins → *Built into Hearth* → **Home Assistant players**. Off, the Settings tab disappears
+Plugins → *Built into Hearth* → **Home Assistant players**. Off, its Settings page disappears
 and, from the next start, Hearth doesn't connect to Home Assistant
 ([plugins](plugins.md#built-into-hearth)). The integration in Home Assistant and linked apps
 keep working, since they only use Hearth's API.

@@ -34,9 +34,12 @@ check("…Enter opens the first", await opened(), w.location.hash);
 await find("");
 
 // every section title is findable through its page's own words
-const missing = [];
+const missing = [], leaked = [];
 for (const id of pages) {
   await go(`#/settings/${id}`); await sleep(700);
+  // a value printed as text by mistake (the Home Assistant page once said "null")
+  const walker = w.document.createTreeWalker($(".tab-body"), w.NodeFilter.SHOW_TEXT);
+  for (let n; (n = walker.nextNode()); ) if (/^\s*(null|undefined)\s*$/.test(n.nodeValue)) leaked.push(`${id}: ${n.nodeValue.trim()}`);
   // text with a space between elements ("TIDAL" + "not set up" isn't one word)
   const spaced = (el) => { const parts = []; const walk = (n) => { if (n.nodeType === 3) parts.push(n.nodeValue); else n.childNodes.forEach(walk); }; walk(el); return parts.join(" ").replace(/\s+/g, " ").trim(); };
   const titles = $$(".tab-body .section-title, .tab-body h3").map(spaced).filter(Boolean);
@@ -46,6 +49,7 @@ for (const id of pages) {
   }
 }
 check("every section title is findable through its page's words", missing.length === 0, missing.join(" | "));
+check("no page shows a bare null or undefined", leaked.length === 0, leaked.join(" | "));
 
 // old addresses
 await go("#/settings/devices"); await sleep(400);

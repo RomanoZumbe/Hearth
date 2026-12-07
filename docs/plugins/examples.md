@@ -25,7 +25,7 @@ change the id (and the folder's name), and switch it on in Settings → Plugins.
 
 [`examples/plugins/listenbrainz`](../../examples/plugins/listenbrainz) submits plays to
 ListenBrainz. The server part listens for `play_started` (playing now) and `play_ended` (counted
-plays), reads the person's token from `Scope::User(id)` (what the web part's Settings tab saved
+plays), reads the person's token from `Scope::User(id)` (what the web part's Settings page saved
 with `hearth.storage.user`), posts with `http::post_json` to `api.listenbrainz.org` (the only
 host in `[backend] hosts`), and keeps failed submissions to retry every 10 minutes (`every`).
 
@@ -40,7 +40,7 @@ part puts stars on album pages through the `album.actions` slot, calling `hearth
 
 [`plugins/milkdrop`](../../plugins/milkdrop) is web-only: it registers a visualizer with
 `waveform: true` and `background: true`, feeds butterchurn with `feed.waveform()`, keeps
-uploaded presets in shared storage and favourites per person, and adds a Settings tab for
+uploaded presets in shared storage and favourites per person, and adds a section to Settings → Appearance for
 uploads. Its README lists the vendored libraries and their licences.
 
 ## Knob

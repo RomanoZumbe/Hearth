@@ -52,7 +52,8 @@ Sonos speakers are found automatically (`upnp = true`).
   one room.
 - **Grouping Sonos rooms** uses Sonos's own grouping: one stream to the group's coordinator, the
   others join it. Soundbars are avoided as coordinator.
-- S2 speakers get 24-bit audio. Sonos takes at most 48 kHz; higher rates are converted.
+- S2 speakers get 24-bit audio, S1 speakers 16-bit; both work. Sonos takes at most 48 kHz;
+  higher rates are converted.
 - **Settings → Sonos** (shown when there are Sonos speakers) creates and separates **stereo
   pairs** from two identical speakers. Several Sonos households work.
 - **Speaker levels** of a stereo pair, in the same place: how loud the left and the right

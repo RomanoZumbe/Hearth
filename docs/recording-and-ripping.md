@@ -1,7 +1,8 @@
 # Recording and ripping
 
 Hearth can bring new music into your library: it **records** live inputs (a turntable, a tape
-deck, a computer's sound) and **rips** audio CDs. Both end up in **Review**, an inbox where you
+deck, the system audio of the server or of any computer running a [bridge](bridges.md), a phone's
+sound through the [Android app](android.md)) and **rips** audio CDs. Both end up in **Review**, an inbox where you
 check names and cover before the files go into your music folder.
 
 ## Review

@@ -1,7 +1,7 @@
 # Example plugin with a backend (WASM): submits what is listened to in Hearth to ListenBrainz.
 # Build the backend with tools/build_wasm_plugins.sh (it writes plugin.wasm next to this file),
 # then copy the folder into Hearth's plugins folder or zip and upload it in Settings → Plugins.
-# Each person enters their own ListenBrainz token on the ListenBrainz tab in Settings; the
+# Each person enters their own ListenBrainz token on the ListenBrainz page in Settings (Home and add-ons); the
 # admin can set one token for plays without a person (a Hearth without user accounts).
 id = "listenbrainz"
 name = "ListenBrainz"

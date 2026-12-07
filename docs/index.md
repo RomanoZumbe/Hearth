@@ -37,8 +37,9 @@ It runs on your own Linux machine, with no cloud account and no subscription.</p
 
     ---
 
-    Sound cards (bit-perfect), other Linux machines and Raspberry Pis, Sonos, UPnP, MPD,
-    Google Cast, Snapcast, Android phones and browsers, mixed in one group.
+    Sound cards (bit-perfect), other Linux machines and Raspberry Pis, Sonos (S1 and S2,
+    stereo pairs), UPnP, MPD, Google Cast, Snapcast, Home Assistant players, Android phones and
+    browsers, mixed in one group.
     [Speakers](speakers.md)
 
 -   **Sound you can see**
@@ -46,7 +47,8 @@ It runs on your own Linux machine, with no cloud account and no subscription.</p
     ---
 
     A signal path from file to speaker, ReplayGain, parametric EQ per speaker and per album,
-    room correction with a microphone. [Playback](playback.md) · [EQ](eq.md)
+    a live spectrum, VU meters, Milkdrop, and room correction with a microphone (experimental).
+    [Playback](playback.md) · [EQ](eq.md)
 
 -   **Search that understands you**
 
@@ -59,8 +61,9 @@ It runs on your own Linux machine, with no cloud account and no subscription.</p
 
     ---
 
-    Turntables and line ins play in any zone with the track recognised; record a side and cut
-    it into tracks, or rip CDs checked against AccurateRip. [Inputs](inputs.md)
+    Turntables, line ins and any computer's system audio play in any zone with the track
+    recognised; record them and cut the recording into tracks, or rip CDs checked against
+    AccurateRip. [Inputs](inputs.md)
 
 -   **For everyone at home**
 
