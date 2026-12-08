@@ -46,6 +46,9 @@ tracks = {t["title"]: t for t in api(f"/api/albums/{album['id']}")[1]["tracks"]}
 by = lambda word: next(t for title, t in tracks.items() if word in title)
 details = lambda t: api(f"/api/tracks/{t['id']}/details")[1]["analysis"]
 
+# moods are worked out for the whole library after each batch of tracks, a moment after the
+# last track counts as analysed: wait for them
+wait(lambda: details(by("174"))["moods"] or details(by("Minor"))["moods"], 30)
 c120, c174, am, cmaj, sil = (details(by(w)) for w in ("120", "174", "Minor", "Major", "Silence"))
 check("tempo: the 120 BPM click track", c120["bpm"] is not None and abs(c120["bpm"] - 120) <= 2, c120)
 check("…and the 174 BPM one (not halved)", c174["bpm"] is not None and abs(c174["bpm"] - 174) <= 2, c174)
