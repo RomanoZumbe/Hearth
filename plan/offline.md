@@ -1,6 +1,6 @@
 # Plan: playing on the phone itself, with read-ahead and offline music (offline)
 
-Status: **in progress** (started 2026-12-09)
+Status: **done** (2026-12-09): phases 1–6; tests offline, phoneplaygui, the Android unit tests (PhoneTrackTest), checked in the emulator (read-ahead, playing on with the server gone, downloads, the offline view opening by itself, offline plays arriving later)
 
 ## Context
 The Android app shows the server's web app. As a speaker, the phone plays the server's live,
@@ -59,6 +59,12 @@ Decided with the user (2026-12-09):
    reached, and from the App page; albums/playlists → tracks → play; mini player.
 6. **History from the phone**, kept while offline. Then docs (android.md, api.md, README) and
    a check in the emulator (adb against the emulator only).
+
+## Found in the emulator
+- The player writing the cache held the part it was loading, so read-ahead never finished the
+  playing track and never got to the next ones. Now only read-ahead writes the cache; the player
+  reads a completely loaded track from the cache, anything else from the server, and opens the
+  track again from the cache when the network breaks off.
 
 ## Not in this plan
 - Transcoding to smaller formats (decided: originals only).

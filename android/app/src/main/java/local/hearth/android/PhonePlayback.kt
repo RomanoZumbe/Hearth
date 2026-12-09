@@ -78,6 +78,8 @@ object PhonePlayback {
             .build()
         p.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                heard()
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) startPlay(events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) {
                     schedulePrefetch()
                 }
@@ -158,6 +160,8 @@ object PhonePlayback {
     /** Clear the queue: the media controls follow the zone again. */
     fun stop() {
         val p = exo ?: return
+        heard()
+        closePlay()
         p.stop()
         p.clearMediaItems()
         prefetchGen.incrementAndGet()
@@ -175,6 +179,39 @@ object PhonePlayback {
             if (p.getMediaItemAt(i).localConfiguration?.uri?.scheme == "file" || OfflineStore.file(app, t) == null) continue
             item(t)?.let { p.replaceMediaItem(i, it) }
         }
+    }
+
+    // ---------- plays into the history ----------
+
+    private var playing: PhoneTrack? = null
+    private var playStarted = 0L
+    private var playHeard = 0L
+    private var heardAt = 0L
+
+    /** Count the time heard since the last look (only while it really plays). */
+    private fun heard() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (exo?.isPlaying == true && playing != null && heardAt > 0) playHeard += now - heardAt
+        heardAt = now
+    }
+
+    /** The playing item changed: the last one goes into the history, the new one starts. */
+    private fun startPlay(transition: Boolean) {
+        val p = exo ?: return
+        val t = p.currentMediaItem?.localConfiguration?.tag as? PhoneTrack
+        // the same item, only the queue around it changed: nothing new (repeat one is a transition)
+        if (t == playing && !transition) return
+        closePlay()
+        playing = t
+        playStarted = System.currentTimeMillis()
+        playHeard = 0
+    }
+
+    private fun closePlay() {
+        val t = playing ?: return
+        PhonePlays.add(app, t.id, playStarted, playHeard)
+        playing = null
+        playHeard = 0
     }
 
     // ---------- read-ahead ----------
@@ -214,6 +251,8 @@ object PhonePlayback {
                         writer = w
                         w.cache()
                         main.post { changed() }
+                        // done but not whole (the file changed size on the server): not again and again
+                        if (!PhoneCache.isReady(app, t) && ++attempt > 2) break
                     } catch (e: Exception) {
                         if (gen != prefetchGen.get()) return@execute
                         if (e is HttpDataSource.InvalidResponseCodeException && e.responseCode in 400..499) break
@@ -231,6 +270,7 @@ object PhonePlayback {
 
     private fun tick() {
         main.removeCallbacksAndMessages(TICK)
+        heard()
         refreshState()
         main.postAtTime({ tick() }, TICK, android.os.SystemClock.uptimeMillis() + if (exo?.isPlaying == true) 1000 else 3000)
     }

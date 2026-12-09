@@ -56,6 +56,8 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET / DELETE | `/api/albums/{id}/art` | the cover; DELETE removes a wrong downloaded one (never refetched) |
 | GET / PUT / DELETE | `/api/artists/{id}/image` | the artist's picture; PUT uploads one (≤ 5 MB); DELETE removes a wrong downloaded one |
 | GET | `/api/tracks/{id}`, `/api/tracks/{id}/details`, `/api/tracks/{id}/waveform` | a track, its file details, its waveform |
+| GET | `/api/tracks/{id}/file` | the original file (range requests, `ETag`); for people, not guests or devices (the Android app's own player) |
+| POST | `/api/offline/resolve` | `{albums?, playlists?, tracks?}` (ids): library tracks as the phone keeps them, with size, `version` (changes with the file), `file` and `art` |
 | GET | `/api/search?q=` | `&plugins_only=true`: only the results plugins add (their `search` hook) |
 | GET | `/api/query?q=` | tracks matching a [search expression](search.md) (`&limit=`) |
 | GET | `/api/foryou` | the start page's For you rows for this person |
@@ -206,6 +208,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET / DELETE | `/api/plays` | your plays (admins: everyone's); DELETE a time range |
 | GET / DELETE | `/api/plays/{id}` | one play; GET `/api/plays/{id}/art` its cover |
 | GET / PUT | `/api/plays/settings` | what counts as a play, how long they're kept |
+| POST | `/api/me/plays` | `{device, plays: [{track_id, started, played_ms}]}`: what the phone's own player played (also hours later), into your history |
 | GET | `/api/reports/{kind}` | reports (top artists, albums, tracks, by time, year in review, people) |
 | GET | `/api/activity` | the activity feed |
 | GET | `/api/changelog` · POST `/api/changelog/{id}/undo` | admins' changes, and undoing one ([change log](users.md#change-log)) |

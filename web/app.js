@@ -8769,13 +8769,13 @@ function phonePlayer() {
     : [cur.offline ? "offline" : cur.ready ? "loaded" : "", s.ahead ? `${plural(s.ahead, "next track")} ready` : ""].filter(Boolean).join(" · ") || "playing on this phone";
   const pos = Math.min(s.position_ms || 0, s.duration_ms || 0);
   bar.replaceChildren(
-    h("div", { class: "art" }, cur.album_id ? h("img", { src: `/api/albums/${cur.album_id}/art`, alt: "", loading: "lazy" }) : icon("phone")),
+    h("div", { class: "art" }, cur.album_id ? h("img", { src: `/api/albums/${cur.album_id}/art`, alt: "", onerror: (e) => e.target.replaceWith(icon("phone")) }) : icon("phone")),
     h("div", { class: "pp-text" },
       h("div", { class: "pp-title" }, cur.title || ""),
       h("div", { class: "pp-sub small muted" }, [cur.artist, cur.album].filter(Boolean).join(" · ")),
       h("div", { class: "pp-status small", "data-state": s.error ? "waiting" : s.buffering ? "loading" : "ok" }, icon("phone"), status),
-      h("input", { type: "range", class: "pp-seek", min: 0, max: Math.max(1, s.duration_ms || 0), value: pos, "aria-label": "Position",
-        onchange: (e) => Phone.ctl("seek", Number(e.target.value)) })),
+      (() => { const r = h("input", { type: "range", class: "pp-seek", min: 0, max: Math.max(1, s.duration_ms || 0), value: pos, "aria-label": "Position",
+        onchange: (e) => Phone.ctl("seek", Number(e.target.value)) }); setRangeFill(r); return r; })()),
     h("div", { class: "pp-ctl" },
       h("button", { class: "icon-btn", title: "Previous", "aria-label": "Previous", onclick: () => Phone.ctl("previous") }, icon("prev")),
       h("button", { class: "icon-btn pp-play", title: s.playing ? "Pause" : "Play", "aria-label": s.playing ? "Pause" : "Play", onclick: () => Phone.ctl("toggle") }, icon(s.playing ? "pause" : "play")),

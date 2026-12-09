@@ -197,6 +197,8 @@ class MainActivity : ComponentActivity() {
         if (Prefs.refreshAccessKey(this)) EndpointService.sync(this) else EndpointService.ensureRunning(this)
         // offline music: catch up on downloads (new playlist tracks, ones that stopped)
         if (Prefs.server(this) != null) DownloadService.start(this)
+        // plays from the phone's own player, also those without the server
+        PhonePlays.send(this)
     }
 
     /**

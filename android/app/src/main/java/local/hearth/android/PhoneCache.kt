@@ -2,7 +2,10 @@ package local.hearth.android
 
 import android.content.Context
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -57,8 +60,43 @@ object PhoneCache {
         .setUpstreamDataSourceFactory(upstream(ctx))
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-    /** For the player: file:// for downloads, the cache for the server. */
-    fun forPlayer(ctx: Context): DataSource.Factory = DefaultDataSource.Factory(ctx, cached(ctx))
+    /**
+     * For the player: file:// for downloads; a track read-ahead loaded completely from the cache,
+     * otherwise straight from the server. Only read-ahead writes the cache: a player writing it
+     * too would hold the part it is loading, and read-ahead could never finish that track. When
+     * the network breaks off, the player opens the track again, from the cache once read-ahead
+     * has it.
+     */
+    fun forPlayer(ctx: Context): DataSource.Factory {
+        val c = cache(ctx)
+        val up = upstream(ctx)
+        val fromCache = CacheDataSource.Factory().setCache(c).setUpstreamDataSourceFactory(up).setCacheWriteDataSinkFactory(null)
+        return DefaultDataSource.Factory(ctx) { CacheOrNetwork(c, fromCache.createDataSource(), up.createDataSource()) }
+    }
+
+    /** Reads a completely cached track from the cache, anything else from the network. */
+    private class CacheOrNetwork(private val cache: SimpleCache, private val cached: DataSource, private val network: DataSource) : DataSource {
+        private var cur: DataSource? = null
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            cached.addTransferListener(transferListener)
+            network.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val key = dataSpec.key
+            val len = key?.let { ContentMetadata.getContentLength(cache.getContentMetadata(it)) } ?: C.LENGTH_UNSET.toLong()
+            val whole = key != null && len > 0 && cache.isCached(key, 0, len)
+            return (if (whole) cached else network).also { cur = it }.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = cur?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+        override fun getUri(): Uri? = cur?.uri
+        override fun getResponseHeaders(): Map<String, List<String>> = cur?.responseHeaders ?: emptyMap()
+        override fun close() {
+            try { cur?.close() } finally { cur = null }
+        }
+    }
 
     /** For covers: also with the token (the server's covers need a login on servers with accounts). */
     fun forImages(ctx: Context): DataSource.Factory = DefaultDataSource.Factory(ctx, upstream(ctx))
