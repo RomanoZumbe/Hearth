@@ -134,6 +134,8 @@ READS = {
     "/api/suggestions": {r for r in EVERYONE if "metadata" in CAN[r]},
     # your own account: people and devices with a login (a guest has none)
     "/api/me/sessions": PEOPLE,
+    # a track's original file for the phone's own player: people only (offline)
+    "/api/tracks/{id}/file": PEOPLE,
     # a plugin's values: those the plugin is for (Links: admins and users, its default), and
     # one's own values need a person
     "/api/plugins/{id}/storage": {"admin", "user"},
@@ -197,6 +199,8 @@ DYNAMIC = {
     # your own account (users)
     ("PATCH", "/api/me"): PEOPLE, ("DELETE", "/api/me/sessions/{id}"): PEOPLE, ("POST", "/api/me/tokens"): PEOPLE,
     ("POST", "/api/me/device"): PEOPLE, ("PUT", "/api/me/prefs"): PEOPLE, ("PUT", "/api/me/avatar"): PEOPLE, ("DELETE", "/api/me/avatar"): PEOPLE,
+    # the phone's own player: what it keeps offline, what it played (offline)
+    ("POST", "/api/offline/resolve"): PEOPLE, ("POST", "/api/me/plays"): PEOPLE,
     # people, devices, access, the matrix, zone limits, the change log: admins (users, changelog)
     **{(m, p): ADMIN for m, p in [("POST", "/api/users"), ("PATCH", "/api/users/{id}"), ("DELETE", "/api/users/{id}"), ("DELETE", "/api/users/{id}/sessions"),
                                   ("PUT", "/api/users/{id}/avatar"), ("DELETE", "/api/users/{id}/avatar"), ("POST", "/api/devices"), ("DELETE", "/api/devices/{id}"),
@@ -256,6 +260,7 @@ BODIES = {
     ("PUT", "/api/eq/assignments"): {"output_id": "999999", "album_id": 999999}, ("DELETE", "/api/eq/assignments"): {"output_id": "999999", "album_id": 999999},
     ("POST", "/api/users"): {"name": "Matrix", "role": "listener", "password": "matrix-pass-1"}, ("PUT", "/api/settings/access"): {"guests": True},
     ("PUT", "/api/zone-limits"): {"rules": []}, ("POST", "/api/me/tokens"): {"label": "matrix"}, ("POST", "/api/me/device"): {"label": "matrix"},
+    ("POST", "/api/offline/resolve"): {}, ("POST", "/api/me/plays"): {"plays": []},
     ("PUT", "/api/permissions"): {"user": sorted(CAN["user"] - {"users"}), "listener": sorted(CAN["listener"])},
     ("POST", "/api/suggestions"): {"kind": "track", "target": {"id": 999999}, "changes": {"title": "x"}},
     ("POST", "/api/media"): {"name": "Matrix tape", "icon": "cassette"}, ("PUT", "/api/updates"): {"enabled": False},
