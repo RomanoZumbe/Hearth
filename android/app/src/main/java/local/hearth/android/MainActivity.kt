@@ -141,6 +141,8 @@ class MainActivity : ComponentActivity() {
         val server = Prefs.server(this)
         if (server == null) showSetup() else showWeb(server)
         if (intent?.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
+        PhonePlayback.listeners.add(phoneListener)
+        DownloadService.listeners.add(offlineListener)
     }
 
     /**
@@ -193,6 +195,10 @@ class MainActivity : ComponentActivity() {
         if (Prefs.server(this) != null) bindMediaService()
         // Speaker mode survives app restarts; make sure its service runs.
         if (Prefs.refreshAccessKey(this)) EndpointService.sync(this) else EndpointService.ensureRunning(this)
+        // offline music: catch up on downloads (new playlist tracks, ones that stopped)
+        if (Prefs.server(this) != null) DownloadService.start(this)
+        // plays from the phone's own player, also those without the server
+        PhonePlays.send(this)
     }
 
     /**
@@ -226,6 +232,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        PhonePlayback.listeners.remove(phoneListener)
+        DownloadService.listeners.remove(offlineListener)
         web?.destroy()
         super.onDestroy()
     }
@@ -395,7 +403,121 @@ class MainActivity : ComponentActivity() {
                 EndpointService.sync(this@MainActivity)
             }
         }
+
+        // ---- playing on the phone itself (offline plan)
+
+        /** The logged-in person's token for the phone's player and downloads (from POST /api/me/tokens). */
+        @JavascriptInterface
+        fun setUserToken(token: String) {
+            if (token.length !in 32..128 || !token.all { it.isLetterOrDigit() }) return
+            Prefs.setUserToken(this@MainActivity, token)
+        }
+
+        @JavascriptInterface
+        fun hasUserToken(): Boolean = Prefs.userToken(this@MainActivity) != null
+
+        /** Play these tracks (as `/api/offline/resolve` gives them) on the phone, from `start`. */
+        @JavascriptInterface
+        fun phonePlay(tracks: String, start: Int) {
+            val list = PhoneTrack.parseList(tracks)
+            if (list.isNotEmpty()) runOnUiThread { bindMediaService(); PhonePlayback.play(this@MainActivity, list, start) }
+        }
+
+        /** Add tracks to the phone's queue: after the playing one (`next`) or at the end. */
+        @JavascriptInterface
+        fun phoneAdd(tracks: String, next: Boolean) {
+            val list = PhoneTrack.parseList(tracks)
+            if (list.isNotEmpty()) runOnUiThread { bindMediaService(); PhonePlayback.add(this@MainActivity, list, next) }
+        }
+
+        @JavascriptInterface
+        fun phoneControl(action: String, value: Double, text: String) = runOnUiThread { PhonePlayback.control(action, value.toLong(), text) }
+
+        /** The phone player's state (JSON; also pushed to `window.hearthPhone(state)` on changes). */
+        @JavascriptInterface
+        fun phoneState(): String = PhonePlayback.stateJson
+
+        /** Settings for the phone player and the downloads, with the space used (JSON). */
+        @JavascriptInterface
+        fun phoneSettings(): String = phoneSettingsJson().toString()
+
+        @JavascriptInterface
+        fun setPhoneSetting(name: String, value: String) {
+            val c = this@MainActivity
+            when (name) {
+                "cache_mb" -> value.toLongOrNull()?.let { Prefs.setCacheMb(c, it) }
+                "read_ahead" -> value.toIntOrNull()?.let { Prefs.setReadAhead(c, it) }
+                "wifi_only" -> { Prefs.setWifiOnly(c, value == "true"); DownloadService.start(c) }
+                "clear_cache" -> Thread { PhoneCache.clear(c) }.start()
+            }
+        }
+
+        /** Keep albums and playlists offline: `resolved` is `/api/offline/resolve`'s answer. */
+        @JavascriptInterface
+        fun offlineAdd(resolved: String) {
+            val items = runCatching { OfflineItem.fromResolve(JSONObject(resolved), System.currentTimeMillis()) }.getOrDefault(emptyList())
+            if (items.isEmpty()) return
+            Thread {
+                items.forEach { OfflineStore.put(this@MainActivity, it) }
+                runOnUiThread { DownloadService.start(this@MainActivity); pushOffline() }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun offlineRemove(kind: String, id: Long) = Thread {
+            OfflineStore.remove(this@MainActivity, kind, id)
+            runOnUiThread { pushOffline() }
+        }.start()
+
+        @JavascriptInterface
+        fun offlineRemoveAll() = Thread {
+            OfflineStore.removeAll(this@MainActivity)
+            runOnUiThread { pushOffline() }
+        }.start()
+
+        /** What is kept offline, with how far each download is (JSON). */
+        @JavascriptInterface
+        fun offlineState(): String = offlineJson().toString()
+
+        /** The native list of offline music (also shown when the server can't be reached). */
+        @JavascriptInterface
+        fun showOffline() = runOnUiThread { startActivity(Intent(this@MainActivity, OfflineActivity::class.java)) }
     }
+
+    private fun phoneSettingsJson(): JSONObject = JSONObject()
+        .put("cache_mb", Prefs.cacheMb(this))
+        .put("read_ahead", Prefs.readAhead(this))
+        .put("wifi_only", Prefs.wifiOnly(this))
+        .put("cache_used", PhoneCache.usedBytes(this))
+        .put("offline_used", OfflineStore.usedBytes(this))
+        .put("token", Prefs.userToken(this) != null)
+
+    private fun offlineJson(): JSONObject {
+        val items = org.json.JSONArray()
+        for (i in OfflineStore.items(this)) {
+            val (have, all) = OfflineStore.progress(this, i)
+            items.put(JSONObject().put("kind", i.kind).put("id", i.id).put("title", i.title).put("subtitle", i.subtitle)
+                .put("have", have).put("tracks", all).put("bytes", i.tracks.sumOf { it.size }))
+        }
+        return JSONObject().put("items", items).put("downloading", DownloadService.status).put("wifi_only", Prefs.wifiOnly(this))
+    }
+
+    private var lastPhone = ""
+
+    private fun pushPhone() {
+        val s = PhonePlayback.stateJson
+        if (s == lastPhone) return
+        lastPhone = s
+        web?.evaluateJavascript("window.hearthPhone && window.hearthPhone($s)", null)
+    }
+
+    /** The downloads changed (an item added, a track done): tell the page. */
+    fun pushOffline() {
+        web?.evaluateJavascript("window.hearthOffline && window.hearthOffline(${offlineJson()})", null)
+    }
+
+    private val phoneListener = { pushPhone() }
+    private val offlineListener = { pushOffline() }
 
     // ---------- setup and errors ----------
 
@@ -480,11 +602,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var offlineShown = false
+
     private fun showError(server: String, why: String) {
+        // on the go without the server: straight to the offline music, once per start
+        if (!offlineShown && OfflineStore.items(this).isNotEmpty() && !PhonePlayback.active) {
+            offlineShown = true
+            startActivity(Intent(this, OfflineActivity::class.java))
+        }
         page {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(text("Can't reach Hearth", 22f, bold = true))
             addView(text("$server\n$why", color = MUTED))
+            // the music kept on the phone plays without the server (offline plan)
+            if (OfflineStore.items(this@MainActivity).isNotEmpty() || PhonePlayback.active) {
+                addView(button("Offline music") { startActivity(Intent(this@MainActivity, OfflineActivity::class.java)) })
+            }
             addView(button("Try again") { showWeb(server) })
             addView(button("Change server") { showSetup() })
         }

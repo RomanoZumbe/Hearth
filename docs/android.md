@@ -23,6 +23,13 @@ in [`android/`](../android/) as a standalone Gradle project.
 - **Measuring speakers** with the Room correction plugin (Settings → Room correction, and
   matching a Sonos stereo pair's sides): the app records with the phone's microphone itself,
   unprocessed, so it works without HTTPS ([measuring](room-correction.md#measuring)).
+- **Playing on the phone itself** (*Play on phone* on an album, a playlist or picked tracks):
+  for listening on the go over a VPN or mobile data. The phone fetches the original files and
+  plays them alone (not in sync with your rooms); the playing track and the next ones are
+  loaded completely ahead, so dead spots pass unheard. See
+  [playing on the phone](#playing-on-the-phone-and-offline-music).
+- **Offline music** (*Keep offline* on an album or playlist): downloaded to the phone, played
+  without the server. When Hearth can't be reached, the app opens its offline list by itself.
 - **Updates:** once a day the app asks the server whether a newer APK is available (from the
   server's `app_dir`) and offers to install it. Settings → This device → *Check for updates* asks right
   away.
@@ -61,6 +68,37 @@ check finds new builds there.
 The app searches the network for Hearth servers. If it finds none (another subnet, guest
 Wi-Fi), enter the address, e.g. `192.168.1.10:9330`. Log in like in a browser; the app then
 gets a device token of its own for its speaker and audio sharing.
+
+## Playing on the phone and offline music
+
+Inside the app, albums and playlists get two more buttons, and picked tracks get **On phone**:
+
+- **Play on phone** plays them on the phone itself, in their original quality. A bar above the
+  player shows what plays, how many next tracks are already loaded, and *Waiting for the
+  connection…* while the network is gone (it carries on by itself when it's back). The
+  notification, lock screen and headset buttons control it; stopping it (×) gives them back to
+  the zone selected in Hearth.
+- **Keep offline** downloads the album or playlist into the app's storage. The button shows how
+  far it is (*Offline 3/12*), then *Offline*; tap it again to remove the copy. A playlist is
+  brought up to date (new tracks, changed files) whenever the server can be reached. Downloads
+  run in the background with a notification and resume where they stopped.
+- **Without the server**, the app opens **Offline music**: the kept albums and playlists with
+  their covers; a tap plays them, with a small player at the bottom. *Back to Hearth* tries
+  the server again.
+- What the phone plays goes into your **history** (as played on the phone, with its name), also
+  when it played offline: those plays are sent when the server is back.
+
+Settings → This device:
+
+- **Load ahead:** how many next tracks are loaded completely (3 by default; the playing one
+  always). **Cache:** the space for that (1 GB by default; the least recently played goes first;
+  a new size applies when the app starts again). *Empty cache* frees it.
+- **Download only on Wi-Fi** (on by default): on mobile data, downloads wait.
+- The kept items with their size, and *Remove all*.
+
+Only music from your library plays on the phone (not radio or streaming services). On a server
+with accounts the app gets a token of its own for the person logged in (listed under your
+sessions as *Hearth app on …*), so downloads keep working while the web login is far away.
 
 ## Limits
 

@@ -346,6 +346,7 @@ pub fn router(state: AppState) -> Router {
     let r = crate::serial::routes(r);
     let r = crate::suggestions::routes(r);
     let r = crate::update::routes(r);
+    let r = crate::offline::routes(r);
     let r = crate::draftsapi::routes(r)
         // the change log sees who asks: inside the guard
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::changelog::layer))
@@ -1424,7 +1425,7 @@ fn playlist_json(s: &AppState, who: &crate::auth::Who, p: &crate::library::colle
 }
 
 /// A playlist someone may see (others' private ones don't exist for them).
-fn visible_playlist(s: &AppState, who: &crate::auth::Who, id: i64) -> Result<(crate::library::collections::Playlist, PlRights), ApiError> {
+pub(crate) fn visible_playlist(s: &AppState, who: &crate::auth::Who, id: i64) -> Result<(crate::library::collections::Playlist, PlRights), ApiError> {
     let p = s.lib.playlists()?.into_iter().find(|p| p.id == id).ok_or_else(|| not_found("playlist"))?;
     let r = pl_rights(s, who, &p);
     if !r.see {

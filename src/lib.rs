@@ -46,6 +46,7 @@ pub mod mcpstdio;
 pub mod media;
 pub mod metadata;
 pub mod mpd;
+pub mod offline;
 pub mod output;
 pub mod party;
 pub mod permissions;

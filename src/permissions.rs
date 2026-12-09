@@ -238,6 +238,8 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
         || path == "/api/library/browse"
         // the update notice: admins (the handlers check)
         || path.starts_with("/api/updates")
+        // what the phone keeps offline: people (the handler checks)
+        || path == "/api/offline/resolve"
     {
         return Dynamic;
     }
