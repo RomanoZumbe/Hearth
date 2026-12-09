@@ -79,6 +79,26 @@ object Prefs {
     fun upNextEnabled(ctx: Context) = of(ctx).getBoolean("up_next", true)
     fun setUpNextEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("up_next", on).apply()
 
+    // ---- playing on the phone itself (offline plan)
+    const val KEY_USER_TOKEN = "user_token"
+
+    /** The logged-in person's token for the phone's own player and downloads (this server only). */
+    fun userToken(ctx: Context): String? {
+        val p = of(ctx)
+        return p.getString(KEY_USER_TOKEN, null)?.takeIf { p.getString("user_token_server", null) == server(ctx) }
+    }
+    fun setUserToken(ctx: Context, token: String?) =
+        of(ctx).edit().putString(KEY_USER_TOKEN, token).putString("user_token_server", if (token == null) null else server(ctx)).apply()
+    /** The read-ahead cache's size (MB; 1 GB by default). */
+    fun cacheMb(ctx: Context): Long = of(ctx).getLong("cache_mb", 1024).coerceIn(100, 32_768)
+    fun setCacheMb(ctx: Context, mb: Long) = of(ctx).edit().putLong("cache_mb", mb.coerceIn(100, 32_768)).apply()
+    /** How many next tracks are loaded ahead (3 by default). */
+    fun readAhead(ctx: Context): Int = of(ctx).getInt("read_ahead", 3).coerceIn(0, 20)
+    fun setReadAhead(ctx: Context, n: Int) = of(ctx).edit().putInt("read_ahead", n.coerceIn(0, 20)).apply()
+    /** Downloads only on Wi-Fi (on by default). */
+    fun wifiOnly(ctx: Context): Boolean = of(ctx).getBoolean("wifi_only", true)
+    fun setWifiOnly(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean("wifi_only", on).apply()
+
     fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()
 
     /** "host", "host:port" or a full URL → "http://host:port". */
