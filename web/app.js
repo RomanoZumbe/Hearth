@@ -642,6 +642,8 @@ async function afterLogin() {
       const r = await post("/me/device", { label: `Android app${model ? ` (${model.trim()})` : ""}` });
       app.setDeviceToken(r.token);
     }
+    // the phone's own player and downloads: a token for the person now logged in (offline plan)
+    if (app?.setUserToken) app.setUserToken((await post("/me/tokens", { label: Phone.label() })).token);
     app?.loggedIn?.();
   } catch { /* not in the app, or an old app */ }
   location.reload();
@@ -4057,6 +4059,7 @@ async function renderAlbum(id, token) {
           h("button", { class: "btn ghost", onclick: () => openAlbumDetail(album.id) }, icon("info"), "Details"),
           h("button", { class: "btn ghost album-edit-btn", "data-need": "metadata", title: "Edit album info", onclick: () => albumEditModal(album, tracks, edits) }, icon("pencil"), "Edit"),
           mayEqItems() ? h("button", { class: "btn ghost album-eq-btn", title: "EQ for this album…", onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) }, icon("eq"), "EQ") : null,
+          phoneActions("album", album.id, { albums: [album.id] }),
           Plugins.slot("album.actions", { album, tracks })),
         albumEq.length ? h("div", { class: "eq-assign-chips" }, albumEq.map((a) => h("button", { class: "eq-item-chip", "data-output": a.output_id,
           title: `${a.mode === "replace" ? "Instead of" : "Added to"} the speaker's own EQ`, onclick: () => eqAssignModal({ kind: "album", id: album.id, title: album.title }) },
@@ -6318,6 +6321,7 @@ async function renderPlaylist(id, token) {
         h("div", { class: "actions" },
           h("button", { class: "btn primary", disabled: !tracks.length, onclick: () => queue({ playlist_id: p.id, mode: "replace" }) }, icon("play"), "Play"),
           h("button", { class: "btn", disabled: !tracks.length, onclick: () => playNext({ playlist_id: p.id }) }, icon("next-up"), "Play next"),
+          tracks.length ? phoneActions("playlist", p.id, { playlists: [p.id] }) : null,
           pc.edit ? h("button", { class: "btn ghost", onclick: async () => {
             const name = window.prompt("Rename playlist", p.name);
             if (name?.trim() && name.trim() !== p.name) { await attempt(() => api(`/playlists/${p.id}`, { method: "PATCH", body: { name: name.trim() } })); reload(); }
@@ -6692,6 +6696,7 @@ function syncSel() {
     h("button", { class: "btn small primary", onclick: () => multiEditModal(ids()) }, icon("pencil"), "Edit…"),
     h("button", { class: "btn ghost small", title: "Play next", onclick: () => playNext({ track_ids: ids() }) }, icon("next-up"), h("span", { class: "sel-label" }, "Play next")),
     h("button", { class: "btn ghost small", title: "Add to queue", onclick: () => addToQueue({ track_ids: ids() }) }, icon("plus"), h("span", { class: "sel-label" }, "Add to queue")),
+    Phone.ok() ? h("button", { class: "btn ghost small sel-phone", title: "Play on this phone", onclick: () => Phone.play({ tracks: ids() }) }, icon("phone"), h("span", { class: "sel-label" }, "On phone")) : null,
     h("button", { class: "btn ghost small", "data-need": "add", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
     h("button", { class: "icon-btn sm", title: "Clear the selection", "aria-label": "Clear the selection", onclick: clearSel }, icon("x")));
   placeSelbar();
@@ -8682,6 +8687,161 @@ function calibrationRows(only = null) {
   return box;
 }
 
+/// Playing on the phone itself (offline plan): inside the Android app with its own player, an
+/// album, a playlist or picked tracks play on the phone (original files, the next ones loaded
+/// ahead for bad reception) and albums and playlists can be kept offline. The app's bridge:
+/// phonePlay/phoneAdd/phoneControl/phoneState, offlineAdd/offlineRemove/offlineState; it tells
+/// the page about changes through window.hearthPhone(state) and window.hearthOffline(state).
+const Phone = {
+  ok: () => typeof window.HearthApp?.phonePlay === "function",
+  json(fn, d) { try { return JSON.parse(window.HearthApp[fn]()) || d; } catch { return d; } },
+  state() { return Phone.json("phoneState", { active: false }); },
+  offline() { return Phone.json("offlineState", { items: [] }); },
+  kept(kind, id) { return (Phone.offline().items || []).find((i) => i.kind === kind && i.id === id) || null; },
+  label() {
+    const model = (navigator.userAgent.match(/Android[^;)]*;\s*([^;)]+)/) || [])[1];
+    return `Hearth app${model ? ` on ${model.trim()}` : ""}`;
+  },
+  /// The person's token for the app (servers with accounts), asked for once.
+  async token() {
+    const app = window.HearthApp;
+    if (ME.mode !== "users" || !meUser() || app.hasUserToken?.()) return;
+    app.setUserToken((await post("/me/tokens", { label: Phone.label() })).token);
+  },
+  async resolve(body) { await Phone.token(); return post("/offline/resolve", body); },
+  async tracks(body) {
+    const r = await Phone.resolve(body);
+    return [...r.albums.flatMap((a) => a.tracks), ...r.playlists.flatMap((p) => p.tracks), ...r.tracks];
+  },
+  async play(body, start = 0) {
+    const t = await attempt(() => Phone.tracks(body));
+    if (!t) return;
+    if (!t.length) return toast("Only music from your library plays on the phone", true);
+    window.HearthApp.phonePlay(JSON.stringify(t), start);
+    toast("Playing on this phone");
+  },
+  async next(body) {
+    const t = await attempt(() => Phone.tracks(body));
+    if (t?.length) { window.HearthApp.phoneAdd(JSON.stringify(t), true); toast("Plays next on this phone"); }
+  },
+  async keep(kind, id) {
+    const r = await attempt(() => Phone.resolve(kind === "album" ? { albums: [id] } : { playlists: [id] }));
+    if (!r) return;
+    window.HearthApp.offlineAdd(JSON.stringify(r));
+    toast("Downloading to this phone for offline listening");
+  },
+  remove(kind, id) { window.HearthApp.offlineRemove(kind, id); toast("Offline copy removed from this phone"); },
+  ctl(action, value = 0, text = "") { try { window.HearthApp.phoneControl(action, value, text); } catch { /* bridge gone */ } },
+};
+
+/// "Play on phone" and "Keep offline" on an album's or playlist's page (inside the app only).
+function phoneActions(kind, id, body) {
+  if (!Phone.ok()) return null;
+  const keep = h("button", { class: "btn ghost phone-offline", "data-kind": kind, "data-id": String(id) });
+  keep._paint = () => {
+    const it = Phone.kept(kind, id);
+    const busy = it && it.have < it.tracks;
+    keep.replaceChildren(icon(it ? "check" : "download"), it ? (busy ? `Offline ${it.have}/${it.tracks}` : "Offline") : "Keep offline");
+    keep.title = it ? "Kept on this phone to play without the server. Tap to remove the copy." : "Download to this phone to play without the server";
+    keep.classList.toggle("on", !!it);
+  };
+  keep.onclick = () => {
+    if (!Phone.kept(kind, id)) return Phone.keep(kind, id);
+    if (window.confirm("Remove the offline copy from this phone? The music stays in Hearth.")) Phone.remove(kind, id);
+  };
+  keep._paint();
+  return [h("button", { class: "btn ghost phone-play", title: "Play on this phone, loading ahead for bad reception", onclick: () => Phone.play(body) }, icon("phone"), "Play on phone"), keep];
+}
+
+/// The phone's own player above the player bar while it has a queue (inside the app only).
+function phonePlayer() {
+  let bar = document.getElementById("phone-player");
+  if (!Phone.ok()) return;
+  if (!bar) {
+    bar = h("div", { id: "phone-player", class: "phone-player", hidden: true, role: "region", "aria-label": "Playing on this phone" });
+    document.querySelector(".main")?.append(bar);
+  }
+  const s = Phone.state();
+  bar.hidden = !s.active;
+  if (!s.active) return;
+  const cur = (s.queue || [])[s.index] || {};
+  const status = s.error ? "Waiting for the connection…" : s.buffering ? "Loading…"
+    : [cur.offline ? "offline" : cur.ready ? "loaded" : "", s.ahead ? `${plural(s.ahead, "next track")} ready` : ""].filter(Boolean).join(" · ") || "playing on this phone";
+  const pos = Math.min(s.position_ms || 0, s.duration_ms || 0);
+  bar.replaceChildren(
+    h("div", { class: "art" }, cur.album_id ? h("img", { src: `/api/albums/${cur.album_id}/art`, alt: "", loading: "lazy" }) : icon("phone")),
+    h("div", { class: "pp-text" },
+      h("div", { class: "pp-title" }, cur.title || ""),
+      h("div", { class: "pp-sub small muted" }, [cur.artist, cur.album].filter(Boolean).join(" · ")),
+      h("div", { class: "pp-status small", "data-state": s.error ? "waiting" : s.buffering ? "loading" : "ok" }, icon("phone"), status),
+      h("input", { type: "range", class: "pp-seek", min: 0, max: Math.max(1, s.duration_ms || 0), value: pos, "aria-label": "Position",
+        onchange: (e) => Phone.ctl("seek", Number(e.target.value)) })),
+    h("div", { class: "pp-ctl" },
+      h("button", { class: "icon-btn", title: "Previous", "aria-label": "Previous", onclick: () => Phone.ctl("previous") }, icon("prev")),
+      h("button", { class: "icon-btn pp-play", title: s.playing ? "Pause" : "Play", "aria-label": s.playing ? "Pause" : "Play", onclick: () => Phone.ctl("toggle") }, icon(s.playing ? "pause" : "play")),
+      h("button", { class: "icon-btn", title: "Next", "aria-label": "Next", onclick: () => Phone.ctl("next") }, icon("next")),
+      h("button", { class: "icon-btn", title: "Stop playing on this phone", "aria-label": "Stop playing on this phone", onclick: () => Phone.ctl("stop") }, icon("x"))));
+}
+if (Phone.ok()) {
+  window.hearthPhone = () => phonePlayer();
+  window.hearthOffline = () => {
+    for (const el of document.querySelectorAll(".phone-offline")) el._paint?.();
+    document.querySelector(".phone-offline-list")?._paint?.();
+  };
+  // the position moves on by itself: a light refresh while something plays
+  setInterval(() => { if (!document.hidden && Phone.state().playing) phonePlayer(); }, 1000);
+  setTimeout(phonePlayer, 0);
+}
+
+/// App tab: playing on the phone and the offline music (cache, read-ahead, downloads).
+function phoneSettingsRows() {
+  const app = window.HearthApp;
+  const mb = (b) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.round(b / (1 << 20))} MB`;
+  const st = Phone.json("phoneSettings", {});
+  const set = (k, v) => { try { app.setPhoneSetting(k, String(v)); } catch { /* old app */ } };
+  const cache = h("select", { "aria-label": "Read-ahead cache size", onchange: (e) => { set("cache_mb", e.target.value); toast("The new size applies when the app starts again"); } },
+    [256, 512, 1024, 2048, 4096, 8192].map((v) => h("option", { value: v, selected: v === st.cache_mb }, mb(v * (1 << 20)))));
+  const ahead = h("select", { "aria-label": "Tracks loaded ahead", onchange: (e) => set("read_ahead", e.target.value) },
+    [0, 1, 2, 3, 5, 10].map((v) => h("option", { value: v, selected: v === st.read_ahead }, v === 0 ? "only the playing one" : plural(v, "next track"))));
+  const wifi = h("input", { type: "checkbox", checked: st.wifi_only !== false, "aria-label": "Download only on Wi-Fi", onchange: (e) => set("wifi_only", e.target.checked) });
+  const list = h("div", { class: "phone-offline-list" });
+  const STATE = { downloading: (d) => `Downloading ${d.done + 1} of ${d.total}: ${d.detail}`, waiting_wifi: () => "Waiting for Wi-Fi", offline: (d) => `Stopped: the server can't be reached (${d.detail})`,
+    login: () => "The server refused the download: log in again", done: () => "All downloaded", error: (d) => `Stopped: ${d.detail}` };
+  list._paint = () => {
+    const o = Phone.offline();
+    const s = Phone.json("phoneSettings", {});
+    const d = o.downloading || {};
+    list.replaceChildren(
+      h("div", { class: "small muted" }, `Offline music uses ${mb(s.offline_used || 0)} · read-ahead cache ${mb(s.cache_used || 0)} of ${mb((s.cache_mb || 0) * (1 << 20))}`),
+      STATE[d.state] ? h("div", { class: "small phone-dl-state", role: "status" }, STATE[d.state](d)) : null,
+      ...(o.items || []).map((i) => h("div", { class: "phone-offline-item", "data-kind": i.kind, "data-id": String(i.id) },
+        h("a", { href: `#/${i.kind}/${i.id}` }, i.title),
+        h("span", { class: "small muted" }, ` ${i.kind === "album" ? "album" : "playlist"} · ${i.have < i.tracks ? `${i.have} of ${i.tracks}` : plural(i.tracks, "track")} · ${mb(i.bytes || 0)}`),
+        h("button", { class: "icon-btn sm", title: "Remove from this phone", "aria-label": `Remove ${i.title} from this phone`, onclick: () => Phone.remove(i.kind, i.id) }, icon("x")))),
+      (o.items || []).length ? null : h("div", { class: "small muted" }, "Nothing kept offline yet: open an album or playlist and choose Keep offline."));
+  };
+  list._paint();
+  return [
+    h("div", { class: "device-row phone-play-row" },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Playing on this phone"),
+        h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+          "“Play on phone” on an album, a playlist or picked tracks plays them on the phone itself, for listening on the go over VPN or mobile data. The playing track and the next ones are loaded completely ahead, so dead spots pass unheard. It plays alone, not in sync with your rooms."),
+        h("div", { class: "phone-opts" }, h("label", {}, "Load ahead ", ahead), h("label", {}, "Cache ", cache),
+          h("button", { class: "btn ghost small", onclick: () => { set("clear_cache", 1); toast("Read-ahead cache emptied"); setTimeout(list._paint, 800); } }, "Empty cache")))),
+    h("div", { class: "device-row phone-offline-row" },
+      h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Offline music"),
+        h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+          "Albums and playlists kept on this phone play without the server; when Hearth can't be reached, the app opens them by itself. Playlists are brought up to date when the server is back. Files stay in their original quality."),
+        h("label", { class: "phone-wifi" }, wifi, " Download only on Wi-Fi"),
+        list,
+        h("div", { class: "phone-opts" },
+          h("button", { class: "btn ghost small", onclick: () => app.showOffline() }, icon("phone"), "Open offline music"),
+          h("button", { class: "btn ghost small", onclick: () => { if (window.confirm("Remove all offline music from this phone?")) app.offlineRemoveAll(); } }, "Remove all")))),
+  ];
+}
+
 /// Only inside the Android app (window.HearthApp is its bridge).
 function settingsApp() {
   const app = window.HearthApp;
@@ -8719,6 +8879,7 @@ function settingsApp() {
             `What this phone plays (music and video apps) appears under Inputs as “${call("deviceName", "phone")} system audio”. When a zone plays it, Android asks for permission to record; recording stops with it. Some apps don't allow being recorded, calls never are, and the phone keeps playing the sound itself.`)),
         h("label", { class: "switch" }, share, h("span", { class: "track" }))) : null,
       typeof app.mediaInfoAllowed === "function" ? mediaInfoRow(app, call) : null,
+      Phone.ok() ? phoneSettingsRows() : null,
       typeof app.calibrate === "function" ? calibrationRows() : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
