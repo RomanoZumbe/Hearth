@@ -10,21 +10,24 @@ in [`android/`](../android/) as a standalone Gradle project.
   keys** change the zone's volume, also with the app in the background where the phone
   supports it.
 - **Quick-settings tile and home-screen widget** for the selected zone.
-- **The phone as a speaker** (App tab → *Use this phone as a speaker*): the phone becomes a
+- **How the phone plays** (Settings → This device → *How this phone plays*): as a **speaker in a room** (a
+  zone of the server) or with its **own player** (on the go, offline music). One or the other,
+  never both: choosing one stops the other.
+- **The phone as a speaker** (speaker mode, Settings → This device → *Use this phone as a speaker*): the phone becomes a
   zone and plays in sync with your other speakers. It asks for at most 48 kHz, gets lossless
   FLAC, goes quiet during calls, and shows a notification while it's available.
-- **Share the phone's audio** (App tab → *Share this phone's audio*): what music and video apps
+- **Share the phone's audio** (Settings → This device → *Share this phone's audio*): what music and video apps
   play shows up under **Inputs** as "*phone* system audio", so any zone can play it. Android
   asks for permission each time a zone starts playing it. With notification access allowed,
   the app also reports what's playing (title, artist, cover).
-- **Speaker calibration** (App tab → *Speaker calibration* → *Measure*): hold the phone near a
+- **Speaker calibration** (Settings → This device → *Speaker calibration* → *Measure*): hold the phone near a
   speaker; the server plays five chirps, the phone times them, and Hearth stores the speaker's
   delay so mixed groups play together ([zones](zones.md#calibrating-with-a-phone)).
 - **Measuring speakers** with the Room correction plugin (Settings → Room correction, and
   matching a Sonos stereo pair's sides): the app records with the phone's microphone itself,
   unprocessed, so it works without HTTPS ([measuring](room-correction.md#measuring)).
-- **Playing on the phone itself** (*Play on phone* on an album, a playlist or picked tracks):
-  for listening on the go over a VPN or mobile data. The phone fetches the original files and
+- **Playing on the phone itself** (own player: *This phone* in the player bar, or *Play on
+  phone* on an album, a playlist or picked tracks): for listening on the go over a VPN or mobile data. The phone fetches the original files and
   plays them alone (not in sync with your rooms); the playing track and the next ones are
   loaded completely ahead, so dead spots pass unheard. See
   [playing on the phone](#playing-on-the-phone-and-offline-music).
@@ -71,18 +74,30 @@ gets a device token of its own for its speaker and audio sharing.
 
 ## Playing on the phone and offline music
 
-Inside the app, albums and playlists get two more buttons, and picked tracks get **On phone**:
+This needs the app's own player (Settings → This device → *How this phone plays* → *Own player*, the default
+unless the phone was already a speaker). As a speaker zone the phone doesn't play on its own,
+and with its own player it isn't a speaker zone: the two never run at the same time.
 
-- **Play on phone** plays them on the phone itself, in their original quality. A bar above the
-  player shows what plays, how many next tracks are already loaded, and *Waiting for the
-  connection…* while the network is gone (it carries on by itself when it's back). The
-  notification, lock screen and headset buttons control it; stopping it (×) gives them back to
-  the zone selected in Hearth.
-- **Keep offline** downloads the album or playlist into the app's storage. The button shows how
+**This phone** is then in the zone picker of the player bar, first, like a room. With it picked,
+the player bar works on the phone: Play on an album, a playlist or picked tracks plays them on
+the phone itself, in their original quality; play/pause, next, previous, seeking, shuffle and
+repeat control it; where a zone shows its format, the bar says how many next tracks are already
+loaded, or *Waiting for the connection…* while the network is gone (it carries on by itself when
+it's back). The queue page shows the phone's queue (tap a track to play it, × removes it). Pick
+a room in the zone picker to control the rooms again; the phone keeps playing.
+
+While a room is picked, albums and playlists also have **Play on phone** (and picked tracks
+**On phone**): it plays them on the phone and picks *This phone*. The notification, lock screen
+and headset buttons control the phone's player while it has a queue; *Stop and clear* on its
+queue page gives them back to the zone selected in Hearth.
+
+Albums and playlists also get **Keep offline**:
+
+- It downloads the album or playlist into the app's storage. The button shows how
   far it is (*Offline 3/12*), then *Offline*; tap it again to remove the copy. A playlist is
   brought up to date (new tracks, changed files) whenever the server can be reached. Downloads
   run in the background with a notification and resume where they stopped.
-- **Without the server**, the app opens **Offline music**: the kept albums and playlists with
+- **Without the server** (with its own player), the app opens **Offline music**: the kept albums and playlists with
   their covers; a tap plays them, with a small player at the bottom. *Back to Hearth* tries
   the server again.
 - What the phone plays goes into your **history** (as played on the phone, with its name), also

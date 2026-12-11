@@ -111,7 +111,23 @@ set = "hearth"         # hearth | hearth-bold | hearth-thin | lucide | custom (t
 Each browser (or its appearance profile) can pick another set in Settings → Appearance → Icons;
 "From the theme" follows the theme.
 
-Accessibility settings of the device win over themes: reduced motion turns off animations,
+```toml
+[motion]               # page changes (album → artist, → Now Playing, a sidebar entry)
+page = "slide"         # none | fade | slide | rise | zoom (default none)
+speed = 260            # ms, 100–800 (default 260)
+```
+
+- **fade**: the old page fades out while the new one fades in.
+- **slide**: panels slide sideways. Opening a page (an album from the list, or an entry lower in
+  the sidebar) brings the new page in from the right; going back, or to an entry higher up, slides
+  the other way. Now Playing comes up from below and goes down again.
+- **rise**: the new page comes up a little as it fades in.
+- **zoom**: the old page grows and fades, the new one comes in from slightly smaller.
+
+Only a change of page animates. A redraw of the same page doesn't, and neither does typing in
+the search. The theme editor's **Try it** plays the animation on the current page.
+
+Accessibility settings of the device win over themes: reduced motion turns off animations (page changes too),
 reduced transparency turns off see-through surfaces, and higher contrast strengthens text and
 borders.
 

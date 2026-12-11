@@ -60,7 +60,7 @@ How tightly speakers play together depends on what they are:
 ### Calibrating with a phone
 
 The [Android app](android.md) measures a speaker's delay: hold the phone near the speaker and
-press **Measure** (App tab → Speaker calibration). The server plays five chirps and the phone
+press **Measure** (Settings → This device → Speaker calibration). The server plays five chirps and the phone
 times them. Hearth then delays its own speakers to match slow ones (Sonos, Cast, MPD), and
 plays early on speakers with Bluetooth-like delays. A calibrated group counts as in sync.
 

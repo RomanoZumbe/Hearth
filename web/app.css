@@ -131,7 +131,43 @@ html, body { overflow: hidden; overscroll-behavior: none; }
 .conn[data-state="closed"]::before { background: var(--danger); }
 .conn { color: var(--text-3); }
 
-.main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { grid-area: main; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
+
+/* Page changes (theme [motion] page, set as data-page-motion; app.js pageChange): the new page
+   comes in (.view.page-in) while the old one, moved into .page-old over it, goes out.
+   data-page-dir: fwd | back | up (into Now Playing) | down (out of it). */
+.page-old { position: absolute; overflow: hidden; pointer-events: none; z-index: 1; margin: 0; }
+.view.page-in, .page-old { animation-duration: var(--page-speed, 260ms); animation-timing-function: cubic-bezier(.2, .7, .2, 1); animation-fill-mode: both; }
+:root[data-page-motion="fade"] .view.page-in { animation-name: pg-fade-in; }
+:root[data-page-motion="fade"] .page-old { animation-name: pg-fade-out; }
+:root[data-page-motion="rise"] .view.page-in { animation-name: pg-rise-in; }
+:root[data-page-motion="rise"] .page-old { animation-name: pg-fade-out; animation-duration: calc(var(--page-speed, 260ms) * .6); }
+:root[data-page-motion="zoom"] .view.page-in { animation-name: pg-zoom-in; }
+:root[data-page-motion="zoom"] .page-old { animation-name: pg-zoom-out; }
+/* slide: forward, the new page slides over the old one from the right; back, the old one
+   slides away to the right and uncovers the new; Now Playing comes up from below and goes down */
+:root[data-page-motion="slide"] .view.page-in { position: relative; z-index: 2; animation-name: pg-slide-in; }
+:root[data-page-motion="slide"] .page-old { animation-name: pg-slide-under; }
+:root[data-page-motion="slide"][data-page-dir="back"] .view.page-in { z-index: 0; animation-name: pg-slide-under-back; }
+:root[data-page-motion="slide"][data-page-dir="back"] .page-old { z-index: 2; animation-name: pg-slide-out; }
+:root[data-page-motion="slide"][data-page-dir="up"] .view.page-in { animation-name: pg-slide-up; }
+:root[data-page-motion="slide"][data-page-dir="up"] .page-old { animation-name: pg-fade-out; }
+:root[data-page-motion="slide"][data-page-dir="down"] .view.page-in { z-index: 0; animation-name: pg-fade-in; }
+:root[data-page-motion="slide"][data-page-dir="down"] .page-old { z-index: 2; animation-name: pg-slide-down; }
+:root[data-page-motion="slide"] .view.page-in, :root[data-page-motion="slide"] .page-old { background: var(--bg); }
+:root[data-page-motion="slide"][data-backdrop]:not([data-backdrop="plain"]) .view.page-in,
+:root[data-page-motion="slide"][data-backdrop]:not([data-backdrop="plain"]) .page-old { background: transparent; }
+@keyframes pg-fade-in { from { opacity: 0; } }
+@keyframes pg-fade-out { to { opacity: 0; } }
+@keyframes pg-rise-in { from { opacity: 0; transform: translateY(28px); } }
+@keyframes pg-zoom-in { from { opacity: 0; transform: scale(.96); } }
+@keyframes pg-zoom-out { to { opacity: 0; transform: scale(1.04); } }
+@keyframes pg-slide-in { from { transform: translateX(100%); } }
+@keyframes pg-slide-under { to { transform: translateX(-25%); opacity: 0; } }
+@keyframes pg-slide-under-back { from { transform: translateX(-25%); opacity: 0; } }
+@keyframes pg-slide-out { to { transform: translateX(100%); } }
+@keyframes pg-slide-up { from { transform: translateY(100%); } }
+@keyframes pg-slide-down { to { transform: translateY(100%); } }
 .topbar { padding: calc(14px * var(--space)) calc(28px * var(--space)); border-bottom: 1px solid var(--line); }
 .search-box { position: relative; max-width: 420px; }
 .search-box svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--text-3); }
@@ -1981,22 +2017,23 @@ html.np-expanded .np-viz { padding: 0; }
 }
 
 /* ---------- playing on the phone itself (offline plan; inside the Android app) ---------- */
-.phone-player {
-  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: calc(12px * var(--space));
-  padding: calc(8px * var(--space)) calc(16px * var(--space)); background: var(--bg-raised); border-top: 1px solid var(--line);
-}
-.phone-player[hidden] { display: none; }
-.phone-player .art { width: 48px; height: 48px; border-radius: 6px; overflow: hidden; background: var(--bg-sunken, var(--line)); display: grid; place-items: center; }
-.phone-player .art img { width: 100%; height: 100%; object-fit: cover; }
-.phone-player .art svg { width: 22px; height: 22px; color: var(--text-3); }
-.phone-player .pp-text { min-width: 0; }
-.phone-player .pp-title, .phone-player .pp-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.phone-player .pp-title { font-weight: 600; }
-.phone-player .pp-status { display: flex; align-items: center; gap: 4px; color: var(--accent); }
-.phone-player .pp-status[data-state="waiting"] { color: var(--warn, #d9a04a); }
-.phone-player .pp-status svg { width: 13px; height: 13px; }
-.phone-player .pp-seek { width: 100%; margin: 2px 0 0; }
-.phone-player .pp-ctl { display: flex; align-items: center; gap: 2px; }
+/* "This phone" picked in the player bar: no zone volume or listening strip; the read-ahead state */
+#player.phone-zone .vol, #player.phone-zone .p-session { display: none; }
+#player.phone-zone .fmt.phone-status { color: var(--accent); }
+#player.phone-zone .fmt.phone-status.waiting { color: var(--warn, #d9a04a); }
+.phone-queue { display: grid; gap: 2px; }
+.phone-q { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.phone-q:hover { background: var(--bg-raised); }
+.phone-q.current { background: var(--bg-raised); color: var(--accent); }
+.phone-q .q-num { width: 24px; text-align: right; flex: none; }
+.phone-q .q-num svg, .phone-q-state svg { width: 14px; height: 14px; }
+.phone-q-state { width: 16px; flex: none; color: var(--accent); }
+.phone-mode { display: grid; gap: 6px; margin-top: 8px; max-width: 560px; }
+.phone-mode-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.phone-mode-opt.on { border-color: var(--accent); }
+.phone-mode-opt input { margin-top: 3px; }
+.phone-mode-opt .pm-label { display: block; font-weight: 600; }
+.phone-mode-opt .pm-help { display: block; margin-top: 2px; }
 .btn.phone-offline.on { color: var(--accent); border-color: var(--accent); }
 .phone-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 .phone-opts select { margin-left: 4px; }

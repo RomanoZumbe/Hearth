@@ -1292,14 +1292,17 @@ fn app_build(dir: &std::path::Path) -> Option<(i64, String, std::path::PathBuf)>
 async fn app_info(State(s): State<AppState>) -> ApiResult<Value> {
     let (code, name, apk) = app_build(&s.app_dir).ok_or_else(|| not_found("app build"))?;
     let size = std::fs::metadata(&apk).map(|m| m.len()).unwrap_or(0);
-    Ok(Json(json!({ "version_code": code, "version_name": name, "url": "/app/hearth.apk", "size": size })))
+    // the version in the link: a phone's browser never hands out an older download it kept
+    Ok(Json(json!({ "version_code": code, "version_name": name, "url": format!("/app/hearth.apk?v={code}"), "size": size })))
 }
 
 async fn app_apk(State(s): State<AppState>) -> Result<Response, ApiError> {
     let (_, name, apk) = app_build(&s.app_dir).ok_or_else(|| not_found("app build"))?;
     let data = tokio::fs::read(&apk).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let disposition = format!("attachment; filename=\"hearth-{name}.apk\"");
-    Ok(([(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition)], data).into_response())
+    // never from a cache: the same address gets a new build each time
+    Ok(([(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition), (header::CACHE_CONTROL, "no-store".to_string())], data)
+        .into_response())
 }
 
 // ---------- speaker calibration ----------

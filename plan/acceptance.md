@@ -154,7 +154,8 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | What it does (zones, now playing, notification, widget) | android#what-it-does | Android unit tests; `appmediagui`, `recognizephone` | passed | M4 | |
 | Installing, building it yourself | android#installing, #building-it-yourself, `/app/hearth.apk`, `/api/app` | gradle build; `setup` (`/api/app`) | passed | M4 | |
 | First start (server discovery, login, device token) | android#first-start, `/api/me/device` | `users` (`/api/me/device`) | passed | M4 | |
-| Phone as a speaker, sharing its audio | android, settings App tab | `webendpoint` (protocol), Android unit tests | passed | M4 | |
+| Phone as a speaker, sharing its audio | android, Settings → This device | `webendpoint` (protocol), Android unit tests | passed | M4 | |
+| Playing on the phone itself (own player, This phone in the zone picker, read-ahead), offline music, how the phone plays | android#playing-on-the-phone-and-offline-music, `/api/tracks/{id}/file`, `/api/offline/resolve`, `/api/me/plays` | `offline`, `phoneplaygui`, Android unit tests (PhoneTrackTest), emulator | passed | M4 | mode switch and phone zone (2026-12-10): `phoneplaygui` only |
 | Your song is up next (phone notification) | users#activity | `activity`, `upnextgui` | passed | M4 | |
 | Limits | android#limits | docs only | not applicable | | |
 
@@ -254,6 +255,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 |---|---|---|---|---|---|
 | Themes (folder themes, variants, assets) | appearance#themes, `/api/themes*` | `themes`, `themeassets` | passed | | |
 | Making your own theme (editor, import/export, wallpaper) | appearance#making-your-own-theme | `themeeditorgui` | passed | | |
+| Page change animations from the theme (none, fade, slide, rise, zoom; Try it) | appearance#themes, themes/README.md `[motion]` | `pagemotiongui` | open | | |
 | Appearance profiles | appearance#appearance-profiles, `/api/appearance/profiles*` | `profilesgui` | passed | | |
 | Icons | appearance#icons | `iconsgui` | passed | | flaky |
 | Layout (presets, sidebar, bars, cards, start page) | appearance#layout | `layout`, `layoutgui`, `cardsgui`, `layoutshots` | passed | | |

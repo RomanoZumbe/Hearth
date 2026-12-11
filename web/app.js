@@ -610,7 +610,7 @@ async function loadMe() {
   if (ME.mode === "users" && !ME.who) showLogin();
   // this device follows whoever is logged in: their zone and appearance profile
   if (meUser() && !KIOSK && ME.prefs) {
-    if (ME.prefs.zone && (ME.prefs.zone !== S.zoneId || store.get("hearth.zone") !== ME.prefs.zone) && (!S.zones.size || S.zones.has(ME.prefs.zone))) { S.zoneId = ME.prefs.zone; store.set("hearth.zone", ME.prefs.zone); }
+    if (ME.prefs.zone && S.zoneId !== PHONE_ZONE && (ME.prefs.zone !== S.zoneId || store.get("hearth.zone") !== ME.prefs.zone) && (!S.zones.size || S.zones.has(ME.prefs.zone))) { S.zoneId = ME.prefs.zone; store.set("hearth.zone", ME.prefs.zone); }
     if (ME.prefs.profile && ME.prefs.profile !== profileId()) { store.set(PROFILE_KEY, ME.prefs.profile); if (AP.ready) followProfile(); }
   }
   applyCaps();
@@ -1298,6 +1298,97 @@ async function loadOutputs() {
   else if (r === "zones") renderZones();
 }
 
+/// The phone's own player (Android app): see "Playing on the phone itself" further down.
+const PHONE_ZONE = "phone";
+const PHONE_ONLY = "This phone plays music from your library only: pick a room in the player bar for this";
+const Phone = {
+  has: () => typeof window.HearthApp?.phonePlay === "function",
+  /// "phone" (its own player) or "speaker" (a zone of the server); apps before the choice: "phone"
+  mode() { try { return window.HearthApp.playbackMode?.() || "phone"; } catch { return "phone"; } },
+  ok: () => Phone.has() && Phone.mode() === "phone",
+  json(fn, d) { try { return JSON.parse(window.HearthApp[fn]()) || d; } catch { return d; } },
+  // the player bar asks several times a second: the app's last word, read again after a second
+  st: null, stAt: 0,
+  state() {
+    if (!Phone.st || performance.now() - Phone.stAt > 1000) { Phone.st = Phone.json("phoneState", { active: false }); Phone.stAt = performance.now(); }
+    return Phone.st;
+  },
+  /// The phone's player as a zone (what the player bar, the zone picker and the queue page read).
+  zone() {
+    const s = Phone.state();
+    const queue = (s.active ? s.queue || [] : []).map((t, i) => ({ uid: `phone-${i}`, track_id: t.id, title: t.title, artist: t.artist, album: t.album, album_id: t.album_id,
+      duration_ms: t.duration_ms, source: "library", ready: !!t.ready, offline: !!t.offline }));
+    const np = s.active ? queue[s.index] || null : null;
+    if (np && s.duration_ms) np.duration_ms = s.duration_ms;
+    const moving = s.playing && !s.buffering && !s.error;
+    return { id: PHONE_ZONE, phone: s, name: "This phone", outputs: [], queue, index: np ? s.index : null, now_playing: np,
+      state: !s.active ? "stopped" : s.playing ? "playing" : "paused",
+      position_ms: Math.min((s.position_ms || 0) + (moving && s.at ? Math.max(0, Date.now() - s.at) : 0), np?.duration_ms || Infinity),
+      shuffle: !!s.shuffle, repeat: s.repeat || "off" };
+  },
+  offline() { return Phone.json("offlineState", { items: [] }); },
+  kept(kind, id) { return (Phone.offline().items || []).find((i) => i.kind === kind && i.id === id) || null; },
+  label() {
+    const model = (navigator.userAgent.match(/Android[^;)]*;\s*([^;)]+)/) || [])[1];
+    return `Hearth app${model ? ` on ${model.trim()}` : ""}`;
+  },
+  /// The person's token for the app (servers with accounts), asked for once.
+  async token() {
+    const app = window.HearthApp;
+    if (ME.mode !== "users" || !meUser() || app.hasUserToken?.()) return;
+    app.setUserToken((await post("/me/tokens", { label: Phone.label() })).token);
+  },
+  async resolve(body) { await Phone.token(); return post("/offline/resolve", body); },
+  async tracks(body) {
+    const r = await Phone.resolve(body);
+    return [...r.albums.flatMap((a) => a.tracks), ...r.playlists.flatMap((p) => p.tracks), ...r.tracks];
+  },
+  async play(body, start = 0, shuffle = false) {
+    const t = await attempt(() => Phone.tracks(body));
+    if (!t) return;
+    if (!t.length) return toast(PHONE_ONLY, true);
+    window.HearthApp.phonePlay(JSON.stringify(t), Math.min(start, t.length - 1));
+    if (shuffle) Phone.ctl("shuffle", 1);
+    Phone.st = null;
+    // the player bar shows the phone from now on
+    if (S.zoneId !== PHONE_ZONE) selectZone(PHONE_ZONE);
+    toast("Playing on this phone");
+  },
+  async add(body, next) {
+    const t = await attempt(() => Phone.tracks(body));
+    if (!t) return;
+    if (!t.length) return toast(PHONE_ONLY, true);
+    window.HearthApp.phoneAdd(JSON.stringify(t), next);
+    toast(next ? "Plays next on this phone" : "Added to the phone's queue");
+  },
+  /// A zone's queue request (album, playlist, tracks) for the phone's player.
+  queue(body) {
+    const r = body.album_id ? { albums: [body.album_id] } : body.playlist_id ? { playlists: [body.playlist_id] } : body.track_ids?.length ? { tracks: body.track_ids } : null;
+    if (!r) return toast("On this phone: albums, playlists and tracks from your library. Pick a room in the player bar for this", true);
+    const mode = body.mode || "replace";
+    if (mode === "replace") return Phone.play(r, body.start || 0, !!body.shuffle);
+    return Phone.add(r, mode === "next");
+  },
+  /// A zone's control action for the phone's player.
+  zoneControl(action, extra = {}) {
+    const z = Phone.zone();
+    if (action === "play_pause") return Phone.ctl("toggle");
+    if (action === "seek") return Phone.ctl("seek", extra.position_ms || 0);
+    if (action === "shuffle") return Phone.ctl("shuffle", extra.enabled ? 1 : 0);
+    if (action === "repeat") return Phone.ctl("repeat", 0, extra.mode || "off");
+    if (["play", "pause", "next", "previous", "stop"].includes(action)) return Phone.ctl(action);
+    if (action === "jump" && z.queue.length) return Phone.ctl("jump", extra.index || 0);
+  },
+  async keep(kind, id) {
+    const r = await attempt(() => Phone.resolve(kind === "album" ? { albums: [id] } : { playlists: [id] }));
+    if (!r) return;
+    window.HearthApp.offlineAdd(JSON.stringify(r));
+    toast("Downloading to this phone for offline listening");
+  },
+  remove(kind, id) { window.HearthApp.offlineRemove(kind, id); toast("Offline copy removed from this phone"); },
+  ctl(action, value = 0, text = "") { try { window.HearthApp.phoneControl(action, value, text); } catch { /* bridge gone */ } Phone.st = null; },
+};
+
 // ----- This Browser (the web app as a speaker; the rest is at the end of this file) -----
 const WEP = { ep: null, state: "off", otherTab: false, autoSelect: false };
 const myOutputId = () => {
@@ -1313,6 +1404,7 @@ const zoneNeedsClick = (z) => z?.signal_path?.outputs?.find((o) => o.health?.nee
 const mineFirst = (a, b) => isMyZone(b) - isMyZone(a);
 
 function currentZone() {
+  if (S.zoneId === PHONE_ZONE && Phone.ok()) return Phone.zone();
   if (S.zoneId && S.zones.has(S.zoneId)) return S.zones.get(S.zoneId);
   // Fall back to a playing zone, then the first one.
   const zones = sortedZones();
@@ -1323,8 +1415,9 @@ function currentZone() {
 function selectZone(id) {
   S.zoneId = id;
   store.set("hearth.zone", id);
+  if (id !== PHONE_ZONE) store.set("hearth.lastzone", id);
   // a person's zone follows them to other devices (not a kiosk's)
-  if (meUser() && !KIOSK && ME.prefs?.zone !== id) { ME.prefs = { ...(ME.prefs || {}), zone: id }; api("/me/prefs", { method: "PUT", body: { zone: id } }).catch(() => {}); }
+  if (id !== PHONE_ZONE && meUser() && !KIOSK && ME.prefs?.zone !== id) { ME.prefs = { ...(ME.prefs || {}), zone: id }; api("/me/prefs", { method: "PUT", body: { zone: id } }).catch(() => {}); }
   renderPlayer();
   rerenderIfZoneDependent();
 }
@@ -1588,13 +1681,16 @@ function renderStats(scanned) {
 function needZone() {
   const z = currentZone();
   if (!z) toast("No zones available. Connect an output first.", true);
+  if (z?.phone) { toast(PHONE_ONLY, true); return null; }
   return z;
 }
 const control = (action, extra = {}) => {
+  if (currentZone()?.phone) return Phone.zoneControl(action, extra);
   const z = needZone();
   if (z) attempt(() => post(`/zones/${z.id}/control`, { action, ...extra }));
 };
 function queue(body, msg) {
+  if (currentZone()?.phone) return Phone.queue(body);
   const z = needZone();
   if (!z) return;
   const busy = z.state !== "stopped" && z.queue.length > 0;
@@ -2739,7 +2835,7 @@ const ZONE_ICONS = [
   ["gym", "Gym"], ["music", "Music room"], ["party", "Bar"], ["book", "Library"], ["home", "Whole home"],
 ];
 const ZONE_ICON_IDS = new Set(ZONE_ICONS.map(([id]) => id));
-const zoneIconId = (z) => (z?.icon && ZONE_ICON_IDS.has(z.icon) ? z.icon
+const zoneIconId = (z) => (z?.phone ? "phone" : z?.icon && ZONE_ICON_IDS.has(z.icon) ? z.icon
   : z?.outputs?.length && z.outputs.every((o) => o.kind === "browser" || S.outputs?.find((x) => x.id === o.id)?.kind === "browser") ? "laptop" : "speaker");
 const zoneIcon = (z) => h("svg", { class: "zone-icon" }, h("use", { href: `#z-${zoneIconId(z)}` }));
 
@@ -2817,9 +2913,9 @@ function zpList() {
   const L = zonePanelLayout(), P_ = L.parts, acts = zpActions();
   let zones = panelZones();
   if (L.sort === "playing") zones = [...zones].sort((a, b) => (b.state === "playing") - (a.state === "playing") || zoneLabel(a).localeCompare(zoneLabel(b)));
-  if (!zones.length) return [zpHead("Zones", false), h("div", { class: "pi muted" }, "No zones available")];
+  if (!zones.length && !Phone.ok()) return [zpHead("Zones", false), h("div", { class: "pi muted" }, "No zones available")];
   const compact = L.style === "compact", tiles = L.style === "tiles";
-  const rows = zones.map((z) => {
+  const rows = [Phone.ok() ? zpPhoneRow() : null, ...zones.map((z) => {
       const sel = z.id === S.zoneId;
       const np = z.now_playing;
       const multi = z.outputs.length > 1;
@@ -2874,12 +2970,25 @@ function zpList() {
         sessionStrip(z, sel ? "in-zp sel" : "in-zp"),
         sel && Plugins.hasSlot("zone.panel") ? h("div", { class: "zp-plugins" }, Plugins.slot("zone.panel", { zone: z })) : null,
         z.in_sync === false && sel ? h("div", { class: "small zp-warn" }, "Not in sync: these devices keep time separately and can drift apart.") : null);
-  });
+  })];
   return [
     zpHead("Zones", false),
     tiles ? h("div", { class: "zp-tiles" }, rows) : rows,
     P_.has("all") ? h("div", { class: "pfoot" }, h("a", { class: "btn ghost small", href: "#/zones", onclick: closePopover }, "All zones")) : null,
   ];
+}
+
+/// The zone panel's row for the phone's own player (inside the app, in its phone mode).
+function zpPhoneRow() {
+  const z = Phone.zone(), sel = S.zoneId === PHONE_ZONE, np = z.now_playing;
+  return h("div", { class: `zp-zone zp-phone${sel ? " sel" : ""}`, "data-zone": PHONE_ZONE },
+    h("button", { class: "zp-main", onclick: () => { selectZone(PHONE_ZONE); renderZonePanel(true); } },
+      zoneIcon(z),
+      h("div", { class: "grow" },
+        h("div", { class: "ellipsis zp-name" }, "This phone"),
+        h("div", { class: "small muted ellipsis" }, np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`]
+          : "Plays here on its own, with read-ahead and offline music")),
+      sel ? h("span", { class: "zp-sel" }, icon("check")) : null));
 }
 
 /// Group editor: this zone's speakers (uncheck to split off) plus other zones (check to join).
@@ -3407,7 +3516,7 @@ function zoneBits(z, parts, opts = {}) {
       parts.has("name") ? h("span", { class: "zn" }, z ? zoneLabel(z) : "No zones") : null,
       parts.has("track") && z?.now_playing ? h("span", { class: "zc-track" }, [z.now_playing.title, z.now_playing.artist].filter(Boolean).join(" · ")) : null) : null,
     parts.has("group") && group ? h("span", { class: "zc-group", title: `${group + 1} speakers` }, `+${group}`) : null,
-    parts.has("volume") && z ? h("span", { class: "zc-vol", title: "Volume" }, `${zoneVolume(z)}`) : null,
+    parts.has("volume") && z && !z.phone ? h("span", { class: "zc-vol", title: "Volume" }, `${zoneVolume(z)}`) : null,
   ];
 }
 function renderZoneCtl() {
@@ -3415,7 +3524,7 @@ function renderZoneCtl() {
   if (!box) return;
   const L = zoneLayout(), z = currentZone();
   // redraw only when something it shows changed (zone events come often)
-  const sig = JSON.stringify([L.style, L.width, [...L.parts], L.playingOnly, z?.id, L.style === "chips" ? [...S.zones.values()] : [z]].flat(2).map((x) =>
+  const sig = JSON.stringify([L.style, L.width, [...L.parts], L.playingOnly, z?.id, L.style === "chips" ? [...(Phone.ok() ? [Phone.zone()] : []), ...S.zones.values()] : [z]].flat(2).map((x) =>
     x && typeof x === "object" && "outputs" in x ? [x.id, zoneLabel(x), x.state, x.outputs.length, x.now_playing?.title, L.parts.has("volume") ? zoneVolume(x) : 0, zoneIconId(x)] : x));
   if (sig === box.dataset.sig && box.childElementCount) return;
   box.dataset.sig = sig;
@@ -3423,6 +3532,7 @@ function renderZoneCtl() {
   const panel = (e) => openZonePanel(e.currentTarget);
   if (L.style === "chips") {
     const zones = [...S.zones.values()].filter((x) => !L.playingOnly || x.state === "playing" || x.id === z?.id).sort((a, b) => zoneLabel(a).localeCompare(zoneLabel(b)));
+    if (Phone.ok()) { const pz = Phone.zone(); if (!L.playingOnly || pz.state === "playing" || z?.phone) zones.unshift(pz); }
     const chips = zones.map((x) => {
       const chip = h("button", { class: `zc-chip${x.id === z?.id ? " on" : ""}`, type: "button", "data-zone": x.id, "aria-pressed": String(x.id === z?.id), title: `${zoneLabel(x)} (hold: zone panel)` },
         zoneBits(x, L.parts, { forceIcon: !L.parts.has("name") && !L.parts.has("icon") }));
@@ -3456,7 +3566,7 @@ let reportedZone = null;
 function renderPlayer() {
   const z = currentZone();
   // Inside the Android app: tell it which zone the system media controls should follow.
-  if (z && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
+  if (z && !z.phone && z.id !== reportedZone && window.HearthApp?.zoneSelected) { reportedZone = z.id; try { window.HearthApp.zoneSelected(z.id); } catch { /* bridge gone */ } }
   const np = shownItem(z);
   renderZoneCtl();
   P.plug?.replaceChildren(...Plugins.slot("player.buttons", { zone: z, item: np }));
@@ -3500,7 +3610,16 @@ function renderPlayer() {
     P.repeatOne.textContent = z.spotify.repeat === "track" ? "1" : "";
     P.seek.disabled = !np?.duration_ms;
   }
-  if (z?.external) {
+  $("#player").classList.toggle("phone-zone", !!z?.phone);
+  if (z?.phone) {
+    // the phone's own player: how far it has loaded ahead, or that it waits for the connection
+    const s = z.phone, cur = z.now_playing;
+    P.fmt.className = `fmt phone-status${s.error ? " waiting" : ""}`;
+    P.fmt.textContent = !s.active ? "" : s.error ? "Waiting for the connection…" : s.buffering ? "Loading…"
+      : cur?.offline ? "Offline" : s.ahead ? `${plural(s.ahead, "next track")} ready` : cur?.ready ? "Loaded" : "On this phone";
+    P.fmt.title = "Playing on this phone: the next tracks are loaded ahead for bad reception";
+    P.fmt.removeAttribute("aria-label");
+  } else if (z?.external) {
     P.fmt.textContent = z.external;
     P.fmt.className = "fmt";
     P.fmt.title = "The speakers stream this themselves; Hearth controls playback";
@@ -3666,7 +3785,7 @@ async function toggleListening(z) {
 }
 /// Who is listening in a zone (avatars, the host first) and the join / leave button.
 function sessionStrip(z, cls = "") {
-  if (ME.mode !== "users" || !z) return null;
+  if (ME.mode !== "users" || !z || z.phone) return null;
   const members = z.session?.members || [];
   const me = meUser();
   if (!members.length && (!me || cls === "in-zp")) return null;
@@ -3737,8 +3856,81 @@ async function render() {
 }
 const stale = (token) => token !== renderToken;
 function show(...nodes) {
-  view().replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false));
+  const list = nodes.flat(Infinity).filter((n) => n != null && n !== false);
+  pageChange(() => view().replaceChildren(...list));
   if (SEL.ids.size) { if (SEL.page !== pageKey()) clearSel(); else syncSel(); }
+}
+
+// ---------- page changes ----------
+// The theme's [motion] page: how a new page comes in (album → artist, → Now Playing): none,
+// fade, slide (panels sliding sideways; back slides the other way, Now Playing comes up from
+// below), rise or zoom. Only a change of page animates, never a redraw of the same one; the
+// search and radio pages count as one page while typing. With the View Transitions API the old
+// page animates out too, else only the new one in. Reduced motion and light kiosks: none.
+const PAGE = { key: null, trail: [] };
+const SECTION_OF = { album: "albums", artist: "artists", playlist: "playlists", tag: "tags" };
+function pageIdentity(r = route()) {
+  return ["search", "radio"].includes(r.name) ? r.name : `${r.name}/${r.arg ?? ""}`;
+}
+/** Which way the page moves: "back" to where we came from or up a level, "up" into Now
+ *  Playing, "down" out of it, else "fwd" (deeper, or further down the sidebar). */
+function pageDirection(from, to) {
+  if (PAGE.trail.at(-2) === to) return to.startsWith("now/") ? "up" : from.startsWith("now/") ? "down" : "back";
+  if (to.startsWith("now/")) return "up";
+  if (from.startsWith("now/")) return "down";
+  const [fn, fa] = [from.split("/")[0], from.slice(from.indexOf("/") + 1)], [tn, ta] = [to.split("/")[0], to.slice(to.indexOf("/") + 1)];
+  const sec = (n) => SECTION_OF[n] || n, depth = (n, a) => (SECTION_OF[n] ? 1 : 0) + (a && !SECTION_OF[n] ? 0.5 : 0);
+  if (sec(fn) === sec(tn)) return depth(tn, ta) < depth(fn, fa) ? "back" : "fwd";
+  const order = [...document.querySelectorAll("#nav a[data-route]")].map((a) => a.dataset.route);
+  const i = order.indexOf(sec(fn)), j = order.indexOf(sec(tn));
+  return i >= 0 && j >= 0 && j < i ? "back" : "fwd";
+}
+function pageMotion() {
+  const m = document.documentElement.dataset.pageMotion || "none";
+  if (m === "none" || document.hidden) return "none";
+  const o = motionOpts();
+  return o.reduced || KIOSK?.light ? "none" : m;
+}
+function pageChange(swap) {
+  const key = pageIdentity();
+  const from = PAGE.key;
+  PAGE.key = key;
+  if (from === key) return swap();
+  const back = PAGE.trail.at(-2) === key;
+  const dir = from === null ? null : pageDirection(from, key);
+  if (back) PAGE.trail.pop(); else { PAGE.trail.push(key); if (PAGE.trail.length > 30) PAGE.trail.shift(); }
+  const motion = from === null ? "none" : pageMotion();
+  const v = view();
+  if (motion === "none" || !v.childNodes.length) { PAGE.old?.remove(); return swap(); }
+  pageAnimate([...v.childNodes], dir, swap); // the old page's nodes move (not copied)
+}
+/** Animate a page change: the old page's nodes go into a layer over the view and animate out
+ *  while the view (after swap) animates in. */
+function pageAnimate(oldNodes, dir, swap) {
+  const v = view();
+  PAGE.old?.remove();
+  const old = h("div", { class: "view page-old", "aria-hidden": "true", inert: "" });
+  old.style.cssText = `top:${v.offsetTop}px;left:${v.offsetLeft}px;width:${v.offsetWidth}px;height:${v.offsetHeight}px`;
+  const top = v.scrollTop;
+  old.append(...oldNodes);
+  v.after(old);
+  old.scrollTop = top;
+  PAGE.old = old;
+  swap();
+  const root = document.documentElement;
+  root.dataset.pageDir = dir;
+  v.classList.remove("page-in");
+  void v.offsetWidth;
+  v.classList.add("page-in");
+  const ms = (parseFloat(getComputedStyle(root).getPropertyValue("--page-speed")) || 260) + 80;
+  clearTimeout(PAGE.t);
+  PAGE.t = setTimeout(() => { v.classList.remove("page-in"); old.remove(); if (PAGE.old === old) PAGE.old = null; delete root.dataset.pageDir; }, ms);
+}
+/** The theme editor's "Try it": the current page animates as if it were opened (a copy goes out). */
+function pageDemo(dir = "fwd") {
+  const v = view();
+  if ((document.documentElement.dataset.pageMotion || "none") === "none" || !v.childNodes.length) return;
+  pageAnimate([...v.childNodes].map((n) => n.cloneNode(true)), dir, () => {});
 }
 
 // ---------- albums ----------
@@ -3859,8 +4051,8 @@ function pluginForYouRow(row) {
   const items = row.items || [];
   if (!items.length) return null;
   const play = async (it, shuffle) => {
-    const z = currentZone();
-    if (!z) return toast("Pick a zone first");
+    const z = needZone();
+    if (!z) return;
     await attempt(() => api(`/foryou/plugins/${encodeURIComponent(row.plugin)}/${encodeURIComponent(it.id)}/play`, { method: "POST", body: { zone: z.id, shuffle } }), `${it.title} plays in ${zoneLabel(z)}`);
   };
   const keep = async (it) => {
@@ -4728,6 +4920,7 @@ function eqForTrack(trackId, then, user) {
 /// The album/track EQ that applies in a zone right now (only its speakers).
 function zoneItemEq(z) {
   const np = z?.now_playing;
+  if (z?.phone) return [];
   if (!np?.track_id || np.art_url) return [];
   const ids = new Set(z.outputs.map((o) => o.id));
   // whose item it is decides whose EQ applies (multi-user phase 9)
@@ -5609,6 +5802,7 @@ function npCoverColor(img, el) {
 
 function renderNow() {
   const z = currentZone();
+  if (z?.phone) { NP.ui = null; NP.key = null; return renderPhoneQueue(); }
   const np = shownItem(z);
   NP.key = np ? `${z.id}|${z.index}|${np.title}|${np.art_url || ""}` : `${z?.id}|none`;
   const root = h("div", { class: "np-view", "data-hide": LAYOUT_SLOTS.now.items.map(([id]) => id).filter((id) => !layoutHas("now", id)).join(" ") });
@@ -6696,7 +6890,7 @@ function syncSel() {
     h("button", { class: "btn small primary", onclick: () => multiEditModal(ids()) }, icon("pencil"), "Edit…"),
     h("button", { class: "btn ghost small", title: "Play next", onclick: () => playNext({ track_ids: ids() }) }, icon("next-up"), h("span", { class: "sel-label" }, "Play next")),
     h("button", { class: "btn ghost small", title: "Add to queue", onclick: () => addToQueue({ track_ids: ids() }) }, icon("plus"), h("span", { class: "sel-label" }, "Add to queue")),
-    Phone.ok() ? h("button", { class: "btn ghost small sel-phone", title: "Play on this phone", onclick: () => Phone.play({ tracks: ids() }) }, icon("phone"), h("span", { class: "sel-label" }, "On phone")) : null,
+    Phone.ok() && S.zoneId !== PHONE_ZONE ? h("button", { class: "btn ghost small sel-phone", title: "Play on this phone", onclick: () => Phone.play({ tracks: ids() }) }, icon("phone"), h("span", { class: "sel-label" }, "On phone")) : null,
     h("button", { class: "btn ghost small", "data-need": "add", title: "Add to playlist", onclick: (e) => playlistPicker(e.currentTarget, { track_ids: ids() }) }, icon("list"), h("span", { class: "sel-label" }, "Playlist")),
     h("button", { class: "icon-btn sm", title: "Clear the selection", "aria-label": "Clear the selection", onclick: clearSel }, icon("x")));
   placeSelbar();
@@ -7416,7 +7610,7 @@ function recEditor(draft, onSaved) {
   audio.addEventListener("play", () => play.replaceChildren(icon("pause"), "Pause"));
   audio.addEventListener("pause", () => play.replaceChildren(icon("play"), "Listen"));
   const inZone = h("button", { class: "btn ghost small", "data-action": "play-zone", onclick: async () => {
-    const z = currentZone(); if (!z) return toast("Pick a zone first", true);
+    const z = needZone(); if (!z) return;
     const i = partAt(st.head), p = i == null ? null : st.parts[i];
     await attempt(() => post(`/drafts/${id}/play`, { zone: z.id, track: p?.id, position_ms: p ? Math.round(secs(st.head - p.start) * 1000) : 0 }), `Playing in ${z.name}`);
   } }, icon("speaker"), "Play in the zone");
@@ -8209,6 +8403,7 @@ let Q_ARTS = new Map();
 let Q_SIG = "";
 function renderQueue(fromEvent = false) {
   const z = currentZone();
+  if (z?.phone) return renderPhoneQueue();
   if (fromEvent === true) {
     if (DRAG.active) return; // not under the finger of someone dragging
     const sig = queueSig(z);
@@ -8689,52 +8884,15 @@ function calibrationRows(only = null) {
 
 /// Playing on the phone itself (offline plan): inside the Android app with its own player, an
 /// album, a playlist or picked tracks play on the phone (original files, the next ones loaded
-/// ahead for bad reception) and albums and playlists can be kept offline. The app's bridge:
-/// phonePlay/phoneAdd/phoneControl/phoneState, offlineAdd/offlineRemove/offlineState; it tells
-/// the page about changes through window.hearthPhone(state) and window.hearthOffline(state).
-const Phone = {
-  ok: () => typeof window.HearthApp?.phonePlay === "function",
-  json(fn, d) { try { return JSON.parse(window.HearthApp[fn]()) || d; } catch { return d; } },
-  state() { return Phone.json("phoneState", { active: false }); },
-  offline() { return Phone.json("offlineState", { items: [] }); },
-  kept(kind, id) { return (Phone.offline().items || []).find((i) => i.kind === kind && i.id === id) || null; },
-  label() {
-    const model = (navigator.userAgent.match(/Android[^;)]*;\s*([^;)]+)/) || [])[1];
-    return `Hearth app${model ? ` on ${model.trim()}` : ""}`;
-  },
-  /// The person's token for the app (servers with accounts), asked for once.
-  async token() {
-    const app = window.HearthApp;
-    if (ME.mode !== "users" || !meUser() || app.hasUserToken?.()) return;
-    app.setUserToken((await post("/me/tokens", { label: Phone.label() })).token);
-  },
-  async resolve(body) { await Phone.token(); return post("/offline/resolve", body); },
-  async tracks(body) {
-    const r = await Phone.resolve(body);
-    return [...r.albums.flatMap((a) => a.tracks), ...r.playlists.flatMap((p) => p.tracks), ...r.tracks];
-  },
-  async play(body, start = 0) {
-    const t = await attempt(() => Phone.tracks(body));
-    if (!t) return;
-    if (!t.length) return toast("Only music from your library plays on the phone", true);
-    window.HearthApp.phonePlay(JSON.stringify(t), start);
-    toast("Playing on this phone");
-  },
-  async next(body) {
-    const t = await attempt(() => Phone.tracks(body));
-    if (t?.length) { window.HearthApp.phoneAdd(JSON.stringify(t), true); toast("Plays next on this phone"); }
-  },
-  async keep(kind, id) {
-    const r = await attempt(() => Phone.resolve(kind === "album" ? { albums: [id] } : { playlists: [id] }));
-    if (!r) return;
-    window.HearthApp.offlineAdd(JSON.stringify(r));
-    toast("Downloading to this phone for offline listening");
-  },
-  remove(kind, id) { window.HearthApp.offlineRemove(kind, id); toast("Offline copy removed from this phone"); },
-  ctl(action, value = 0, text = "") { try { window.HearthApp.phoneControl(action, value, text); } catch { /* bridge gone */ } },
-};
-
-/// "Play on phone" and "Keep offline" on an album's or playlist's page (inside the app only).
+/// ahead for bad reception) and albums and playlists can be kept offline. The app either is a
+/// speaker (a zone of the server, in sync with the rooms) or has its own player, never both
+/// (Settings → This device → How this phone plays). With its own player, "This phone" is in the zone picker
+/// like a room, and the player bar, the play buttons and the queue page then work on it. The
+/// app's bridge: playbackMode/setPlaybackMode, phonePlay/phoneAdd/phoneControl/phoneState,
+/// offlineAdd/offlineRemove/offlineState; it tells the page about changes through
+/// window.hearthPhone(state) and window.hearthOffline(state).
+/// "Play on phone" and "Keep offline" on an album's or playlist's page (inside the app, with its
+/// own player). "Play on phone" is there while a room is picked; with the phone picked, Play does it.
 function phoneActions(kind, id, body) {
   if (!Phone.ok()) return null;
   const keep = h("button", { class: "btn ghost phone-offline", "data-kind": kind, "data-id": String(id) });
@@ -8750,50 +8908,42 @@ function phoneActions(kind, id, body) {
     if (window.confirm("Remove the offline copy from this phone? The music stays in Hearth.")) Phone.remove(kind, id);
   };
   keep._paint();
-  return [h("button", { class: "btn ghost phone-play", title: "Play on this phone, loading ahead for bad reception", onclick: () => Phone.play(body) }, icon("phone"), "Play on phone"), keep];
+  return [S.zoneId === PHONE_ZONE ? null : h("button", { class: "btn ghost phone-play", title: "Play on this phone, loading ahead for bad reception", onclick: () => Phone.play(body) }, icon("phone"), "Play on phone"), keep];
 }
 
-/// The phone's own player above the player bar while it has a queue (inside the app only).
-function phonePlayer() {
-  let bar = document.getElementById("phone-player");
-  if (!Phone.ok()) return;
-  if (!bar) {
-    bar = h("div", { id: "phone-player", class: "phone-player", hidden: true, role: "region", "aria-label": "Playing on this phone" });
-    document.querySelector(".main")?.append(bar);
-  }
-  const s = Phone.state();
-  bar.hidden = !s.active;
-  if (!s.active) return;
-  const cur = (s.queue || [])[s.index] || {};
-  const status = s.error ? "Waiting for the connection…" : s.buffering ? "Loading…"
-    : [cur.offline ? "offline" : cur.ready ? "loaded" : "", s.ahead ? `${plural(s.ahead, "next track")} ready` : ""].filter(Boolean).join(" · ") || "playing on this phone";
-  const pos = Math.min(s.position_ms || 0, s.duration_ms || 0);
-  bar.replaceChildren(
-    h("div", { class: "art" }, cur.album_id ? h("img", { src: `/api/albums/${cur.album_id}/art`, alt: "", onerror: (e) => e.target.replaceWith(icon("phone")) }) : icon("phone")),
-    h("div", { class: "pp-text" },
-      h("div", { class: "pp-title" }, cur.title || ""),
-      h("div", { class: "pp-sub small muted" }, [cur.artist, cur.album].filter(Boolean).join(" · ")),
-      h("div", { class: "pp-status small", "data-state": s.error ? "waiting" : s.buffering ? "loading" : "ok" }, icon("phone"), status),
-      (() => { const r = h("input", { type: "range", class: "pp-seek", min: 0, max: Math.max(1, s.duration_ms || 0), value: pos, "aria-label": "Position",
-        onchange: (e) => Phone.ctl("seek", Number(e.target.value)) }); setRangeFill(r); return r; })()),
-    h("div", { class: "pp-ctl" },
-      h("button", { class: "icon-btn", title: "Previous", "aria-label": "Previous", onclick: () => Phone.ctl("previous") }, icon("prev")),
-      h("button", { class: "icon-btn pp-play", title: s.playing ? "Pause" : "Play", "aria-label": s.playing ? "Pause" : "Play", onclick: () => Phone.ctl("toggle") }, icon(s.playing ? "pause" : "play")),
-      h("button", { class: "icon-btn", title: "Next", "aria-label": "Next", onclick: () => Phone.ctl("next") }, icon("next")),
-      h("button", { class: "icon-btn", title: "Stop playing on this phone", "aria-label": "Stop playing on this phone", onclick: () => Phone.ctl("stop") }, icon("x"))));
+/// The phone's queue (the queue page and Now playing while the phone is picked).
+function renderPhoneQueue() {
+  const z = Phone.zone(), np = z.now_playing;
+  const rows = z.queue.map((q, i) => h("div", { class: `q-row phone-q${i === z.index ? " current" : ""}`, "data-index": String(i), onclick: () => Phone.ctl("jump", i) },
+    h("span", { class: "q-num small muted" }, i === z.index ? icon(z.state === "playing" ? "play" : "pause") : `${i + 1}`),
+    h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis" }, q.title), h("div", { class: "small muted ellipsis" }, [q.artist, q.album].filter(Boolean).join(" · "))),
+    h("span", { class: "small muted phone-q-state", title: q.offline ? "Kept offline" : q.ready ? "Loaded on the phone" : "Loads when it's its turn" }, q.offline ? icon("check") : q.ready ? icon("download") : ""),
+    h("span", { class: "small muted" }, fmtTime(q.duration_ms)),
+    i === z.index ? h("span", { class: "zp-spacer" }) : h("button", { class: "icon-btn sm", title: "Remove", "aria-label": `Remove ${q.title}`, onclick: (e) => { e.stopPropagation(); Phone.ctl("remove", i); } }, icon("x"))));
+  show(pageHead(h("h1", {}, "This phone"),
+      z.queue.length ? h("button", { class: "btn ghost small", onclick: () => Phone.ctl("stop") }, "Stop and clear") : null),
+    h("p", { class: "muted small", style: { margin: "-6px 0 12px", maxWidth: "640px" } },
+      np ? "Plays on the phone on its own, not in sync with your rooms. The next tracks are loaded ahead, so dead spots pass unheard." : "Nothing playing on this phone. Pick an album or a playlist and press Play."),
+    h("div", { class: "queue-page phone-queue" }, rows));
 }
-if (Phone.ok()) {
-  window.hearthPhone = () => phonePlayer();
+
+if (Phone.has()) {
+  window.hearthPhone = (st) => {
+    if (st && typeof st === "object") { Phone.st = st; Phone.stAt = performance.now(); }
+    if (!Phone.ok()) return;
+    renderZoneCtl();
+    renderZonePanel();
+    if (S.zoneId !== PHONE_ZONE) return;
+    renderPlayer();
+    if (["queue", "now"].includes(route().name)) renderPhoneQueue();
+  };
   window.hearthOffline = () => {
     for (const el of document.querySelectorAll(".phone-offline")) el._paint?.();
     document.querySelector(".phone-offline-list")?._paint?.();
   };
-  // the position moves on by itself: a light refresh while something plays
-  setInterval(() => { if (!document.hidden && Phone.state().playing) phonePlayer(); }, 1000);
-  setTimeout(phonePlayer, 0);
 }
 
-/// App tab: playing on the phone and the offline music (cache, read-ahead, downloads).
+/// Settings → This device: playing on the phone and the offline music (cache, read-ahead, downloads).
 function phoneSettingsRows() {
   const app = window.HearthApp;
   const mb = (b) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.round(b / (1 << 20))} MB`;
@@ -8811,14 +8961,14 @@ function phoneSettingsRows() {
     const o = Phone.offline();
     const s = Phone.json("phoneSettings", {});
     const d = o.downloading || {};
-    list.replaceChildren(
+    list.replaceChildren(...[
       h("div", { class: "small muted" }, `Offline music uses ${mb(s.offline_used || 0)} · read-ahead cache ${mb(s.cache_used || 0)} of ${mb((s.cache_mb || 0) * (1 << 20))}`),
       STATE[d.state] ? h("div", { class: "small phone-dl-state", role: "status" }, STATE[d.state](d)) : null,
       ...(o.items || []).map((i) => h("div", { class: "phone-offline-item", "data-kind": i.kind, "data-id": String(i.id) },
         h("a", { href: `#/${i.kind}/${i.id}` }, i.title),
         h("span", { class: "small muted" }, ` ${i.kind === "album" ? "album" : "playlist"} · ${i.have < i.tracks ? `${i.have} of ${i.tracks}` : plural(i.tracks, "track")} · ${mb(i.bytes || 0)}`),
         h("button", { class: "icon-btn sm", title: "Remove from this phone", "aria-label": `Remove ${i.title} from this phone`, onclick: () => Phone.remove(i.kind, i.id) }, icon("x")))),
-      (o.items || []).length ? null : h("div", { class: "small muted" }, "Nothing kept offline yet: open an album or playlist and choose Keep offline."));
+      (o.items || []).length ? null : h("div", { class: "small muted" }, "Nothing kept offline yet: open an album or playlist and choose Keep offline.")].filter(Boolean));
   };
   list._paint();
   return [
@@ -8826,7 +8976,7 @@ function phoneSettingsRows() {
       h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Playing on this phone"),
         h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
-          "“Play on phone” on an album, a playlist or picked tracks plays them on the phone itself, for listening on the go over VPN or mobile data. The playing track and the next ones are loaded completely ahead, so dead spots pass unheard. It plays alone, not in sync with your rooms."),
+          "With “This phone” picked in the player bar, Play on an album, a playlist or picked tracks plays them on the phone itself, for listening on the go over VPN or mobile data. The playing track and the next ones are loaded completely ahead, so dead spots pass unheard. It plays alone, not in sync with your rooms."),
         h("div", { class: "phone-opts" }, h("label", {}, "Load ahead ", ahead), h("label", {}, "Cache ", cache),
           h("button", { class: "btn ghost small", onclick: () => { set("clear_cache", 1); toast("Read-ahead cache emptied"); setTimeout(list._paint, 800); } }, "Empty cache")))),
     h("div", { class: "device-row phone-offline-row" },
@@ -8860,11 +9010,36 @@ function settingsApp() {
   paint();
   // Keep the status fresh while this tab is open.
   const timer = setInterval(() => { if (!sw.isConnected) return clearInterval(timer); paint(); }, 1500);
-  const speakerSupported = typeof app.setSpeaker === "function";
+  // speaker (a zone of the server) or its own player: one or the other, never both
+  const modes = typeof app.setPlaybackMode === "function";
+  const mode = Phone.mode();
+  const speakerSupported = typeof app.setSpeaker === "function" && (!modes || mode === "speaker");
+  const setMode = (m) => {
+    if (m === mode) return;
+    if (m === "speaker" && Phone.state().active && !window.confirm("Stop what plays on this phone? As a speaker, the phone plays what the server sends to its zone.")) return renderSettings();
+    if (m === "phone" && call("speakerEnabled", false) && !window.confirm("The phone stops being a speaker zone. Play on it with its own player instead?")) return renderSettings();
+    app.setPlaybackMode(m);
+    Phone.st = null;
+    if (m !== "phone" && S.zoneId === PHONE_ZONE) S.zoneId = store.get("hearth.lastzone", null);
+    toast(m === "phone" ? "This phone plays with its own player: pick “This phone” in the player bar" : "This phone can be a speaker now");
+    renderPlayer();
+    renderSettings();
+  };
+  const modeRow = modes ? h("div", { class: "device-row phone-mode-row" },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, "How this phone plays"),
+      h("div", { class: "phone-mode", role: "radiogroup", "aria-label": "How this phone plays" },
+        [["phone", "Own player", "For on the go: “This phone” in the player bar plays your library here on its own, with read-ahead for bad reception and offline music."],
+          ["speaker", "Speaker in a room", "The phone shows up as a zone of the server and plays what Hearth sends it, in sync with your other speakers."]].map(([v, label, help]) =>
+          h("label", { class: `phone-mode-opt${mode === v ? " on" : ""}` },
+            h("input", { type: "radio", name: "phone-mode", value: v, checked: mode === v, onchange: () => setMode(v) }),
+            h("span", {}, h("span", { class: "pm-label" }, label), h("span", { class: "small muted pm-help" }, help))))),
+      h("div", { class: "small muted", style: { marginTop: "6px" } }, "One or the other: the phone is never a speaker zone and its own player at the same time."))) : null;
   return h("div", { class: "settings-group" },
     h("p", { class: "muted", style: { marginTop: 0, maxWidth: "640px" } },
       "The Hearth app shows this interface and adds Android's media controls for the zone selected here: notification, quick settings, lock screen and the volume keys."),
     h("div", { class: "device-list" },
+      modeRow,
       speakerSupported ? h("div", { class: "device-row" },
         h("div", { class: "grow" },
           h("div", { style: { fontWeight: 600 } }, `Use this phone as a speaker (${call("deviceName", "phone")})`),
@@ -8886,7 +9061,7 @@ function settingsApp() {
       appVersionRow(app, call)));
 }
 
-/// App tab: the app's version, and a check for a newer one on the server now (the app also looks
+/// Settings → This device: the app's version, and a check for a newer one on the server now (the app also looks
 /// once a day by itself). The app answers through `window.hearthUpdateResult`.
 function appVersionRow(app, call) {
   const state = h("div", { class: "small muted app-update-state", role: "status" });
@@ -8908,7 +9083,7 @@ function appVersionRow(app, call) {
     typeof app.checkForUpdates === "function" ? check : null);
 }
 
-/// App tab: show what the phone plays while its audio is shared. Android only lets an app see
+/// Settings → This device: show what the phone plays while its audio is shared. Android only lets an app see
 /// other apps' media sessions with "notification access", granted once in its settings.
 function mediaInfoRow(app, call) {
   const sw = h("input", { type: "checkbox", checked: call("mediaInfoEnabled", true), "aria-label": "Show what this phone plays" });
@@ -9675,6 +9850,7 @@ const LOOK_MAP = {
   background: { style: ["attr", "backdrop"], angle: ["var", "backdrop-angle", "deg"], dim: ["var", "backdrop-dim", ""] },
   cards: { style: ["attr", "card"], title: ["attr", "card-title"], hover: ["attr", "card-hover"], size: ["attr", "card-size"], "cover-radius": ["var", "cover-radius", "px"], reflection: ["attr", "reflection"], header: ["attr", "album-header"] },
   icons: { set: ["attr", "icons"] },
+  motion: { page: ["attr", "page-motion"], speed: ["var", "page-speed", "ms"] },
 };
 const LOOK_VARS = [...Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "var").map((m) => m[1]), "backdrop-image"];
 const LOOK_ATTRS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "attr").map((m) => m[1]);
@@ -10428,6 +10604,9 @@ const LOOK_SCHEMA = {
     ["reflection", "Reflection (floating)", "bool"],
     ["header", "Album page header", ["classic", "hero", "centred"]]] },
   icons: { label: "Icons", keys: [["set", "Icon set", ["hearth", "hearth-bold", "hearth-thin", "lucide", "custom"]]] },
+  motion: { label: "Page changes", keys: [
+    ["page", "Animation", ["none", "fade", "slide", "rise", "zoom"]],
+    ["speed", "Duration", { min: 100, max: 800, step: 10, unit: "ms", def: 260 }]] },
 };
 const COLOR_TOKENS = [
   ["bg", "Background", true], ["bg-raised", "Cards and player", true], ["bg-sunk", "Sidebar"], ["bg-hover", "Hover"], ["line", "Lines"],
@@ -10660,7 +10839,9 @@ function drawThemeEditor() {
     Object.entries(LOOK_SCHEMA).map(([section, def]) => sec(section, def.label,
       def.keys.map((k) => lookRow(section, k)),
       section === "background" ? h("div", { class: "te-row" }, h("span", { class: "grow small muted" }, ED.id ? "Your own wallpaper (WebP, JPEG, PNG or AVIF, up to 8 MB)" : "Save the theme first to add your own wallpaper."),
-        ED.id ? h("button", { class: "btn ghost small", onclick: () => wallpaper.click() }, "Upload…") : null, wallpaper) : null)),
+        ED.id ? h("button", { class: "btn ghost small", onclick: () => wallpaper.click() }, "Upload…") : null, wallpaper) : null,
+      section === "motion" ? h("div", { class: "te-row" }, h("span", { class: "grow small muted" }, "Plays when you open another page; the back way slides the other way."),
+        h("button", { class: "btn ghost small", onclick: () => pageDemo("fwd") }, "Try it"), h("button", { class: "btn ghost small", onclick: () => pageDemo("back") }, "Back")) : null)),
     sec("layout", "Suggested layout",
       h("div", { class: "te-row" }, h("span", { class: "grow" }, "Offer this layout with the theme"),
         h("select", { class: "select", "aria-label": "Suggested layout", onchange: (e) => { d.layout_preset = e.target.value || null; } },
@@ -12176,7 +12357,7 @@ function setupPhones(body) {
       h("li", {}, "Open ", h("code", {}, location.origin), " on any phone or computer in your network."),
       h("li", {}, https ? ["Some features (this browser as a speaker, Spotify login, measuring with a phone) need ", h("a", { href: https }, https), " (your browser asks once about the certificate)."]
         : "Some features (this browser as a speaker, Spotify login, measuring with a phone) need https: set https_listen in the config."),
-      h("li", {}, "The Android app: ", h("a", { href: "/app/hearth.apk" }, "download it here"), " when the server offers it, or from the GitHub release."),
+      h("li", {}, "The Android app: ", h("a", { href: `/app/hearth.apk?t=${Date.now()}` }, "download it here"), " when the server offers it, or from the GitHub release."),
       h("li", {}, "Home Assistant: install the Hearth integration via HACS; it finds this server by itself.")));
 }
 
