@@ -1301,14 +1301,7 @@ async fn app_apk(State(s): State<AppState>) -> Result<Response, ApiError> {
     let data = tokio::fs::read(&apk).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let disposition = format!("attachment; filename=\"hearth-{name}.apk\"");
     // never from a cache: the same address gets a new build each time
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()),
-            (header::CONTENT_DISPOSITION, disposition),
-            (header::CACHE_CONTROL, "no-store".to_string()),
-        ],
-        data,
-    )
+    Ok(([(header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()), (header::CONTENT_DISPOSITION, disposition), (header::CACHE_CONTROL, "no-store".to_string())], data)
         .into_response())
 }
 

@@ -93,6 +93,8 @@ const LOOK: themefile::Schema = &[
         ],
     ),
     ("icons", &[("set", Word(&["hearth", "hearth-bold", "hearth-thin", "lucide", "custom"]))]),
+    // page changes (album → artist, → Now Playing): how the new page comes in, and how fast (ms)
+    ("motion", &[("page", Word(&["none", "fade", "slide", "rise", "zoom"])), ("speed", Num(100.0, 800.0))]),
 ];
 
 /// Look settings by section, e.g. `look["shape"]["radius"] = 14`. Only keys the theme sets.
@@ -785,7 +787,7 @@ mod tests {
             &format!(
                 "{BASE}[shape]\nradius = 14\nfont-scale = 0.95\ndensity = \"compact\"\nfont = \"condensed\"\nunknown = 1\n\
                  [surface]\nstyle = \"glass\"\nblur = 18.5\n[background]\nstyle = \"image\"\nimage = \"wallpaper.webp\"\n\
-                 [cards]\nstyle = \"vinyl\"\nreflection = true\n[icons]\nset = \"hearth-thin\"\n[future]\nx = 1\n"
+                 [cards]\nstyle = \"vinyl\"\nreflection = true\n[icons]\nset = \"hearth-thin\"\n[motion]\npage = \"slide\"\nspeed = 320\n[future]\nx = 1\n"
             ),
             vec!["wallpaper.webp".into()],
         )
@@ -796,6 +798,7 @@ mod tests {
         assert_eq!(t.look["surface"]["blur"], serde_json::json!(18.5));
         assert_eq!(t.look["cards"]["reflection"], true);
         assert_eq!(t.look["icons"]["set"], "hearth-thin");
+        assert_eq!((t.look["motion"]["page"].as_str(), t.look["motion"]["speed"].as_f64()), (Some("slide"), Some(320.0)));
         assert!(!t.look.contains_key("future"));
         let json = serde_json::to_value(&t).unwrap();
         assert_eq!(json["look"]["background"]["image"], "wallpaper.webp");
@@ -808,6 +811,8 @@ mod tests {
             ("[background]\nimage = \"../../etc/passwd\"", "asset outside the list"),
             ("[background]\nimage = \"https://example.com/x.png\"", "URL"),
             ("[cards]\nreflection = \"yes\"", "string for a bool"),
+            ("[motion]\npage = \"spin\"", "an unknown page transition"),
+            ("[motion]\nspeed = 5000", "a page transition too slow"),
         ] {
             assert!(parse("x", &format!("{BASE}{bad}\n")).is_err(), "{why} must be refused");
         }

@@ -31,6 +31,8 @@ Beyond colours, a theme can set:
 - **album header:** hero or centred;
 - **surfaces** for the sidebar, player, popovers and panels: glass, outline, soft;
 - **background:** a gradient, *ambient* (the playing cover, cross-fading), or a wallpaper;
+- **page changes:** none, fade, sliding panels (back slides the other way, Now Playing comes up
+  from below), rise or zoom, at a speed of its own;
 - a **font** and a **wallpaper** of its own (folder themes), and its own **icons**;
 - a suggested **layout** and **wave theme**, offered but never applied by themselves.
 
@@ -47,7 +49,7 @@ Themes are TOML files in the `themes/` folder; drop a file in and it appears.
 ![The theme editor](images/theme-editor.png)
 
 - every colour (a picker or any CSS colour; optional ones can stay "auto");
-- light or dark, and every look option above;
+- light or dark, and every look option above (page changes with a **Try it** button);
 - the suggested layout;
 - a **contrast check** against WCAG AA for text, hints and buttons.
 

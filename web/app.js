@@ -3856,8 +3856,81 @@ async function render() {
 }
 const stale = (token) => token !== renderToken;
 function show(...nodes) {
-  view().replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false));
+  const list = nodes.flat(Infinity).filter((n) => n != null && n !== false);
+  pageChange(() => view().replaceChildren(...list));
   if (SEL.ids.size) { if (SEL.page !== pageKey()) clearSel(); else syncSel(); }
+}
+
+// ---------- page changes ----------
+// The theme's [motion] page: how a new page comes in (album → artist, → Now Playing): none,
+// fade, slide (panels sliding sideways; back slides the other way, Now Playing comes up from
+// below), rise or zoom. Only a change of page animates, never a redraw of the same one; the
+// search and radio pages count as one page while typing. With the View Transitions API the old
+// page animates out too, else only the new one in. Reduced motion and light kiosks: none.
+const PAGE = { key: null, trail: [] };
+const SECTION_OF = { album: "albums", artist: "artists", playlist: "playlists", tag: "tags" };
+function pageIdentity(r = route()) {
+  return ["search", "radio"].includes(r.name) ? r.name : `${r.name}/${r.arg ?? ""}`;
+}
+/** Which way the page moves: "back" to where we came from or up a level, "up" into Now
+ *  Playing, "down" out of it, else "fwd" (deeper, or further down the sidebar). */
+function pageDirection(from, to) {
+  if (PAGE.trail.at(-2) === to) return to.startsWith("now/") ? "up" : from.startsWith("now/") ? "down" : "back";
+  if (to.startsWith("now/")) return "up";
+  if (from.startsWith("now/")) return "down";
+  const [fn, fa] = [from.split("/")[0], from.slice(from.indexOf("/") + 1)], [tn, ta] = [to.split("/")[0], to.slice(to.indexOf("/") + 1)];
+  const sec = (n) => SECTION_OF[n] || n, depth = (n, a) => (SECTION_OF[n] ? 1 : 0) + (a && !SECTION_OF[n] ? 0.5 : 0);
+  if (sec(fn) === sec(tn)) return depth(tn, ta) < depth(fn, fa) ? "back" : "fwd";
+  const order = [...document.querySelectorAll("#nav a[data-route]")].map((a) => a.dataset.route);
+  const i = order.indexOf(sec(fn)), j = order.indexOf(sec(tn));
+  return i >= 0 && j >= 0 && j < i ? "back" : "fwd";
+}
+function pageMotion() {
+  const m = document.documentElement.dataset.pageMotion || "none";
+  if (m === "none" || document.hidden) return "none";
+  const o = motionOpts();
+  return o.reduced || KIOSK?.light ? "none" : m;
+}
+function pageChange(swap) {
+  const key = pageIdentity();
+  const from = PAGE.key;
+  PAGE.key = key;
+  if (from === key) return swap();
+  const back = PAGE.trail.at(-2) === key;
+  const dir = from === null ? null : pageDirection(from, key);
+  if (back) PAGE.trail.pop(); else { PAGE.trail.push(key); if (PAGE.trail.length > 30) PAGE.trail.shift(); }
+  const motion = from === null ? "none" : pageMotion();
+  const v = view();
+  if (motion === "none" || !v.childNodes.length) { PAGE.old?.remove(); return swap(); }
+  pageAnimate([...v.childNodes], dir, swap); // the old page's nodes move (not copied)
+}
+/** Animate a page change: the old page's nodes go into a layer over the view and animate out
+ *  while the view (after swap) animates in. */
+function pageAnimate(oldNodes, dir, swap) {
+  const v = view();
+  PAGE.old?.remove();
+  const old = h("div", { class: "view page-old", "aria-hidden": "true", inert: "" });
+  old.style.cssText = `top:${v.offsetTop}px;left:${v.offsetLeft}px;width:${v.offsetWidth}px;height:${v.offsetHeight}px`;
+  const top = v.scrollTop;
+  old.append(...oldNodes);
+  v.after(old);
+  old.scrollTop = top;
+  PAGE.old = old;
+  swap();
+  const root = document.documentElement;
+  root.dataset.pageDir = dir;
+  v.classList.remove("page-in");
+  void v.offsetWidth;
+  v.classList.add("page-in");
+  const ms = (parseFloat(getComputedStyle(root).getPropertyValue("--page-speed")) || 260) + 80;
+  clearTimeout(PAGE.t);
+  PAGE.t = setTimeout(() => { v.classList.remove("page-in"); old.remove(); if (PAGE.old === old) PAGE.old = null; delete root.dataset.pageDir; }, ms);
+}
+/** The theme editor's "Try it": the current page animates as if it were opened (a copy goes out). */
+function pageDemo(dir = "fwd") {
+  const v = view();
+  if ((document.documentElement.dataset.pageMotion || "none") === "none" || !v.childNodes.length) return;
+  pageAnimate([...v.childNodes].map((n) => n.cloneNode(true)), dir, () => {});
 }
 
 // ---------- albums ----------
@@ -9760,6 +9833,7 @@ const LOOK_MAP = {
   background: { style: ["attr", "backdrop"], angle: ["var", "backdrop-angle", "deg"], dim: ["var", "backdrop-dim", ""] },
   cards: { style: ["attr", "card"], title: ["attr", "card-title"], hover: ["attr", "card-hover"], size: ["attr", "card-size"], "cover-radius": ["var", "cover-radius", "px"], reflection: ["attr", "reflection"], header: ["attr", "album-header"] },
   icons: { set: ["attr", "icons"] },
+  motion: { page: ["attr", "page-motion"], speed: ["var", "page-speed", "ms"] },
 };
 const LOOK_VARS = [...Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "var").map((m) => m[1]), "backdrop-image"];
 const LOOK_ATTRS = Object.values(LOOK_MAP).flatMap((s) => Object.values(s)).filter((m) => m[0] === "attr").map((m) => m[1]);
@@ -10513,6 +10587,9 @@ const LOOK_SCHEMA = {
     ["reflection", "Reflection (floating)", "bool"],
     ["header", "Album page header", ["classic", "hero", "centred"]]] },
   icons: { label: "Icons", keys: [["set", "Icon set", ["hearth", "hearth-bold", "hearth-thin", "lucide", "custom"]]] },
+  motion: { label: "Page changes", keys: [
+    ["page", "Animation", ["none", "fade", "slide", "rise", "zoom"]],
+    ["speed", "Duration", { min: 100, max: 800, step: 10, unit: "ms", def: 260 }]] },
 };
 const COLOR_TOKENS = [
   ["bg", "Background", true], ["bg-raised", "Cards and player", true], ["bg-sunk", "Sidebar"], ["bg-hover", "Hover"], ["line", "Lines"],
@@ -10745,7 +10822,9 @@ function drawThemeEditor() {
     Object.entries(LOOK_SCHEMA).map(([section, def]) => sec(section, def.label,
       def.keys.map((k) => lookRow(section, k)),
       section === "background" ? h("div", { class: "te-row" }, h("span", { class: "grow small muted" }, ED.id ? "Your own wallpaper (WebP, JPEG, PNG or AVIF, up to 8 MB)" : "Save the theme first to add your own wallpaper."),
-        ED.id ? h("button", { class: "btn ghost small", onclick: () => wallpaper.click() }, "Upload…") : null, wallpaper) : null)),
+        ED.id ? h("button", { class: "btn ghost small", onclick: () => wallpaper.click() }, "Upload…") : null, wallpaper) : null,
+      section === "motion" ? h("div", { class: "te-row" }, h("span", { class: "grow small muted" }, "Plays when you open another page; the back way slides the other way."),
+        h("button", { class: "btn ghost small", onclick: () => pageDemo("fwd") }, "Try it"), h("button", { class: "btn ghost small", onclick: () => pageDemo("back") }, "Back")) : null)),
     sec("layout", "Suggested layout",
       h("div", { class: "te-row" }, h("span", { class: "grow" }, "Offer this layout with the theme"),
         h("select", { class: "select", "aria-label": "Suggested layout", onchange: (e) => { d.layout_preset = e.target.value || null; } },

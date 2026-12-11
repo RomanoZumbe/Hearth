@@ -255,6 +255,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 |---|---|---|---|---|---|
 | Themes (folder themes, variants, assets) | appearance#themes, `/api/themes*` | `themes`, `themeassets` | passed | | |
 | Making your own theme (editor, import/export, wallpaper) | appearance#making-your-own-theme | `themeeditorgui` | passed | | |
+| Page change animations from the theme (none, fade, slide, rise, zoom; Try it) | appearance#themes, themes/README.md `[motion]` | `pagemotiongui` | open | | |
 | Appearance profiles | appearance#appearance-profiles, `/api/appearance/profiles*` | `profilesgui` | passed | | |
 | Icons | appearance#icons | `iconsgui` | passed | | flaky |
 | Layout (presets, sidebar, bars, cards, start page) | appearance#layout | `layout`, `layoutgui`, `cardsgui`, `layoutshots` | passed | | |
