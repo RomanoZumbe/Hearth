@@ -28,6 +28,7 @@ check("preview row of icons", $$(".icon-preview svg use").length >= 12);
 btn("hearth-thin").click();
 check("Thin: strokes scaled down", await until(() => sym("i-shuffle")?.getAttribute("stroke-width") === "1.30"), sym("i-shuffle")?.getAttribute("stroke-width"));
 check("…zone icons too", sym("z-sofa").getAttribute("stroke-width") === "1.17", sym("z-sofa").getAttribute("stroke-width"));
+for (let i = 0; i < 60 && (await profile()).icon_set !== "hearth-thin"; i++) await sleep(50);
 check("…saved to the profile", (await profile()).icon_set === "hearth-thin");
 btn("hearth-bold").click();
 check("Bold: from Hearth's widths, not the thin ones", await until(() => sym("i-shuffle")?.getAttribute("stroke-width") === "2.60"), sym("i-shuffle")?.getAttribute("stroke-width"));
