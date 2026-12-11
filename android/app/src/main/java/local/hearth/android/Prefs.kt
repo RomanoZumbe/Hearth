@@ -19,7 +19,25 @@ object Prefs {
     const val KEY_ENDPOINT = "endpoint_enabled"
     const val KEY_ENDPOINT_STATUS = "endpoint_status"
 
-    fun endpointEnabled(ctx: Context) = of(ctx).getBoolean(KEY_ENDPOINT, false)
+    /** The speaker switch as set (it only counts in speaker mode, see [endpointEnabled]). */
+    fun speakerSwitch(ctx: Context) = of(ctx).getBoolean(KEY_ENDPOINT, false)
+
+    /** Phone as a speaker: switched on, and the app is in speaker mode (never with its own player). */
+    fun endpointEnabled(ctx: Context) = speakerSwitch(ctx) && playbackMode(ctx) == MODE_SPEAKER
+
+    const val MODE_SPEAKER = "speaker"
+    const val MODE_PHONE = "phone"
+
+    /**
+     * How the phone plays: as a speaker (a zone of the server, in sync with the rooms) or with its
+     * own player (on the go, read-ahead, offline music). One or the other, never both. Before the
+     * choice existed: speaker mode where the speaker was switched on, else the own player.
+     */
+    fun playbackMode(ctx: Context): String =
+        of(ctx).getString("playback_mode", null)?.takeIf { it == MODE_SPEAKER || it == MODE_PHONE }
+            ?: (if (speakerSwitch(ctx)) MODE_SPEAKER else MODE_PHONE).also { setPlaybackMode(ctx, it) }
+
+    fun setPlaybackMode(ctx: Context, mode: String) = of(ctx).edit().putString("playback_mode", mode).apply()
     fun setEndpointEnabled(ctx: Context, on: Boolean) = of(ctx).edit().putBoolean(KEY_ENDPOINT, on).apply()
     fun endpointStatus(ctx: Context): String = of(ctx).getString(KEY_ENDPOINT_STATUS, "off") ?: "off"
     fun setEndpointStatus(ctx: Context, s: String) = of(ctx).edit().putString(KEY_ENDPOINT_STATUS, s).apply()

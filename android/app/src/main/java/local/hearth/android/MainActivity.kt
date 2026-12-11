@@ -335,11 +335,27 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun speakerEnabled(): Boolean = Prefs.endpointEnabled(this@MainActivity)
 
+        /** "speaker" (a zone of the server) or "phone" (its own player): never both. */
+        @JavascriptInterface
+        fun playbackMode(): String = Prefs.playbackMode(this@MainActivity)
+
+        @JavascriptInterface
+        fun setPlaybackMode(mode: String) = runOnUiThread {
+            val c = this@MainActivity
+            if (mode != Prefs.MODE_SPEAKER && mode != Prefs.MODE_PHONE || mode == Prefs.playbackMode(c)) return@runOnUiThread
+            // the other one stops first: the phone's player, or the speaker connection
+            if (mode == Prefs.MODE_SPEAKER) PhonePlayback.stop()
+            Prefs.setPlaybackMode(c, mode)
+            EndpointService.sync(c)
+        }
+
         @JavascriptInterface
         fun speakerStatus(): String = if (Prefs.endpointEnabled(this@MainActivity)) Prefs.endpointStatus(this@MainActivity) else "off"
 
         @JavascriptInterface
         fun setSpeaker(on: Boolean) = runOnUiThread {
+            // with its own player the phone isn't a speaker (the page offers the mode first)
+            if (on && Prefs.playbackMode(this@MainActivity) != Prefs.MODE_SPEAKER) return@runOnUiThread
             if (on && Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -606,7 +622,8 @@ class MainActivity : ComponentActivity() {
 
     private fun showError(server: String, why: String) {
         // on the go without the server: straight to the offline music, once per start
-        if (!offlineShown && OfflineStore.items(this).isNotEmpty() && !PhonePlayback.active) {
+        val ownPlayer = Prefs.playbackMode(this) == Prefs.MODE_PHONE
+        if (ownPlayer && !offlineShown && OfflineStore.items(this).isNotEmpty() && !PhonePlayback.active) {
             offlineShown = true
             startActivity(Intent(this, OfflineActivity::class.java))
         }
@@ -615,7 +632,7 @@ class MainActivity : ComponentActivity() {
             addView(text("Can't reach Hearth", 22f, bold = true))
             addView(text("$server\n$why", color = MUTED))
             // the music kept on the phone plays without the server (offline plan)
-            if (OfflineStore.items(this@MainActivity).isNotEmpty() || PhonePlayback.active) {
+            if (ownPlayer && (OfflineStore.items(this@MainActivity).isNotEmpty() || PhonePlayback.active)) {
                 addView(button("Offline music") { startActivity(Intent(this@MainActivity, OfflineActivity::class.java)) })
             }
             addView(button("Try again") { showWeb(server) })

@@ -121,6 +121,8 @@ object PhonePlayback {
 
     /** Replace the queue and play from [start]. */
     fun play(ctx: Context, list: List<PhoneTrack>, start: Int, positionMs: Long = 0) {
+        // as a speaker zone the phone doesn't play on its own (one or the other)
+        if (Prefs.playbackMode(ctx) != Prefs.MODE_PHONE) return
         val p = player(ctx)
         val items = list.mapNotNull(::item)
         if (items.isEmpty()) return
@@ -133,6 +135,7 @@ object PhonePlayback {
 
     /** After the playing track ([next]) or at the end. */
     fun add(ctx: Context, list: List<PhoneTrack>, next: Boolean) {
+        if (Prefs.playbackMode(ctx) != Prefs.MODE_PHONE) return
         if (!active) return play(ctx, list, 0)
         val p = player(ctx)
         val items = list.mapNotNull(::item)
@@ -310,6 +313,7 @@ object PhonePlayback {
             .put("buffering", p.playbackState == Player.STATE_BUFFERING)
             .put("index", cur)
             .put("position_ms", p.currentPosition)
+            .put("at", System.currentTimeMillis())
             .put("duration_ms", if (p.duration == C.TIME_UNSET) (t?.durationMs ?: 0) else p.duration)
             .put("shuffle", p.shuffleModeEnabled)
             .put("repeat", when (p.repeatMode) { Player.REPEAT_MODE_ALL -> "all"; Player.REPEAT_MODE_ONE -> "one"; else -> "off" })

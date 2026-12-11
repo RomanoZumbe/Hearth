@@ -29,7 +29,7 @@ Decided with the user (2026-12-09):
   by default only on Wi-Fi. The player takes the offline file when there is one.
 - **Who:** the app gets a token for the logged-in person (`POST /api/me/tokens`, "Hearth app on
   <phone>"), so downloads and playback work without the web page's cookie and are that person's.
-- **Offline view:** when the server can't be reached (or from the App tab), a native screen
+- **Offline view:** when the server can't be reached (or from Settings → This device), a native screen
   lists the offline albums and playlists with covers; a tap plays them, with a small player at
   the bottom. The notification, lock screen and headset buttons control the phone's player while
   it plays.
@@ -56,7 +56,7 @@ Decided with the user (2026-12-09):
    page gets "Phone playback and offline" (cache size, tracks loaded ahead, Wi-Fi only, space
    used, offline items, remove all). Test `phoneplaygui` (UI, with a fake `HearthApp`).
 5. **Offline view:** native screen (plain Android views) shown when the server can't be
-   reached, and from the App page; albums/playlists → tracks → play; mini player.
+   reached, and from Settings → This device; albums/playlists → tracks → play; mini player.
 6. **History from the phone**, kept while offline. Then docs (android.md, api.md, README) and
    a check in the emulator (adb against the emulator only).
 
@@ -65,6 +65,16 @@ Decided with the user (2026-12-09):
   playing track and never got to the next ones. Now only read-ahead writes the cache; the player
   reads a completely loaded track from the cache, anything else from the server, and opens the
   track again from the cache when the network breaks off.
+
+## Changed afterwards (2026-12-10, asked by the user)
+- No separate bar for the phone's player: **"This phone" is in the zone picker** like a room
+  (first), and with it picked the normal player bar, the play buttons and the queue page work
+  on the phone's player (the read-ahead state where a zone shows its format). "Play on phone"
+  stays while a room is picked and picks the phone.
+- **How the phone plays** (Settings → This device): as a speaker zone or with its own player, one or the other,
+  never both. The app enforces it (no phone playback in speaker mode, no speaker connection in
+  phone mode); the default is speaker mode where the speaker was switched on, else the own
+  player. The offline view opens by itself only with the own player.
 
 ## Not in this plan
 - Transcoding to smaller formats (decided: originals only).

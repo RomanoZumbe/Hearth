@@ -123,8 +123,8 @@ archives, the Pi image, the Android app and the Home Assistant integration, with
   and set the name (and optionally the DAC, screen and buttons) in `hearth.txt` on the card
   ([Pi image](docs/pi-image.md)).
 - **An Android phone:** install the APK from the releases page for media controls, the phone
-  as a speaker, sharing its audio, and playing on the go with read-ahead and offline music
-  ([Android app](docs/android.md)).
+  as a speaker (or, instead, its own player for on the go with read-ahead and offline music),
+  and sharing its audio ([Android app](docs/android.md)).
 - **Home Assistant:** install the integration through HACS ([Home Assistant](docs/home-assistant.md)).
 - **Any browser:** Settings → This device → *Use this browser as a speaker*.
 
