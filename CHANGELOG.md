@@ -4,15 +4,89 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
-## [0.9.0-rc.1] – 2026-11-29
+## [0.9.0-rc.2] – 2026-12-11
 
-The first release candidate of Hearth, and the first with ready-made downloads. It brings
-everything built so far: the library and zones; bridges, Sonos, Cast, MPD and Snapcast
-speakers in sync; multi-user mode; Spotify Connect (still to be tried with a real account);
-plugins with WebAssembly backends (Milkdrop, the rotary knob, room correction); Home Assistant;
-recording and CD ripping. New in setting up: no config file needed (environment variables, a
-setup wizard), a Docker image, release archives with an install script, and the Raspberry Pi
-image. Expect rough edges: this is a candidate for 0.9.0.
+The second release candidate, made for the Android app's update. Phones play on their own: an
+own player with read-ahead and music kept offline, "This phone" in the zone picker, and a
+choice in Settings → This device between being a speaker zone and the own player. Settings come
+in groups with a search and a page per speaker; Sonos stereo pairs get each side's level and
+room correction. Themes can animate page changes (fade, sliding panels, rise, zoom).
+
+### Room correction
+- Room correction: match a Sonos stereo pair's sides by measuring (66d5870)
+
+### People
+- Permissions: a listener could add and remove physical media; the permissions matrix suite (aafd194)
+
+### Bridges and the Pi image
+- Bridge image: keeps its state in /data; the smoke test starts it (3a4039a)
+- Bridge CD drives: found with cd-info 2.2, and shown when the tools are missing (689badf)
+
+### Speakers and sync
+- Sonos stereo pairs: each speaker's level, in Settings -> Sonos (c006bc6)
+
+### Library and history
+- Ripping: the server looks for missing cd-info/cd-paranoia again every 30 s (16ca4eb)
+- Ripping: find cd-paranoia under Gentoo's name, libcdio-paranoia (35c5740)
+
+### Web app and looks
+- Website: the docs on GitHub Pages with a landing page (cfebf36)
+- Website: the landing page's title doesn't repeat the name (516b365)
+- Settings in groups with a search (settings plan, phase 1) (882d2ed)
+- Settings: content where it belongs (settings plan, phase 2) (b85b73e)
+- Settings: a page per speaker (settings plan, phase 3) (2b9cca7)
+- Settings: plugins say where their settings go (settings plan, phase 4) (f8f2fe2)
+- Settings: docs and texts name the new pages; a check keeps them right (settings plan, phase 5) (fab2350)
+
+### Android app
+- Android app: a drag on the player bar no longer moves the whole app out of view (f60dbdb)
+- Android app: measuring with the phone's microphone, recorded by the app (b69d347)
+
+### Other
+- AI phase 1: plugin route headers, act_as_caller, cross-plugin reads, Review → Suggestions (a7db2ab)
+- AI phases 2–3: the MCP plugin (plugins/mcp) (6605b8c)
+- AI phase 4: hearth mcp-stdio, a stdio proxy for MCP clients that start local servers (852a8ce)
+- AI phase 5: docs/ai-mcp.md, plugin docs, plan status and finalization checks (7b8db6c)
+- AI tools: 401 with a Bearer challenge without a person's token; test fixes (4818b12)
+- Automatic playlists phase 2: plugin rows on For you (d4e93d2)
+- Automatic playlists phases 3-5: the Mixes plugin (ddc87e6)
+- Automatic playlists phase 6: docs, and the plan and finalization checklist (bd23395)
+- Mixes tests: listeners only after an admin allows them, sound features drive moods and tempo sort (3b92448)
+- Mixes: radio keeps the best tracks under the artist rule, stops when its queue is replaced, finished short tracks aren't skips (5df7b28)
+- AI tools: start_radio through the Mixes plugin's radio, as the person (938ff77)
+- Releases: update notice, update steps per install type, bridge builds from the server's release (release plan phase 7) (7d6c153)
+- Finalization phase 1: the acceptance checklist (plan/acceptance.md) (811ea8b)
+- Finalization phase 3: API and config docs checked against the code in CI (fe4157e)
+- tools/check_release.sh: a published release checked from the outside (f9e4ef5)
+- The upgrade suite: a 0.9.0-rc.1 database opened by this server (44adb2e)
+- tools/soak.sh: hours of busy silent playback watched for leaks and dropouts (22fff9a)
+- End-to-end suites in a real browser; the zone button ran under the volume (3916e45)
+- soak: make two EQ presets when the server has none (the built-ins live in the web app) (9636fc8)
+- Finalization phase 2: the full run recorded in plan/acceptance.md; acoustid waits for the entry's end (de62748)
+- Finalization phases 1-3: as-built notes, the soak's results (32dbddc)
+- Soak: name why no zones were found; final 2-hour results in the notes (ea7f131)
+- Phones: popovers open inside a pinch-zoomed screen; the page no longer scrolls (250e9b0)
+- Radio Browser unreachable: 502 like MusicBrainz, not 400 (9aefb74)
+- Player bar: the cover no longer flickers (ee7ce94)
+- Server: a restart no longer hangs while a speaker streams (374e8ea)
+- CI: plugin routes in the API docs; the server ends without a forced exit (388c78e)
+- check_settings_names: Windows' own Settings → Apps is another program's (0a2112d)
+- rustfmt: a renamed message's line (61b0fcb)
+- Offline plan, phase 1: track files, resolving, plays from the phone (02cbf81)
+- Offline plan, phases 2-3 and 5: the phone's own player, downloads, offline view (1ce4774)
+- Offline plan, phase 4: Play on phone and Keep offline in the web app (45432a6)
+- Offline plan, phase 6: plays from the phone, docs; read-ahead fix (cfe868f)
+- Offline plan, follow-up: "This phone" in the zone picker; speaker or own player (47a69b9)
+- Themes: page change animations ([motion] page and speed) (2b329d7)
+- Version 0.9.0-rc.2 (the Android app built from it is already out) (549693c)
+
+### Docs
+- Docs: Docker and the release downloads first, building from source as an alternative (2e5eca5)
+- Docs and website up to date; pages no longer print "null" (1ffaec7)
+
+### Plans
+- Plan: Hearth on Windows (platform layer, native server and bridge) (d941155)
+## [0.9.0-rc.1] – 2026-11-29
 
 ### Plugins
 - Plugins phase 1: extension points in the web app (99f5ce5)
@@ -219,6 +293,10 @@ image. Expect rough edges: this is a candidate for 0.9.0.
 - Release workflow: download only the release's own artifacts (6aec13e)
 - Announcements: each zone's settings in Settings → Zones (a619cb2)
 - Search page: results plugins add, under each plugin's name (6821faf)
+- Playback fine-tuning phases 1-2: buffer per speaker and Auto (d2bd6d2)
+- Playback fine-tuning phases 3-4: peak limiter and loudness-matched EQ (74143ff)
+- Playback fine-tuning phase 5: docs and the finalization checklist (6797e74)
+- Automatic playlists phase 1: sound features and moods as data (f6f9d06)
 
 ### Docs
 - Documentation: a guide per feature area, with screenshots (1c288b7)
