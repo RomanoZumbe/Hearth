@@ -20,6 +20,9 @@ pub struct Health {
     /// Dropouts since playback started (gaps or skips heard on this output).
     pub dropouts: u64,
     pub dropout_ms: f64,
+    /// Of those, times the sound card itself ran dry (the device was too busy).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub card_dropouts: u64,
     /// Dropouts in the last 30 seconds.
     pub recent_dropouts: u64,
     /// Network speakers: times the device restarted the stream since playback started.
@@ -112,11 +115,20 @@ impl ZonePath {
     }
 }
 
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
 /// Health from counters: totals since `base`, a 30 s window, rounded measurements, advice.
 pub fn health(kind: crate::output::OutputKind, now: &crate::output::SinkStats, base: &crate::output::SinkStats, recent_dropouts: u64, recent_interruptions: u64) -> Health {
     use crate::output::OutputKind;
+    let dropouts = now.dropouts.saturating_sub(base.dropouts);
+    let card_dropouts = now.card_dropouts.saturating_sub(base.card_dropouts);
     let warning = if now.needs_gesture {
         Some("This browser isn't allowed to play yet: click anywhere in its Hearth page (browsers only start audio after a click or key press there).".to_string())
+    } else if recent_dropouts >= 3 && card_dropouts * 2 >= dropouts {
+        // most were the card running dry: the machine is too busy, a network buffer can't help
+        Some("Frequent dropouts in the sound card itself: the device playing it is too busy (on a Raspberry Pi, often a kiosk screen showing Now Playing). A larger buffer setting won't help; turning the screen off or a lighter page does.".to_string())
     } else if recent_dropouts >= 3 {
         Some(match kind {
             OutputKind::Endpoint => "Frequent dropouts on this endpoint. On Wi-Fi, a larger lead_ms in hearth.toml gives it more buffer.".to_string(),
@@ -131,7 +143,8 @@ pub fn health(kind: crate::output::OutputKind, now: &crate::output::SinkStats, b
     };
     let round = |v: Option<f64>, step: f64| v.map(|x| (x / step).round() * step);
     Health {
-        dropouts: now.dropouts.saturating_sub(base.dropouts),
+        dropouts,
+        card_dropouts,
         dropout_ms: (now.dropout_ms - base.dropout_ms).max(0.0).round(),
         recent_dropouts,
         interruptions: now.interruptions.saturating_sub(base.interruptions),
@@ -184,5 +197,12 @@ mod tests {
         let h = health(OutputKind::Endpoint, &SinkStats::default(), &base, 0, 0);
         assert_eq!((h.dropouts, h.warning), (0, None));
         assert!(health(OutputKind::Upnp, &SinkStats { interruptions: 2, ..Default::default() }, &SinkStats::default(), 0, 2).warning.unwrap().contains("network_buffer_ms"));
+        // mostly the card running dry (a busy Pi): no network advice
+        let busy = SinkStats { dropouts: 9, card_dropouts: 8, ..Default::default() };
+        let h = health(OutputKind::Endpoint, &busy, &base, 4, 0);
+        assert_eq!((h.dropouts, h.card_dropouts), (4, 8));
+        assert!(h.warning.as_deref().unwrap().contains("too busy"), "{:?}", h.warning);
+        let h = health(OutputKind::Endpoint, &SinkStats { dropouts: 9, card_dropouts: 1, ..Default::default() }, &SinkStats::default(), 4, 0);
+        assert!(h.warning.unwrap().contains("lead_ms"), "a few card dropouts among network ones");
     }
 }

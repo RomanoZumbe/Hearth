@@ -110,6 +110,13 @@ Each speaker also shows its **health**: latency, buffer, sync error, and dropout
 playback started and in the last 30 seconds. Frequent dropouts get a warning with advice
 (usually: a weak Wi-Fi link; set the speaker's buffer to *Stable* or *Auto*).
 
+Dropouts in **the sound card itself** are counted too and shown separately ("3 in the sound card
+itself"). They happen when the machine playing it is too busy to refill the card in time, for
+example a Raspberry Pi 3 that also shows Now Playing on a kiosk screen. A larger buffer setting
+doesn't help those, so the warning then says so; a lighter page or the screen off does. Sound
+cards are opened with a 40 ms buffer of their own (two 20 ms periods), which rides out short
+waits; the sync accounts for it, so it costs no accuracy.
+
 ## ReplayGain
 
 Settings → Playback evens out loudness between tracks and albums:

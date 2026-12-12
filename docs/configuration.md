@@ -185,6 +185,7 @@ For special setups and testing:
 |---|---|
 | `HEARTH_CAPTURE_CMD` | Replaces the system-sound capture command. It must write raw s16le, 48 kHz stereo to stdout, e.g. to record one particular PipeWire sink. |
 | `HEARTH_CD_DEVICES` | CD drives to watch instead of `/dev/sr*` (empty: none). |
+| `HEARTH_OUTPUT_PERIOD_MS` | Sound cards (server and bridges, Linux): the card's period in ms; the card buffers two periods. Default `20` (a 40 ms buffer); `0` leaves it to the driver (often ~10 ms, which runs dry on a busy Raspberry Pi). |
 | `HEARTH_FAKE_DEVICES` | A JSON file of virtual sound cards and inputs that replace the real ones (tests). |
 | `RUST_LOG` | Log detail, e.g. `RUST_LOG=hearth=debug`. |
 
