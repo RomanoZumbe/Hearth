@@ -7519,7 +7519,9 @@ function recEditor(draft, onSaved) {
   const SVGNS = "http://www.w3.org/2000/svg";
   const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   const fromTracks = (d) => d.tracks.filter((t) => t.start_sample != null).map((t) => ({ id: t.id, start: t.start_sample, end: t.end_sample, title: t.title, keep: t.keep }));
-  const st = { rate: 44100, total: 1, from: 0, to: 1, peaks: [], parts: fromTracks(draft), saved: JSON.stringify(fromTracks(draft)), sel: null, head: 0 };
+  // cut: the selected marker {i, edge} (there's always one once parts exist); stopAt: where a
+  // preview of it ends (seconds)
+  const st = { rate: 44100, total: 1, from: 0, to: 1, peaks: [], parts: fromTracks(draft), saved: JSON.stringify(fromTracks(draft)), sel: null, head: 0, cut: null, stopAt: null };
   const box = h("div", { class: "rv-rec" });
   const svg = svgEl("svg", { class: "rv-wave", viewBox: "0 0 1000 100", preserveAspectRatio: "none", role: "slider", tabindex: "0", "aria-label": "Playhead", "aria-valuemin": "0" });
   const headLabel = h("span", { class: "small muted rv-head" });
@@ -7531,6 +7533,20 @@ function recEditor(draft, onSaved) {
   const sampleAt = (clientX) => { const r = svg.getBoundingClientRect(); return Math.round(st.from + ((clientX - r.left) / Math.max(1, r.width)) * (st.to - st.from)); };
   const dirty = () => JSON.stringify(st.parts) !== st.saved;
   const minLen = () => Math.round(st.rate / 2);
+  // every marker once, in order (a cut shared by two parts is the earlier part's end)
+  const markers = () => st.parts.flatMap((p, i) => {
+    const prev = st.parts[i - 1];
+    return [...(prev && prev.end === p.start ? [] : [{ i, edge: "start" }]), { i, edge: "end" }];
+  });
+  const at = (c) => st.parts[c.i]?.[c.edge];
+  const sameCut = (a, b) => a && b && a.i === b.i && a.edge === b.edge;
+  // the selected marker, or the one nearest the playhead
+  const curCut = () => {
+    const ms = markers();
+    if (!ms.length) return null;
+    if (!ms.some((m) => sameCut(m, st.cut))) st.cut = ms.reduce((b, m) => (Math.abs(at(m) - st.head) < Math.abs(at(b) - st.head) ? m : b));
+    return st.cut;
+  };
   const draw = () => {
     svg.replaceChildren();
     const n = st.peaks.length;
@@ -7538,7 +7554,7 @@ function recEditor(draft, onSaved) {
     st.peaks.forEach(([lo, hi], i) => { const px = (i + 0.5) * (1000 / n); d += `M${px.toFixed(1)} ${(50 - (hi / 127) * 48).toFixed(1)}V${(50 - (lo / 127) * 48 + 0.5).toFixed(1)}`; });
     st.parts.forEach((p, i) => {
       const r = svgEl("rect", { class: `rv-part${st.sel === i ? " sel" : ""}${p.keep === false ? " off" : ""}`, x: x(p.start), y: 0, width: Math.max(0.5, x(p.end) - x(p.start)), height: 100, "data-part": i });
-      r.addEventListener("pointerdown", (e) => { e.stopPropagation(); st.sel = i; st.head = sampleAt(e.clientX) || p.start; sync(); });
+      r.addEventListener("pointerdown", (e) => { e.stopPropagation(); st.sel = i; st.head = sampleAt(e.clientX) || p.start; st.cut = null; seekAudio(); sync(); });
       svg.append(r);
     });
     svg.append(svgEl("path", { class: "rv-peaks", d }));
@@ -7555,14 +7571,14 @@ function recEditor(draft, onSaved) {
         const prev = st.parts[i - 1];
         if (edge === "start" && prev && prev.end === p.start) continue; // one handle for a shared cut
         if (p[edge] < st.from || p[edge] > st.to) continue;
-        const hnd = h("span", { class: "rv-cut", style: { left: pct(p[edge]) }, tabindex: "0", role: "slider", "data-part": i, "data-edge": edge,
+        const hnd = h("span", { class: `rv-cut${sameCut(st.cut, { i, edge }) ? " on" : ""}`, style: { left: pct(p[edge]) }, tabindex: "0", role: "slider", "data-part": i, "data-edge": edge,
           "aria-label": `${edge === "start" ? "Start" : "End"} of part ${i + 1}`, "aria-valuenow": secs(p[edge]).toFixed(2), title: `${edge === "start" ? "Start" : "Cut"} at ${fmtTime(secs(p[edge]) * 1000)}: drag, or arrow keys` });
         hnd.addEventListener("pointerdown", (e) => startDrag(e, i, edge));
         hnd.addEventListener("keydown", (e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
           e.preventDefault();
-          moveEdge(i, edge, Math.round((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1) * st.rate));
-          sync();
+          st.cut = { i, edge };
+          nudge(Math.round((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1) * st.rate));
           over.querySelector(`.rv-cut[data-part="${i}"][data-edge="${edge}"]`)?.focus();
         });
         over.append(hnd);
@@ -7587,27 +7603,73 @@ function recEditor(draft, onSaved) {
   };
   const startDrag = (e, i, edge) => {
     e.preventDefault(); e.stopPropagation();
+    st.cut = { i, edge };
     const at0 = st.parts[i][edge], x0 = sampleAt(e.clientX);
-    const move = (ev) => { moveEdge(i, edge, sampleAt(ev.clientX) - x0 - (st.parts[i][edge] - at0)); draw(); paintButtons(); };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); sync(); };
+    let moved = false;
+    const move = (ev) => { moved = true; moveEdge(i, edge, sampleAt(ev.clientX) - x0 - (st.parts[i][edge] - at0)); st.head = st.parts[i][edge]; draw(); paintButtons(); };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      st.head = st.parts[i][edge]; sync();
+      if (moved) preview(); else seekAudio();
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  svg.addEventListener("pointerdown", (e) => { st.head = Math.max(0, Math.min(st.total, sampleAt(e.clientX))); st.sel = partAt(st.head); seekAudio(); sync(); });
+  svg.addEventListener("pointerdown", (e) => { st.head = Math.max(0, Math.min(st.total, sampleAt(e.clientX))); st.sel = partAt(st.head); st.cut = null; seekAudio(); sync(); });
   svg.addEventListener("keydown", (e) => {
     if (e.target !== svg || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
     e.preventDefault();
     st.head = Math.max(0, Math.min(st.total, st.head + Math.round((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1) * st.rate)));
-    st.sel = partAt(st.head); seekAudio(); sync();
+    st.sel = partAt(st.head); st.cut = null; seekAudio(); sync();
   });
   const partAt = (n) => { const i = st.parts.findIndex((p) => n >= p.start && n < p.end); return i < 0 ? null : i; };
   // listening from the playhead
   const play = h("button", { class: "btn small", "data-action": "listen", onclick: () => {
-    if (!audio.src) audio.src = `/api/drafts/${id}/session/audio`;
-    if (!audio.paused) return audio.pause();
-    seekAudio(); audio.play().catch(() => {});
+    if (!audio.paused && st.stopAt == null) return audio.pause();
+    playFrom(secs(st.head), null);
   } }, icon("play"), "Listen");
   const seekAudio = () => { if (audio.src) try { audio.currentTime = secs(st.head); } catch { /* not loaded */ } };
+  // play from `from` (s), until `to` (s; null: on), loading the audio first if needed
+  const playFrom = (from, to) => {
+    if (!audio.src) audio.src = `/api/drafts/${id}/session/audio`;
+    st.stopAt = to;
+    const go = () => { try { audio.currentTime = Math.max(0, from); } catch { /* not seekable yet */ } audio.play().catch(() => {}); };
+    if (audio.readyState >= 1) go(); else { audio.addEventListener("loadedmetadata", go, { once: true }); audio.load(); }
+  };
+  // hear the selected marker: a start its first second, an end its last second, a cut shared by
+  // two parts the second before and after it; then the playhead goes back to the marker
+  const preview = () => {
+    const c = curCut(); if (!c) return;
+    const p = st.parts[c.i], next = st.parts[c.i + 1], t = secs(p[c.edge]);
+    const shared = c.edge === "end" && next && next.start === p.end;
+    if (c.edge === "start") playFrom(t, t + 1);
+    else playFrom(Math.max(0, t - 1), shared ? t + 1 : t);
+  };
+  let previewTimer = null;
+  // move the selected marker and hear it (a short wait, so quick presses play once)
+  const nudge = (delta) => {
+    const c = curCut(); if (!c) return;
+    moveEdge(c.i, c.edge, delta);
+    st.head = at(c); st.sel = c.i; sync();
+    clearTimeout(previewTimer); previewTimer = setTimeout(preview, 180);
+  };
+  const stepCut = (dir) => {
+    const ms = markers(), c = curCut(); if (!c) return;
+    const k = ms.findIndex((m) => sameCut(m, c)) + dir;
+    if (k < 0 || k >= ms.length) return;
+    st.cut = ms[k]; st.head = at(st.cut); st.sel = st.cut.i;
+    if (!audio.paused) audio.pause();
+    seekAudio(); sync();
+  };
+  const watchStop = () => {
+    if (st.stopAt != null && audio.currentTime >= st.stopAt) {
+      audio.pause(); st.stopAt = null;
+      const c = curCut(); if (c) { st.head = at(c); seekAudio(); }
+      sync(); return;
+    }
+    if (!audio.paused) requestAnimationFrame(watchStop);
+  };
+  audio.addEventListener("playing", () => requestAnimationFrame(watchStop));
   audio.addEventListener("timeupdate", () => { if (!audio.paused) { st.head = Math.round(audio.currentTime * st.rate); draw(); headLabel.textContent = fmtTime(secs(st.head) * 1000); } });
   audio.addEventListener("play", () => play.replaceChildren(icon("pause"), "Pause"));
   audio.addEventListener("pause", () => play.replaceChildren(icon("play"), "Listen"));
@@ -7665,7 +7727,22 @@ function recEditor(draft, onSaved) {
   };
   const zIn = h("button", { class: "icon-btn sm", title: "Zoom in", "aria-label": "Zoom in", "data-action": "zoom-in", onclick: () => zoom(0.25) }, icon("plus"));
   const zOut = h("button", { class: "icon-btn sm rv-zoom-out", title: "Zoom out", "aria-label": "Zoom out", "data-action": "zoom-out", onclick: () => { st.from = 0; st.to = st.total; load(); } }, "–");
+  const markerLabel = h("span", { class: "small rv-marker", role: "status" });
+  const mBtn = (action, label, title, fn) => h("button", { class: "btn ghost small", "data-action": action, title, "aria-label": title, onclick: fn }, label);
+  const markerBar = h("div", { class: "rv-rec-bar rv-marker-bar" },
+    mBtn("marker-prev", "⏮", "Previous marker", () => stepCut(-1)),
+    markerLabel,
+    mBtn("marker-next", "⏭", "Next marker", () => stepCut(1)),
+    h("span", { class: "rv-nudge" },
+      mBtn("nudge--1", "−1 s", "Marker 1 s earlier", () => nudge(-st.rate)),
+      mBtn("nudge--0.1", "−0.1 s", "Marker 0.1 s earlier", () => nudge(-Math.round(st.rate / 10))),
+      mBtn("nudge-0.1", "+0.1 s", "Marker 0.1 s later", () => nudge(Math.round(st.rate / 10))),
+      mBtn("nudge-1", "+1 s", "Marker 1 s later", () => nudge(st.rate))),
+    mBtn("marker-hear", h("span", {}, icon("play"), " Hear"), "Hear the marker (a start: its first second; an end: its last second)", preview));
   const paintButtons = () => {
+    const c = curCut();
+    markerLabel.textContent = c ? `${c.edge === "start" ? "Start" : st.parts[c.i + 1]?.start === st.parts[c.i].end ? "Cut" : "End"} of part ${c.i + 1} · ${fmtTime(secs(at(c)) * 1000)}.${String(Math.floor((secs(at(c)) % 1) * 10))}` : "No marker";
+    for (const b of markerBar.querySelectorAll("button")) b.disabled = !c;
     const i = partAt(st.head), changed = dirty();
     split.disabled = i == null;
     merge.disabled = st.sel == null || st.sel + 1 >= st.parts.length;
@@ -7678,6 +7755,7 @@ function recEditor(draft, onSaved) {
   box.append(
     h("div", { class: "rv-rec-bar" }, play, headLabel, h("span", { class: "spacer" }), zIn, zOut, inZone),
     h("div", { class: "rv-wave-box" }, svg, over),
+    markerBar,
     h("div", { class: "rv-rec-bar" }, split, merge, del, trim, h("span", { class: "spacer" }), status, undo, save),
     audio);
   st.to = Number.MAX_SAFE_INTEGER;

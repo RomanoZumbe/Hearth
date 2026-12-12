@@ -1866,6 +1866,11 @@ html.nav-collapsed .nav-badge { position: absolute; top: 2px; right: 2px; margin
 .rv-cut::after { content: ""; position: absolute; left: 2px; top: 50%; width: 10px; height: 22px; margin-top: -11px; border-radius: 4px; background: var(--accent); }
 .rv-cut:hover::before, .rv-cut:hover::after, .rv-cut:focus-visible::before, .rv-cut:focus-visible::after { background: var(--text); }
 .rv-cut:focus-visible { outline: none; }
+.rv-cut.on::before, .rv-cut.on::after { background: #f5a524; }
+.rv-cut.on::after { width: 12px; left: 1px; }
+.rv-marker-bar { flex-wrap: wrap; }
+.rv-marker { font-variant-numeric: tabular-nums; min-width: 150px; text-align: center; }
+.rv-nudge { display: inline-flex; gap: 4px; margin-left: 8px; }
 .rv-part-label { position: absolute; top: 4px; padding-left: 6px; font-size: 11px; color: var(--text); }
 .rv-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #e5484d; }
 .rv-head { font-variant-numeric: tabular-nums; min-width: 44px; }

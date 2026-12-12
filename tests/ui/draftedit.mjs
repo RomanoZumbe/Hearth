@@ -1,7 +1,8 @@
 // UI test "drafteditgui" (ripping and recording plan, phase 3): a recording's waveform with its
 // parts in Review. With the keyboard (dragging is checked in a real browser, layoutshots): move
-// a cut, move the playhead, split there, merge, delete a part, undo, trim silence, save; listen
-// from the playhead and play in the zone (a virtual output).
+// a cut, move the playhead, split there, merge, delete a part, undo, trim silence, save; the
+// selected marker with its correction buttons, each heard at once (a start's first second, an
+// end's last second); listen from the playhead and play in the zone (a virtual output).
 import "./lib.mjs";
 
 const call = async (path, { method = "GET", body } = {}) => {
@@ -13,6 +14,10 @@ const until = async (cond, ms = 6000) => { for (let t = 0; t < ms; t += 50) { if
 const key = (el, k, shift = false) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, shiftKey: shift, bubbles: true }));
 w.HTMLMediaElement.prototype.play = function () { this.dispatchEvent(new w.Event("play")); return Promise.resolve(); };
 w.HTMLMediaElement.prototype.pause = function () { this.dispatchEvent(new w.Event("pause")); };
+// jsdom loads no media: metadata is "there", and the position is kept
+Object.defineProperty(w.HTMLMediaElement.prototype, "readyState", { get: () => 4 });
+Object.defineProperty(w.HTMLMediaElement.prototype, "currentTime", { get() { return this._t || 0; }, set(v) { this._t = v; } });
+w.HTMLMediaElement.prototype.load = function () {};
 const R = 44100;
 
 const zone = (await call("/zones")).json.find((z) => z.name === "Virtual Output 1");
@@ -43,7 +48,8 @@ check("Save cuts: part 1 now ends at 3.0 s", await until(async () => JSON.string
 
 // the playhead, split, merge, delete
 const svg = $(".rv-wave");
-for (let k = 0; k < 4; k++) key(svg, "ArrowRight", true);
+check("the playhead follows the cut that was moved: 3.0 s", Math.abs(+svg.getAttribute("aria-valuenow") - 3.0) < 0.001, svg.getAttribute("aria-valuenow"));
+key(svg, "ArrowRight", true);
 for (let k = 0; k < 2; k++) key(svg, "ArrowRight");
 check("the playhead moves with the arrow keys: 4.2 s", Math.abs(+svg.getAttribute("aria-valuenow") - 4.2) < 0.001 && /0:04/.test(text($(".rv-head"))), svg.getAttribute("aria-valuenow"));
 btn("split").click(); await sleep(50);
@@ -65,6 +71,21 @@ btn("trim").click();
 check("trim silence: proposed for One, not saved yet", await until(() => /trimmed from 1 part/.test(text($(".rv-rec-status")))) && !btn("save-cuts").disabled && Math.abs(+cut(0, "end").getAttribute("aria-valuenow") - 2.7) < 0.02, cut(0, "end").getAttribute("aria-valuenow"));
 btn("save-cuts").click();
 check("…saved", await until(async () => Math.abs((await parts())[0][2] - 2.7) < 0.02, 8000), JSON.stringify(await parts()));
+
+// the selected marker: always one, moved with the correction buttons and heard at once
+const audio = $(".rv-session-audio");
+for (let k = 0; k < 6; k++) { btn("marker-prev").click(); await sleep(20); }
+check("a marker is always selected: the first one, the playhead on it", cut(0, "start").classList.contains("on") && /Start of part 1 · 0:00\.5/.test(text($(".rv-marker"))) && Math.abs(+svg.getAttribute("aria-valuenow") - 0.5) < 0.001, text($(".rv-marker")));
+btn("nudge-0.1").click(); await sleep(300);
+check("+0.1 s: the start moves to 0.6 s, and its first second plays from there", Math.abs(+cut(0, "start").getAttribute("aria-valuenow") - 0.6) < 0.001 && Math.abs(audio.currentTime - 0.6) < 0.001 && /\/session\/audio$/.test(audio.src), [cut(0, "start").getAttribute("aria-valuenow"), audio.currentTime]);
+audio.pause();
+btn("marker-next").click(); await sleep(20);
+check("next marker: the end of part 1", cut(0, "end").classList.contains("on") && /End of part 1/.test(text($(".rv-marker"))), text($(".rv-marker")));
+btn("nudge--1").click(); await sleep(300);
+check("−1 s: the end moves to 1.7 s, and the last second before it plays (from 0.7 s)", Math.abs(+cut(0, "end").getAttribute("aria-valuenow") - 1.7) < 0.02 && Math.abs(audio.currentTime - 0.7) < 0.02, [cut(0, "end").getAttribute("aria-valuenow"), audio.currentTime]);
+audio.pause();
+btn("undo").click(); await sleep(50);
+check("…undone: nothing to save", btn("save-cuts").disabled && Math.abs(+cut(0, "end").getAttribute("aria-valuenow") - 2.7) < 0.02);
 
 // listening
 btn("listen").click(); await sleep(50);
