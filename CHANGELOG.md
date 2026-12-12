@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.4] – 2026-12-12
+
+Audio a live input loses before a zone reads it (Spotify on a Sonos had gaps that no counter
+showed) now counts as dropouts and is logged. Spotify devices can be recorded when the owner
+allows it in Settings → Streaming and radio → Spotify (off by default).
+
+### Streaming and Spotify
+- Live inputs: lost audio counts as dropouts; Spotify recording can be allowed (803e62e)
+
 ## [0.9.0-rc.3] – 2026-12-12
 
 Fixes from the first days on the applicationserver. Sound cards get a 40 ms buffer of their
