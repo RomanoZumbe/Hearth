@@ -500,6 +500,17 @@ const LATENCY_POSITION: &str = "latency_after_position";
 /// How long a returning output gets its volume and group back.
 const COMEBACK: std::time::Duration = std::time::Duration::from_secs(600);
 
+/// Whose listening an input is and where ([`ZoneManager::input_listener`]).
+#[derive(Debug, Default)]
+pub struct InputListener {
+    pub user_id: Option<i64>,
+    pub user_name: Option<String>,
+    pub along: Vec<i64>,
+    pub zone_id: Option<String>,
+    /// `[{id, name, kind}]` like `plays.outputs` (Null: no zone).
+    pub outputs: serde_json::Value,
+}
+
 pub struct ZoneManager {
     /// Every output currently present, including hidden ones.
     outputs: Mutex<Vec<Arc<Output>>>,
@@ -786,6 +797,29 @@ impl ZoneManager {
                 (st.input_id() == Some(input_id)).then(|| st.names.name(&st.outputs))
             })
             .collect()
+    }
+
+    /// Whose listening an input is, and where (for its history entries), from the first zone
+    /// playing it: who started it there, who listens along (a shared session's other members),
+    /// the zone and its speakers (as plays keep them, so the history's filters find it).
+    pub fn input_listener(&self, input_id: &str) -> InputListener {
+        let zones = self.zones.lock();
+        for (id, z) in zones.iter() {
+            let st = z.state.lock();
+            if st.input_id() != Some(input_id) {
+                continue;
+            }
+            let item = st.index.and_then(|i| st.queue.get(i));
+            let user_id = item.and_then(|q| q.added_by);
+            return InputListener {
+                user_id,
+                user_name: item.and_then(|q| q.added_by_name.clone()),
+                along: crate::sessions::info(id).map(|s| s.members.iter().map(|m| m.id).filter(|m| Some(*m) != user_id).collect()).unwrap_or_default(),
+                zone_id: Some(id.clone()),
+                outputs: serde_json::Value::Array(st.outputs.iter().map(|o| { let i = o.info(); serde_json::json!({ "id": i.id, "name": i.name, "kind": i.kind }) }).collect()),
+            };
+        }
+        InputListener::default()
     }
 
     /// What an input plays changed: zones playing it are announced again.

@@ -56,7 +56,11 @@ history and reports. Admins can pick anyone (or everyone) in the person filter, 
 - how alike two people's taste is (0–100, with the artists they share);
 - who starts what, where.
 
-Guests and devices count for the household.
+Guests and devices count for the household. A live input counts for whoever started it in
+Hearth. Spotify's devices are started from the Spotify app, so their plays count for the person
+chosen under **Spotify plays count for** (Settings → Streaming and radio → Spotify;
+[streaming](streaming-and-radio.md#speakers-in-the-spotify-app)), by default whoever connected
+the account.
 
 
 ## Listening together

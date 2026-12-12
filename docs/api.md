@@ -246,7 +246,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET | `/api/spotify/login?origin=` · `/api/spotify/callback` | starts the account login (PKCE): redirects to Spotify; the callback finishes it |
 | DELETE | `/api/spotify/account` | log out of Spotify |
 | PUT | `/api/spotify/devices` | `[{output, name}]`: which speakers appear in the Spotify app (at most 8) |
-| PUT | `/api/spotify/options` | `{volume_follows}` |
+| PUT | `/api/spotify/options` | Partial update of `{volume_follows, allow_recording, listener}`; `listener` (a user id or null) is whose history Spotify's plays go into, and setting it gives them the earlier unowned ones |
 | GET (WebSocket) | `/api/spotify/devices/{id}/socket?key=` | a device's player page (its secret key only) |
 | GET | `/api/spotify/library`, `/api/spotify/playlists/{id}` | the account's saved albums and playlists |
 | POST | `/api/zones/{id}/spotify/play`, `/api/zones/{id}/spotify/transfer` | play Spotify items on a zone's Spotify device / move Spotify playback there |
