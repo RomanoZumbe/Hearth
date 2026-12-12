@@ -68,7 +68,10 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
   on a device, the zone that holds its speaker switches to it by itself (it follows grouping).
   When that zone plays something else, or someone pauses or stops it, Spotify is paused, so two
   sources never play at once.
-- Spotify's terms allow listening only, so this input can't be recorded.
+- Recording this input is off by default. **Allow recording Spotify** on the same card shows
+  Record on the Spotify inputs ([recording](recording-and-ripping.md)). German law allows
+  private copies (§ 53 UrhG), but Spotify's terms of use forbid recording: Spotify may close
+  the account or block the app's Client ID. The choice is yours.
 - The card shows each device's state: starting, in the Spotify app, or what went wrong (for
   example "Premium is needed"). A browser that stops is started again.
 

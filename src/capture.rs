@@ -91,7 +91,10 @@ pub struct Source {
     /// recording). The recorder refuses it.
     pub protected: bool,
     backend: Box<dyn Backend>,
-    subs: Mutex<Vec<Sender<Captured>>>,
+    /// Listeners, each with a count of 20 ms chunks it lost because it fell behind.
+    subs: Mutex<Vec<(Sender<Captured>, Arc<AtomicU64>)>>,
+    /// Chunks lost by any listener since the last log line (logged at most every 10 s).
+    lost_log: Mutex<(Option<std::time::Instant>, u64)>,
     /// Passive listeners (track recognition): they get the audio while someone else listens, but
     /// never keep the capture running; they end when it stops.
     taps: Mutex<Vec<Sender<Captured>>>,
@@ -123,7 +126,21 @@ impl Source {
 
     #[allow(clippy::too_many_arguments)]
     pub fn with_format(id: String, name: String, device: String, kind: SourceKind, format: Format, bits: Option<u16>, loop_rule: LoopRule, backend: Box<dyn Backend>) -> Arc<Self> {
-        Arc::new(Self { id, name, device, kind, format, bits, loop_rule, protected: false, backend, subs: Mutex::new(Vec::new()), taps: Mutex::new(Vec::new()), running: AtomicBool::new(false) })
+        Arc::new(Self {
+            id,
+            name,
+            device,
+            kind,
+            format,
+            bits,
+            loop_rule,
+            protected: false,
+            backend,
+            subs: Mutex::new(Vec::new()),
+            lost_log: Mutex::new((None, 0)),
+            taps: Mutex::new(Vec::new()),
+            running: AtomicBool::new(false),
+        })
     }
 
     /// A system-audio source (48 kHz, 16-bit stereo) that may be listened to but never
@@ -140,6 +157,7 @@ impl Source {
             protected: true,
             backend,
             subs: Mutex::new(Vec::new()),
+            lost_log: Mutex::new((None, 0)),
             taps: Mutex::new(Vec::new()),
             running: AtomicBool::new(false),
         })
@@ -170,8 +188,15 @@ impl Source {
     /// Like [`Source::subscribe`] with a backlog of `chunks` (a recording rides out a slow disk
     /// instead of dropping audio).
     pub fn subscribe_with(self: &Arc<Self>, chunks: usize) -> Result<Receiver<Captured>> {
+        self.subscribe_counted(chunks).map(|(rx, _)| rx)
+    }
+
+    /// Like [`Source::subscribe_with`], with the count of 20 ms chunks this listener lost
+    /// because it fell behind (the player reports them as dropouts).
+    pub fn subscribe_counted(self: &Arc<Self>, chunks: usize) -> Result<(Receiver<Captured>, Arc<AtomicU64>)> {
         let (tx, rx) = bounded(chunks);
-        self.subs.lock().push(tx);
+        let lost = Arc::new(AtomicU64::new(0));
+        self.subs.lock().push((tx, lost.clone()));
         if !self.running.swap(true, Ordering::SeqCst) {
             tracing::info!("capture started: {}", self.name);
             if let Err(e) = self.backend.start(self.clone()) {
@@ -181,7 +206,7 @@ impl Source {
             }
             notify();
         }
-        Ok(rx)
+        Ok((rx, lost))
     }
 
     /// Listen along passively while the capture runs (`None` when it doesn't). The receiver sees
@@ -209,14 +234,26 @@ impl Source {
     /// Like [`Source::publish`], for audio that arrived at `at` (reference clock).
     pub fn publish_at(&self, at: i64, chunk: &[f32]) {
         let mut subs = self.subs.lock();
-        subs.retain(|tx| match tx.try_send(Captured { at, samples: chunk.to_vec() }) {
+        let mut lost_now = 0;
+        subs.retain(|(tx, lost)| match tx.try_send(Captured { at, samples: chunk.to_vec() }) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) => {
-                tracing::debug!("capture {}: listener behind, dropping 20 ms", self.id);
+                // audible: the listener's player counts it as a dropout
+                lost.fetch_add(1, Ordering::Relaxed);
+                lost_now += 1;
                 true
             }
             Err(TrySendError::Disconnected(_)) => false,
         });
+        if lost_now > 0 {
+            let mut log = self.lost_log.lock();
+            log.1 += lost_now;
+            let now = std::time::Instant::now();
+            if log.0.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(10)) {
+                tracing::warn!("capture {}: a listener fell behind, {} × 20 ms of audio dropped", self.name, log.1);
+                *log = (Some(now), 0);
+            }
+        }
         {
             let mut taps = self.taps.lock();
             if subs.is_empty() {
@@ -260,7 +297,7 @@ pub fn events_tx() -> Option<&'static crate::events::EventTx> {
     events().get()
 }
 
-fn notify() {
+pub fn notify() {
     if let Some(tx) = events_tx() {
         let _ = tx.send(crate::events::Event::InputsChanged);
     }
@@ -312,9 +349,10 @@ pub fn list() -> Vec<SourceInfo> {
 }
 
 /// Open a source for the player.
-pub fn open(id: &str) -> Result<(Receiver<Captured>, Arc<Source>)> {
+pub fn open(id: &str) -> Result<(Receiver<Captured>, Arc<AtomicU64>, Arc<Source>)> {
     let src = get(id).ok_or_else(|| anyhow!("live input {id:?} is not available"))?;
-    Ok((src.subscribe()?, src))
+    let (rx, lost) = src.subscribe_counted(BACKLOG)?;
+    Ok((rx, lost, src))
 }
 
 // ---------- drift correction ----------
@@ -537,6 +575,13 @@ mod tests {
         }
         assert_eq!(c.len(), BACKLOG);
         assert_eq!(starts.load(Ordering::SeqCst), 2);
+        // …and each lost chunk is counted for that listener (the player reports it)
+        let (d, lost) = src.subscribe_counted(BACKLOG).unwrap();
+        while c.try_recv().is_ok() {}
+        for _ in 0..BACKLOG + 7 {
+            src.publish(&[0.1; 2]);
+        }
+        assert_eq!((d.len(), lost.load(Ordering::SeqCst)), (BACKLOG, 7));
     }
 
     /// Simulated arrival times: a source `ppm` fast or slow with up to 30 ms of random delay

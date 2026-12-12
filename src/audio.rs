@@ -55,6 +55,8 @@ enum Inner {
         format: Format,
         started: bool,
         slip: crate::capture::Slip,
+        /// 20 ms chunks the capture dropped for this listener (it fell behind).
+        lost: Arc<std::sync::atomic::AtomicU64>,
     },
 }
 
@@ -273,18 +275,26 @@ impl Decoder {
 
     /// Open a live input (a device's system audio or an audio input).
     pub fn open_capture(id: &str) -> Result<Self> {
-        let (rx, src) = crate::capture::open(id)?;
+        let (rx, lost, src) = crate::capture::open(id)?;
         let input = src.kind == crate::capture::SourceKind::Input;
         let source = SourceInfo { codec: "capture".into(), bits: src.bits.map(u32::from), radio: false, capture: true, live: Some((src.name.clone(), input)) };
         let format = src.format;
-        Ok(Self { inner: Inner::Pcm { rx, format, started: false, slip: crate::capture::Slip::new(format) }, buf: Vec::new(), live_title: None, source })
+        Ok(Self { inner: Inner::Pcm { rx, format, started: false, slip: crate::capture::Slip::new(format), lost }, buf: Vec::new(), live_title: None, source })
+    }
+
+    /// Live input: 20 ms chunks lost since the last call because the player fell behind.
+    pub fn take_lost_chunks(&self) -> u64 {
+        match &self.inner {
+            Inner::Pcm { lost, .. } => lost.swap(0, std::sync::atomic::Ordering::Relaxed),
+            _ => 0,
+        }
     }
 
     /// Decode the next chunk. `Ok(None)` at end of stream.
     pub fn next_chunk(&mut self) -> Result<Option<Chunk<'_>>> {
         let (format, decoder, track_id) = match &mut self.inner {
             Inner::Codec { format, decoder, track_id } => (format, decoder, *track_id),
-            Inner::Pcm { rx, format, started, slip } => {
+            Inner::Pcm { rx, format, started, slip, .. } => {
                 // The first audio can take a while: a phone may need the user to allow capture.
                 let wait = if *started { STALL_TIMEOUT } else { FIRST_AUDIO_TIMEOUT };
                 return match rx.recv_timeout(wait) {

@@ -12,7 +12,8 @@
 //!   (`web/spotify/player.html`) in its hidden browser. Open to everyone, checked by the
 //!   device's secret key: the page gets the account's access tokens through it, reports what
 //!   plays and the SDK's volume, and gets Hearth's commands.
-//! - `PUT /api/spotify/options`: playback options (`volume_follows`).
+//! - `PUT /api/spotify/options`: playback options (`volume_follows`, `allow_recording`); the
+//!   fields given change, the others stay.
 //! - `POST /api/zones/{id}/spotify/play`: play a Spotify album, playlist, artist or track on
 //!   the zone's Spotify device (`{kind, id, start}`).
 //! - `POST /api/zones/{id}/spotify/transfer`: move what Spotify plays elsewhere to the zone.
@@ -59,9 +60,16 @@ pub async fn status(State(s): State<AppState>) -> ApiResult<Value> {
     })))
 }
 
-pub async fn set_options(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(o): Json<crate::spotify::playback::Options>) -> ApiResult<Value> {
+pub async fn set_options(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, Json(patch): Json<Value>) -> ApiResult<Value> {
     may_configure(&s, &who)?;
+    let Value::Object(patch) = patch else { return Err(ApiError(StatusCode::BAD_REQUEST, "expected an object of options".into())) };
+    let mut merged = serde_json::to_value(crate::spotify::playback::options(s.zones.settings())).unwrap_or_default();
+    if let Value::Object(m) = &mut merged {
+        m.extend(patch);
+    }
+    let o: crate::spotify::playback::Options = serde_json::from_value(merged).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("options: {e}")))?;
     crate::spotify::playback::set_options(s.zones.settings(), &o)?;
+    crate::capture::notify();
     Ok(Json(json!({ "options": o })))
 }
 
