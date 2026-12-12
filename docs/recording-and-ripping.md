@@ -39,8 +39,8 @@ Reviewing needs the *import* permission (admins; users when allowed, see [users]
 
 The **record button** is next to each input on the Inputs page, in the player bar and on Now
 Playing while an input plays. Recording works even when no zone plays the input.
-Spotify's inputs have it only when **Allow recording Spotify** is on (Settings → Streaming and
-radio → Spotify; see [streaming](streaming-and-radio.md#speakers-in-the-spotify-app)).
+Spotify's inputs have it only when **Allow recording Spotify** is on, in
+Settings → Streaming and radio → Spotify (see [streaming](streaming-and-radio.md#speakers-in-the-spotify-app)).
 
 While it records, a **REC** badge shows the running time and the tracks found so far; click it
 to stop. A recording also stops by itself:
