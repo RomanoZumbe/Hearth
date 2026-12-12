@@ -117,6 +117,11 @@ doesn't help those, so the warning then says so; a lighter page or the screen of
 cards are opened with a 40 ms buffer of their own (two 20 ms periods), which rides out short
 waits; the sync accounts for it, so it costs no accuracy.
 
+Audio a **live input** (an input, a device's system sound, a Spotify device) loses before the
+zone takes it counts as dropouts too, on every speaker of the zone; network speakers (Sonos,
+UPnP) show them next to their stream restarts ("dropouts in what Hearth sent"), and the server
+log says "a listener fell behind".
+
 ## ReplayGain
 
 Settings → Playback evens out loudness between tracks and albums:
