@@ -71,8 +71,15 @@ A recording's draft has an editor with the whole recording's waveform and the tr
 
 ![The recording editor](images/recording-editor.png)
 
-- **Drag a cut** to move it. Or focus it and use the arrow keys: 0.1 s per press, 1 s with
-  Shift.
+- One **marker** (a part's start, end, or the cut between two parts) is always selected,
+  shown in orange with its time above the waveform; the playhead is on it, so **Listen**
+  plays from there. ⏮ and ⏭ select the previous and next marker; clicking or dragging one
+  selects it.
+- **Correct the marker** with −1 s, −0.1 s, +0.1 s and +1 s, or the arrow keys when it has the
+  focus (0.1 s, 1 s with Shift). After each change you hear it at once: a start's first
+  second, an end's last second before the marker, a cut between two parts the second before
+  and after it. **Hear** plays that again. Dragging a marker plays it when you let go.
+- **Click the waveform** to move the playhead, also while it plays.
 - **Split at playhead**, **Merge with next**, **Delete** a part.
 - **Trim silence** proposes trimmed edges for every part.
 - **Undo**, and **Save cuts** when it's right.
