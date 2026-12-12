@@ -521,7 +521,8 @@ impl Devices {
         };
         let capture_cmd = match (&launch.capture, launch.audio) {
             (Some(t), _) => fill(t, &[("sink", &audio.sink), ("alsa", &audio.alsa.1)]),
-            (None, Audio::Pulse) => fill("parec --device={monitor} --format=s16le --rate=48000 --channels=2 --raw", &[("monitor", &format!("{}.monitor", audio.sink))]),
+            // a 20 ms latency: parec otherwise sends ~2 s bursts, which overflow the input's backlog
+            (None, Audio::Pulse) => fill("parec --device={monitor} --format=s16le --rate=48000 --channels=2 --raw --latency-msec=20", &[("monitor", &format!("{}.monitor", audio.sink))]),
             (None, Audio::AlsaLoopback) => fill("arecord -q -D {alsa} -f S16_LE -r 48000 -c 2 -t raw", &[("alsa", &audio.alsa.1)]),
         };
         let input = format!("spotify:{}", dev.id);
