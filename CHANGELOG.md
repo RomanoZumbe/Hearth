@@ -4,6 +4,24 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.3] – 2026-12-12
+
+Fixes from the first days on the applicationserver. Sound cards get a 40 ms buffer of their
+own, so a busy Raspberry Pi (a kiosk screen next to the bridge) no longer drops out, and such
+dropouts are counted and explained. Spotify devices capture their sound in steady 20 ms
+chunks instead of 2 s bursts that were partly lost. The Docker image keeps groups given with
+group_add, and the docs explain how to build a Spotify-capable image yourself (Google Chrome
+with Widevine may not be shipped in Hearth's image).
+
+### Speakers and sync
+- Sound cards: a 40 ms buffer of their own; dropouts in the card are counted (24c08f0)
+
+### Streaming and Spotify
+- Capture: parec with a 20 ms latency, so Spotify devices don't drop out (27bf0c8)
+
+### Docs
+- Docker: build your own Spotify image; entrypoint keeps group_add, HEARTH_UMASK (16d7480)
+
 ## [0.9.0-rc.2] – 2026-12-11
 
 The second release candidate, made for the Android app's update. Phones play on their own: an

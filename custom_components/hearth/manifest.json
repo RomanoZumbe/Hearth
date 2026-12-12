@@ -9,6 +9,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/RomanoZumbe/Hearth/issues",
   "requirements": [],
-  "version": "0.9.0-rc.2",
+  "version": "0.9.0-rc.3",
   "zeroconf": ["_hearth._tcp.local."]
 }
