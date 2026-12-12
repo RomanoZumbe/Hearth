@@ -38,7 +38,7 @@ that runs containers, or a Raspberry Pi 4/5. The image works on x86-64 and arm64
 |---|---|
 | `network_mode: host` | Hearth finds speakers on your network (mDNS, SSDP, UDP broadcast), Sonos speakers fetch their stream from it, and bridges find it by broadcast. All of that needs the host's network; with port mapping only, the web app works but most speakers don't. |
 | `./data:/data` | Everything Hearth keeps: database, covers, settings, accounts, plugins, themes made in the app, HTTPS certificates. Back up this folder. |
-| `/path/to/your/music:/music:ro` | Your music, read-only. Subfolders are fine. More folders: mount each one below `/music` (e.g. `/mnt/nas:/music/nas:ro`) and add it in Settings → Music folders. |
+| `/path/to/your/music:/music:ro` | Your music, read-only. Subfolders are fine. More folders: mount each one below `/music` (e.g. `/mnt/nas:/music/nas:ro`) and add it in Settings → Music folders. Saving [recordings and rips](recording-and-ripping.md) and editing tags write into the music folder: for those, leave out `:ro` (see [Music on a share](#music-on-a-share)). |
 | `TZ` | Your time zone, for alarms, quiet hours and the history. |
 
 Hearth runs as an unprivileged user (`hearth`, uid 1000) inside the container. On its first
@@ -58,7 +58,23 @@ Set them under `environment:`. Any [config key](configuration.md) works as `HEAR
 | `HEARTH_BROWSE_ROOTS` | `/music` | What the setup's folder browser may show. |
 | `HEARTH_DATA` | `/data` | The data folder. |
 
+| `HEARTH_UMASK` | – | e.g. `0002`: new files and folders in the music folders stay writable for their group (see below). |
+
 A `hearth.toml` in `./data` is read as well, if you prefer a file.
+
+### Music on a share
+
+Folders on a NAS or NFS share often belong to a group (e.g. `2770 root:media`). Hearth reads and
+writes them as a member of that group: give it with `group_add:` (the number, as the share shows
+it), and `HEARTH_UMASK=0002`, so the files Hearth saves stay editable for the group's other
+members:
+```yaml
+    group_add: ["1234"]
+    environment:
+      - HEARTH_UMASK=0002
+    volumes:
+      - /mnt/share/music:/music        # without :ro, to save recordings and rips
+```
 
 ### Sound cards, CD drives
 
@@ -104,10 +120,52 @@ checks it: it starts, scans test music, lists its plugins, logs no errors and is
 also builds the bridge image and starts it next to the server with a silent virtual card: the
 server must list it online, with the same version.
 
+### Spotify devices
+
+[Speakers in the Spotify app](streaming-and-radio.md#speakers-in-the-spotify-app) run Spotify's
+own player (the Web Playback SDK) in a hidden browser. Spotify's streams are DRM-protected, so that
+browser needs Google's **Widevine** module, and the sound goes through a **PulseAudio** server.
+Hearth's image has neither, on purpose:
+
+- Widevine and Google Chrome are proprietary software that only Google may distribute. Hearth's
+  image may not contain them, and Debian's Chromium (the free one) comes without Widevine.
+- So you build a small image on top of Hearth's yourself. Its build downloads Google Chrome
+  from Google onto your machine, under [Google's terms](https://www.google.com/chrome/terms/).
+  Hearth doesn't pass it on.
+
+From a clone of the repository (only [`contrib/docker/spotify/`](../contrib/docker/spotify) is used):
+```sh
+docker build -t hearth-spotify contrib/docker/spotify
+# a fixed version instead of :latest:
+docker build -t hearth-spotify --build-arg BASE=ghcr.io/romanozumbe/hearth:0.9.0 contrib/docker/spotify
+```
+Then, in `docker-compose.yml`, replace the image and start it again:
+```yaml
+    image: hearth-spotify
+```
+```sh
+docker compose up -d
+```
+The image adds Google Chrome, PulseAudio, and an entrypoint that starts PulseAudio before Hearth.
+It also sets `HEARTH_SPOTIFY_BROWSER` (Chrome `--headless=new --no-sandbox
+--disable-dev-shm-usage`, as Chrome's sandbox can't run in a container) and `HEARTH_SPOTIFY_AUDIO=pulse`.
+Connect your Spotify account and pick speakers as in
+[streaming](streaming-and-radio.md#tidal-and-spotify). The card shows each device as ready once
+Spotify knows it.
+
+- **Updating:** after `docker compose pull`, build `hearth-spotify` again (that also brings
+  Chrome's security updates; do it now and then even without a new Hearth).
+- **Memory:** each device is a Chrome of about 230 MB.
+- **Not on arm64:** Google has no Chrome for Linux on arm64. Raspberry Pi OS has Widevine for
+  its Chromium as a package (`sudo apt install libwidevinecdm0`), so on a Pi run the server
+  without Docker; this hasn't been tried yet, and the [Pi image](pi-image.md) doesn't install it.
+- **Without Docker** it's the same: Chrome or Chromium with Widevine, and PipeWire or
+  PulseAudio, on the server ([configuration](configuration.md#spotify-devices)).
+
 ### Limits
 
-- **Spotify devices** need a browser with Widevine, which the image doesn't contain. Run Hearth
-  outside Docker for those, at least for now.
+- **Spotify devices** need an image you build yourself, see [Spotify devices](#spotify-devices).
+  Not on arm64.
 - **The rotary knob's firmware** is only bundled when it was built before the image. Updating
   the knob from the image's knob plugin needs that build (see [the knob](knob.md)).
 

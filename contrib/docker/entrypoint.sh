@@ -3,8 +3,11 @@
 # /data/plugins (updating them, leaving plugins you added alone), then runs the server as the
 # unprivileged `hearth` user. Run as root (the default), it first gives /data to that user, so
 # a bind-mounted ./data folder works without chown on the host. Started with `user:`, it skips
-# that and runs as that user.
+# that and runs as that user. Groups given with `group_add:` (e.g. the group that owns a music
+# share) are kept. HEARTH_UMASK (e.g. 0002) sets the umask, so new files in the music folders
+# stay writable for that group.
 set -e
+[ -n "${HEARTH_UMASK:-}" ] && umask "$HEARTH_UMASK"
 DATA=${HEARTH_DATA:-/data}
 PLUGINS=${HEARTH_PLUGINS:-$DATA/plugins}
 THEMES=${HEARTH_THEMES_DIR:-$DATA/themes}
@@ -32,7 +35,10 @@ if [ "$(id -u)" = 0 ]; then
         getent group "$gid" > /dev/null || groupadd --system --gid "$gid" "hostdev$gid"
         usermod -aG "$(getent group "$gid" | cut -d: -f1)" hearth
     done
-    exec setpriv --reuid hearth --regid hearth --init-groups /opt/hearth/hearth "$@"
+    # hearth's own groups plus the container's extra ones (group_add); --init-groups alone
+    # would drop those
+    groups=$( { id -G hearth; id -G; } | tr ' ' '\n' | grep -vx 0 | sort -un | paste -sd, -)
+    exec setpriv --reuid hearth --regid hearth --groups "$groups" /opt/hearth/hearth "$@"
 fi
 prepare
 exec /opt/hearth/hearth "$@"
