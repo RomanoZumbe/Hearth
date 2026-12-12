@@ -61,7 +61,9 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
 
 - The server needs **Chromium** (with Widevine, which Spotify's player needs) and
   **PipeWire or PulseAudio**. Without them, see `spotify_browser` and `spotify_audio` in the
-  [configuration](configuration.md#spotify-devices).
+  [configuration](configuration.md#spotify-devices). Hearth can't ship them: Widevine is
+  Google's proprietary software. With Docker, build the small Spotify image yourself
+  ([install](install.md#spotify-devices)); it downloads Google Chrome from Google.
 - What a device plays arrives as a live input, "Spotify (name)". When Spotify starts playing
   on a device, the zone that holds its speaker switches to it by itself (it follows grouping).
   When that zone plays something else, or someone pauses or stops it, Spotify is paused, so two

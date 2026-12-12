@@ -148,7 +148,9 @@ device up for an announcement. Announcements are never recorded and never count 
 
 Speakers picked in Settings → Streaming and radio → Spotify appear in the Spotify app
 ([streaming](streaming-and-radio.md#tidal-and-spotify)). Each runs Spotify's player in a hidden
-browser whose sound Hearth captures.
+browser whose sound Hearth captures. That browser needs Google's Widevine (Chrome has it, the
+free Chromium of most distributions doesn't), which Hearth can't ship; in Docker, build the
+Spotify image yourself ([install](install.md#spotify-devices)).
 
 | Option | Default | What it does |
 |---|---|---|

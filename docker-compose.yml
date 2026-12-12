@@ -5,6 +5,9 @@ services:
     image: ghcr.io/romanozumbe/hearth:latest
     # or build it from this folder:
     # build: .
+    # Spotify devices need Google Chrome (Widevine) and PulseAudio, which the image may not ship:
+    # build them on top yourself (docs/install.md, "Spotify devices"), then use
+    # image: hearth-spotify
     container_name: hearth
     # Speakers are found and reached on the local network (mDNS, SSDP, UDP broadcast) and Sonos
     # speakers fetch their stream from Hearth: that needs the host's network.
@@ -13,12 +16,14 @@ services:
     volumes:
       # Hearth's data: database, covers, settings, plugins, certificates
       - ./data:/data
-      # your music, read-only (subfolders are fine; more folders: mount them below /music)
+      # your music, read-only (subfolders are fine; more folders: mount them below /music).
+      # Saving recordings and rips, and editing tags, need it writable: leave out :ro
       - /path/to/your/music:/music:ro
     environment:
       - TZ=Europe/Berlin
       # - HEARTH_NAME=Living room
       # - HEARTH_PORT=9330
+      # - HEARTH_UMASK=0002   # new files in the music folder stay writable for its group (group_add)
       # - HEARTH_HTTPS_LISTEN=0.0.0.0:9443   # https for phones, this browser as a speaker, Spotify login
     # Sound cards of this machine as speakers, and a CD drive for ripping:
     # devices:
