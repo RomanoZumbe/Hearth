@@ -2798,6 +2798,8 @@ function spHealth(o) {
   let line = null;
   if (["upnp", "cast", "mpd", "ha"].includes(kind)) {
     line = hl.interruptions ? `${plural(hl.interruptions, "stream restart")} since playback started${hl.recent_interruptions ? `, ${hl.recent_interruptions} in the last 30 s` : ""}` : "No stream restarts";
+    // gaps before the stream (a live input the zone couldn't keep up with)
+    if (hl.dropouts) line += ` · ${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s) in what Hearth sent${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`;
   } else if (kind === "local" || kind === "endpoint" || kind === "browser" || kind === "snapcast") {
     line = hl.dropouts
       ? `${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s${hl.card_dropouts ? `, ${hl.card_dropouts} in the sound card itself` : ""}) since playback started${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`
@@ -9776,7 +9778,7 @@ function spotifyDevicesBox(info) {
   return h("div", { class: "sp-devices" },
     h("div", { class: "section-title" }, "Speakers in the Spotify app"),
     h("p", { class: "small muted" },
-      "Each speaker you pick appears in the Spotify app under its name and plays what you start there. Each one runs a hidden browser with Spotify's own player (150–250 MB of memory): on a Raspberry Pi 3, pick one. The sound is only listened to, never recorded."),
+      "Each speaker you pick appears in the Spotify app under its name and plays what you start there. Each one runs a hidden browser with Spotify's own player (150–250 MB of memory): on a Raspberry Pi 3, pick one."),
     info.account.connected ? null : h("p", { class: "small muted" }, "They start once your Spotify account is connected."),
     rows.length ? h("div", { class: "device-list" }, lines.map((l) => l.el)) : h("div", { class: "empty" }, "No speakers yet."),
     h("div", { class: "actions" }, save),
@@ -9786,6 +9788,13 @@ function spotifyDevicesBox(info) {
       return h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, follows, h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Spotify controls the zone volume"),
         h("div", { class: "small muted" }, "The volume slider in the Spotify app moves the zone's volume, and Hearth's volume moves the slider. Off: the slider changes nothing.")));
+    })(),
+    (() => {
+      const rec = h("input", { type: "checkbox", "data-option": "allow_recording", checked: !!info.options?.allow_recording, "aria-label": "Allow recording Spotify" });
+      rec.addEventListener("change", () => attempt(() => api("/spotify/options", { method: "PUT", body: { allow_recording: rec.checked } }).then(() => loadInputs().then(paintRecSlots)), rec.checked ? "Spotify devices can be recorded" : "Spotify devices are only listened to"));
+      return h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, rec, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Allow recording Spotify"),
+        h("div", { class: "small muted" }, "Shows Record on the Spotify devices' inputs, for private copies. German law allows those (§ 53 UrhG); Spotify's terms of use forbid recording, so Spotify may close the account or block your app's Client ID. Off by default.")));
     })());
 }
 

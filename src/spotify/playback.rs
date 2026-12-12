@@ -44,6 +44,10 @@ pub struct Options {
     /// The Spotify app's volume slider moves the zone's volume (and back).
     #[serde(default = "yes")]
     pub volume_follows: bool,
+    /// Spotify devices' sound may be recorded (off by default: Spotify's terms forbid
+    /// recording; the choice and its risk are the owner's).
+    #[serde(default)]
+    pub allow_recording: bool,
 }
 
 fn yes() -> bool {
@@ -52,12 +56,17 @@ fn yes() -> bool {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { volume_follows: true }
+        Self { volume_follows: true, allow_recording: false }
     }
 }
 
 pub fn options(settings: &Settings) -> Options {
     settings.kv(OPTIONS_KV).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+/// May Spotify devices be recorded ([`Options::allow_recording`])?
+pub fn recording_allowed(settings: &Settings) -> bool {
+    options(settings).allow_recording
 }
 
 pub fn set_options(settings: &Settings, o: &Options) -> anyhow::Result<()> {

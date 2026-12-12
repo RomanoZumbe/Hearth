@@ -387,6 +387,8 @@ pub(super) struct Player {
     written: u64,
     pcm: Vec<f32>,
     pcm_format: Option<Format>,
+    /// Live input chunks (20 ms) lost before the player read them, not yet counted in health.
+    source_lost: u64,
     scaled: Vec<f32>,
     /// ReplayGain factor for the decoder's current track (1.0 = unchanged).
     rg_gain: f32,
@@ -462,6 +464,7 @@ impl Player {
             written: 0,
             pcm: Vec::new(),
             pcm_format: None,
+            source_lost: 0,
             scaled: Vec::new(),
             rg_gain: 1.0,
             fade: None,
@@ -1117,6 +1120,8 @@ impl Player {
         // wall-clock playing time since the last look, for Auto buffers (crate::buffering)
         let played_s = self.health_tick.map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(5.0));
         self.health_tick = Some(now);
+        // audio a live input dropped before this zone read it: a gap on every output
+        let lost = std::mem::take(&mut self.source_lost);
         for s in &mut self.sinks {
             let st = s.sink.stats();
             let h = &mut s.health;
@@ -1134,6 +1139,7 @@ impl Player {
             let dms = if st.dropout_ms >= h.last.dropout_ms { st.dropout_ms - h.last.dropout_ms } else { st.dropout_ms };
             h.last = st;
             let (dd, dms) = if h.quiet_until.is_some_and(|t| now < t) { (0, 0.0) } else { (dd, dms) };
+            let (dd, dms) = (dd + lost, dms + lost as f64 * 20.0);
             h.acc.dropouts += dd;
             h.acc.dropout_ms += dms;
             h.acc.interruptions += di;
@@ -2056,6 +2062,7 @@ impl Player {
                 self.emit_zone();
                 return;
             };
+            self.source_lost += decoder.take_lost_chunks();
             match decoder.next_chunk() {
                 Ok(Some(chunk)) => {
                     self.pcm.clear();

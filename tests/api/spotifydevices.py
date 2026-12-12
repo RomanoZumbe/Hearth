@@ -155,6 +155,16 @@ inp = inputs()[INPUT]
 check("…the capture runs and keeps running (the sink's sound arrives)", inp["active"] and inp["listeners"] >= 1 and call("GET", f"/api/zones/{zone['id']}")[1]["state"] == "playing", inp)
 c, r = call("POST", f"/api/inputs/{urllib.parse.quote(INPUT, safe='')}/record")
 check("recording it is refused: Spotify only allows listening", c == 400 and "can't be recorded" in (r or {}).get("error", ""), (c, r))
+# the owner may allow it (Settings → Spotify); a partial update keeps the other options
+c, r = call("PUT", "/api/spotify/options", {"allow_recording": True})
+check("allowing recording: saved, the volume option kept", c == 200 and r["options"] == {"volume_follows": True, "allow_recording": True}, (c, r))
+check("…the input is no longer protected", not inputs()[INPUT]["protected"], inputs()[INPUT])
+c, r = call("POST", f"/api/inputs/{urllib.parse.quote(INPUT, safe='')}/record")
+check("…and recording it starts a draft", c in (200, 202) and (r or {}).get("draft_id"), (c, r))
+call("DELETE", f"/api/inputs/{urllib.parse.quote(INPUT, safe='')}/record")
+time.sleep(1)
+c, r = call("PUT", "/api/spotify/options", {"allow_recording": False})
+check("switched off again: protected, recording refused", c == 200 and inputs()[INPUT]["protected"] and call("POST", f"/api/inputs/{urllib.parse.quote(INPUT, safe='')}/record")[0] == 400, (c, r))
 call("POST", f"/api/zones/{zone['id']}/control", {"action": "stop"})
 
 # ---- a browser that stops
