@@ -54,6 +54,10 @@ pub struct SinkStats {
     pub dropouts: u64,
     #[serde(default)]
     pub dropout_ms: f64,
+    /// Of those, the times the sound card itself ran dry (ALSA xrun: the audio thread came too
+    /// late, e.g. a busy CPU), which a larger network buffer can't help.
+    #[serde(default)]
+    pub card_dropouts: u64,
     /// Network speakers: the device restarted the stream (it had run dry or reconnected).
     #[serde(default)]
     pub interruptions: u64,

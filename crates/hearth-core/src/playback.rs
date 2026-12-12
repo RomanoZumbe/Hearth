@@ -34,11 +34,50 @@ const HARD_NS: i64 = 20_000_000;
 const SOFT_NS: f64 = 500_000.0;
 const MAX_CHANNELS: usize = 32;
 const UNSET: i64 = i64::MIN;
+/// The sound card's own buffer: periods of this many ms (cpal double-buffers, so the card holds
+/// twice that). The driver's default on a Raspberry Pi HiFiBerry is 256-frame periods, a 10.7 ms
+/// buffer, which runs dry whenever the audio thread waits a little longer for the CPU (a kiosk
+/// browser next to it). 20 ms periods (a 40 ms buffer) ride that out; the sync measures the
+/// card's latency from its timestamps, so the larger buffer costs no accuracy, only ~30 ms more
+/// reaction time for volume and EQ. `HEARTH_OUTPUT_PERIOD_MS` overrides it (0: driver default).
+#[cfg(target_os = "linux")]
+const PERIOD_MS: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceEntry {
     pub id: String,
     pub name: String,
+}
+
+#[cfg(test)]
+mod card_buffer_tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn card_buffer_is_20ms_periods_within_the_cards_range() {
+        use cpal::{BufferSize::Fixed, SupportedBufferSize::Range};
+        // (HEARTH_OUTPUT_PERIOD_MS is not set in tests)
+        assert_eq!(buffer_size(48000, &Range { min: 32, max: 65536 }), Fixed(960));
+        assert_eq!(buffer_size(44100, &Range { min: 32, max: 65536 }), Fixed(882));
+        assert_eq!(buffer_size(192000, &Range { min: 32, max: 2048 }), Fixed(2048), "clamped to the card's maximum");
+        assert_eq!(buffer_size(8000, &Range { min: 256, max: 4096 }), Fixed(256), "and its minimum");
+        assert_eq!(buffer_size(48000, &cpal::SupportedBufferSize::Unknown), Fixed(960));
+    }
+
+    /// Opens ALSA's `null` PCM (silent, accepts any size) through the real cpal/ALSA path:
+    /// `cargo test -p hearth-core null_pcm -- --ignored`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn null_pcm_opens_with_the_card_buffer() {
+        let mut sink = LocalSink::new("alsa:null".into(), crate::clock::local());
+        sink.configure(Format { rate: 48000, channels: 2 }).unwrap();
+        assert_eq!(sink.shared.period_frames.load(Ordering::Relaxed), 960);
+        // (null has no clock of its own and reports xruns all the time: no stats checks here)
+        sink.write(crate::clock::now_ns() + 100_000_000, &[0.0; 1920]).unwrap();
+        sink.drain();
+    }
 }
 
 /// Highest sample rate the device supports (0 if unknown).
@@ -53,6 +92,10 @@ struct Shared {
     // Statistics written by the audio callback.
     dropouts: std::sync::atomic::AtomicU64,
     dropout_frames: std::sync::atomic::AtomicU64,
+    /// Times the card itself ran dry (ALSA xruns), also counted in `dropouts`.
+    card_dropouts: std::sync::atomic::AtomicU64,
+    /// Device frames per callback period (to size a dropout when the card itself runs dry).
+    period_frames: std::sync::atomic::AtomicU64,
     latency_ns: AtomicI64,
     sync_err_ns: AtomicI64,
     buffered_frames: std::sync::atomic::AtomicU64,
@@ -132,6 +175,8 @@ impl LocalSink {
                 flush: AtomicBool::new(false),
                 dropouts: Default::default(),
                 dropout_frames: Default::default(),
+                card_dropouts: Default::default(),
+                period_frames: Default::default(),
                 latency_ns: AtomicI64::new(-1),
                 sync_err_ns: AtomicI64::new(0),
                 buffered_frames: Default::default(),
@@ -255,8 +300,9 @@ impl LocalSink {
             SampleFormat::I16 | SampleFormat::U16 => Some(16),
             _ => None,
         };
+        let buffer_range = supported.buffer_size().clone();
         let mut config: StreamConfig = supported.into();
-        config.buffer_size = cpal::BufferSize::Default;
+        config.buffer_size = buffer_size(config.sample_rate, &buffer_range);
         let dev = Format { rate: config.sample_rate, channels: config.channels };
         if dev.channels as usize > MAX_CHANNELS {
             return Err(anyhow!("too many channels: {}", dev.channels));
@@ -268,19 +314,34 @@ impl LocalSink {
         let cap = ((dev.rate as f64 * RING_SECS) as usize).max(4096) * dev.channels as usize;
         let (producer, consumer) = RingBuffer::<f32>::new(cap);
         self.shared.rate.store(dev.rate, Ordering::Relaxed);
+        if let cpal::BufferSize::Fixed(p) = config.buffer_size {
+            self.shared.period_frames.store(p as u64, Ordering::Relaxed);
+        }
         let ctx = CallbackCtx::new(consumer, self.shared.clone(), self.clock.clone(), dev);
         let (stop_tx, stop_rx) = bounded::<()>(1);
         let (ready_tx, ready_rx) = bounded::<Result<()>>(1);
         let name = self.device_id.clone();
 
         let thread = std::thread::Builder::new().name(format!("out-{name}")).spawn(move || {
-            let built = match sample_format {
-                SampleFormat::F32 => build::<f32>(&device, &config, ctx),
-                SampleFormat::I32 => build::<i32>(&device, &config, ctx),
-                SampleFormat::I24 => build::<cpal::I24>(&device, &config, ctx),
-                SampleFormat::I16 => build::<i16>(&device, &config, ctx),
-                SampleFormat::U16 => build::<u16>(&device, &config, ctx),
-                f => Err(anyhow!("unsupported sample format {f}")),
+            let open = |config: &StreamConfig, ctx: CallbackCtx| match sample_format {
+                SampleFormat::F32 => build::<f32>(&device, config, ctx),
+                SampleFormat::I32 => build::<i32>(&device, config, ctx),
+                SampleFormat::I24 => build::<cpal::I24>(&device, config, ctx),
+                SampleFormat::I16 => build::<i16>(&device, config, ctx),
+                SampleFormat::U16 => build::<u16>(&device, config, ctx),
+                f => Err((anyhow!("unsupported sample format {f}"), ctx)),
+            };
+            let built = match open(&config, ctx) {
+                Ok(stream) => Ok(stream),
+                // a card that refuses the period size: its own default
+                Err((e, ctx)) if config.buffer_size != cpal::BufferSize::Default => {
+                    tracing::info!("{name}: buffer {:?} refused ({e:#}), using the driver's default", config.buffer_size);
+                    let mut fallback = config;
+                    fallback.buffer_size = cpal::BufferSize::Default;
+                    ctx.shared.period_frames.store(0, Ordering::Relaxed);
+                    open(&fallback, ctx).map_err(|(e, _)| e)
+                }
+                Err((e, _)) => Err(e),
             };
             match built {
                 Ok(stream) => {
@@ -457,21 +518,71 @@ impl CallbackCtx {
     }
 }
 
-fn build<T>(device: &cpal::Device, config: &StreamConfig, mut ctx: CallbackCtx) -> Result<cpal::Stream>
+/// The card buffer to ask for: [`PERIOD_MS`] periods within what the card supports.
+fn buffer_size(rate: u32, range: &cpal::SupportedBufferSize) -> cpal::BufferSize {
+    #[cfg(target_os = "linux")]
+    {
+        let ms = std::env::var("HEARTH_OUTPUT_PERIOD_MS").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(PERIOD_MS);
+        if ms == 0 {
+            return cpal::BufferSize::Default;
+        }
+        let want = (rate as u64 * ms as u64 / 1000) as u32;
+        match *range {
+            cpal::SupportedBufferSize::Range { min, max } if min <= max => cpal::BufferSize::Fixed(want.clamp(min, max)),
+            _ => cpal::BufferSize::Fixed(want),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (rate, range);
+        cpal::BufferSize::Default
+    }
+}
+
+/// Open a stream; on failure the context comes back, for a retry with other settings.
+fn build<T>(device: &cpal::Device, config: &StreamConfig, ctx: CallbackCtx) -> std::result::Result<cpal::Stream, (anyhow::Error, CallbackCtx)>
 where
     T: SizedSample + FromSample<f32>,
 {
-    let stream = device.build_output_stream(
+    let shared = ctx.shared.clone();
+    // The callback owns the context; it comes back only if opening fails. Once the stream runs
+    // nobody else touches the slot, so try_lock never fails there (and never blocks).
+    let slot = Arc::new(std::sync::Mutex::new(Some(ctx)));
+    let cb = slot.clone();
+    let built = device.build_output_stream(
         *config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
             let ts = info.timestamp();
             let latency = ts.playback.saturating_duration_since(ts.callback).as_nanos() as i64;
-            ctx.fill(data, latency);
+            match cb.try_lock().ok().as_deref_mut().and_then(Option::as_mut) {
+                Some(ctx) => ctx.fill(data, latency),
+                None => data.fill(T::EQUILIBRIUM),
+            }
         },
-        |e| tracing::warn!("output stream error: {e}"),
+        move |e| {
+            if e.kind() == cpal::ErrorKind::Xrun {
+                // the card itself ran dry (the audio thread came too late): audible, so it
+                // counts as a dropout like an empty ring buffer, about one period long
+                shared.dropouts.fetch_add(1, Ordering::Relaxed);
+                shared.card_dropouts.fetch_add(1, Ordering::Relaxed);
+                shared.dropout_frames.fetch_add(shared.period_frames.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            tracing::warn!("output stream error: {e}");
+        },
         None,
-    )?;
-    stream.play()?;
+    );
+    let stream = match built {
+        Ok(s) => s,
+        Err(e) => {
+            let ctx = slot.lock().ok().and_then(|mut g| g.take()).expect("context");
+            return Err((e.into(), ctx));
+        }
+    };
+    if let Err(e) = stream.play() {
+        drop(stream);
+        let ctx = slot.lock().ok().and_then(|mut g| g.take()).expect("context");
+        return Err((e.into(), ctx));
+    }
     Ok(stream)
 }
 
@@ -600,6 +711,7 @@ impl Sink for LocalSink {
         SinkStats {
             dropouts: sh.dropouts.load(Ordering::Relaxed),
             dropout_ms: sh.dropout_frames.load(Ordering::Relaxed) as f64 * 1000.0 / rate,
+            card_dropouts: sh.card_dropouts.load(Ordering::Relaxed),
             interruptions: 0,
             latency_ms: (open && lat >= 0).then(|| lat as f64 / 1e6),
             sync_error_ms: open.then(|| sh.sync_err_ns.load(Ordering::Relaxed) as f64 / 1e6),

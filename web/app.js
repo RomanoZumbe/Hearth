@@ -2800,7 +2800,7 @@ function spHealth(o) {
     line = hl.interruptions ? `${plural(hl.interruptions, "stream restart")} since playback started${hl.recent_interruptions ? `, ${hl.recent_interruptions} in the last 30 s` : ""}` : "No stream restarts";
   } else if (kind === "local" || kind === "endpoint" || kind === "browser" || kind === "snapcast") {
     line = hl.dropouts
-      ? `${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s) since playback started${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`
+      ? `${plural(hl.dropouts, "dropout")} (${(hl.dropout_ms / 1000).toFixed(2)} s${hl.card_dropouts ? `, ${hl.card_dropouts} in the sound card itself` : ""}) since playback started${hl.recent_dropouts ? `, ${hl.recent_dropouts} in the last 30 s` : ""}`
       : "No dropouts";
   }
   if (!line && !meas.length && !hl.warning) return null;
