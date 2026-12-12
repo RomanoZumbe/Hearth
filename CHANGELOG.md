@@ -4,6 +4,18 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.5] – 2026-12-12
+
+The recording editor gets a selected marker with correction buttons: each step is heard at
+once (a start's first second, an end's last second), and clicking the waveform moves what is
+playing.
+
+### Library and history
+- Recording editor: a selected marker with correction buttons, heard at once (0339401)
+
+### Docs
+- Docs: keep a settings path on one line (check_settings_names) (15a0270)
+
 ## [0.9.0-rc.4] – 2026-12-12
 
 Audio a live input loses before a zone reads it (Spotify on a Sonos had gaps that no counter
