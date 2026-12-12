@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.6] – 2026-12-12
+
+Spotify plays show up in the history again for whoever they belong to: with accounts, plays
+of live inputs had no person (and no zone), so "Me" and the zone filter left them out. Choose
+whose they are under Settings → Streaming and radio → Spotify → Spotify plays count for.
+
+### Library and history
+- History: Spotify plays count for a person, input plays keep their zone (8f3111b)
+
 ## [0.9.0-rc.5] – 2026-12-12
 
 The recording editor gets a selected marker with correction buttons: each step is heard at
