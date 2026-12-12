@@ -72,6 +72,9 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
   Record on the Spotify inputs ([recording](recording-and-ripping.md)). German law allows
   private copies (§ 53 UrhG), but Spotify's terms of use forbid recording: Spotify may close
   the account or block the app's Client ID. The choice is yours.
+- With [accounts](users.md), **Spotify plays count for** picks whose history gets what the
+  devices play ([history](history.md#people)). Whoever connects the account is set by
+  default. Choosing someone also gives them the earlier Spotify plays that belonged to no one.
 - The card shows each device's state: starting, in the Spotify app, or what went wrong (for
   example "Premium is needed"). A browser that stops is started again.
 

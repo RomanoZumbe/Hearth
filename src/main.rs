@@ -331,6 +331,9 @@ async fn run(args: Args) -> Result<()> {
                 H::Started { input_id, title, artist, album, source, player, mbid, at } => {
                     let name = hearth::capture::get(&input_id).map(|s| s.name.clone()).unwrap_or_else(|| input_id.clone());
                     let zone_names = zones.zones_playing_input(&input_id).join(", ");
+                    // whose listening: who started the input on its zone (for Spotify: the
+                    // person its plays count for), plus a shared session's members
+                    let who = zones.input_listener(&input_id);
                     let _ = lib.prune_history();
                     lib.heard_start(&hearth::library::history::Started {
                         input_id: &input_id,
@@ -344,6 +347,11 @@ async fn run(args: Args) -> Result<()> {
                         mbid: mbid.as_deref(),
                         at,
                         medium: hearth::media::current(&input_id).map(|m| m.id).as_deref(),
+                        user_id: who.user_id,
+                        user_name: who.user_name.as_deref(),
+                        along: hearth::library::plays::along_text(&who.along),
+                        zone_id: who.zone_id.as_deref(),
+                        outputs: (!who.outputs.is_null()).then(|| who.outputs.to_string()),
                     })
                     .map(|_| ())
                 }

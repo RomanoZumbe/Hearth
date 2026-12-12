@@ -48,6 +48,10 @@ pub struct Options {
     /// recording; the choice and its risk are the owner's).
     #[serde(default)]
     pub allow_recording: bool,
+    /// Whose listening Spotify plays are (a user id; multi-user): the Spotify account is one
+    /// person's, so its plays go into their history. None: the household's (no one's "Me").
+    #[serde(default)]
+    pub listener: Option<i64>,
 }
 
 fn yes() -> bool {
@@ -56,7 +60,7 @@ fn yes() -> bool {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { volume_follows: true, allow_recording: false }
+        Self { volume_follows: true, allow_recording: false, listener: None }
     }
 }
 
@@ -184,7 +188,12 @@ fn zone_of(zones: &ZoneManager, dev: &Device) -> Option<(String, ZoneSnapshot)> 
 /// Switch a zone to the device's input and play it.
 fn switch_zone(zones: &ZoneManager, zone: &str, dev: &Device) {
     let Some(src) = crate::capture::get(&dev.input()) else { return };
-    let item = crate::api::input_item(&src);
+    let mut item = crate::api::input_item(&src);
+    // the Spotify account's person: the plays go into their history
+    if let Some(u) = options(zones.settings()).listener.and_then(|id| crate::users::get(zones.settings(), id).ok().flatten()) {
+        item.added_by = Some(u.id);
+        item.added_by_name = Some(u.name);
+    }
     if let Err(e) = zones.send(zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true }) {
         tracing::warn!("Spotify device {}: couldn't switch its zone: {e:#}", dev.conf.name);
     }

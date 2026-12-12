@@ -9890,7 +9890,21 @@ function spotifyDevicesBox(info) {
       return h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, rec, h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Allow recording Spotify"),
         h("div", { class: "small muted" }, "Shows Record on the Spotify devices' inputs, for private copies. German law allows those (§ 53 UrhG); Spotify's terms of use forbid recording, so Spotify may close the account or block your app's Client ID. Off by default.")));
-    })());
+    })(),
+    ME.mode === "users" ? (() => {
+      // the account is one person's: its plays go into their history ("Me")
+      const cur = info.options?.listener ?? "";
+      const sel = h("select", { class: "select small", "data-option": "listener", "aria-label": "Spotify plays count for" },
+        h("option", { value: "", selected: cur === "" }, "No one (the household)"));
+      api("/users").then((list) => {
+        for (const u of list) sel.append(h("option", { value: String(u.id), selected: String(cur) === String(u.id) }, u.name));
+      }).catch(() => {});
+      sel.addEventListener("change", () => attempt(() => api("/spotify/options", { method: "PUT", body: { listener: sel.value ? +sel.value : null } }),
+        sel.value ? `Spotify plays go into ${sel.selectedOptions[0].textContent}'s history` : "Spotify plays belong to no one"));
+      return h("div", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, h("div", { class: "grow" },
+        h("div", { style: { fontWeight: 600 } }, "Spotify plays count for"),
+        h("div", { class: "small muted" }, "Whose listening history (Me) gets what the Spotify devices play. Choosing someone also gives them the earlier Spotify plays that belong to no one. Set to whoever connected the account.")), sel);
+    })() : null);
 }
 
 function spotifyStateText(d) {

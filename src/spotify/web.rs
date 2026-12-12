@@ -12,7 +12,7 @@
 //!   (`web/spotify/player.html`) in its hidden browser. Open to everyone, checked by the
 //!   device's secret key: the page gets the account's access tokens through it, reports what
 //!   plays and the SDK's volume, and gets Hearth's commands.
-//! - `PUT /api/spotify/options`: playback options (`volume_follows`, `allow_recording`); the
+//! - `PUT /api/spotify/options`: playback options (`volume_follows`, `allow_recording`, `listener`); the
 //!   fields given change, the others stay.
 //! - `POST /api/zones/{id}/spotify/play`: play a Spotify album, playlist, artist or track on
 //!   the zone's Spotify device (`{kind, id, start}`).
@@ -68,7 +68,19 @@ pub async fn set_options(State(s): State<AppState>, axum::Extension(who): axum::
         m.extend(patch);
     }
     let o: crate::spotify::playback::Options = serde_json::from_value(merged).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("options: {e}")))?;
+    let owner = match o.listener {
+        Some(id) => Some(crate::users::get(s.zones.settings(), id)?.ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, format!("listener: no user {id}")))?),
+        None => None,
+    };
     crate::spotify::playback::set_options(s.zones.settings(), &o)?;
+    if let Some(u) = owner {
+        // Spotify's earlier plays (no one's so far) become theirs too
+        let lib = s.lib.clone();
+        let n = blocking(move || lib.heard_assign("spotify", u.id, &u.name)).await?;
+        if n > 0 {
+            let _ = s.events.send(crate::events::Event::PlaysChanged);
+        }
+    }
     crate::capture::notify();
     Ok(Json(json!({ "options": o })))
 }
@@ -251,6 +263,14 @@ pub struct LoginQuery {
 pub async fn login(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>, headers: HeaderMap, Query(q): Query<LoginQuery>) -> Response {
     if let Err(e) = may_configure(&s, &who) {
         return e.into_response();
+    }
+    // whoever connects the account is whose listening its plays are, unless someone was chosen
+    if let Who::User { user, .. } = &who {
+        let mut o = crate::spotify::playback::options(s.zones.settings());
+        if o.listener.is_none() {
+            o.listener = Some(user.id);
+            let _ = crate::spotify::playback::set_options(s.zones.settings(), &o);
+        }
     }
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     let r = crate::spotify::account::redirect_for(&q.origin, host).and_then(|uri| s.spotify.account.begin_login(&uri));
