@@ -41,7 +41,9 @@ impl SystemSound for PipeWireCapture {
             return Capture::from_child(child);
         }
         let child = Command::new("parec")
-            .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", &format!("--rate={RATE}"), &format!("--channels={CHANNELS}"), "--raw"])
+            // without a latency, parec delivers about 2 s at once every 2 s: more than a live
+            // input's backlog holds, so most of each burst would be dropped
+            .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", &format!("--rate={RATE}"), &format!("--channels={CHANNELS}"), "--raw", "--latency-msec=20"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
