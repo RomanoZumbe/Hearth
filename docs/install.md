@@ -76,6 +76,17 @@ members:
       - /mnt/share/music:/music        # without :ro, to save recordings and rips
 ```
 
+Recordings and rips wait in the staging folder until you import them: a 4-hour recording is
+about 2 GB, and cutting it needs as much again. With a small local disk, put the staging folder
+on the share too, next to the music rather than in it (the database must stay on a local
+disk):
+```yaml
+    environment:
+      - HEARTH_STAGING_DIR=/mnt/share/hearth/staging
+    volumes:
+      - /mnt/share/hearth/staging:/mnt/share/hearth/staging
+```
+
 ### Sound cards, CD drives
 
 To use the machine's own sound cards as speakers, or a CD drive for

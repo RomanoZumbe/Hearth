@@ -198,6 +198,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | POST | `/api/drafts/{id}/import` | import it into the music folder |
 | GET | `/api/drafts/{id}/waveform`, `/api/drafts/{id}/trim` | the recording editor's waveform and trim suggestions |
 | PUT | `/api/drafts/{id}/parts` | the recording editor's track boundaries |
+| POST | `/api/drafts/{id}/recut` | cut a recording again whose cut failed (state `problem`, no tracks): in the background, state `cutting`, from the kept plan or the silences |
 | GET | `/api/drafts/{id}/tracks/{track}/audio`, `/api/drafts/{id}/session/audio` | listen to a track or the whole recording |
 | POST | `/api/drafts/{id}/play` | play a draft in a zone |
 

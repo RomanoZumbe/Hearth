@@ -7241,7 +7241,7 @@ function artistPictureModal(id, name) {
 
 const REVIEW = { changed: null };
 const DRAFT_KIND = { recording: "Recording", rip: "CD", test: "Test" };
-const DRAFT_STATE = { recording: "Recording…", ripping: "Ripping…", ready: "Ready", problem: "Needs a look" };
+const DRAFT_STATE = { recording: "Recording…", ripping: "Ripping…", cutting: "Cutting…", ready: "Ready", problem: "Needs a look" };
 function setDraftBadge(n) {
   const a = document.querySelector('#nav a[data-route="review"]');
   if (!a) return;
@@ -7473,7 +7473,11 @@ async function renderDraft(id, token) {
     if (!window.confirm(`Discard “${draftTitle(d)}”? Its audio is deleted.`)) return;
     if (await attempt(() => api(`/drafts/${id}`, { method: "DELETE" }).then(() => true), "Discarded")) location.hash = "#/review";
   };
-  const busy = d.state === "recording" || d.state === "ripping";
+  const busy = d.state === "recording" || d.state === "ripping" || d.state === "cutting";
+  // a recording whose cut failed (a full disk): its session is still whole, cut it again
+  const recut = d.kind === "recording" && d.state === "problem" && !d.tracks.length
+    ? h("button", { class: "btn", "data-action": "recut", onclick: async () => { if (await attempt(() => api(`/drafts/${id}/recut`, { method: "POST" }).then(() => true), "Cutting it into tracks…")) REVIEW.changed?.(); } }, "Cut again")
+    : null;
   const redraw = () => {
     for (const i of panelFields.querySelectorAll("input[data-field]")) {
       const k = i.dataset.field;
@@ -7506,7 +7510,7 @@ async function renderDraft(id, token) {
     h("details", { class: "rv-mb" }, h("summary", {}, "Fill from MusicBrainz"),
       h("div", { class: "cv-search" }, mbArtist, mbAlbum, h("button", { class: "btn small", onclick: mbSearch }, icon("search"), "Search")), mbList),
     status,
-    h("div", { class: "rv-actions" }, h("button", { class: "btn ghost", "data-action": "discard", onclick: discard }, icon("x"), "Discard"), h("span", { class: "spacer" }),
+    h("div", { class: "rv-actions" }, h("button", { class: "btn ghost", "data-action": "discard", onclick: discard }, icon("x"), "Discard"), h("span", { class: "spacer" }), recut,
       h("button", { class: "btn primary", "data-action": "import", disabled: busy, onclick: () => doImport() }, "Import into the library")));
   drawTarget();
 }

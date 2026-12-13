@@ -617,7 +617,7 @@ suite_recording() {
     echo '{"players": []}' > "$mpris"
     python3 -c "import wave; w = wave.open('$src', 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(19200)); w.close()"
     export $(cover_env) HEARTH_ACOUSTID_API=http://127.0.0.1:18610/acoustid HEARTH_FPCALC="$ROOT/tests/fakes/fake_fpcalc.py" HEARTH_FAKE_FPCALC_LOG="$WORK/fpcalc.log"
-    HEARTH_FAKE_MPRIS="$mpris" HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -readrate_initial_burst 0 -i $src -f s16le -ac 2 -ar 48000 -" server basic "null_outputs = 1" "capture = true" "staging_dir = \"$staging\""
+    HEARTH_TEST_FULL_DISK="$staging.full" HEARTH_FAKE_MPRIS="$mpris" HEARTH_CAPTURE_CMD="ffmpeg -loglevel quiet -re -readrate_initial_burst 0 -i $src -f s16le -ac 2 -ar 48000 -" server basic "null_outputs = 1" "capture = true" "staging_dir = \"$staging\""
     for v in $(cover_env) HEARTH_ACOUSTID_API=x HEARTH_FPCALC=x HEARTH_FAKE_FPCALC_LOG=x; do unset "${v%%=*}"; done
     run python3 tests/api/recording.py "$src" "$mpris" "$staging"
 }

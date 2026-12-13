@@ -36,6 +36,7 @@ pub fn routes(r: Router<AppState>) -> Router<AppState> {
         .route("/api/drafts/{id}/import", post(import))
         .route("/api/drafts/{id}/waveform", get(waveform))
         .route("/api/drafts/{id}/parts", axum::routing::put(parts_put))
+        .route("/api/drafts/{id}/recut", post(recut))
         .route("/api/drafts/{id}/trim", get(trim))
         .route("/api/drafts/{id}/session/audio", get(session_audio))
         .route("/api/drafts/{id}/play", post(play))
@@ -339,6 +340,18 @@ async fn parts_put(State(s): State<AppState>, Path(id): Path<i64>, Json(b): Json
     let s2 = s.clone();
     let v = blocking(move || {
         drafts::set_parts(&s2.lib, id, &b.parts)?;
+        shown(&s2, id)
+    })
+    .await?;
+    changed(&s);
+    Ok(Json(v))
+}
+
+/// Cut a recording again whose cut failed (in the background; the draft shows "cutting").
+async fn recut(State(s): State<AppState>, Path(id): Path<i64>) -> ApiResult<Value> {
+    let s2 = s.clone();
+    let v = blocking(move || {
+        crate::recorder::recut(id)?;
         shown(&s2, id)
     })
     .await?;
