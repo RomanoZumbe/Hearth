@@ -106,7 +106,15 @@ fn recs() -> &'static Mutex<HashMap<String, Arc<Rec>>> {
 pub fn init(lib: Arc<Library>, settings: Arc<Settings>, events: EventTx) {
     if let Ok(list) = lib.drafts() {
         for d in list.iter().filter(|d| d.state == "recording") {
+            if d.tracks.is_empty() && !drafts::draft_dir(d.id).join("session.flac").exists() {
+                // nothing in it: a draft made for another album by a cut that didn't finish
+                let _ = drafts::discard(&lib, d.id);
+                continue;
+            }
             let _ = lib.set_draft_state(d.id, "problem", Some("Hearth stopped during this recording; its audio can't be used"));
+        }
+        for d in list.iter().filter(|d| d.state == "cutting") {
+            let _ = lib.set_draft_state(d.id, "problem", Some("Hearth stopped while cutting this recording; cut it again"));
         }
     }
     // drafts cut before year and genre were looked up: fill them in the background
@@ -381,15 +389,172 @@ fn run(
     let session = drafts::draft_dir(rec.draft_id).join("session.flac");
     let result = writer.finish().map_err(anyhow::Error::from).and_then(|info| {
         // the silence that stopped it isn't part of the recording's last track
-        let ended_loud = loud_now;
-        let parts = plan_parts(info.samples, rate, &boundaries, &marks, first_loud.unwrap_or(false), ended_loud);
-        finish(c, rec, &session, parts, rate, channels, reason.as_deref(), &json!({ "input": rec.input_id, "input_name": name, "device": device, "input_kind": kind }))
+        let plan = SavedPlan {
+            boundaries: boundaries.iter().map(SavedBoundary::from).collect(),
+            marks: marks.iter().map(SavedMark::from).collect(),
+            first_loud: first_loud.unwrap_or(false),
+            ended_loud: loud_now,
+            reason: reason.clone(),
+            from: json!({ "input": rec.input_id, "input_name": name, "device": device, "input_kind": kind }),
+        };
+        // kept next to the session, so a cut that fails can be done again (Cut again in Review)
+        if let Err(e) = std::fs::write(drafts::draft_dir(rec.draft_id).join(PLAN_FILE), serde_json::to_vec(&plan).unwrap_or_default()) {
+            tracing::warn!("recording into draft {}: couldn't keep its cut plan: {e}", rec.draft_id);
+        }
+        let parts = plan_parts(info.samples, rate, &boundaries, &marks, plan.first_loud, plan.ended_loud);
+        finish(c, rec.draft_id, &session, parts, rate, channels, reason.as_deref(), &plan.from)
     });
     if let Err(e) = result {
-        tracing::warn!("recording into draft {} couldn't be cut: {e:#}", rec.draft_id);
-        let _ = c.lib.set_draft_state(rec.draft_id, "problem", Some(&format!("couldn't be cut into tracks: {e:#}")));
+        cut_failed(c, rec.draft_id, &e);
     }
     reason
+}
+
+/// The cut failed: the draft keeps its session and says why (Cut again in Review).
+fn cut_failed(c: &Ctx, draft: i64, e: &anyhow::Error) {
+    tracing::warn!("recording into draft {draft} couldn't be cut: {e:#}");
+    // the session is there to edit or cut again
+    if let Ok(Some(d)) = c.lib.draft(draft) {
+        if d.extra.get("session").is_none() {
+            let mut extra = if d.extra.is_object() { d.extra.clone() } else { json!({}) };
+            extra["session"] = json!("session.flac");
+            let _ = c.lib.set_draft_extra(draft, &extra);
+        }
+    }
+    let _ = c.lib.set_draft_state(draft, "problem", Some(&format!("couldn't be cut into tracks: {e:#}")));
+    changed(c, false);
+}
+
+/// What the cut is made from, kept as `plan.json` next to the session.
+const PLAN_FILE: &str = "plan.json";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedPlan {
+    boundaries: Vec<SavedBoundary>,
+    marks: Vec<SavedMark>,
+    first_loud: bool,
+    ended_loud: bool,
+    reason: Option<String>,
+    from: Value,
+}
+
+/// A [`Boundary`]: `start` with the silence before it, or an end with the loud part's length.
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedBoundary {
+    start: bool,
+    at_ms: i64,
+    #[serde(default)]
+    gap_ms: Option<i64>,
+    #[serde(default)]
+    length_ms: i64,
+}
+
+impl From<&Boundary> for SavedBoundary {
+    fn from(b: &Boundary) -> Self {
+        match *b {
+            Boundary::Start { at_ms, gap_ms } => Self { start: true, at_ms, gap_ms, length_ms: 0 },
+            Boundary::End { at_ms, length_ms } => Self { start: false, at_ms, gap_ms: None, length_ms },
+        }
+    }
+}
+
+impl SavedBoundary {
+    fn boundary(&self) -> Boundary {
+        if self.start { Boundary::Start { at_ms: self.at_ms, gap_ms: self.gap_ms } } else { Boundary::End { at_ms: self.at_ms, length_ms: self.length_ms } }
+    }
+}
+
+/// A [`Mark`] without its cover.
+#[derive(Debug, Serialize, Deserialize)]
+struct SavedMark {
+    start: i64,
+    title: String,
+    artist: String,
+    album: String,
+    #[serde(default)]
+    duration_ms: Option<u64>,
+}
+
+impl From<&Mark> for SavedMark {
+    fn from(m: &Mark) -> Self {
+        Self { start: m.start, title: m.title.clone(), artist: m.artist.clone(), album: m.album.clone(), duration_ms: m.duration_ms }
+    }
+}
+
+/// The silences of a session, worked out from the file (a recording without a kept plan).
+fn scan_session(lib: &Library, session: &Path) -> Result<(Vec<Boundary>, bool, bool)> {
+    let ac = crate::acoustid::settings(lib);
+    let (rate, channels, bits, _, _) = hearth_core::flacfile::read_streaminfo(session)?;
+    let full = (1i64 << (bits - 1)) as f32;
+    let mut seg = crate::acoustid::Segmenter::new(ac.silence_db, ac.silence_ms, MIN_TRACK_MS);
+    let per_window = rate as usize * channels * WINDOW_MS as usize / 1000;
+    let mut window: Vec<f32> = Vec::with_capacity(per_window);
+    let (mut t_ms, mut first, mut loud) = (0i64, None, false);
+    let mut out = Vec::new();
+    drafts::decode_each(session, |buf| {
+        for x in buf {
+            window.push(*x as f32 / full);
+            if window.len() == per_window {
+                let db = crate::acoustid::level_db(&window);
+                window.clear();
+                loud = db >= ac.silence_db;
+                first.get_or_insert(loud);
+                if let Some(b) = seg.feed(t_ms, db) {
+                    out.push(b);
+                }
+                t_ms += WINDOW_MS;
+            }
+        }
+        Ok(())
+    })?;
+    Ok((out, first.unwrap_or(false), loud))
+}
+
+/// Cut a recording again whose cut failed (state "problem", the session still there): from its
+/// kept plan (the source's reports and the silences), else from the session's silences. Runs in
+/// the background; the draft shows "Cutting…" meanwhile.
+pub fn recut(draft: i64) -> Result<()> {
+    let c = ctx()?;
+    let d = c.lib.draft(draft)?.ok_or_else(|| anyhow!("no such draft"))?;
+    if d.kind != "recording" || d.state != "problem" {
+        bail!("only a recording whose cut failed can be cut again");
+    }
+    if !d.tracks.is_empty() {
+        bail!("this recording has tracks: change them in the editor");
+    }
+    let dir = drafts::draft_dir(draft);
+    let session = dir.join("session.flac");
+    if !session.exists() {
+        bail!("this draft has no recording to cut");
+    }
+    c.lib.set_draft_state(draft, "cutting", None)?;
+    changed(c, false);
+    std::thread::Builder::new().name(format!("recut-{draft}")).spawn(move || {
+        let r = (|| -> Result<()> {
+            let (rate, channels, _, total, _) = hearth_core::flacfile::read_streaminfo(&session)?;
+            let saved: Option<SavedPlan> = std::fs::read(dir.join(PLAN_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let (boundaries, marks, first_loud, ended_loud, reason, from) = match saved {
+                Some(p) => (
+                    p.boundaries.iter().map(SavedBoundary::boundary).collect(),
+                    p.marks.into_iter().map(|m| Mark { start: m.start, title: m.title, artist: m.artist, album: m.album, duration_ms: m.duration_ms, art: None }).collect(),
+                    p.first_loud,
+                    p.ended_loud,
+                    p.reason,
+                    p.from,
+                ),
+                None => {
+                    let (b, first, loud) = scan_session(&c.lib, &session)?;
+                    (b, Vec::new(), first, loud, None, d.extra.clone())
+                }
+            };
+            let parts = plan_parts(total, rate, &boundaries, &marks, first_loud, ended_loud);
+            finish(c, draft, &session, parts, rate, channels, reason.as_deref(), &from)
+        })();
+        if let Err(e) = r {
+            cut_failed(c, draft, &e);
+        }
+    })?;
+    Ok(())
 }
 
 fn human(secs: u64) -> String {
@@ -459,11 +624,11 @@ fn norm(s: &str) -> String {
 
 /// Name the parts nobody reported (AcoustID), group them by album, write the tracks and drafts.
 #[allow(clippy::too_many_arguments)]
-fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, channels: usize, reason: Option<&str>, from: &Value) -> Result<()> {
+fn finish(c: &Ctx, draft: i64, session: &Path, mut parts: Vec<Part>, rate: u32, channels: usize, reason: Option<&str>, from: &Value) -> Result<()> {
     let lib = &c.lib;
     if parts.is_empty() {
         lib.set_draft_state(
-            rec.draft_id,
+            draft,
             "problem",
             Some(&match reason {
                 Some(r) => format!("stopped because of {r}; only silence was recorded"),
@@ -526,15 +691,21 @@ fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, c
             _ => groups.push((key, vec![p])),
         }
     }
-    let draft0 = lib.draft(rec.draft_id)?.ok_or_else(|| anyhow!("the draft is gone"))?;
+    let draft0 = lib.draft(draft)?.ok_or_else(|| anyhow!("the draft is gone"))?;
     let today = chrono::Local::now().format("%-d %b").to_string();
     // the other albums first (they read the session), the first album last
     let n = groups.len();
+    // drafts made for the other albums: gone again if the cut fails (the session stays whole
+    // in the first draft, to be cut again)
+    let mut made: Vec<i64> = Vec::new();
+    let r = (|| -> Result<()> {
     for (gi, (_, g)) in groups.iter().enumerate().rev() {
         let id = if gi == 0 {
-            rec.draft_id
+            draft
         } else {
-            lib.create_draft(&NewDraft { kind: "recording".into(), source: draft0.source.clone(), state: "recording".into(), owner: draft0.owner, ..Default::default() })?
+            let id = lib.create_draft(&NewDraft { kind: "recording".into(), source: draft0.source.clone(), state: "recording".into(), owner: draft0.owner, ..Default::default() })?;
+            made.push(id);
+            id
         };
         let dir = drafts::draft_dir(id);
         std::fs::create_dir_all(&dir)?;
@@ -603,6 +774,25 @@ fn finish(c: &Ctx, rec: &Rec, session: &Path, mut parts: Vec<Part>, rate: u32, c
         lib.set_draft_extra(id, &extra)?;
         lib.set_draft_state(id, "ready", None)?;
     }
+    Ok(())
+    })();
+    if let Err(e) = r {
+        for id in made {
+            let _ = drafts::discard(lib, id);
+        }
+        // the first draft's own track files (the session stays)
+        if let Ok(Some(d)) = lib.draft(draft) {
+            if !d.tracks.is_empty() {
+                let dir = drafts::draft_dir(draft);
+                for t in &d.tracks {
+                    let _ = std::fs::remove_file(dir.join(&t.file));
+                }
+                let _ = lib.set_draft_parts(draft, &[]);
+            }
+        }
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(drafts::draft_dir(draft).join(PLAN_FILE));
     changed(c, false);
     Ok(())
 }

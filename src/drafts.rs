@@ -142,8 +142,14 @@ pub fn cut(session: &Path, ranges: &[(u64, u64)], dir: &Path, names: &[String]) 
     ensure!(ranges.len() == names.len(), "a name per range");
     ensure!(ranges.windows(2).all(|w| w[0].1 <= w[1].0) && ranges.iter().all(|r| r.0 < r.1), "the parts overlap or are empty");
     let (rate, channels, bits, total, _) = hearth_core::flacfile::read_streaminfo(session)?;
+    // the parts take about their share of the session's size (not the whole session again)
     let size = std::fs::metadata(session)?.len();
-    check_space(dir, size)?;
+    let samples: u64 = ranges.iter().map(|r| r.1 - r.0).sum();
+    check_space(dir, part_size(size, samples, total))?;
+    // tests: a full disk while cutting (the file named by HEARTH_TEST_FULL_DISK exists)
+    if std::env::var_os("HEARTH_TEST_FULL_DISK").is_some_and(|f| Path::new(&f).exists()) {
+        bail!("not enough free space on the disk of {} (test)", dir.display());
+    }
     let mut at = 0u64; // samples per channel decoded so far
     let mut i = 0;
     let mut w: Option<hearth_core::flacfile::Writer> = None;
@@ -556,8 +562,8 @@ fn write_tags(path: &Path, d: &Draft, p: &Plan, t: &crate::library::drafts::Draf
 /// `by`: who imported it (`None`: Hearth by itself, a rip it was sure about).
 pub fn import(lib: &Library, settings: &Settings, id: i64, conflict: Option<Conflict>, by: Option<(i64, String)>) -> Result<Imported, ImportError> {
     let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
-    if matches!(d.state.as_str(), "recording" | "ripping") {
-        return Err(anyhow!("this draft is still being {}", if d.state == "ripping" { "ripped" } else { "recorded" }).into());
+    if matches!(d.state.as_str(), "recording" | "ripping" | "cutting") {
+        return Err(anyhow!("this draft is still being {}", match d.state.as_str() { "ripping" => "ripped", "cutting" => "cut", _ => "recorded" }).into());
     }
     let s = import_settings(settings);
     let mut p = plan(lib, &s, &d)?;
@@ -688,6 +694,16 @@ pub fn session_path(d: &Draft) -> Option<PathBuf> {
     d.extra.get("session").and_then(|v| v.as_str()).map(|f| draft_dir(d.id).join(f)).filter(|p| p.exists())
 }
 
+/// About how many bytes `samples` of a session of `size` bytes and `total` samples take (with a
+/// little more for the files' own headers and a less compressible part).
+pub fn part_size(size: u64, samples: u64, total: u64) -> u64 {
+    if total == 0 {
+        return size;
+    }
+    let share = (size as u128 * samples.min(total) as u128 / total as u128) as u64;
+    share + share / 10 + (1 << 20)
+}
+
 fn peak(v: i32, scale: f64) -> i8 {
     (v as f64 * scale).round().clamp(-127.0, 127.0) as i8
 }
@@ -781,7 +797,7 @@ pub struct PartEdit {
 /// parts whose range changed are cut again from the session.
 pub fn set_parts(lib: &Library, id: i64, parts: &[PartEdit]) -> Result<()> {
     let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
-    if matches!(d.state.as_str(), "recording" | "ripping") {
+    if matches!(d.state.as_str(), "recording" | "ripping" | "cutting") {
         bail!("wait until the recording has stopped");
     }
     let session = session_path(&d).ok_or_else(|| anyhow!("this draft has no recording to edit"))?;
@@ -1017,6 +1033,17 @@ pub fn make_test_draft(lib: &Library, t: TestDraft) -> Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_needs_room_for_its_parts_only() {
+        let gb = 1u64 << 30;
+        // the whole session: its size and a tenth more
+        assert!(part_size(gb, 1000, 1000) > gb && part_size(gb, 1000, 1000) < gb + gb / 5);
+        // a quarter of it: about a quarter
+        let q = part_size(gb, 250, 1000);
+        assert!(q > gb / 4 && q < gb / 3, "{q}");
+        assert_eq!(part_size(gb, 5, 0), gb, "an empty session's header");
+    }
 
     #[test]
     fn safe_names() {

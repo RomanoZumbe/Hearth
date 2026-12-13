@@ -171,6 +171,28 @@ check("…loud from the start to the end: one part, incomplete, recognised", len
 check("stopping when nothing records: 400", j("DELETE", f"/api/inputs/{IID}/record")[0] == 400)
 check("an input that isn't there: 404", j("POST", "/api/inputs/nope/record")[0] in (400, 404))
 
+# ---- 4. a disk too full to cut: the session stays whole, nothing half-made is left, Cut again
+j("PUT", "/api/settings/recording", {"silence_stop_s": 4, "max_s": 3600})
+wav([(0, 0.5), (440, 3), (0, 1.5), (660, 3), (0, 1.5), (880, 3), (0, 40)])
+before = set(drafts())
+full = STAGING + ".full"
+open(full, "w").close()
+st, r, _ = j("POST", f"/api/inputs/{IID}/record")
+did = r["draft_id"]
+d = wait(lambda: (lambda d: d if d["state"] == "problem" else None)(get(f"/api/drafts/{did}")), 40)
+check("a full disk while cutting: the draft needs a look and says why", d and "not enough free space" in (d.get("problem") or ""), d)
+check("…no tracks, the session kept for editing, no draft left from the other album", d and not d["tracks"] and d["extra"].get("session") == "session.flac"
+      and os.path.exists(os.path.join(STAGING, str(did), "session.flac")) and set(drafts()) - before == {did}, (d, sorted(set(drafts()) - before)))
+check("…Cut again while the disk is still full: it fails again and says so, nothing left over",
+      j("POST", f"/api/drafts/{did}/recut")[0] == 200 and wait(lambda: get(f"/api/drafts/{did}")["state"] == "problem", 20) and set(drafts()) - before == {did})
+os.remove(full)
+st, r, _ = j("POST", f"/api/drafts/{did}/recut")
+check("Cut again: cutting in the background", st == 200 and r["state"] in ("cutting", "ready"), (st, r))
+check("…cut like the first time: two albums, named by AcoustID, from the kept plan", wait(lambda: get(f"/api/drafts/{did}")["state"] == "ready", 30)
+      and sorted(v["album"] for k, v in drafts().items() if k not in before) == ["Elsewhere", "Tones LP"], [(v["album"], v["state"], len(v["tracks"])) for k, v in drafts().items() if k not in before])
+check("…the stop reason kept", get(f"/api/drafts/{did}")["extra"].get("stopped") in ("4 s of silence", None) and any(v["extra"].get("stopped") == "4 s of silence" for k, v in drafts().items() if k not in before))
+check("Cut again on a draft that is fine: refused", j("POST", f"/api/drafts/{did}/recut")[0] == 400)
+
 _, _, h = j("POST", "/api/setup", {"name": "Admin", "password": "admin-pass-1"})
 admin = h.get("set-cookie").split(";")[0]
 for n, role in [("Uma", "user"), ("Leo", "listener")]:

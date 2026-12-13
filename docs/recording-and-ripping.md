@@ -65,6 +65,11 @@ Tracks of different albums become separate drafts. A recording nobody could name
 "Recording 26 Nov". The first and last track are often cut off; they're marked *incomplete*
 and left out unless you tick them.
 
+If the cut fails (for example, the disk is too full for the track files), the draft shows
+**Needs a look** with the reason. The recording itself is kept whole. Make room and press
+**Cut again**: it is cut the same way, with the source's reports, or edit it by hand in the
+editor. The tracks need about as much room as the part of the recording they cover.
+
 ### The recording editor
 
 A recording's draft has an editor with the whole recording's waveform and the tracks on it:

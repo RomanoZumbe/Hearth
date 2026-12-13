@@ -4,6 +4,18 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.7] – 2026-12-13
+
+The first published release candidate since rc.1: it also contains rc.2 to rc.6 below (phones
+playing on their own and offline, Settings in groups, Spotify Connect devices in daily use,
+sound card buffers on busy Raspberry Pis, everyone's own Spotify history, the recording
+editor's markers, the MCP and Mixes plugins). New in rc.7: cutting a recording needs room only
+for its tracks; a cut that fails anyway keeps the recording whole and leaves nothing
+half-made, and **Cut again** in Review cuts it the same way once there is room.
+
+### Library and history
+- Recordings: cutting needs room for the parts only; a failed cut leaves nothing half-made; Cut again (89b1bfb)
+
 ## [0.9.0-rc.6] – 2026-12-12
 
 Spotify plays show up in the history again for whoever they belong to: with accounts, plays
