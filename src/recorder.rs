@@ -699,82 +699,82 @@ fn finish(c: &Ctx, draft: i64, session: &Path, mut parts: Vec<Part>, rate: u32, 
     // in the first draft, to be cut again)
     let mut made: Vec<i64> = Vec::new();
     let r = (|| -> Result<()> {
-    for (gi, (_, g)) in groups.iter().enumerate().rev() {
-        let id = if gi == 0 {
-            draft
-        } else {
-            let id = lib.create_draft(&NewDraft { kind: "recording".into(), source: draft0.source.clone(), state: "recording".into(), owner: draft0.owner, ..Default::default() })?;
-            made.push(id);
-            id
-        };
-        let dir = drafts::draft_dir(id);
-        std::fs::create_dir_all(&dir)?;
-        // this album's own session: the span of its parts (the whole recording for one album)
-        let (base, own) = if n == 1 {
-            (0, session.to_path_buf())
-        } else {
-            let (s, e) = (g.first().unwrap().s, g.last().unwrap().e);
-            let tmp = if gi == 0 { "session-album.flac" } else { "session.flac" };
-            drafts::cut(session, &[(s, e)], &dir, &[tmp.to_string()])?;
-            if gi == 0 {
-                std::fs::rename(dir.join(tmp), dir.join("session.flac"))?;
+        for (gi, (_, g)) in groups.iter().enumerate().rev() {
+            let id = if gi == 0 {
+                draft
+            } else {
+                let id = lib.create_draft(&NewDraft { kind: "recording".into(), source: draft0.source.clone(), state: "recording".into(), owner: draft0.owner, ..Default::default() })?;
+                made.push(id);
+                id
+            };
+            let dir = drafts::draft_dir(id);
+            std::fs::create_dir_all(&dir)?;
+            // this album's own session: the span of its parts (the whole recording for one album)
+            let (base, own) = if n == 1 {
+                (0, session.to_path_buf())
+            } else {
+                let (s, e) = (g.first().unwrap().s, g.last().unwrap().e);
+                let tmp = if gi == 0 { "session-album.flac" } else { "session.flac" };
+                drafts::cut(session, &[(s, e)], &dir, &[tmp.to_string()])?;
+                if gi == 0 {
+                    std::fs::rename(dir.join(tmp), dir.join("session.flac"))?;
+                }
+                (s, dir.join("session.flac"))
+            };
+            let ranges: Vec<(u64, u64)> = g.iter().map(|p| (p.s - base, p.e - base)).collect();
+            let names: Vec<String> = (1..=g.len()).map(|i| format!("{i:03}.flac")).collect();
+            let samples = drafts::cut(&own, &ranges, &dir, &names)?;
+            let (_, ch, bits, _, _) = hearth_core::flacfile::read_streaminfo(&own)?;
+            for (i, p) in g.iter().enumerate() {
+                lib.add_draft_track(
+                    id,
+                    &NewTrack {
+                        start_sample: Some(ranges[i].0 as i64),
+                        end_sample: Some(ranges[i].1 as i64),
+                        keep: Some(!p.incomplete),
+                        number: Some(i as i64 + 1),
+                        title: p.title.clone(),
+                        artist: p.artist.clone(),
+                        file: names[i].clone(),
+                        rate: rate as i64,
+                        channels: ch as i64,
+                        bits: bits as i64,
+                        samples: samples[i] as i64,
+                        incomplete: p.incomplete,
+                        mb_recording: p.mb_recording.clone(),
+                        ..Default::default()
+                    },
+                )?;
             }
-            (s, dir.join("session.flac"))
-        };
-        let ranges: Vec<(u64, u64)> = g.iter().map(|p| (p.s - base, p.e - base)).collect();
-        let names: Vec<String> = (1..=g.len()).map(|i| format!("{i:03}.flac")).collect();
-        let samples = drafts::cut(&own, &ranges, &dir, &names)?;
-        let (_, ch, bits, _, _) = hearth_core::flacfile::read_streaminfo(&own)?;
-        for (i, p) in g.iter().enumerate() {
-            lib.add_draft_track(
-                id,
-                &NewTrack {
-                    start_sample: Some(ranges[i].0 as i64),
-                    end_sample: Some(ranges[i].1 as i64),
-                    keep: Some(!p.incomplete),
-                    number: Some(i as i64 + 1),
-                    title: p.title.clone(),
-                    artist: p.artist.clone(),
-                    file: names[i].clone(),
-                    rate: rate as i64,
-                    channels: ch as i64,
-                    bits: bits as i64,
-                    samples: samples[i] as i64,
-                    incomplete: p.incomplete,
-                    mb_recording: p.mb_recording.clone(),
-                    ..Default::default()
-                },
-            )?;
-        }
-        // album, artist, cover
-        let album = g.iter().map(|p| p.album.trim()).find(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Recording {today}"));
-        let artists: Vec<&str> = g.iter().map(|p| p.artist.trim()).filter(|a| !a.is_empty()).collect();
-        let album_artist = match artists.first() {
-            Some(a) if artists.iter().all(|x| x == a) => a.to_string(),
-            _ => String::new(),
-        };
-        let release = g.iter().find_map(|p| p.release.clone());
-        lib.set_draft_album(id, &album, &album_artist, release.as_deref())?;
-        if let Some((data, _)) = g.iter().find_map(|p| p.art.clone()) {
-            let _ = drafts::set_cover(lib, id, &data);
-        } else if let Some(rel) = &release {
-            let caa = std::env::var("HEARTH_COVER_CAA").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://coverartarchive.org".into());
-            if let Ok((data, _)) = crate::covers::fetch_image(&format!("{}/release/{rel}/front-500", caa.trim_end_matches('/')), crate::library::covers::MAX_COVER) {
+            // album, artist, cover
+            let album = g.iter().map(|p| p.album.trim()).find(|a| !a.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Recording {today}"));
+            let artists: Vec<&str> = g.iter().map(|p| p.artist.trim()).filter(|a| !a.is_empty()).collect();
+            let album_artist = match artists.first() {
+                Some(a) if artists.iter().all(|x| x == a) => a.to_string(),
+                _ => String::new(),
+            };
+            let release = g.iter().find_map(|p| p.release.clone());
+            lib.set_draft_album(id, &album, &album_artist, release.as_deref())?;
+            if let Some((data, _)) = g.iter().find_map(|p| p.art.clone()) {
                 let _ = drafts::set_cover(lib, id, &data);
+            } else if let Some(rel) = &release {
+                let caa = std::env::var("HEARTH_COVER_CAA").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://coverartarchive.org".into());
+                if let Ok((data, _)) = crate::covers::fetch_image(&format!("{}/release/{rel}/front-500", caa.trim_end_matches('/')), crate::library::covers::MAX_COVER) {
+                    let _ = drafts::set_cover(lib, id, &data);
+                }
             }
+            // year and genre from MusicBrainz (the release AcoustID found, else artist and album)
+            if !album.starts_with("Recording ") {
+                crate::genres::fill_draft(lib, id);
+            }
+            let mut extra = json!({ "session": "session.flac", "stopped": reason, "cut_by": if g.iter().any(|p| !p.title.is_empty()) { "names" } else { "silence" } });
+            for (k, v) in from.as_object().into_iter().flatten() {
+                extra[k] = v.clone();
+            }
+            lib.set_draft_extra(id, &extra)?;
+            lib.set_draft_state(id, "ready", None)?;
         }
-        // year and genre from MusicBrainz (the release AcoustID found, else artist and album)
-        if !album.starts_with("Recording ") {
-            crate::genres::fill_draft(lib, id);
-        }
-        let mut extra = json!({ "session": "session.flac", "stopped": reason, "cut_by": if g.iter().any(|p| !p.title.is_empty()) { "names" } else { "silence" } });
-        for (k, v) in from.as_object().into_iter().flatten() {
-            extra[k] = v.clone();
-        }
-        lib.set_draft_extra(id, &extra)?;
-        lib.set_draft_state(id, "ready", None)?;
-    }
-    Ok(())
+        Ok(())
     })();
     if let Err(e) = r {
         for id in made {

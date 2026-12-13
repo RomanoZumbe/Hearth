@@ -571,7 +571,15 @@ fn write_tags(path: &Path, d: &Draft, p: &Plan, t: &crate::library::drafts::Draf
 pub fn import(lib: &Library, settings: &Settings, id: i64, conflict: Option<Conflict>, by: Option<(i64, String)>) -> Result<Imported, ImportError> {
     let d = lib.draft(id)?.ok_or_else(|| anyhow!("no such draft"))?;
     if matches!(d.state.as_str(), "recording" | "ripping" | "cutting") {
-        return Err(anyhow!("this draft is still being {}", match d.state.as_str() { "ripping" => "ripped", "cutting" => "cut", _ => "recorded" }).into());
+        return Err(anyhow!(
+            "this draft is still being {}",
+            match d.state.as_str() {
+                "ripping" => "ripped",
+                "cutting" => "cut",
+                _ => "recorded",
+            }
+        )
+        .into());
     }
     let s = import_settings(settings);
     let mut p = plan(lib, &s, &d)?;
