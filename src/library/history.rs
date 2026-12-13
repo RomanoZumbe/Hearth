@@ -111,10 +111,7 @@ impl Library {
     /// Give a source's entries that belong to no one (the household's) to a person: Spotify's
     /// past plays when its account gets an owner. Returns how many.
     pub fn heard_assign(&self, source: &str, user_id: i64, user_name: &str) -> Result<usize> {
-        Ok(self.conn.lock().execute(
-            "UPDATE plays SET user_id = ?2, user_name = ?3 WHERE kind = 'input' AND source = ?1 AND user_id IS NULL",
-            params![source, user_id, user_name],
-        )?)
+        Ok(self.conn.lock().execute("UPDATE plays SET user_id = ?2, user_name = ?3 WHERE kind = 'input' AND source = ?1 AND user_id IS NULL", params![source, user_id, user_name])?)
     }
 
     /// The input's open entry was a wrong guess.
@@ -215,7 +212,25 @@ mod tests {
     }
 
     fn start(l: &Library, input: &str, title: &str, at: i64) {
-        l.heard_start(&Started { input_id: input, input_name: "In", zones: "Z", title, artist: "A", album: "B", source: "test", player: None, mbid: None, medium: None, at, user_id: None, user_name: None, along: None, zone_id: None, outputs: None }).unwrap();
+        l.heard_start(&Started {
+            input_id: input,
+            input_name: "In",
+            zones: "Z",
+            title,
+            artist: "A",
+            album: "B",
+            source: "test",
+            player: None,
+            mbid: None,
+            medium: None,
+            at,
+            user_id: None,
+            user_name: None,
+            along: None,
+            zone_id: None,
+            outputs: None,
+        })
+        .unwrap();
     }
 
     #[test]
@@ -225,12 +240,48 @@ mod tests {
             let f = crate::library::plays::PlayFilter { user: Some(u), ..Default::default() };
             l.plays(&f, 50).unwrap().into_iter().map(|p| p.title).collect::<Vec<_>>()
         };
-        l.heard_start(&Started { input_id: "spotify:a", input_name: "S", zones: "Z", title: "owned", artist: "A", album: "B", source: "spotify", player: None, mbid: None, medium: None, at: 1_000, user_id: Some(7), user_name: Some("Ann"), along: Some(",9,".into()), zone_id: Some("z1"), outputs: Some(r#"[{"id":"o1","name":"Esszimmer"}]"#.into()) }).unwrap();
+        l.heard_start(&Started {
+            input_id: "spotify:a",
+            input_name: "S",
+            zones: "Z",
+            title: "owned",
+            artist: "A",
+            album: "B",
+            source: "spotify",
+            player: None,
+            mbid: None,
+            medium: None,
+            at: 1_000,
+            user_id: Some(7),
+            user_name: Some("Ann"),
+            along: Some(",9,".into()),
+            zone_id: Some("z1"),
+            outputs: Some(r#"[{"id":"o1","name":"Esszimmer"}]"#.into()),
+        })
+        .unwrap();
         assert_eq!(mine(&l, 7), vec!["owned"], "who started the input");
         assert_eq!(mine(&l, 9), vec!["owned"], "who listened along");
         let on = |o: &str| l.plays(&crate::library::plays::PlayFilter { outputs: Some(vec![o.into()]), ..Default::default() }, 50).unwrap().len();
         assert_eq!((on("o1"), on("o2")), (1, 0), "the zone filter finds it by its speakers");
-        l.heard_start(&Started { input_id: "spotify:a", input_name: "S", zones: "Z", title: "nobody's", artist: "A", album: "B", source: "spotify", player: None, mbid: None, medium: None, at: 2_000, user_id: None, user_name: None, along: None, zone_id: None, outputs: None }).unwrap();
+        l.heard_start(&Started {
+            input_id: "spotify:a",
+            input_name: "S",
+            zones: "Z",
+            title: "nobody's",
+            artist: "A",
+            album: "B",
+            source: "spotify",
+            player: None,
+            mbid: None,
+            medium: None,
+            at: 2_000,
+            user_id: None,
+            user_name: None,
+            along: None,
+            zone_id: None,
+            outputs: None,
+        })
+        .unwrap();
         start(&l, "pc", "other source", 3_000);
         assert_eq!(mine(&l, 7), vec!["owned"], "no one's entries aren't in anyone's Me");
         assert_eq!(l.heard_assign("spotify", 7, "Ann").unwrap(), 1, "only the source's unowned entries");

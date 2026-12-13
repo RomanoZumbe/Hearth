@@ -827,7 +827,15 @@ impl ZoneManager {
                 user_name: item.and_then(|q| q.added_by_name.clone()),
                 along: crate::sessions::info(id).map(|s| s.members.iter().map(|m| m.id).filter(|m| Some(*m) != user_id).collect()).unwrap_or_default(),
                 zone_id: Some(id.clone()),
-                outputs: serde_json::Value::Array(st.outputs.iter().map(|o| { let i = o.info(); serde_json::json!({ "id": i.id, "name": i.name, "kind": i.kind }) }).collect()),
+                outputs: serde_json::Value::Array(
+                    st.outputs
+                        .iter()
+                        .map(|o| {
+                            let i = o.info();
+                            serde_json::json!({ "id": i.id, "name": i.name, "kind": i.kind })
+                        })
+                        .collect(),
+                ),
             };
         }
         InputListener::default()
