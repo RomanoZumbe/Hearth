@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.9] – 2026-12-14
+
+Spotify tracks are handled like your own: on every Spotify page and in search each row has
+the heart, Add to playlist, Track details, Play next, Add to queue and a check box. Hearth's
+playlists and favourites take Spotify tracks next to your own, and saving a queue keeps them.
+
+### Streaming and Spotify
+- Spotify tracks like your own: heart, playlists, details, selection, on every Spotify page (bf974b5)
+
 ## [0.9.0-rc.8] – 2026-12-14
 
 Two new ways to get music in. The **browser extension** for Chromium and Firefox plays a tab's
