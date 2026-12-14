@@ -250,6 +250,8 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | PUT | `/api/spotify/options` | Partial update of `{volume_follows, allow_recording, listener}`; `listener` (a user id or null) is whose history Spotify's plays go into, and setting it gives them the earlier unowned ones |
 | GET (WebSocket) | `/api/spotify/devices/{id}/socket?key=` | a device's player page (its secret key only) |
 | GET | `/api/spotify/library`, `/api/spotify/playlists/{id}` | the account's saved albums and playlists |
+| GET | `/api/spotify/saved` | the Spotify account's library as Hearth mirrors it: `albums` (with `added_at`), `artists`, `playlists`, and the sync `state` (`synced_at`, `syncing`, `error`, counts); empty without a connected account |
+| POST | `/api/spotify/sync` | read the Spotify library again now (Sync now) |
 | GET | `/api/spotify/check` | Check access (admins): every Web API call the library needs, tried read-only (`checks`: name, path, ok, result), the granted scopes and those still `missing_scopes` (also in GET `/api/spotify`; log in again for them) |
 | POST | `/api/zones/{id}/spotify/play`, `/api/zones/{id}/spotify/transfer` | play Spotify items on a zone's Spotify device / move Spotify playback there |
 

@@ -14,7 +14,11 @@ tags in your files and never changes them unless you ask it to
 - **Sort** by artist, title, year or recently added.
 - Hover over a cover and press the **play button** to play the album in the current zone.
 - Streaming albums you added to your library ([streaming](streaming-and-radio.md)) appear
-  here too, with a small badge.
+  here too, with a small badge. So do the albums you saved in **Spotify**, once your Spotify
+  account is connected ([Spotify in your library](streaming-and-radio.md#spotify-in-your-library)).
+- **Source:** All · Mine · Spotify at the top right shows everything, only your own music or
+  only Spotify's. Albums, Artists and Playlists each remember their choice. It's there as soon as
+  a service is connected.
 
 ### For you
 
@@ -74,7 +78,10 @@ Shift-click selects a range, and **Select all** takes them all. The selection ba
 
 ## Artists
 
-**Artists** lists everyone in the library, alphabetically, with their pictures.
+**Artists** lists everyone in the library, alphabetically, with their pictures, and the artists
+you follow on Spotify, marked. An artist you have and follow is one entry: it counts for both
+Mine and Spotify in the source filter, and its page shows your saved Spotify albums of theirs
+under **On Spotify**, with a link to all their releases.
 
 ![An artist page](images/artist.png)
 
@@ -100,6 +107,8 @@ Online information is fetched only when you open the panel, and is cached. Switc
 ![Playlists](images/playlists.png)
 
 **Playlists** lists your playlists and your **favourite tracks** (the heart on a track row).
+Your Spotify playlists (your own and those you follow) appear next to them, marked; the source
+filter shows either kind alone.
 
 - **New playlist** at the top right, or **Add to playlist** on any album, track or
   selection.

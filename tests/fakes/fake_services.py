@@ -44,6 +44,28 @@ S_TRACKS = [{"id": "t1", "name": "New Born", "track_number": 1, "disc_number": 1
 S_PLAYLIST = {"id": "p1", "name": "Road Trip", "owner": {"display_name": "Test Listener"}, "items": {"total": 2},
               "images": [{"url": "https://i.example/road", "width": 300}]}
 
+# The account's library (Spotify library plan): served two to a page, so paging is exercised.
+# A followed "Test Band" is also an artist of the test music (one entry with both sources).
+S_SAVED = [
+    {"added_at": "2026-12-01T10:00:00Z", "album": S_ALBUM},
+    {"added_at": "2026-11-20T10:00:00Z", "album": {"id": "okc", "name": "OK Computer", "album_type": "album", "release_date": "1997-05-21", "total_tracks": 12,
+                                                    "artists": [{"id": "rh", "name": "Radiohead"}], "images": [{"url": "https://i.example/okc", "width": 640}]}},
+    {"added_at": "2026-12-10T10:00:00Z", "album": {"id": "tbl", "name": "Live in Spotify", "album_type": "album", "release_date": "2024", "total_tracks": 9,
+                                                    "artists": [{"id": "tb", "name": "Test Band"}], "images": []}},
+]
+S_FOLLOWED = [{"id": "m", "name": "Muse", "images": []}, {"id": "rh", "name": "Radiohead", "images": [{"url": "https://i.example/rh", "width": 300}]},
+              {"id": "tb", "name": "Test Band", "images": []}]
+S_PLAYLISTS = [S_PLAYLIST, {"id": "p2", "name": "Chill", "owner": {"display_name": "Spotify Friend"}, "items": {"total": 40}, "images": []},
+               {"id": "p3", "name": "Morning", "owner": {"display_name": "Test Listener"}, "tracks": {"total": 7}, "images": []}]
+# POST /spotify/control {"library": {"albums": n}} keeps only the first n saved albums (a sync then drops the rest)
+LIB = {"albums": len(S_SAVED)}
+
+def page(items, q, base):
+    """Offset paging two at a time, with an absolute `next` like Spotify's."""
+    off = int(q.get("offset", ["0"])[0])
+    nxt = f"{base}?offset={off + 2}&limit=2" if off + 2 < len(items) else None
+    return {"items": items[off:off + 2], "next": nxt, "total": len(items)}
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -61,6 +83,8 @@ class H(BaseHTTPRequestHandler):
                 SP["access"].clear()
             if c.get("revoke"):
                 SP["refresh"] = None
+            if "library" in c:
+                LIB.update(c["library"])
             return self.send_json({"grants": SP["grants"]})
         if self.path == "/spotify/accounts/api/token":
             f = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
@@ -174,18 +198,23 @@ class H(BaseHTTPRequestHandler):
             if path == "/artists/m/albums":
                 return self.send_json({"items": [S_ALBUM], "next": None})
             # the account's library (Spotify Connect plan, phase 5)
+            base = f"http://{self.headers.get('host')}/spotify/v1"
             if path == "/me/playlists":
-                return self.send_json({"items": [S_PLAYLIST], "next": None})
+                return self.send_json(page(S_PLAYLISTS, q, f"{base}/me/playlists"))
             if path == "/playlists/p1":
                 return self.send_json(S_PLAYLIST)
             if path == "/playlists/p1/tracks":  # refused to developer apps since 2026, like Spotify
                 return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
             if path == "/me/albums":
-                return self.send_json({"items": [{"album": S_ALBUM}], "next": None})
+                return self.send_json(page(S_SAVED[:LIB["albums"]], q, f"{base}/me/albums"))
             # what Settings → Spotify → Check access tries (Spotify library plan, phase 0); Liked
             # Songs answer 403 like an endpoint a developer app may not use
-            if path == "/me/following":
-                return self.send_json({"artists": {"items": [{"id": "m", "name": "Muse", "images": []}], "next": None}})
+            if path == "/me/following":  # cursor paging
+                after = q.get("after", [None])[0]
+                i = 0 if after is None else next(n for n, a in enumerate(S_FOLLOWED) if a["id"] == after) + 1
+                chunk = S_FOLLOWED[i:i + 2]
+                nxt = f"{base}/me/following?type=artist&limit=2&after={chunk[-1]['id']}" if i + 2 < len(S_FOLLOWED) else None
+                return self.send_json({"artists": {"items": chunk, "next": nxt, "cursors": {"after": chunk[-1]["id"] if nxt else None}}})
             if path == "/me/tracks":
                 return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
             if path in ("/me/player", "/me/player/queue"):

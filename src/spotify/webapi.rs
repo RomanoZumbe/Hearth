@@ -95,7 +95,7 @@ fn artists(v: &Value) -> String {
     v["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ")
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Playlist {
     pub id: String,
     pub name: String,
@@ -168,6 +168,64 @@ pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track
         next = v["next"].as_str().map(str::to_string).filter(|_| tracks.len() < 300);
     }
     Ok((info, tracks))
+}
+
+/// How many items of one kind a sync takes at most (Spotify's pages are 50).
+const MIRROR_MAX: usize = 5000;
+
+fn playlist_from(p: &Value) -> Playlist {
+    Playlist {
+        id: p["id"].as_str().unwrap_or_default().to_string(),
+        name: p["name"].as_str().unwrap_or_default().to_string(),
+        owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_string(),
+        tracks: p["tracks"]["total"].as_u64().or(p["items"]["total"].as_u64()).unwrap_or(0),
+        cover: image(&p["images"]),
+    }
+}
+
+/// All the account's saved albums, newest first, each with Spotify's `added_at`.
+pub fn saved_albums_all(account: &Arc<Account>) -> Result<Vec<(crate::services::SAlbum, Value)>> {
+    let mut out = Vec::new();
+    let mut next = Some("/me/albums?limit=50&market=from_token".to_string());
+    while let Some(url) = next.take() {
+        let v = request(account, "GET", &url, None)?.unwrap_or_default();
+        for it in v["items"].as_array().into_iter().flatten() {
+            if it["album"]["id"].is_string() {
+                out.push((crate::services::spotify::album_from(&it["album"]), it["added_at"].clone()));
+            }
+        }
+        next = v["next"].as_str().map(str::to_string).filter(|_| out.len() < MIRROR_MAX);
+    }
+    Ok(out)
+}
+
+/// All artists the account follows (cursor paging), by name.
+pub fn followed_artists(account: &Arc<Account>) -> Result<Vec<crate::services::SArtist>> {
+    let mut out = Vec::new();
+    let mut next = Some("/me/following?type=artist&limit=50".to_string());
+    while let Some(url) = next.take() {
+        let v = request(account, "GET", &url, None)?.unwrap_or_default();
+        let page = &v["artists"];
+        for a in page["items"].as_array().into_iter().flatten() {
+            if let Some(id) = a["id"].as_str() {
+                out.push(crate::services::SArtist { service: "spotify".into(), id: id.to_string(), name: a["name"].as_str().unwrap_or_default().to_string(), image: image(&a["images"]) });
+            }
+        }
+        next = page["next"].as_str().map(str::to_string).filter(|_| out.len() < MIRROR_MAX);
+    }
+    Ok(out)
+}
+
+/// All the account's playlists (its own and those it follows), in Spotify's order.
+pub fn playlists_all(account: &Arc<Account>) -> Result<Vec<Playlist>> {
+    let mut out = Vec::new();
+    let mut next = Some("/me/playlists?limit=50".to_string());
+    while let Some(url) = next.take() {
+        let v = request(account, "GET", &url, None)?.unwrap_or_default();
+        out.extend(v["items"].as_array().into_iter().flatten().filter(|p| p["id"].is_string()).map(playlist_from));
+        next = v["next"].as_str().map(str::to_string).filter(|_| out.len() < MIRROR_MAX);
+    }
+    Ok(out)
 }
 
 /// The account's saved albums (up to 200), like catalog albums.
@@ -259,7 +317,6 @@ pub fn check(account: &Account) -> Vec<Probe> {
         run("playlist tracks (older path)", format!("/playlists/{id}/tracks?limit=1"));
     }
     run("search", "/search?q=beatles&type=album&limit=1".into());
-    drop(run);
     // Saving and following, tried on what is saved and followed already, so nothing changes:
     // the old paths and the library path of 2026.
     let artist = artists.as_ref().and_then(|v| v["artists"]["items"][0]["id"].as_str()).map(str::to_string);

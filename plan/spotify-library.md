@@ -1,6 +1,7 @@
 # Plan: Spotify in the library, played from Hearth's queue
 
-Status: phase 0 done (2026-12-14, checked with your account); phase 1 next.
+Status: phase 0 done (2026-12-14, checked with your account); phase 1 built and tested (2026-12-14),
+waiting for your check on the server.
 
 **Phase 0 result (Check access, your account, 2026-12-14):**
 - Allowed:

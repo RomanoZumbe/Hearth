@@ -5,6 +5,8 @@
 //! - [`devices`]: one Spotify Connect device per chosen speaker, each a hidden browser running
 //!   Spotify's Web Playback SDK, its sound captured into a protected live input.
 //! - [`playback`]: what a device plays, its zone following it, controls and volume.
+//! - [`library`]: the account's saved albums, followed artists and playlists, mirrored for the
+//!   library pages.
 //! - [`webapi`]: Spotify's Web API for starting playback from Hearth, the library, shuffle
 //!   and repeat.
 //! - [`web`]: the HTTP routes for Settings → Streaming and radio → Spotify, the login and the player
@@ -14,6 +16,7 @@
 
 pub mod account;
 pub mod devices;
+pub mod library;
 pub mod playback;
 pub mod web;
 pub mod webapi;

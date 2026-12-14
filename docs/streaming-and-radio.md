@@ -83,6 +83,27 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
 - The card shows each device's state: starting, in the Spotify app, or what went wrong (for
   example "Premium is needed"). A browser that stops is started again.
 
+### Spotify in your library
+
+Once your account is connected, Hearth shows your Spotify library in its own:
+
+- your **saved albums** under Albums;
+- the **artists you follow** under Artists;
+- your **playlists** (your own and followed ones) under Playlists.
+
+Each of them carries the Spotify mark, and the **source filter** (All · Mine · Spotify) on each
+page shows them alone or hides them.
+
+- **When Hearth looks:** right after you log in, every 30 minutes, and on **Sync now**
+  (Settings → Streaming and radio → Spotify). The card shows how many it found and when it last
+  looked.
+- **Spotify decides what's in it.** Hearth only reads: what you save or follow in the Spotify
+  app shows up with the next sync, and what you remove there disappears. Albums you linked by
+  hand stay where they are.
+- **Disconnecting** the account empties it.
+- **Playing:** a saved album or playlist plays like any Spotify album today, on the zone's
+  Spotify device.
+
 ### Spotify in Hearth
 
 - **Now Playing and the player bar** show the Spotify track like a library one (title, artist,

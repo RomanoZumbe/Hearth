@@ -189,7 +189,7 @@ c, r = call("POST", f"/api/zones/{other['id']}/spotify/play", {"kind": "album", 
 check("a zone without a Spotify device: says how to add one", c == 409 and "Spotify device" in (r or {}).get("error", ""), (c, r))
 c, lib = call("GET", "/api/spotify/library")
 check("the account's library: playlists and saved albums",
-      c == 200 and [p["name"] for p in lib["playlists"]] == ["Road Trip"] and lib["playlists"][0]["tracks"] == 2 and [a["title"] for a in lib["albums"]] == ["Origin of Symmetry"], (c, lib))
+      c == 200 and [p["name"] for p in lib["playlists"]] == ["Road Trip", "Chill", "Morning"] and lib["playlists"][0]["tracks"] == 2 and [a["title"] for a in lib["albums"]] == ["Origin of Symmetry", "OK Computer", "Live in Spotify"], (c, lib))
 c, pl = call("GET", "/api/spotify/playlists/p1")
 check("…a playlist with its tracks (missing ones left out)", c == 200 and pl["playlist"]["name"] == "Road Trip" and [t["title"] for t in pl["tracks"]] == ["New Born", "Bliss"], (c, pl))
 c, r = call("POST", f"/api/zones/{zid}/spotify/play", {"kind": "playlist", "id": "p1"})

@@ -100,6 +100,9 @@ pub enum Event {
     /// The Spotify account or a Spotify device changed (started, ready, stopped, failed):
     /// clients read `/api/spotify`.
     SpotifyChanged,
+    /// The mirror of the Spotify account's library changed or is syncing: the library pages
+    /// read `/api/spotify/saved` again.
+    SpotifyLibraryChanged,
     /// A plugin was installed, removed, switched on or off, or its settings changed: web apps
     /// load `/api/plugins/active` again.
     PluginsChanged,

@@ -79,6 +79,16 @@ CREATE TABLE IF NOT EXISTS linked_artists (
     added_at   INTEGER NOT NULL,
     PRIMARY KEY (service, service_id)
 );
+-- The Spotify account's own library, mirrored (Spotify library plan): saved albums, followed
+-- artists, playlists. Replaced kind by kind on every sync; read-only.
+CREATE TABLE IF NOT EXISTS spotify_library (
+    kind       TEXT NOT NULL,         -- album, artist, playlist
+    spotify_id TEXT NOT NULL,
+    data       TEXT NOT NULL,         -- JSON (services::SAlbum / SArtist / webapi::Playlist)
+    added_at   INTEGER NOT NULL,      -- when it was saved in Spotify (s; 0: unknown)
+    position   INTEGER NOT NULL,      -- Spotify's order
+    PRIMARY KEY (kind, spotify_id)
+);
 CREATE TABLE IF NOT EXISTS radio_stations (
     uuid     TEXT PRIMARY KEY,
     data     TEXT NOT NULL,           -- JSON (services::radio::Station)
@@ -556,6 +566,42 @@ impl Library {
         )
         .optional()?
         .unwrap_or(false))
+    }
+
+    // ---------- the Spotify account's library (mirror) ----------
+
+    /// Replaces the mirrored items of one kind: (spotify id, JSON, added at (s), position).
+    pub fn spotify_library_replace(&self, kind: &str, items: &[(String, String, i64)]) -> Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM spotify_library WHERE kind = ?1", params![kind])?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO spotify_library(kind, spotify_id, data, added_at, position) VALUES (?1,?2,?3,?4,?5)")?;
+            for (i, (id, data, added)) in items.iter().enumerate() {
+                st.execute(params![kind, id, data, added, i as i64])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The mirrored items of one kind in Spotify's order, each JSON with `added_at` (s).
+    pub fn spotify_library(&self, kind: &str) -> Result<Vec<serde_json::Value>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT data, added_at FROM spotify_library WHERE kind = ?1 ORDER BY position")?;
+        let rows = st.query_map(params![kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows
+            .filter_map(|r| r.ok())
+            .filter_map(|(d, added)| {
+                let mut v: serde_json::Value = serde_json::from_str(&d).ok()?;
+                v["added_at"] = added.into();
+                Some(v)
+            })
+            .collect())
+    }
+
+    pub fn spotify_library_clear(&self) -> Result<usize> {
+        Ok(self.conn.lock().execute("DELETE FROM spotify_library", [])?)
     }
 
     // ---------- linked streaming items & radio favourites ----------
