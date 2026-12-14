@@ -204,7 +204,7 @@ try {
   await click(page, item.x, item.y);
   const input = await wait(async () => (await req("/api/inputs", { cookie: admin })).body.find((i) => i.kind === "browser"));
   check("the browser's input appears under its name", input?.name === name, input);
-  const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n0 && s?.bytes > 200000 ? s : null; }, 15000);
+  const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n0 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   let diag = null;
   if (!st) { await sleep(5500); diag = await evaluate(opt, "browser.runtime.sendMessage({ type: 'popup-state' }).then((s) => ({ session: s.session, error: s.error }))").catch(String); }
   check("the video's sound reaches the speaker", st, { streams: fake().streams.slice(-1), diag, out: ffOut.split("\n").filter((l) => /HEARTH|rror/.test(l)).slice(-25) });
@@ -226,7 +226,7 @@ try {
   const r = await evaluate(opt, `browser.runtime.sendMessage({ type: "start", zone: ${JSON.stringify(zone.id)}, tabId: ${tabId} })`);
   check("the popup's Play starts it", r?.ok, r);
   const n1 = fake().streams.length;
-  const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.bytes > 200000 ? s : null; }, 15000);
+  const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("…and the sound arrives again", st2 && 0.2 * FS < st2.peak && st2.peak < 0.28 * FS, st2 && st2.peak / FS);
   await evaluate(opt, "browser.runtime.sendMessage({ type: 'stop' })");
   check("Stop ends it", await wait(async () => !(await req("/api/inputs", { cookie: admin })).body.some((i) => i.kind === "browser")));

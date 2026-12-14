@@ -4,6 +4,16 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.10] – 2026-12-14
+
+No more dropouts with Spotify and other live sources on Sonos: they arrive as they happen, so
+Hearth couldn't send them ahead like files, and the speaker played right at the edge. Network
+speakers now get a head start of up to 4 s, which their buffer holds; live sources start that
+much later there.
+
+### Speakers and sync
+- Live sources on network speakers: a head start of silence, so Wi-Fi hiccups don't drop out (484d1c6)
+
 ## [0.9.0-rc.9] – 2026-12-14
 
 Spotify tracks are handled like your own: on every Spotify page and in search each row has
