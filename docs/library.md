@@ -107,8 +107,9 @@ Online information is fetched only when you open the panel, and is cached. Switc
 ![Playlists](images/playlists.png)
 
 **Playlists** lists your playlists and your **favourite tracks** (the heart on a track row).
-Your Spotify playlists (your own and those you follow) appear next to them, marked; the source
-filter shows either kind alone.
+Your Spotify playlists (your own and those you follow) and your Spotify **Liked Songs** appear
+next to them, marked; the source filter shows either kind alone. Playing them puts their tracks
+into Hearth's queue ([Spotify in Hearth's queue](streaming-and-radio.md#spotify-in-hearths-queue)).
 
 - **New playlist** at the top right, or **Add to playlist** on any album, track or
   selection.

@@ -89,10 +89,13 @@ Once your account is connected, Hearth shows your Spotify library in its own:
 
 - your **saved albums** under Albums;
 - the **artists you follow** under Artists;
-- your **playlists** (your own and followed ones) under Playlists.
+- your **playlists** (your own and followed ones) under Playlists;
+- your **Liked Songs** as a playlist of their own under Playlists.
 
 Each of them carries the Spotify mark, and the **source filter** (All · Mine · Spotify) on each
-page shows them alone or hides them.
+page shows them alone or hides them. **Search** shows what of your Spotify library matches
+("In your Spotify library") at once, before Spotify's catalogue answers, and has the source
+filter too.
 
 - **When Hearth looks:** right after you log in, every 30 minutes, and on **Sync now**
   (Settings → Streaming and radio → Spotify). The card shows how many it found and when it last
@@ -101,10 +104,32 @@ page shows them alone or hides them.
   app shows up with the next sync, and what you remove there disappears. Albums you linked by
   hand stay where they are.
 - **Disconnecting** the account empties it.
-- **Playing:** a saved album or playlist plays like any Spotify album today, on the zone's
-  Spotify device.
 
-### Spotify in Hearth
+### Spotify in Hearth's queue
+
+**Play**, **Play next** and **Add to queue** on a Spotify album, playlist, track or your Liked
+Songs put its tracks into the zone's queue, like your own music, marked with the Spotify mark.
+They mix freely with your own tracks: shuffle, Play next, party mode, Mixes and alarms work on
+them, and each counts in the history for whoever queued it.
+
+- **How it plays:** when a Spotify track's turn comes, a Spotify device plays it and the zone
+  plays that device's sound. The zone takes its own device if it has one, otherwise any ready
+  one (a device's sound can play in any zone), so one device is enough for every zone. Without
+  a ready Spotify device, Hearth says so instead of queuing.
+- **Gaps:** consecutive Spotify tracks follow each other without a gap (Hearth puts the next one
+  into Spotify's own queue shortly before the end). Between Spotify and your own music there is
+  a short gap.
+- **Pause, seek, skip** work as on your own tracks. After a pause the track starts again where
+  it was.
+- **One place at a time:** a Spotify account plays in one place at once. A zone that starts a
+  Spotify track stops the one another zone played (it pauses and says why), and when you start
+  Spotify somewhere else (the phone) the zone pauses too. A group plays to all its speakers.
+- **Delay:** like every live input, the sound reaches the speakers about a second after a
+  command (2–3 s on Sonos).
+- Spotify started from the Spotify app on one of Hearth's devices still works as below: the zone
+  plays it live and Spotify owns that queue, with Hearth's own queue kept behind it.
+
+### Spotify started from the Spotify app
 
 - **Now Playing and the player bar** show the Spotify track like a library one (title, artist,
   album, cover, position) with a green **Spotify** pill. The **queue** shows Spotify's upcoming
@@ -114,10 +139,8 @@ page shows them alone or hides them.
   slider moves the zone's volume and Hearth's volume moves the slider back, within each speaker's volume range.
   Switched off, the slider changes nothing. Either way the music reaches Hearth at full
   level. When Spotify takes over a zone, the zone's volume wins, so nothing starts loud.
-- **Playing from Hearth:** Play on a Spotify album, playlist or track starts it on the current
-  zone's Spotify device. **Your Spotify** (Playlists → Your Spotify) lists your playlists and
-  saved albums; **Move here** moves what Spotify plays elsewhere (your phone) to the current
-  zone. A zone without a device says how to add one.
+- **Move here** (Playlists → Your Spotify) moves what Spotify plays elsewhere (your phone) to
+  the current zone's device.
 
 ## Keys in Settings → Metadata and recognition
 

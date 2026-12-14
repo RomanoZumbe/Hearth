@@ -82,9 +82,9 @@ CREATE TABLE IF NOT EXISTS linked_artists (
 -- The Spotify account's own library, mirrored (Spotify library plan): saved albums, followed
 -- artists, playlists. Replaced kind by kind on every sync; read-only.
 CREATE TABLE IF NOT EXISTS spotify_library (
-    kind       TEXT NOT NULL,         -- album, artist, playlist
+    kind       TEXT NOT NULL,         -- album, artist, playlist, track (Liked Songs)
     spotify_id TEXT NOT NULL,
-    data       TEXT NOT NULL,         -- JSON (services::SAlbum / SArtist / webapi::Playlist)
+    data       TEXT NOT NULL,         -- JSON (services::SAlbum / SArtist / webapi::Playlist / QueueTrack)
     added_at   INTEGER NOT NULL,      -- when it was saved in Spotify (s; 0: unknown)
     position   INTEGER NOT NULL,      -- Spotify's order
     PRIMARY KEY (kind, spotify_id)

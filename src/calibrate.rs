@@ -137,6 +137,7 @@ pub fn start(zones: &ZoneManager, output_id: &str) -> Result<Signal> {
         added_by_name: None,
         added_at: None,
         stream_url: None,
+        uri: None,
     };
     zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     let deadline = Instant::now() + Duration::from_secs(4);

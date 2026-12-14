@@ -363,6 +363,10 @@ select.select {
 .src-pill .svc-mark { margin-right: 4px; }
 .src-pill.src-spotify { display: inline-flex; align-items: center; vertical-align: 0; }
 .src-filter button { display: inline-flex; align-items: center; gap: 5px; }
+.liked-art { display: grid; place-items: center; background: linear-gradient(135deg, #4b2fd6, #8fb8e8); color: #fff; }
+.liked-art svg { width: 42%; height: 42%; }
+.pl-icon.liked-art svg { width: 55%; height: 55%; }
+.sp-row { white-space: nowrap; }
 .src-pill { font-size: calc(10px * var(--font-scale)); font-weight: 800; letter-spacing: .4px; text-transform: uppercase; padding: 1px calc(6px * var(--space)); border-radius: var(--radius-pill); background: var(--bg-hover); color: var(--text-2); margin-left: 6px; vertical-align: 2px; }
 .card .add-fab {
   position: absolute; right: 56px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0;

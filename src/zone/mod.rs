@@ -55,6 +55,11 @@ pub struct QueueItem {
     pub added_by_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<i64>,
+    /// A streaming service's own track played through Hearth's queue (`spotify:track:…`, the
+    /// Spotify library plan): the zone has a Spotify device play it and plays that device's
+    /// sound. Kept across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uri: Option<String>,
 }
 
 /// A new, unique queue item id (time-seeded, so ids stay unique across restarts).
@@ -69,6 +74,11 @@ pub fn new_uid() -> u64 {
 impl QueueItem {
     pub fn is_live(&self) -> bool {
         self.stream_url.is_some()
+    }
+
+    /// A Spotify track Hearth's queue plays (through a Spotify device).
+    pub fn spotify_uri(&self) -> Option<&str> {
+        self.uri.as_deref().filter(|u| u.starts_with("spotify:track:"))
     }
 }
 
@@ -99,6 +109,7 @@ impl From<Track> for QueueItem {
             added_by: None,
             added_by_name: None,
             added_at: None,
+            uri: None,
         }
     }
 }
@@ -145,6 +156,17 @@ pub enum Cmd {
     /// live item being heard (another input, a radio station) is replaced instead. An empty
     /// queue just gets it.
     PlayNow(Vec<QueueItem>),
+    /// The streaming service finished this entry (its device stopped after the track): go on
+    /// to the next one (`crate::spotify::queue`).
+    ServiceEnded {
+        uid: u64,
+    },
+    /// The service's device went on to the next entry by itself (gapless): move the index on
+    /// without reopening the sound.
+    ServiceAdvanced {
+        from: u64,
+        to: u64,
+    },
     Remove(usize),
     /// Move the item at `from` to `to` (playback goes on; audio decoded ahead is redone if the
     /// next track changed).

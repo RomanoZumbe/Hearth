@@ -7,6 +7,7 @@
 //! - [`playback`]: what a device plays, its zone following it, controls and volume.
 //! - [`library`]: the account's saved albums, followed artists and playlists, mirrored for the
 //!   library pages.
+//! - [`queue`]: Spotify tracks in Hearth's queue, played through a device for a zone.
 //! - [`webapi`]: Spotify's Web API for starting playback from Hearth, the library, shuffle
 //!   and repeat.
 //! - [`web`]: the HTTP routes for Settings → Streaming and radio → Spotify, the login and the player
@@ -18,6 +19,7 @@ pub mod account;
 pub mod devices;
 pub mod library;
 pub mod playback;
+pub mod queue;
 pub mod web;
 pub mod webapi;
 

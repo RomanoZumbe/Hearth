@@ -128,6 +128,8 @@ READS = {
     "/api/users": ADMIN, "/api/users/{id}/sessions": ADMIN, "/api/devices": ADMIN, "/api/settings/access": ADMIN, "/api/permissions": ADMIN,
     "/api/zone-limits": ADMIN, "/api/homeassistant": ADMIN, "/api/library/folders": ADMIN, "/api/library/browse": ADMIN,
     "/api/updates": ADMIN, "/api/serial": ADMIN, "/api/plugins": ADMIN, "/api/changelog": ADMIN, "/api/links": ADMIN,
+    # Spotify's Check access tries saving and following on the account
+    "/api/spotify/check": ADMIN,
     # Review (recordings may be private): the import ability
     "/api/drafts": {r for r in EVERYONE if "import" in CAN[r]},
     # suggestions: reading and deciding need the metadata ability

@@ -420,6 +420,7 @@ async fn play(State(s): State<AppState>, axum::Extension(who): axum::Extension<W
             added_by: None,
             added_by_name: None,
             added_at: None,
+            uri: None,
         })
         .collect();
     if items.is_empty() {

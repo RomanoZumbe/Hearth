@@ -17,6 +17,12 @@ const until = async (cond, ms = 12000) => {
   try { return !!(await cond()); } catch { return false; }
 };
 check("the Spotify library is read after the login", await until(async () => (await api("/spotify/saved")).albums.length === 3));
+// a Spotify device (on the first speaker) to play the queue's Spotify tracks through
+await jsend("/spotify/devices", [{ output: "null-1", name: "Hearth – Kitchen" }], "PUT");
+check("a Spotify device, ready", await until(async () => (await api("/spotify")).devices[0]?.state === "ready"));
+// the current zone: one without a Spotify device of its own (Play goes into its queue)
+const zid = (await api("/zones")).find((z) => z.outputs.some((o) => o.id === "null-2")).id;
+w.localStorage.setItem("hearth.zone", zid);
 await import(`${WEB}/app.js`);
 await sleep(1200);
 const seg = () => [...$$(".src-filter button")].map((b) => b.textContent);
@@ -61,14 +67,40 @@ const pls = () => [...$$(".pl-card .pl-name")].map((p) => p.textContent);
 check("Playlists: Spotify's next to Hearth's, with the filter", pls().includes("Road Trip") && pls().includes("Chill") && pls().includes("Morning") && !!$(".src-filter"), pls());
 check("…marked", !!$('.pl-card[data-source="spotify"] .src-pill.src-spotify'));
 pick("spotify"); await sleep(300);
-check("Spotify: only Spotify's playlists, no favourites", pls().length === 3 && !/Favourite tracks/.test(text($(".view"))), pls());
+check("Spotify: only Spotify's playlists, no favourites", pls().length === 4 && pls()[0] === "Liked Songs" && !/Favourite tracks/.test(text($(".view"))), pls());
 pick("mine"); await sleep(300);
 check("Mine: no Spotify playlists", !pls().includes("Road Trip"), pls());
 pick("all"); await sleep(200);
 
+// ---- Liked Songs (phase 5)
+await go("#/playlists"); await sleep(900);
+check("Playlists: Liked Songs as a Spotify playlist", /Liked Songs/.test(text($(".pl-card.sp-liked"))) && /2 tracks/.test(text($(".pl-card.sp-liked"))), text($(".pl-card.sp-liked")));
+await go("#/spotify/liked"); await sleep(900);
+check("…its page lists them with Play, Play next, Add to queue", [...$$(".sp-track .title")].map((t) => t.firstChild.textContent).join(",") === "Short Two,Short Three" && !!$('[data-action="sp-play"]') && !!$('[data-action="sp-next"]') && !!$('[data-action="sp-append"]'), text($(".view")).slice(0, 300));
+
+// ---- playing into Hearth's queue (phases 2–3)
+await go("#/album/spotify:shorts"); await sleep(1200);
+check("a Spotify album page: Play, Play next, Add to queue", !!$('[data-action="sp-play"]') && !!$('[data-action="sp-next"]') && !!$('[data-action="sp-append"]'));
+check("…and on each track", $$('[data-action="sp-track-next"]').length === 3 && $$('[data-action="sp-track-append"]').length === 3);
+$('[data-action="sp-play"]').click();
+check("Play: the album's tracks go into Hearth's queue", await until(async () => (await api(`/zones/${zid}`)).queue.map((q) => q.title).join(",") === "Short One,Short Two,Short Three"));
+await go("#/queue"); await sleep(900);
+check("the queue shows them with the Spotify mark", $$(".queue-page li .src-pill.src-spotify").length === 3, text($(".queue-page")).slice(0, 200));
+await jsend(`/zones/${zid}/control`, { action: "stop" });
+
+// ---- search (phase 5): your Spotify library first, and the source filter
+await go("#/search/short"); await sleep(1500);
+check("search: what of your Spotify library matches", /In your Spotify library/.test(text($(".sp-saved-results"))) && /Short Two/.test(text($(".sp-saved-results"))), text($(".view")).slice(0, 300));
+check("…with the source filter", JSON.stringify(seg()) === JSON.stringify(["All", "Mine", "Spotify"]), seg());
+pick("mine"); await sleep(200);
+check("Mine: Spotify's results hidden", $('.src-box[data-source="spotify"]').hidden && !$('.src-box[data-source="mine"]').hidden);
+pick("spotify"); await sleep(200);
+check("Spotify: only Spotify's", !$('.src-box[data-source="spotify"]').hidden && $('.src-box[data-source="mine"]').hidden);
+pick("all"); await sleep(200);
+
 // ---- Settings → Spotify
 await go("#/settings/streaming"); await sleep(1500);
-check("Settings: what Hearth read from Spotify", await until(() => /3 saved albums · 3 followed artists · 3 playlists/.test(text($(".sp-sync")))), text($(".sp-sync")));
+check("Settings: what Hearth read from Spotify", await until(() => /3 saved albums · 3 followed artists · 3 playlists · 2 Liked Songs/.test(text($(".sp-sync")))), text($(".sp-sync")));
 check("…with Sync now", !!$('[data-action="spotify-sync"]'));
 
 check("no JS errors", errors.length === 0, errors.join(" | "));
