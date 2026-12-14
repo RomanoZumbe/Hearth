@@ -136,7 +136,17 @@ fn target_zone(s: &AppState, outputs: &[String]) -> Result<String> {
 fn items(s: &AppState, src: &Source) -> Result<Vec<QueueItem>> {
     Ok(match src {
         Source::Album { id } => s.lib.album_tracks(*id)?.into_iter().map(Into::into).collect(),
-        Source::Playlist { id } => s.lib.playlist(*id)?.ok_or_else(|| anyhow!("playlist is gone"))?.1.into_iter().map(Into::into).collect(),
+        Source::Playlist { id } => s
+            .lib
+            .playlist_items(*id)?
+            .ok_or_else(|| anyhow!("playlist is gone"))?
+            .1
+            .into_iter()
+            .map(|it| match it {
+                crate::library::collections::PlaylistItem::Local(t) => t.into(),
+                crate::library::collections::PlaylistItem::Spotify(t) => crate::api::spotify_item(t),
+            })
+            .collect(),
         Source::Radio { station } => vec![radio_item(station)?],
         Source::Input { id } => vec![input_item(&*crate::capture::get(id).ok_or_else(|| anyhow!("live input not available"))?)],
     })

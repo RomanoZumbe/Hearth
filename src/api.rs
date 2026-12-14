@@ -1472,13 +1472,28 @@ struct PlaylistCreate {
 
 /// A zone's queue as library track ids, plus what can't go into a playlist (radio, inputs,
 /// streaming tracks), counted by kind ("radio", "input", "tidal", …).
-fn queue_tracks(s: &AppState, zone: &str) -> Result<(Vec<i64>, BTreeMap<String, usize>), ApiError> {
+/// What of a zone's queue can go into a playlist, in order (library and Spotify tracks), and
+/// what was left out (radio, inputs, …).
+fn queue_tracks(s: &AppState, zone: &str) -> Result<(Vec<crate::library::collections::NewEntry>, BTreeMap<String, usize>), ApiError> {
+    use crate::library::collections::NewEntry;
     let snap = s.zones.snapshot(zone).ok_or_else(|| not_found("zone"))?;
     let mut ids = Vec::new();
     let mut left_out = BTreeMap::new();
     for q in &snap.queue {
-        if q.track_id > 0 && s.lib.track(q.track_id)?.is_some() {
-            ids.push(q.track_id);
+        if let Some(uri) = q.spotify_uri() {
+            let t = crate::spotify::webapi::QueueTrack {
+                uri: uri.to_string(),
+                title: q.title.clone(),
+                artist: q.artist.clone(),
+                album: q.album.clone(),
+                cover: q.art_url.clone(),
+                duration_ms: q.duration_ms.max(0) as u64,
+                album_id: None,
+                artist_id: None,
+            };
+            ids.push(NewEntry::Spotify(t));
+        } else if q.track_id > 0 && s.lib.track(q.track_id)?.is_some() {
+            ids.push(NewEntry::Track(q.track_id));
         } else if q.track_id > 0 {
             *left_out.entry("removed".into()).or_insert(0) += 1;
         } else {
@@ -1490,21 +1505,26 @@ fn queue_tracks(s: &AppState, zone: &str) -> Result<(Vec<i64>, BTreeMap<String, 
 
 async fn playlist_create(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<PlaylistCreate>) -> ApiResult<Value> {
     crate::permissions::require(s.zones.settings(), &who, crate::permissions::Cap::Playlists)?;
-    let mut ids = b.track_ids;
+    let ids = b.track_ids;
     let mut left_out = BTreeMap::new();
+    let mut from_queue = Vec::new();
     if let Some(z) = b.from_zone {
         let (q, l) = queue_tracks(&s, &z)?;
         if q.is_empty() {
             return Err(ApiError(StatusCode::BAD_REQUEST, "nothing in this queue can go into a playlist".into()));
         }
-        ids.extend(q);
+        from_queue = q;
         left_out = l;
     }
     let owner = who.user().map(|u| u.id);
     let id = s.lib.create_playlist_by(&b.name, &ids, owner, b.visibility.as_deref().unwrap_or("shared")).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    if !from_queue.is_empty() {
+        s.lib.add_entries_by(id, &from_queue, None, owner).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
+    let ids_len = ids.len() + from_queue.len();
     pl_changed(&s, id);
     crate::activity::log(&s, &who, "playlist_create", None, Some(id), format!("made the playlist \"{}\"", b.name.trim()));
-    Ok(Json(json!({ "id": id, "added": ids.len(), "left_out": left_out })))
+    Ok(Json(json!({ "id": id, "added": ids_len, "left_out": left_out })))
 }
 
 async fn playlist_get(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Path(id): Path<i64>) -> ApiResult<Value> {
@@ -1562,6 +1582,10 @@ struct PlaylistAdd {
     #[serde(default)]
     track_ids: Vec<i64>,
     album_id: Option<i64>,
+    /// Spotify tracks as the client has them, or a Spotify album, playlist or track to resolve.
+    #[serde(default)]
+    spotify_items: Vec<crate::spotify::webapi::QueueTrack>,
+    spotify: Option<SpotifyRef>,
     /// Add this zone's queue (its library tracks).
     from_zone: Option<String>,
     position: Option<usize>,
@@ -1573,7 +1597,7 @@ async fn playlist_add(State(s): State<AppState>, axum::Extension(who): axum::Ext
         return Err(pl_refuse("add to"));
     }
     let mut ids = b.track_ids;
-    let mut left_out = BTreeMap::new();
+    let left_out: BTreeMap<String, usize> = BTreeMap::new();
     if let Some(a) = b.album_id {
         ids.extend(s.lib.album_tracks(a)?.iter().map(|t| t.id));
     }
@@ -1582,14 +1606,35 @@ async fn playlist_add(State(s): State<AppState>, axum::Extension(who): axum::Ext
         if q.is_empty() {
             return Err(ApiError(StatusCode::BAD_REQUEST, "nothing in this queue can go into a playlist".into()));
         }
-        ids.extend(q);
-        left_out = l;
+        // the queue in its order, Spotify tracks included
+        let n = q.len();
+        s.lib.add_entries_by(id, &q, b.position, who.user().map(|u| u.id)).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        pl_changed(&s, id);
+        crate::activity::log(&s, &who, "playlist_add", None, Some(id), format!("added a zone's queue to the playlist \"{}\"", p.name));
+        return Ok(Json(json!({ "added": n, "left_out": l })));
     }
-    s.lib.add_to_playlist_by(id, &ids, b.position, who.user().map(|u| u.id)).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let mut sp: Vec<crate::spotify::webapi::QueueTrack> = b.spotify_items.into_iter().filter_map(|t| t.checked()).collect();
+    if let Some(r) = b.spotify {
+        sp.extend(resolve_spotify(&s, r).await?);
+    }
+    if ids.is_empty() && sp.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "nothing to add".into()));
+    }
+    let by = who.user().map(|u| u.id);
+    if !ids.is_empty() {
+        s.lib.add_to_playlist_by(id, &ids, b.position, by).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
+    if !sp.is_empty() {
+        // after the library tracks added with them (at `position`, or the end)
+        let at = b.position.map(|p| p + ids.len());
+        s.lib.add_spotify_to_playlist_by(id, &sp, at, by).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    }
     pl_changed(&s, id);
-    let items: Vec<QueueItem> = s.lib.tracks_by_ids(&ids).unwrap_or_default().into_iter().map(Into::into).collect();
+    let mut items: Vec<QueueItem> = s.lib.tracks_by_ids(&ids).unwrap_or_default().into_iter().map(Into::into).collect();
+    let added = ids.len() + sp.len();
+    items.extend(sp.into_iter().map(spotify_item));
     crate::activity::log(&s, &who, "playlist_add", None, Some(id), format!("added {} to the playlist \"{}\"", crate::activity::what(&items), p.name));
-    Ok(Json(json!({ "added": ids.len(), "left_out": left_out })))
+    Ok(Json(json!({ "added": added, "left_out": left_out })))
 }
 
 /// The old way, by position (kept for older clients): for those who may reorder the playlist.
@@ -1688,10 +1733,21 @@ async fn for_you(State(s): State<AppState>, axum::Extension(who): axum::Extensio
 #[derive(Deserialize)]
 struct FavoriteBody {
     kind: String,
+    #[serde(default)]
     id: i64,
+    /// `kind: "spotify"`: the track (uri, title, artist, album, cover, duration_ms).
+    item: Option<crate::spotify::webapi::QueueTrack>,
+    /// `kind: "spotify"`: take it out of the favourites instead (its uri in `item`).
+    #[serde(default)]
+    remove: bool,
 }
 
 async fn favorite_add(State(s): State<AppState>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<FavoriteBody>) -> Result<StatusCode, ApiError> {
+    if b.kind == "spotify" {
+        let t = b.item.and_then(|t| t.checked()).ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, "a Spotify track is needed".into()))?;
+        s.lib.set_spotify_favorite_of(fav_user(&who), &t, !b.remove).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     s.lib.set_favorite_of(fav_user(&who), &b.kind, b.id, true).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3141,6 +3197,9 @@ struct QueueBody {
     /// Spotify music through Hearth's queue (Spotify library plan): `{kind: album | playlist |
     /// track | liked, id}`.
     spotify: Option<SpotifyRef>,
+    /// Spotify tracks as the client has them (uri, title, artist, album, cover, duration_ms).
+    #[serde(default)]
+    spotify_items: Vec<crate::spotify::webapi::QueueTrack>,
     #[serde(default)]
     mode: QueueMode,
     /// For `replace`: index within the resolved list to start from.
@@ -3153,6 +3212,18 @@ struct SpotifyRef {
     kind: String,
     #[serde(default)]
     id: String,
+}
+
+/// The tracks of a Spotify album, playlist, track or Liked Songs (Web API).
+async fn resolve_spotify(s: &AppState, sp: SpotifyRef) -> Result<Vec<crate::spotify::webapi::QueueTrack>, ApiError> {
+    if !s.spotify.account.connected() {
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming and radio → Spotify)".into()));
+    }
+    let account = s.spotify.account.clone();
+    tokio::task::spawn_blocking(move || crate::spotify::webapi::queue_tracks(&account, &sp.kind, &sp.id))
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("{e:#}")))
 }
 
 /// A Spotify track as an entry of Hearth's queue.
@@ -3299,35 +3370,39 @@ async fn zone_queue(
     } else {
         may_play(&s, &who, &id, matches!(b.mode, QueueMode::Replace))?;
     }
-    let mut tracks = Vec::new();
+    let mut items: Vec<QueueItem> = Vec::new();
     if let Some(album) = b.album_id {
-        tracks.extend(s.lib.album_tracks(album)?);
+        items.extend(s.lib.album_tracks(album)?.into_iter().map(Into::into));
     }
     if let Some(pl) = b.playlist_id {
         visible_playlist(&s, &who, pl)?;
-        tracks.extend(s.lib.playlist(pl)?.ok_or_else(|| not_found("playlist"))?.1);
+        // in the playlist's order, its Spotify tracks too
+        for it in s.lib.playlist_items(pl)?.ok_or_else(|| not_found("playlist"))?.1 {
+            items.push(match it {
+                crate::library::collections::PlaylistItem::Local(t) => t.into(),
+                crate::library::collections::PlaylistItem::Spotify(t) => spotify_item(t),
+            });
+        }
     }
     if let Some(q) = b.query.as_deref() {
-        tracks.extend(s.lib.tracks_by_ids(&s.lib.query_track_ids_for(q, 5000, fav_user(&who))?)?);
+        items.extend(s.lib.tracks_by_ids(&s.lib.query_track_ids_for(q, 5000, fav_user(&who))?)?.into_iter().map(Into::into));
     }
     if let Some(tag) = b.tag_id {
-        tracks.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?);
+        items.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?.into_iter().map(Into::into));
     }
-    tracks.extend(s.lib.tracks_by_ids(&b.track_ids)?);
-    let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
-    if let Some(sp) = b.spotify {
+    items.extend(s.lib.tracks_by_ids(&b.track_ids)?.into_iter().map(Into::into));
+    // Spotify tracks the client already has (a page's rows, a selection, favourites)
+    items.extend(b.spotify_items.into_iter().filter_map(|t| t.checked()).map(spotify_item));
+    if b.spotify.is_some() || items.iter().any(|i| i.spotify_uri().is_some()) {
         if !s.spotify.account.connected() {
             return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming and radio → Spotify)".into()));
         }
         if !crate::spotify::queue::any_ready() {
             return Err(ApiError(StatusCode::CONFLICT, "no Spotify device is ready to play it: add one in Settings → Streaming and radio → Spotify".into()));
         }
-        let account = s.spotify.account.clone();
-        let found = tokio::task::spawn_blocking(move || crate::spotify::webapi::queue_tracks(&account, &sp.kind, &sp.id))
-            .await
-            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("{e:#}")))?;
-        items.extend(found.into_iter().map(spotify_item));
+    }
+    if let Some(sp) = b.spotify {
+        items.extend(resolve_spotify(&s, sp).await?.into_iter().map(spotify_item));
     }
     if items.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "nothing to queue".into()));

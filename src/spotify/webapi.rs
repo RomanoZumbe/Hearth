@@ -110,15 +110,6 @@ pub struct Playlist {
     pub cover: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct Track {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub duration_ms: u64,
-}
-
 /// The account's playlists (up to 200).
 pub fn playlists(account: &Arc<Account>) -> Result<Vec<Playlist>> {
     let mut out = Vec::new();
@@ -140,7 +131,7 @@ pub fn playlists(account: &Arc<Account>) -> Result<Vec<Playlist>> {
 }
 
 /// A playlist and its first tracks (up to 300).
-pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track>)> {
+pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<QueueTrack>)> {
     if !id.chars().all(|c| c.is_ascii_alphanumeric()) || id.is_empty() {
         bail!("not a Spotify id");
     }
@@ -163,13 +154,7 @@ pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track
             if t.is_null() || t["id"].as_str().is_none() || t["type"].as_str().is_some_and(|k| k != "track") || t["is_local"].as_bool() == Some(true) {
                 continue;
             }
-            tracks.push(Track {
-                id: t["id"].as_str().unwrap_or_default().to_string(),
-                title: t["name"].as_str().unwrap_or_default().to_string(),
-                artist: artists(t),
-                album: t["album"]["name"].as_str().unwrap_or_default().to_string(),
-                duration_ms: t["duration_ms"].as_u64().unwrap_or(0),
-            });
+            tracks.extend(QueueTrack::from(t, None));
         }
         next = v["next"].as_str().map(str::to_string).filter(|_| tracks.len() < 300);
     }
@@ -185,6 +170,33 @@ pub struct QueueTrack {
     pub album: String,
     pub cover: Option<String>,
     pub duration_ms: u64,
+    /// The album and first artist on Spotify (for links from the track's details).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist_id: Option<String>,
+}
+
+impl QueueTrack {
+    /// A track as a client sent it (it read it from Hearth before): only Spotify track uris,
+    /// texts cut to a sane length.
+    pub fn checked(mut self) -> Option<Self> {
+        let id = self.uri.strip_prefix("spotify:track:")?;
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let cut = |s: &mut String| *s = s.chars().take(300).collect();
+        cut(&mut self.title);
+        cut(&mut self.artist);
+        cut(&mut self.album);
+        self.cover = self.cover.filter(|c| c.starts_with("https://") && c.len() < 500);
+        let ok_id = |x: &Option<String>| x.as_ref().is_none_or(|i| i.chars().all(|c| c.is_ascii_alphanumeric()));
+        if !ok_id(&self.album_id) || !ok_id(&self.artist_id) {
+            self.album_id = None;
+            self.artist_id = None;
+        }
+        Some(self)
+    }
 }
 
 impl QueueTrack {
@@ -202,6 +214,8 @@ impl QueueTrack {
             album: al["name"].as_str().unwrap_or_default().to_string(),
             cover: image(&al["images"]),
             duration_ms: t["duration_ms"].as_u64().unwrap_or(0),
+            album_id: al["id"].as_str().map(str::to_string),
+            artist_id: t["artists"][0]["id"].as_str().map(str::to_string),
         })
     }
 }

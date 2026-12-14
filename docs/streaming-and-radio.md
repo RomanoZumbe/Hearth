@@ -126,6 +126,13 @@ them, and each counts in the history for whoever queued it.
   Spotify somewhere else (the phone) the zone pauses too. A group plays to all its speakers.
 - **Delay:** like every live input, the sound reaches the speakers about a second after a
   command (2–3 s on Sonos).
+- **Spotify tracks are handled like your own:** on album, playlist and Liked Songs pages, in
+  search and in your playlists, each row has the heart (a favourite in Hearth; nothing is saved
+  in Spotify), **Add to playlist** (Hearth's playlists take Spotify tracks next to your own),
+  **Track details** (artist, album, length, with links), **Play next**, **Add to queue** and a
+  check box to select several. On a phone they are in the row's ⋯ menu. Saving a queue as a
+  playlist keeps its Spotify tracks. Tags and EQ stay for your own files (Hearth has no file
+  for a Spotify track).
 - Spotify started from the Spotify app on one of Hearth's devices still works as below: the zone
   plays it live and Spotify owns that queue, with Hearth's own queue kept behind it.
 
