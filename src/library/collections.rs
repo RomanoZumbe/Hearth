@@ -5,6 +5,49 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
 use super::{ALBUM_SELECT, Album, Library, TRACK_SELECT, Track, art_key, now_secs, row_album, row_track};
+use crate::spotify::webapi::QueueTrack;
+
+/// Is this playlist entry / favourite a Spotify track (its path or key is the track's uri)?
+pub fn is_spotify(path: &str) -> bool {
+    path.starts_with("spotify:track:")
+}
+
+/// A Spotify track shown where library tracks are: id 0, its uri as the path.
+fn spotify_track(t: &QueueTrack) -> Track {
+    Track {
+        id: 0,
+        path: t.uri.clone().into(),
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album_id: 0,
+        album: t.album.clone(),
+        album_artist: String::new(),
+        track_no: None,
+        disc_no: None,
+        genre: None,
+        duration_ms: t.duration_ms as i64,
+        sample_rate: None,
+        bit_depth: None,
+        channels: None,
+        codec: None,
+        replaygain: None,
+        rg_measured: false,
+    }
+}
+
+/// Something to add to a playlist: a library track (by id) or a Spotify track.
+#[derive(Debug, Clone)]
+pub enum NewEntry {
+    Track(i64),
+    Spotify(QueueTrack),
+}
+
+/// One item of a playlist in order: a library track or a Spotify track.
+#[derive(Debug, Clone)]
+pub enum PlaylistItem {
+    Local(Track),
+    Spotify(QueueTrack),
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Playlist {
@@ -30,6 +73,8 @@ pub struct Entry {
     pub path: String,
     pub added_by: Option<i64>,
     pub added_at: Option<i64>,
+    /// A Spotify track's details (JSON `QueueTrack`); None for library tracks.
+    pub data: Option<String>,
 }
 
 /// A playlist's entry with its track, as shown.
@@ -42,6 +87,9 @@ pub struct ShownEntry {
     pub added_at: Option<i64>,
     #[serde(flatten)]
     pub track: Track,
+    /// A Spotify track (`track` then has id 0 and the uri as its path).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spotify: Option<QueueTrack>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -49,6 +97,8 @@ pub struct Favorites {
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<super::Artist>,
+    /// Spotify tracks marked as favourites (newest first).
+    pub spotify: Vec<QueueTrack>,
 }
 
 impl Library {
@@ -57,7 +107,8 @@ impl Library {
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let c = self.conn.lock();
         let mut st = c.prepare(
-            "SELECT p.id, p.name, COUNT(t.id), COALESCE(SUM(t.duration_ms), 0), p.updated_at, p.owner, p.visibility
+            "SELECT p.id, p.name, COUNT(t.id) + COUNT(pt.data), COALESCE(SUM(t.duration_ms), 0) + COALESCE(SUM(json_extract(pt.data, '$.duration_ms')), 0),
+                    p.updated_at, p.owner, p.visibility
              FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
              LEFT JOIN tracks t ON t.id = pt.track_id OR (pt.track_id IS NULL AND t.path = pt.path)
              GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
@@ -124,22 +175,44 @@ impl Library {
 
     /// Tracks of a playlist in order; entries whose track id changed (rescan) are found by path.
     pub fn playlist(&self, id: i64) -> Result<Option<(Playlist, Vec<Track>)>> {
-        Ok(self.playlist_entries(id)?.map(|(p, e)| (p, e.into_iter().map(|e| e.track).collect())))
+        Ok(self.playlist_entries(id)?.map(|(p, e)| (p, e.into_iter().filter(|e| e.spotify.is_none()).map(|e| e.track).collect())))
+    }
+
+    /// Everything of a playlist in order, library and Spotify tracks (what a zone queues).
+    pub fn playlist_items(&self, id: i64) -> Result<Option<(Playlist, Vec<PlaylistItem>)>> {
+        Ok(self.playlist_entries(id)?.map(|(p, e)| {
+            (
+                p,
+                e.into_iter()
+                    .map(|e| match e.spotify {
+                        Some(sp) => PlaylistItem::Spotify(sp),
+                        None => PlaylistItem::Local(e.track),
+                    })
+                    .collect(),
+            )
+        }))
     }
 
     /// A playlist's entries in order, each with its id, who added it and its track.
     pub fn playlist_entries(&self, id: i64) -> Result<Option<(Playlist, Vec<ShownEntry>)>> {
         let Some(p) = self.playlists()?.into_iter().find(|p| p.id == id) else { return Ok(None) };
         let c = self.conn.lock();
-        let entries: Vec<(i64, Option<i64>, String, i64, Option<i64>, Option<i64>)> = {
-            let mut st = c.prepare("SELECT pos, track_id, path, uid, added_by, added_at FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
-            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+        type Row = (i64, Option<i64>, String, i64, Option<i64>, Option<i64>, Option<String>);
+        let entries: Vec<Row> = {
+            let mut st = c.prepare("SELECT pos, track_id, path, uid, added_by, added_at, data FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
+            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let by_id = format!("{TRACK_SELECT} WHERE t.id = ?1");
         let by_path = format!("{TRACK_SELECT} WHERE t.path = ?1");
         let mut tracks = Vec::new();
-        for (pos, tid, path, uid, added_by, added_at) in entries {
+        for (pos, tid, path, uid, added_by, added_at, data) in entries {
+            if is_spotify(&path) {
+                if let Some(sp) = data.as_deref().and_then(|d| serde_json::from_str::<QueueTrack>(d).ok()) {
+                    tracks.push(ShownEntry { entry: uid, added_by, added_at, track: spotify_track(&sp), spotify: Some(sp) });
+                }
+                continue;
+            }
             let t = match tid {
                 Some(tid) => c.query_row(&by_id, [tid], row_track).optional()?.filter(|t| t.path.to_string_lossy() == path),
                 None => None,
@@ -155,7 +228,7 @@ impl Library {
                 }
             };
             if let Some(t) = t {
-                tracks.push(ShownEntry { entry: uid, added_by, added_at, track: t }); // missing files are skipped (they come back if the file does)
+                tracks.push(ShownEntry { entry: uid, added_by, added_at, track: t, spotify: None }); // missing files are skipped (they come back if the file does)
             }
         }
         Ok(Some((p, tracks)))
@@ -186,7 +259,64 @@ impl Library {
             .iter()
             .map(|t| {
                 next += 1;
-                Entry { uid: next, track_id: Some(t.id), path: t.path.to_string_lossy().into_owned(), added_by: by, added_at: Some(now) }
+                Entry { uid: next, track_id: Some(t.id), path: t.path.to_string_lossy().into_owned(), added_by: by, added_at: Some(now), data: None }
+            })
+            .collect();
+        rows.splice(at..at, new);
+        write_entries(&tx, id, &rows)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Insert library and Spotify tracks in the given order at `position` (default: the end),
+    /// added by `by`.
+    pub fn add_entries_by(&self, id: i64, new: &[NewEntry], position: Option<usize>, by: Option<i64>) -> Result<()> {
+        let ids: Vec<i64> = new.iter().filter_map(|e| if let NewEntry::Track(t) = e { Some(*t) } else { None }).collect();
+        let tracks: std::collections::HashMap<i64, Track> = self.tracks_by_ids(&ids)?.into_iter().map(|t| (t.id, t)).collect();
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let exists: bool = tx.query_row("SELECT 1 FROM playlists WHERE id = ?1", [id], |_| Ok(true)).optional()?.unwrap_or(false);
+        if !exists {
+            bail!("no such playlist");
+        }
+        let mut rows = read_entries(&tx, id)?;
+        let at = position.unwrap_or(rows.len()).min(rows.len());
+        let mut next = next_uid(&tx, id)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut add = Vec::new();
+        for e in new {
+            next += 1;
+            add.push(match e {
+                NewEntry::Track(tid) => {
+                    let t = tracks.get(tid).ok_or_else(|| anyhow!("unknown track"))?;
+                    Entry { uid: next, track_id: Some(t.id), path: t.path.to_string_lossy().into_owned(), added_by: by, added_at: Some(now), data: None }
+                }
+                NewEntry::Spotify(t) => Entry { uid: next, track_id: None, path: t.uri.clone(), added_by: by, added_at: Some(now), data: serde_json::to_string(t).ok() },
+            });
+        }
+        rows.splice(at..at, add);
+        write_entries(&tx, id, &rows)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Insert Spotify tracks at `position` (default: the end), added by `by`.
+    pub fn add_spotify_to_playlist_by(&self, id: i64, items: &[QueueTrack], position: Option<usize>, by: Option<i64>) -> Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let exists: bool = tx.query_row("SELECT 1 FROM playlists WHERE id = ?1", [id], |_| Ok(true)).optional()?.unwrap_or(false);
+        if !exists {
+            bail!("no such playlist");
+        }
+        let mut rows = read_entries(&tx, id)?;
+        let at = position.unwrap_or(rows.len()).min(rows.len());
+        let mut next = next_uid(&tx, id)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let new: Vec<Entry> = items
+            .iter()
+            .map(|t| {
+                next += 1;
+                Entry { uid: next, track_id: None, path: t.uri.clone(), added_by: by, added_at: Some(now), data: serde_json::to_string(t).ok() }
             })
             .collect();
         rows.splice(at..at, new);
@@ -278,6 +408,20 @@ impl Library {
         key.ok_or_else(|| anyhow!("no such {kind}"))
     }
 
+    /// Mark or unmark a Spotify track as a person's favourite (`user` 0: the household's).
+    pub fn set_spotify_favorite_of(&self, user: i64, t: &QueueTrack, on: bool) -> Result<()> {
+        let c = self.conn.lock();
+        if on {
+            c.execute(
+                "INSERT INTO favorites(kind, key, added_at, user_id, data) VALUES ('spotify', ?1, ?2, ?3, ?4) ON CONFLICT(kind, key, user_id) DO UPDATE SET data = excluded.data",
+                params![t.uri, now_secs(), user, serde_json::to_string(t)?],
+            )?;
+        } else {
+            c.execute("DELETE FROM favorites WHERE kind = 'spotify' AND key = ?1 AND user_id = ?2", params![t.uri, user])?;
+        }
+        Ok(())
+    }
+
     pub fn set_favorite(&self, kind: &str, id: i64, on: bool) -> Result<()> {
         self.set_favorite_of(0, kind, id, on)
     }
@@ -296,7 +440,7 @@ impl Library {
 
     /// Give a person a copy of someone's favourites (the household's to the first admin, once).
     pub fn copy_favorites(&self, from: i64, to: i64) -> Result<usize> {
-        Ok(self.conn.lock().execute("INSERT OR IGNORE INTO favorites(kind, key, added_at, user_id) SELECT kind, key, added_at, ?2 FROM favorites WHERE user_id = ?1", params![from, to])?)
+        Ok(self.conn.lock().execute("INSERT OR IGNORE INTO favorites(kind, key, added_at, user_id, data) SELECT kind, key, added_at, ?2, data FROM favorites WHERE user_id = ?1", params![from, to])?)
     }
 
     pub fn favorites(&self) -> Result<Favorites> {
@@ -331,7 +475,12 @@ impl Library {
             let r = st.query_map([user], |r| Ok(super::Artist { id: r.get(0)?, name: r.get(1)?, album_count: r.get(2)? }))?;
             r.collect::<rusqlite::Result<Vec<_>>>()?
         };
-        Ok(Favorites { tracks, albums, artists })
+        let spotify = {
+            let mut st = c.prepare("SELECT data FROM favorites WHERE kind = 'spotify' AND user_id = ?1 AND data IS NOT NULL ORDER BY added_at DESC")?;
+            let r = st.query_map([user], |r| r.get::<_, String>(0))?;
+            r.filter_map(|d| d.ok()).filter_map(|d| serde_json::from_str(&d).ok()).collect()
+        };
+        Ok(Favorites { tracks, albums, artists, spotify })
     }
 
     // ---------- multiple artists ----------
@@ -367,8 +516,8 @@ impl Library {
 pub const GONE: &str = "that entry isn't in the playlist any more";
 
 fn read_entries(tx: &rusqlite::Transaction<'_>, id: i64) -> Result<Vec<Entry>> {
-    let mut st = tx.prepare("SELECT uid, track_id, path, added_by, added_at FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
-    let r = st.query_map([id], |r| Ok(Entry { uid: r.get(0)?, track_id: r.get(1)?, path: r.get(2)?, added_by: r.get(3)?, added_at: r.get(4)? }))?;
+    let mut st = tx.prepare("SELECT uid, track_id, path, added_by, added_at, data FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY pos")?;
+    let r = st.query_map([id], |r| Ok(Entry { uid: r.get(0)?, track_id: r.get(1)?, path: r.get(2)?, added_by: r.get(3)?, added_at: r.get(4)?, data: r.get(5)? }))?;
     Ok(r.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -380,8 +529,8 @@ fn write_entries(tx: &rusqlite::Transaction<'_>, id: i64, rows: &[Entry]) -> Res
     tx.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?1", [id])?;
     for (pos, e) in rows.iter().enumerate() {
         tx.execute(
-            "INSERT INTO playlist_tracks(playlist_id, pos, track_id, path, uid, added_by, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![id, pos as i64, e.track_id, e.path, e.uid, e.added_by, e.added_at],
+            "INSERT INTO playlist_tracks(playlist_id, pos, track_id, path, uid, added_by, added_at, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![id, pos as i64, e.track_id, e.path, e.uid, e.added_by, e.added_at, e.data],
         )?;
     }
     tx.execute("UPDATE playlists SET updated_at = ?2 WHERE id = ?1", params![id, now_secs()])?;

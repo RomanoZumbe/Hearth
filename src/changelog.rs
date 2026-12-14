@@ -328,7 +328,9 @@ fn preset(s: &AppState, id: i64) -> Value {
 
 fn playlist_snapshot(s: &AppState, id: i64) -> Value {
     match s.lib.playlist_entries(id).ok().flatten() {
-        Some((p, entries)) => json!({ "id": p.id, "name": p.name, "owner": p.owner, "visibility": p.visibility, "track_ids": entries.iter().map(|e| e.track.id).collect::<Vec<_>>() }),
+        Some((p, entries)) => {
+            json!({ "id": p.id, "name": p.name, "owner": p.owner, "visibility": p.visibility, "track_ids": entries.iter().map(|e| e.track.id).filter(|id| *id > 0).collect::<Vec<_>>() })
+        }
         None => Value::Null,
     }
 }

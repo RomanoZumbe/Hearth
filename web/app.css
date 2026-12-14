@@ -367,6 +367,10 @@ select.select {
 .liked-art svg { width: 42%; height: 42%; }
 .pl-icon.liked-art svg { width: 55%; height: 55%; }
 .sp-row { white-space: nowrap; }
+.sp-detail-head { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; }
+.sp-detail-head .art { width: 120px; height: 120px; flex: none; }
+.sp-detail-head h2 { margin: 4px 0; }
+.sp-detail-head a { color: inherit; }
 .src-pill { font-size: calc(10px * var(--font-scale)); font-weight: 800; letter-spacing: .4px; text-transform: uppercase; padding: 1px calc(6px * var(--space)); border-radius: var(--radius-pill); background: var(--bg-hover); color: var(--text-2); margin-left: 6px; vertical-align: 2px; }
 .card .add-fab {
   position: absolute; right: 56px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0;

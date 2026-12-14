@@ -82,11 +82,36 @@ check("…its page lists them with Play, Play next, Add to queue", [...$$(".sp-t
 await go("#/album/spotify:shorts"); await sleep(1200);
 check("a Spotify album page: Play, Play next, Add to queue", !!$('[data-action="sp-play"]') && !!$('[data-action="sp-next"]') && !!$('[data-action="sp-append"]'));
 check("…and on each track", $$('[data-action="sp-track-next"]').length === 3 && $$('[data-action="sp-track-append"]').length === 3);
+// rows like a library album's: heart, Add to playlist, details, select
+const spRow = (title) => $$("tr[data-sp]").find((tr) => text(tr.querySelector(".title")).startsWith(title));
+const r2 = spRow("Short Two");
+check("…each track row has the heart, Add to playlist, details and a check box", r2 && r2.querySelector(".fav-btn") && r2.querySelector('[title="Add to playlist"]') && r2.querySelector('[title="Track details"]') && r2.querySelector(".sel-box"));
+r2.querySelector('[title="Track details"]').click(); await sleep(400);
+check("…details: title, artist, album, length", /Short Two/.test(text($(".sp-detail"))) && /Short Player/.test(text($(".sp-detail"))) && /Short Pieces/.test(text($(".sp-detail"))) && /0:04/.test(text($(".sp-detail"))), text($(".sp-detail")));
+$(".modal-backdrop").click(); await sleep(200);
+r2.querySelector(".fav-btn").click();
+check("…the heart makes it a favourite (in Hearth)", await until(async () => (await api("/favorites")).spotify.some((t) => t.uri === "spotify:track:s2")));
+spRow("Short One").querySelector(".sel-box").click();
+spRow("Short Three").querySelector(".sel-box").click();
+await sleep(200);
+check("selecting two Spotify tracks: the selection bar", /2 selected/.test(text($("#selbar"))) && ![...$$("#selbar button")].some((b) => /Edit/.test(text(b))), text($("#selbar")));
+[...$$("#selbar button")].find((b) => b.title === "Add to queue").click();
+check("…Add to queue puts both in", await until(async () => (await api(`/zones/${zid}`)).queue.map((q) => q.title).join(",") === "Short One,Short Three"));
+$("#selbar .icon-btn").click();
+await jsend(`/zones/${zid}/control`, { action: "stop" });
 $('[data-action="sp-play"]').click();
 check("Play: the album's tracks go into Hearth's queue", await until(async () => (await api(`/zones/${zid}`)).queue.map((q) => q.title).join(",") === "Short One,Short Two,Short Three"));
 await go("#/queue"); await sleep(900);
 check("the queue shows them with the Spotify mark", $$(".queue-page li .src-pill.src-spotify").length === 3, text($(".queue-page")).slice(0, 200));
 await jsend(`/zones/${zid}/control`, { action: "stop" });
+
+// ---- the favourites and a Hearth playlist with Spotify tracks
+await go("#/playlists"); await sleep(1000);
+check("Playlists: a Spotify favourite among the favourite tracks", !!$("tr[data-sp='spotify:track:s2']"), text($(".view")).slice(0, 300));
+const pl = await (await jsend("/playlists", { name: "With Spotify" })).json();
+await jsend(`/playlists/${pl.id}/tracks`, { spotify_items: [{ uri: "spotify:track:s3", title: "Short Three", artist: "Short Player", album: "Short Pieces", cover: null, duration_ms: 4000 }] });
+await go(`#/playlist/${pl.id}`); await sleep(1000);
+check("a Hearth playlist shows its Spotify track as a Spotify row (heart, remove)", !!$("tr[data-sp='spotify:track:s3'] .fav-btn") && !!$("tr[data-sp='spotify:track:s3'] [title='Remove from playlist']"), text($(".view")).slice(0, 300));
 
 // ---- search (phase 5): your Spotify library first, and the source filter
 await go("#/search/short"); await sleep(1500);

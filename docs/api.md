@@ -62,11 +62,11 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET | `/api/query?q=` | tracks matching a [search expression](search.md) (`&limit=`) |
 | GET | `/api/foryou` | the start page's For you rows for this person |
 | GET | `/api/foryou/plugins` | rows plugins add to For you; GET `/api/foryou/plugins/{id}/{item}/tracks` lists one; POST `/api/foryou/plugins/{id}/{item}/play` plays it as you |
-| GET / POST | `/api/favorites` | your favourites; POST `{kind, id}` |
+| GET / POST | `/api/favorites` | your favourites (with `spotify`: Spotify tracks hearted in Hearth); POST `{kind, id}`, or `{kind: "spotify", item, remove?}` for a Spotify track (`item`: uri, title, artist, album, cover, duration_ms) |
 | DELETE | `/api/favorites/{kind}/{id}` | |
 | GET / POST | `/api/playlists` | playlists you can see; POST `{name, track_ids?, from_zone?, visibility?}` (from_zone: save a queue) |
 | GET / PATCH / DELETE | `/api/playlists/{id}` | one playlist; PATCH name or visibility |
-| POST | `/api/playlists/{id}/tracks` | `{track_ids?, album_id?, from_zone?, position?}` |
+| POST | `/api/playlists/{id}/tracks` | `{track_ids?, album_id?, spotify_items?, spotify?: {kind, id}, from_zone?, position?}`; a playlist's Spotify entries come back with `spotify` (and `id` 0) |
 | DELETE | `/api/playlists/{id}/tracks/{index}`, `/api/playlists/{id}/entries/{uid}` | remove by position or by entry id |
 | POST | `/api/playlists/{id}/move`, `/api/playlists/{id}/move_entry` | `{from, to}` / `{uid, after?}` |
 | GET / POST / DELETE | `/api/library/linked`, `/api/library/linked/{albums\|artists}[/{svc}/{id}]` | streaming items linked into the collection |
@@ -103,7 +103,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | Method | Path | Body / query |
 |---|---|---|
 | GET | `/api/zones`, `/api/zones/{id}` | |
-| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, playlist_id?, tag_id?, query?, spotify?: {kind: album\|playlist\|track\|liked, id}, mode: replace\|next\|append, start?}`; Spotify tracks become queue entries with `source: "spotify"` and a `uri`, played through a Spotify device |
+| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, playlist_id?, tag_id?, query?, spotify?: {kind: album\|playlist\|track\|liked, id}, spotify_items?, mode: replace\|next\|append, start?}`; Spotify tracks become queue entries with `source: "spotify"` and a `uri`, played through a Spotify device |
 | DELETE | `/api/zones/{id}/queue[/{index}]` | clear, or remove one by position |
 | POST | `/api/zones/{id}/queue/move` | `{from, to}` |
 | DELETE | `/api/zones/{id}/queue/item/{uid}` | remove by item id (whoever added it, or those who may reorder) |

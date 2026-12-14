@@ -103,6 +103,12 @@ def ctl(zid, action, **kw):
     return call("POST", f"/api/zones/{zid}/control", {"action": action, **kw})
 
 
+def device_quiet(n):
+    """The device's last word since `n`: paused by Hearth, or its track ended (4 s tracks may end first)."""
+    last = [e for e in blog()[n:] if e["event"] in ("play", "queued-next", "ended") or (e["event"] == "cmd" and e["action"] == "pause")]
+    return bool(last) and (last[-1]["event"] == "ended" or last[-1].get("action") == "pause")
+
+
 def cmds_since(n):
     return [(e["action"], e.get("value")) for e in blog()[n:] if e["event"] == "cmd"]
 
@@ -161,7 +167,7 @@ call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "album", "id": "short
 wait(lambda: snap(Z)["state"] == "playing" and snap(Z)["position_ms"] > 1500)
 b1 = len(blog())
 ctl(Z, "pause")
-check("pause: the zone pauses, the device too", wait(lambda: snap(Z)["state"] == "paused" and ("pause", None) in cmds_since(b1), 6), (snap(Z)["state"], cmds_since(b1)))
+check("pause: the zone pauses, the device too (or its track had just ended)", wait(lambda: snap(Z)["state"] == "paused" and device_quiet(b1), 6), (snap(Z)["state"], cmds_since(b1)))
 paused_at = snap(Z)["position_ms"]
 n1 = len(plays_put())
 ctl(Z, "play")
@@ -177,15 +183,46 @@ check("another zone starts Spotify: it plays there", wait(lambda: snap(A)["state
 check("…and this zone pauses (one account plays in one place)", wait(lambda: snap(Z)["state"] == "paused", 8), snap(Z)["state"])
 ctl(A, "stop")
 
+# ---- Spotify tracks like library ones: favourites, Hearth playlists, saving a queue
+S1 = {"uri": "spotify:track:s1", "title": "Short One", "artist": "Short Player", "album": "Short Pieces", "cover": "https://i.example/shorts", "duration_ms": 4000, "album_id": "shorts"}
+check("a Spotify track as a favourite", call("POST", "/api/favorites", {"kind": "spotify", "item": S1})[0] == 204)
+fav = call("GET", "/api/favorites")[1]
+check("…listed with its details", [(t["uri"], t["title"], t["album_id"]) for t in fav["spotify"]] == [("spotify:track:s1", "Short One", "shorts")], fav.get("spotify"))
+check("…a made-up uri is refused", call("POST", "/api/favorites", {"kind": "spotify", "item": dict(S1, uri="file:///etc/passwd")})[0] == 400)
+call("POST", "/api/favorites", {"kind": "spotify", "item": S1, "remove": True})
+check("…and taken out again", call("GET", "/api/favorites")[1]["spotify"] == [])
+local = next(t for t in call("GET", f"/api/albums/{next(a['id'] for a in call('GET', '/api/albums')[1] if a['title'] == 'First Light')}")[1]["tracks"])
+c, pl = call("POST", "/api/playlists", {"name": "Mixed"})
+pid = pl["id"]
+c, r = call("POST", f"/api/playlists/{pid}/tracks", {"track_ids": [local["id"]], "spotify_items": [S1]})
+check("a Hearth playlist takes library and Spotify tracks together", c == 200 and r["added"] == 2, (c, r))
+c, r = call("POST", f"/api/playlists/{pid}/tracks", {"spotify": {"kind": "album", "id": "shorts"}})
+check("…a whole Spotify album too", c == 200 and r["added"] == 3, (c, r))
+got = call("GET", f"/api/playlists/{pid}")[1]
+check("…in order, the Spotify ones with their details", [(t["title"], (t.get("spotify") or {}).get("uri")) for t in got["tracks"]] == [("Tone 1", None), ("Short One", "spotify:track:s1"), ("Short One", "spotify:track:s1"), ("Short Two", "spotify:track:s2"), ("Short Three", "spotify:track:s3")], [(t["title"], t.get("spotify")) for t in got["tracks"]])
+check("…counted with their length", got["playlist"]["track_count"] == 5 and got["playlist"]["duration_ms"] >= 16000, got["playlist"])
+call("DELETE", f"/api/playlists/{pid}/entries/{got['tracks'][2]['entry']}")
+check("…a Spotify entry can be removed", len(call("GET", f"/api/playlists/{pid}")[1]["tracks"]) == 4)
+call("POST", f"/api/zones/{Z}/queue", {"playlist_id": pid, "mode": "replace"})
+zq = wait(lambda: (x := snap(Z)) and len(x["queue"]) == 4 and x) or snap(Z)
+check("playing the playlist: the zone queues both kinds in the playlist's order", [(e["title"], e.get("uri")) for e in zq["queue"]] == [("Tone 1", None), ("Short One", "spotify:track:s1"), ("Short Two", "spotify:track:s2"), ("Short Three", "spotify:track:s3")], [(e["title"], e.get("uri")) for e in zq["queue"]])
+ctl(Z, "stop")
+c, saved = call("POST", "/api/playlists", {"name": "From the queue", "from_zone": Z})
+back = call("GET", f"/api/playlists/{saved['id']}")[1]["tracks"]
+check("saving the queue as a playlist keeps its Spotify tracks, in order", c == 200 and saved["added"] == 4 and [t["title"] for t in back] == ["Tone 1", "Short One", "Short Two", "Short Three"] and not saved["left_out"], (saved, [t["title"] for t in back]))
+c, r = call("POST", f"/api/zones/{Z}/queue", {"spotify_items": [S1, dict(S1, uri="spotify:track:../x")], "mode": "replace"})
+check("queuing Spotify tracks the client has: only real Spotify uris", c == 200 and wait(lambda: [e.get("uri") for e in snap(Z)["queue"]] == ["spotify:track:s1"]), (c, [e.get("uri") for e in snap(Z)["queue"]]))
+ctl(Z, "stop")
+
 # ---- phase 5: Liked Songs
 sv = wait(lambda: (x := call("GET", "/api/spotify/saved")[1]) and len(x.get("tracks", [])) == 2 and x)
 check("Liked Songs are read with the library (newest first)", sv and [t["title"] for t in sv["tracks"]] == ["Short Two", "Short Three"] and sv["state"]["tracks"] == 2, sv and sv.get("tracks"))
-c, _ = call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "liked"}, "mode": "replace", "start": 1})
-lq = snap(Z)
-check("Liked Songs into the queue, from the second", c == 200 and [e["title"] for e in lq["queue"]] == ["Short Two", "Short Three"] and lq["index"] == 1, (c, [e["title"] for e in lq["queue"]], lq["index"]))
 b2 = len(blog())
+c, _ = call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "liked"}, "mode": "replace", "start": 1})
+lq = wait(lambda: (x := snap(Z)) and [e["title"] for e in x["queue"]] == ["Short Two", "Short Three"] and x) or snap(Z)
+check("Liked Songs into the queue, from the second", c == 200 and [e["title"] for e in lq["queue"]] == ["Short Two", "Short Three"] and lq["index"] == 1, (c, [e["title"] for e in lq["queue"]], lq["index"]))
 ctl(Z, "stop")
-check("Stop: the zone stops and the device pauses", wait(lambda: snap(Z)["state"] == "stopped" and ("pause", None) in cmds_since(b2), 6), (snap(Z)["state"], cmds_since(b2)))
+check("Stop: the zone stops and the device is quiet (paused, or its track ended)", wait(lambda: snap(Z)["state"] == "stopped" and device_quiet(b2), 6), (snap(Z)["state"], [e for e in blog()[b2:] if e["event"] != "token"][-4:]))
 check("refused without a connected account", call("DELETE", "/api/spotify/account")[0] < 300 and call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "album", "id": "shorts"}})[0] == 409)
 
 print(json.dumps({"ok": ok, "fail": fail}))

@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 );
 -- Favourites by natural key (track path, album artist+title, artist name): rescans renumber ids.
 CREATE TABLE IF NOT EXISTS favorites (
-    kind     TEXT NOT NULL,     -- 'track' | 'album' | 'artist'
+    kind     TEXT NOT NULL,     -- 'track' | 'album' | 'artist' | 'spotify' (key: uri; data: JSON)
     key      TEXT NOT NULL,
     added_at INTEGER NOT NULL,
     user_id  INTEGER NOT NULL DEFAULT 0,   -- whose (0: the household's: guests, before accounts)
@@ -317,6 +317,9 @@ impl Library {
         for col in ["uid INTEGER", "added_by INTEGER", "added_at INTEGER"] {
             let _ = conn.execute(&format!("ALTER TABLE playlist_tracks ADD COLUMN {col}"), []);
         }
+        // Spotify library plan: playlists and favourites hold Spotify tracks too (path/key: the
+        // track's uri, `data`: its title, artist, album, cover, length as JSON)
+        let _ = conn.execute("ALTER TABLE playlist_tracks ADD COLUMN data TEXT", []);
         let _ = conn.execute("UPDATE playlist_tracks SET uid = rowid WHERE uid IS NULL", []);
         // Multi-user phase 6: favourites per person. Older databases get the table rebuilt with
         // a person column (their favourites become the household's, user 0).
@@ -331,6 +334,8 @@ impl Library {
                  COMMIT;",
             )?;
         }
+        // Spotify tracks as favourites (kind 'spotify', key: the uri, data: its details as JSON)
+        let _ = conn.execute("ALTER TABLE favorites ADD COLUMN data TEXT", []);
         // when an album came into the library ("new from artists you like"); NULL: before this
         let _ = conn.execute("ALTER TABLE albums ADD COLUMN added_at INTEGER", []);
         // Schema v2 reads ReplayGain and multiple artists: re-read every file once.

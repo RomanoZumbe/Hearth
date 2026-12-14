@@ -48,7 +48,7 @@ $('[data-action="sp-move-here"]').click();
 check("Move here: Spotify's Web API moves playback to this zone's device", await until(() => puts().slice(before).some((p) => p.path === "/spotify/v1/me/player" && p.body.device_ids[0] === `fake-${dev.id}`)));
 await go("#/spotify/playlist/p1"); await sleep(1200);
 check("a playlist: its tracks", /New Born/.test(text($(".view"))) && /Bliss/.test(text($(".view"))));
-$$('[data-action="sp-play-from"]')[1].click();
+$$("tr[data-sp]")[1].click();
 // Spotify library plan: Play goes into Hearth's queue; the device plays the queue's track
 check("…played from the second track: Hearth's queue gets the playlist", await until(async () => { const z = await zoneOf(); return z.queue.map((q) => q.title).join(",") === "New Born,Bliss" && z.index === 1; }));
 check("…and the zone's device plays that track", await until(() => puts().some((p) => p.path.startsWith(`/spotify/v1/me/player/play?device_id=fake-${dev.id}`) && p.body.uris?.[0] === "spotify:track:t2")));
