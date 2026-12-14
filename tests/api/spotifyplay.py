@@ -206,6 +206,8 @@ check("Check access tries every call the library needs", c == 200 and {"profile"
 check("…reports what works", all(res[n]["ok"] for n in ("profile", "saved albums", "followed artists", "playlists", "player", "album tracks", "playlist items")), res)
 check("…and what Spotify refuses, with its answer", not res["Liked Songs"]["ok"] and res["Liked Songs"]["result"].startswith("403"), res.get("Liked Songs"))
 check("…and the missing permissions", "user-library-modify" in r["missing_scopes"], r.get("missing_scopes"))
-check("…without changing anything", len(api_puts()) == puts)
+check("…saving and following only what is saved and followed already", all(x["path"].split("?")[0] in ("/spotify/v1/me/albums", "/spotify/v1/me/library", "/spotify/v1/me/following") and x["body"] is None for x in api_puts()[puts:]) and len(api_puts()) - puts == 4, api_puts()[puts:])
+check("…the old save path refused, the library path allowed", not res["save album (already saved)"]["ok"] and res["save to library (already saved)"]["ok"] and res["follow via library (already followed)"]["ok"], res)
+check("…the playlist's tracks through /items (the old path is refused)", res["playlist items"]["ok"] and not res["playlist tracks (older path)"]["ok"], res)
 
 print(json.dumps({"ok": ok, "fail": fail}))

@@ -41,7 +41,7 @@ S_ALBUM = {"id": "abc", "name": "Origin of Symmetry", "album_type": "album", "re
 S_TRACKS = [{"id": "t1", "name": "New Born", "track_number": 1, "disc_number": 1, "duration_ms": 363000, "artists": [{"id": "m", "name": "Muse"}]},
             {"id": "t2", "name": "Bliss", "track_number": 2, "disc_number": 1, "duration_ms": 252000, "artists": [{"id": "m", "name": "Muse"}]}]
 
-S_PLAYLIST = {"id": "p1", "name": "Road Trip", "owner": {"display_name": "Test Listener"}, "tracks": {"total": 2},
+S_PLAYLIST = {"id": "p1", "name": "Road Trip", "owner": {"display_name": "Test Listener"}, "items": {"total": 2},
               "images": [{"url": "https://i.example/road", "width": 300}]}
 
 class H(BaseHTTPRequestHandler):
@@ -104,6 +104,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": {"status": 401, "message": "The access token expired"}}, 401)
             if p in ("/spotify/v1/me/player/play", "/spotify/v1/me/player", "/spotify/v1/me/player/shuffle", "/spotify/v1/me/player/repeat"):
                 self.send_response(204); self.send_header("content-length", "0"); self.end_headers(); return
+            # saving and following: the library path of 2026 works, the old ones are refused
+            if p == "/spotify/v1/me/library":
+                self.send_response(200); self.send_header("content-length", "0"); self.end_headers(); return
+            if p in ("/spotify/v1/me/albums", "/spotify/v1/me/following"):
+                return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
         self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
 
     def do_GET(self):
@@ -173,8 +178,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": [S_PLAYLIST], "next": None})
             if path == "/playlists/p1":
                 return self.send_json(S_PLAYLIST)
-            if path == "/playlists/p1/tracks":
-                return self.send_json({"items": [{"track": dict(t, album=S_ALBUM)} for t in S_TRACKS] + [{"track": None}], "next": None})
+            if path == "/playlists/p1/tracks":  # refused to developer apps since 2026, like Spotify
+                return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
             if path == "/me/albums":
                 return self.send_json({"items": [{"album": S_ALBUM}], "next": None})
             # what Settings → Spotify → Check access tries (Spotify library plan, phase 0); Liked
@@ -190,7 +195,9 @@ class H(BaseHTTPRequestHandler):
             if path == "/albums/abc/tracks":
                 return self.send_json({"items": S_TRACKS, "next": None})
             if path == "/playlists/p1/items":
-                return self.send_json({"items": [{"item": dict(t, album=S_ALBUM)} for t in S_TRACKS], "next": None})
+                return self.send_json({"items": [{"item": dict(t, album=S_ALBUM, type="track")} for t in S_TRACKS] + [{"item": None}, {"item": {"id": "ep1", "type": "episode", "name": "A podcast"}}], "next": None})
+            if path == "/me/library/contains":
+                return self.send_json([True])
             return self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
         self.send_json({}, 404)
 

@@ -138,21 +138,23 @@ pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track
     if !id.chars().all(|c| c.is_ascii_alphanumeric()) || id.is_empty() {
         bail!("not a Spotify id");
     }
-    let p = request(account, "GET", &format!("/playlists/{id}?market=from_token&fields=id,name,owner(display_name),images,tracks(total)"), None)?.unwrap_or_default();
+    // (Spotify renamed a playlist's "tracks" to "items" in 2026: read either)
+    let p = request(account, "GET", &format!("/playlists/{id}?market=from_token"), None)?.unwrap_or_default();
     let info = Playlist {
         id: id.to_string(),
         name: p["name"].as_str().unwrap_or_default().to_string(),
         owner: p["owner"]["display_name"].as_str().unwrap_or_default().to_string(),
-        tracks: p["tracks"]["total"].as_u64().unwrap_or(0),
+        tracks: p["items"]["total"].as_u64().or(p["tracks"]["total"].as_u64()).unwrap_or(0),
         cover: image(&p["images"]),
     };
     let mut tracks = Vec::new();
-    let mut next = Some(format!("/playlists/{id}/tracks?market=from_token&limit=100"));
+    // `/playlists/{id}/tracks` is refused to developer apps since 2026: `/items` replaces it
+    let mut next = Some(format!("/playlists/{id}/items?market=from_token&limit=100"));
     while let Some(url) = next.take() {
         let v = request(account, "GET", &url, None)?.unwrap_or_default();
         for it in v["items"].as_array().into_iter().flatten() {
-            let t = &it["track"];
-            if t.is_null() || t["id"].as_str().is_none() {
+            let t = if it["item"].is_object() { &it["item"] } else { &it["track"] };
+            if t.is_null() || t["id"].as_str().is_none() || t["type"].as_str().is_some_and(|k| k != "track") {
                 continue;
             }
             tracks.push(Track {
@@ -241,19 +243,52 @@ pub fn check(account: &Account) -> Vec<Probe> {
     };
     run("profile", "/me".into());
     let albums = run("saved albums", "/me/albums?limit=1".into());
-    run("followed artists", "/me/following?type=artist&limit=1".into());
+    let artists = run("followed artists", "/me/following?type=artist&limit=1".into());
     let playlists = run("playlists", "/me/playlists?limit=1".into());
     run("Liked Songs", "/me/tracks?limit=1".into());
     run("player", "/me/player".into());
     run("player queue", "/me/player/queue".into());
-    if let Some(id) = albums.as_ref().and_then(|v| v["items"][0]["album"]["id"].as_str()) {
+    let album = albums.as_ref().and_then(|v| v["items"][0]["album"]["id"].as_str()).map(str::to_string);
+    if let Some(id) = &album {
         run("album tracks", format!("/albums/{id}/tracks?limit=1"));
         run("saved? (contains)", format!("/me/albums/contains?ids={id}"));
+        run("saved? (library contains)", format!("/me/library/contains?uris=spotify:album:{id}"));
     }
     if let Some(id) = playlists.as_ref().and_then(|v| v["items"][0]["id"].as_str()) {
         run("playlist items", format!("/playlists/{id}/items?limit=1"));
         run("playlist tracks (older path)", format!("/playlists/{id}/tracks?limit=1"));
     }
     run("search", "/search?q=beatles&type=album&limit=1".into());
+    drop(run);
+    // Saving and following, tried on what is saved and followed already, so nothing changes:
+    // the old paths and the library path of 2026.
+    let artist = artists.as_ref().and_then(|v| v["artists"]["items"][0]["id"].as_str()).map(str::to_string);
+    if let Some(id) = &album {
+        out.push(probe_write(account, "save album (already saved)", format!("/me/albums?ids={id}")));
+        out.push(probe_write(account, "save to library (already saved)", format!("/me/library?uris=spotify:album:{id}")));
+    }
+    if let Some(id) = &artist {
+        out.push(probe_write(account, "follow artist (already followed)", format!("/me/following?type=artist&ids={id}")));
+        out.push(probe_write(account, "follow via library (already followed)", format!("/me/library?uris=spotify:artist:{id}")));
+    }
     out
+}
+
+/// A PUT without a body (saving or following something that already is: no change).
+fn probe_write(account: &Account, name: &'static str, path: String) -> Probe {
+    let url = format!("{}{path}", api_url());
+    let token = match account.access_token(false) {
+        Ok(t) => t,
+        Err(e) => return Probe { name, path, ok: false, result: format!("no token: {e:#}") },
+    };
+    match http().put(&url).header("Authorization", &format!("Bearer {token}")).header("User-Agent", &user_agent()).header("Content-Length", "0").send_empty() {
+        Ok(mut r) => {
+            let status = r.status().as_u16();
+            let v: Value = serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default();
+            let ok = (200..300).contains(&status);
+            let result = if ok { status.to_string() } else { format!("{status} {}", v["error"]["message"].as_str().unwrap_or("").trim()) };
+            Probe { name, path, ok, result }
+        }
+        Err(e) => Probe { name, path, ok: false, result: format!("{e:#}") },
+    }
 }
