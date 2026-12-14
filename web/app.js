@@ -1905,7 +1905,7 @@ function inputList() {
       : [`Live from ${inp.device}`, inputQuality(inp), inp.active ? `playing in ${inp.listeners} zone${inp.listeners === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
     const play = (e) => { if (!blocked) playInput(inp, e?.currentTarget?.querySelector?.(".sbody") || e?.currentTarget || null); };
     return h("li", { tabindex: 0, class: blocked ? "disabled" : "", "data-input": inp.id, onclick: play, onkeydown: (e) => { if (e.key === "Enter") play(); } },
-      h("div", { class: "art input-art" }, icon(inp.kind === "input" ? "mic" : "speaker")),
+      h("div", { class: "art input-art" }, icon(inp.kind === "input" ? "mic" : inp.kind === "browser" ? "globe" : "speaker")),
       h("div", { class: "sbody" }, h("div", { class: "sn ellipsis" }, inp.name, recDot(inp)), h("div", { class: "sm ellipsis" }, meta)),
       mediumChip(inputDefaultMedium(inp.id), "input-medium", (e) => { e.stopPropagation(); inputMediaPopover(e.currentTarget, inp); }),
       acoustid ? (() => {

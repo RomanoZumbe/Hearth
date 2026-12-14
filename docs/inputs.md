@@ -15,6 +15,7 @@ grouped zones, and Hearth can recognise and record what it hears.
 | **System sound of the server** | What plays on the server's default output (`capture = true`; needs `pw-record` or `parec`) | Always offered |
 | **System sound of a bridge** | What plays on that machine | On unless the bridge runs with `--no-system-sound` |
 | **A phone's audio** | Music and video apps on a phone with the [Android app](android.md) | *Share this phone's audio* in the app |
+| **A browser tab** | YouTube and other sites, with the [browser extension](browser-extension.md) | *Play in Hearth* in the browser |
 
 - Audio inputs are captured at the device's own sample rate (up to 192 kHz) and bit depth, so a
   turntable through a good ADC stays hi-res.
@@ -52,6 +53,7 @@ knows what's playing:
 |---|---|
 | **A computer's system sound** (bridge) | The bridge asks the desktop's media player (MPRIS: Spotify, browsers, VLC, Rhythmbox and others) every 2 seconds. |
 | **A phone's audio** | The Android app reads the phone's media session (once you allow notification access). |
+| **A browser tab** | The extension reads the page's media session (title, artist, picture), YouTube's title and channel. |
 | **Line inputs** (turntable, CD player, tape) | [AcoustID](#acoustid) recognises the music from its sound. |
 
 ### AcoustID

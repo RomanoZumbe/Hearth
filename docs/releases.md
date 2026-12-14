@@ -138,6 +138,7 @@ and bridges update along that order.
 | `hearth-<version>-windows-x86_64.zip` | the same files without installing |
 | `hearth-<version>.apk` | the Android app (`…-debug.apk` while no release key is configured) |
 | `hearth-ha.zip` | the Home Assistant integration, as HACS installs it (`hacs.json`: `zip_release`) |
+| `hearth-browser-chromium-<version>.zip`, `hearth-browser-firefox-<version>.xpi` | the [browser extension](browser-extension.md); the .xpi is signed by Mozilla once the repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` hold an addons.mozilla.org API key |
 | `hearth-pi-<version>-arm64.img.xz` (+ `.sha256`) | the Raspberry Pi image, added when its slower build is done |
 | `SHA256SUMS` | checksums of the files above (the Pi image has its own `.sha256`) |
 | `ghcr.io/romanozumbe/hearth:<version>` | the server image (amd64, arm64); `latest` = the newest release |

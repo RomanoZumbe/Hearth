@@ -1,0 +1,30 @@
+/* Shared look of the popup and the settings page: Hearth's warm dark theme, light when the
+   system is light. */
+:root {
+  color-scheme: dark light;
+  --bg: #1c1816; --panel: #26201d; --line: rgba(255,255,255,.1); --fg: #f3ede6; --muted: #a3978c;
+  --accent: #e8743b; --accent-fg: #1c1816; --warn: #e3a27a; --hover: rgba(255,255,255,.06);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #fbf8f5; --panel: #fff; --line: rgba(0,0,0,.1); --fg: #2a211c; --muted: #7a6c61;
+    --warn: #a4522a; --hover: rgba(0,0,0,.05); --accent-fg: #fff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+h1 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
+h2 { font-size: 13px; margin: 18px 0 8px; color: var(--muted); font-weight: 600; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.warn { color: var(--warn); }
+button { font: inherit; color: inherit; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn:focus-visible, input:focus-visible, .zone:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type=text], input[type=url] { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--fg); font: inherit; }
+.code { font: 600 26px/1.2 ui-monospace, monospace; letter-spacing: .12em; margin: 8px 0; }
