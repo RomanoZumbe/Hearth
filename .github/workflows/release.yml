@@ -3,7 +3,7 @@
 #   - the GitHub release (notes: the version's CHANGELOG section; a pre-release for -rc/-beta)
 #   - hearth-<version>-linux-{x86_64,aarch64}.tar.gz, SHA256SUMS, signed provenance
 #   - ghcr.io/romanozumbe/hearth and hearth-bridge (multi-arch; `latest` only for releases)
-#   - the Android app, hearth-ha.zip for HACS, and the Raspberry Pi image
+#   - the Android app, hearth-ha.zip for HACS, the browser extension and the Raspberry Pi image
 # Run by hand (Actions → Release → Run workflow) it builds and tests everything without
 # publishing (dry run). Nothing personal or secret is in this file: the Android release key
 # comes from repository secrets (docs/releases.md), the rest uses GITHUB_TOKEN.
@@ -272,9 +272,42 @@ jobs:
           path: out/hearth-ha.zip
           if-no-files-found: error
 
+  browser:
+    name: Browser extension
+    needs: meta
+    runs-on: ubuntu-latest
+    env:
+      # Mozilla's signing key (addons.mozilla.org → Developer Hub → API keys), as repository
+      # secrets; without them the .xpi stays unsigned (docs/browser-extension.md)
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests and build (Chromium zip, Firefox xpi)
+        run: |
+          node --test browser/test/
+          python3 browser/build.py out
+      - name: Sign the Firefox build (unlisted, when the AMO key is configured)
+        if: env.AMO_JWT_ISSUER != '' && needs.meta.outputs.publish == 'true'
+        run: |
+          npx --yes web-ext@8 sign --channel unlisted --source-dir out/firefox --artifacts-dir out/signed \
+            --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+          xpi=$(ls out/hearth-browser-firefox-*.xpi)
+          mv out/signed/*.xpi "$xpi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: |
+            out/hearth-browser-chromium-*.zip
+            out/hearth-browser-firefox-*.xpi
+          if-no-files-found: error
+
   release:
     name: GitHub release
-    needs: [meta, archives, arm64-test, docker, android, homeassistant]
+    needs: [meta, archives, arm64-test, docker, android, homeassistant, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -294,6 +327,10 @@ jobs:
         with:
           name: homeassistant
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser
+          path: dist
       - name: Checksums
         run: |
           cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
@@ -304,6 +341,7 @@ jobs:
             dist/*.tar.gz
             dist/*.apk
             dist/hearth-ha.zip
+            dist/hearth-browser-*
       - name: Release notes (the version's CHANGELOG section)
         run: |
           v=${{ needs.meta.outputs.version }}
@@ -313,6 +351,7 @@ jobs:
             echo
             echo "**Install:** see [docs/install.md](https://github.com/${{ github.repository }}/blob/v$v/docs/install.md). Docker: \`ghcr.io/romanozumbe/hearth:$v\`."
             if ls dist/*-debug.apk > /dev/null 2>&1; then echo; echo "The Android app in this release is signed with a debug key (no release key configured yet)."; fi
+            echo; echo "Browser extension: \`hearth-browser-chromium-$v.zip\` (Load unpacked) and \`hearth-browser-firefox-$v.xpi\` ([how to install](https://github.com/${{ github.repository }}/blob/v$v/docs/browser-extension.md#installing))."
             echo; echo "Verify downloads with \`sha256sum -c SHA256SUMS\` and \`gh attestation verify <file> -R ${{ github.repository }}\`."
           } >> notes.md
           wc -l notes.md

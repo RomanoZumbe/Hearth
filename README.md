@@ -33,7 +33,8 @@ subscription.
   a target curve or import filters (REW, Equalizer APO, AutoEQ, impulse responses), match a Sonos
   stereo pair's sides, set up subwoofers with crossovers, levels, distances and polarity per
   speaker.
-- **Live inputs:** turntables, line ins, a computer's or phone's sound, playable in any zone,
+- **Live inputs:** turntables, line ins, a computer's or phone's sound, a browser tab (YouTube and
+  other sites, with the browser extension), playable in any zone,
   with the track recognised (media players, phones, AcoustID).
 - **Recording and CD ripping:** record any input (a record side, a tape, the system audio of
   the server or any computer running a bridge, a phone's sound) and cut it into named tracks, or
@@ -104,7 +105,8 @@ Until the first stable release, use the release candidate's tag: in the compose 
 - **From source** with Rust ([getting started](docs/getting-started.md#building-from-source)).
 
 Everything is on the [releases page](https://github.com/RomanoZumbe/Hearth/releases): the
-archives, the Pi image, the Android app and the Home Assistant integration, with checksums.
+archives, the Pi image, the Android app, the Home Assistant integration and the browser extension,
+with checksums.
 [Getting started](docs/getting-started.md) walks through the first steps, and
 [configuration](docs/configuration.md) explains every option.
 
@@ -127,6 +129,8 @@ archives, the Pi image, the Android app and the Home Assistant integration, with
   and sharing its audio ([Android app](docs/android.md)).
 - **Home Assistant:** install the integration through HACS ([Home Assistant](docs/home-assistant.md)).
 - **Any browser:** Settings → This device → *Use this browser as a speaker*.
+- **Chromium or Firefox, to send a tab:** load the extension from the releases page
+  (`hearth-browser-…`) and link it ([browser extension](docs/browser-extension.md)).
 
 ## Using it
 

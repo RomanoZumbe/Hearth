@@ -1,6 +1,6 @@
 //! Linked apps (Home Assistant plan, phase 1): an app such as Home Assistant's integration asks
 //! for access without anybody typing a password into it. An admin sees the request in Hearth
-//! (a toast and Settings → Account → Linked apps), compares the code shown in both places, and
+//! (a toast and Settings → Users and roles → Linked apps), compares the code shown in both places, and
 //! approves it for a person. The app then gets an API token that acts as that person, with
 //! their role and limits; it's listed as a linked app and can be revoked there.
 //!

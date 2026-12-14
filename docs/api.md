@@ -172,7 +172,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 
 | Method | Path | Body / query |
 |---|---|---|
-| GET | `/api/inputs` | live inputs (`kind: system\|input`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
+| GET | `/api/inputs` | live inputs (`kind: system\|input\|browser`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
 | POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
 | POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
 | GET | `/api/inputs/{id}/art` | the cover of what plays on an input |
@@ -259,6 +259,17 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET / POST | `/api/links` | linked apps: an app asks for access (POST, no login), admins list requests and links ([Home Assistant](home-assistant.md#linking)) |
 | GET / DELETE | `/api/links/{id}` | the app polls for its token / an admin denies; POST `/api/links/{id}/approve` approves; DELETE `/api/linked/{id}` unlinks |
 | GET / PUT | `/api/homeassistant` | Home Assistant's address and token (the token is never returned), plus PUT `/api/homeassistant/outputs` (which players) and POST `/api/homeassistant/test` (admins) |
+
+
+### Browser extension
+
+The [browser extension](browser-extension.md) links like any app (POST `/api/links` with
+`app: "Hearth for Firefox"` or `"Hearth for Chromium"`), then opens the WebSocket
+`/api/endpoint?key=<token>` and speaks the endpoint protocol (one message per frame, see
+`crates/hearth-core/src/proto.rs`). Its Hello says `capture: true, playback: false,
+kind: "browser-tab"`: it becomes the live input `ep:<id>` of kind `browser`, named after the
+Hello's `name`. It plays that input with POST `/api/zones/{id}/input`, sends `CaptureData`
+between `CaptureStart` and `CaptureStop` and what plays as `InputMeta`, and pings every 5 s.
 
 ## Plugins
 

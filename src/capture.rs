@@ -62,6 +62,8 @@ pub enum SourceKind {
     System,
     /// An audio input: line in, microphone, ADC.
     Input,
+    /// A browser tab, sent by the Hearth browser extension.
+    Browser,
 }
 
 /// A chunk of captured audio and when it arrived (reference clock, ns).

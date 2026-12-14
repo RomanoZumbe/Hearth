@@ -32,3 +32,6 @@ __pycache__/
 /examples/plugins/*/target/
 /tests/plugins/*/target/
 /plugins/*/target/
+
+# The browser extension built by browser/build.py
+/browser/dist/

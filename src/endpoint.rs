@@ -18,6 +18,9 @@ use crate::output::{Output, OutputKind, Sink};
 use crate::proto::{self, Msg};
 use crate::zone::ZoneManager;
 
+/// Hello `kind` of the Hearth browser extension: a capture-only endpoint that sends a tab's sound.
+pub const BROWSER_TAB: &str = "browser-tab";
+
 pub fn start(zones: Arc<ZoneManager>, port: u16, server_name: String, http_port: u16, access_key: Option<Arc<str>>) -> Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     tracing::info!("endpoint protocol on tcp/{port}, discovery on udp/{}", proto::DISCOVERY_PORT);
@@ -230,7 +233,22 @@ fn serve_with(
     }
     let capture_id = output_id.clone();
     let capture = hello.capture.then(|| {
-        let src = Source::new(capture_id.clone(), format!("{} system audio", hello.name), hello.name.clone(), LoopRule::Output(output_id.clone()), Box::new(EndpointCapture { conn: conn.clone() }));
+        let backend = Box::new(EndpointCapture { conn: conn.clone() });
+        // The browser extension sends a tab: the input is the browser ("Firefox (Laptop)").
+        let src = if hello.kind.as_deref() == Some(BROWSER_TAB) {
+            Source::with_format(
+                capture_id.clone(),
+                hello.name.clone(),
+                hello.name.clone(),
+                capture::SourceKind::Browser,
+                crate::audio::Format { rate: capture::RATE, channels: capture::CHANNELS },
+                Some(16),
+                LoopRule::None,
+                backend,
+            )
+        } else {
+            Source::new(capture_id.clone(), format!("{} system audio", hello.name), hello.name.clone(), LoopRule::Output(output_id.clone()), backend)
+        };
         capture::register(src.clone());
         src
     });

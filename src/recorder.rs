@@ -240,6 +240,7 @@ pub fn start(input_id: &str, owner: Option<i64>) -> Result<i64> {
     let kind = match src.kind {
         crate::capture::SourceKind::System => "system",
         crate::capture::SourceKind::Input => "input",
+        crate::capture::SourceKind::Browser => "browser",
     };
     std::thread::Builder::new().name(format!("record-{draft}")).spawn(move || {
         let reason = run(c, &rec, rx, writer, rate, channels, bits, &name, &device, kind);

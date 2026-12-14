@@ -104,7 +104,7 @@ pub enum Event {
     /// load `/api/plugins/active` again.
     PluginsChanged,
     /// An app asked to be linked, or a link was approved, denied or removed (admins reload
-    /// Settings → Account → Linked apps).
+    /// Settings → Users and roles → Linked apps).
     LinksChanged,
     /// Home Assistant's connection or players changed (Settings → Home Assistant reloads).
     HomeAssistantChanged,

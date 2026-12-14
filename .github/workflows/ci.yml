@@ -74,10 +74,14 @@ jobs:
           node-version: "22"
       - name: Web scripts parse
         run: |
-          for f in web/*.js plugins/*/web/*.js examples/plugins/*/web/*.js; do
+          for f in web/*.js plugins/*/web/*.js examples/plugins/*/web/*.js browser/*.js browser/src/*.js; do
             [ -f "$f" ] || continue
             node --check "$f" || exit 1
           done
+      - name: Browser extension unit tests and build
+        run: |
+          node --test browser/test/
+          python3 browser/build.py "$RUNNER_TEMP/browser"
       - name: System packages
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev pkg-config
       - name: Rust

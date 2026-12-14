@@ -95,6 +95,7 @@ nav:
       - Correction and speaker setup: room-correction.md
       - Bridges: bridges.md
       - Android app: android.md
+      - Browser extension: browser-extension.md
       - Raspberry Pi image: pi-image.md
       - Rotary knob: knob.md
       - AI tools (MCP): ai-mcp.md

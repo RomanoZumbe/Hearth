@@ -7,7 +7,8 @@ The quickest way is **Docker**. Other ways:
 - [the Raspberry Pi image](pi-image.md), for a Pi as a speaker or a server.
 
 Every [GitHub release](https://github.com/RomanoZumbe/Hearth/releases) carries the archives, the
-Android app, the Home Assistant integration (`hearth-ha.zip`) and the Pi image, with checksums.
+Android app, the Home Assistant integration (`hearth-ha.zip`), the browser extension and the Pi image,
+with checksums.
 The Docker images are `ghcr.io/romanozumbe/hearth:<version>` and
 `ghcr.io/romanozumbe/hearth-bridge:<version>`; `latest` is the newest release, not a release
 candidate. Until the first stable release there is no `latest` yet: use the release candidate's

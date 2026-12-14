@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hearth – Settings</title>
+<link rel="stylesheet" href="ui.css">
+<style>
+  body { max-width: 560px; margin: 0 auto; padding: 24px 20px 40px; }
+  label.f { display: block; margin: 10px 0 4px; font-weight: 600; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 12px; }
+  .ok { color: #7fbf7f; }
+  textarea { width: 100%; min-height: 70px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: inherit; padding: 7px 9px; }
+  .switch { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .switch input { accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<h1><img src="icons/icon-32.png" width="22" height="22" alt="">Hearth for your browser</h1>
+<p class="muted">Plays the sound of a tab (YouTube and other video and music sites) in a Hearth zone.</p>
+
+<h2>Server</h2>
+<div class="card" id="link-card">
+  <label class="f" for="server">Hearth's address</label>
+  <input type="url" id="server" placeholder="http://hearth.local:8080" autocomplete="off">
+  <label class="f" for="name">This browser's name in Hearth</label>
+  <input type="text" id="name" maxlength="60">
+  <div class="row"><button class="btn primary" id="link">Link with Hearth</button><span id="link-state" class="small"></span></div>
+  <div id="pending" hidden>
+    <p>In Hearth, an admin approves this browser (a note appears there, also under Settings → Users and roles → Linked apps). Check that it shows this code:</p>
+    <div class="code" id="code"></div>
+    <p class="small muted">Waiting for approval… (the request expires after 10 minutes)</p>
+  </div>
+  <div id="linked" hidden>
+    <p class="ok" id="linked-text"></p>
+    <div class="row"><button class="btn" id="unlink">Unlink</button></div>
+  </div>
+</div>
+
+<h2>Button on pages</h2>
+<div class="card">
+  <label class="switch"><input type="checkbox" id="page-button"> Show “Play in Hearth” on videos (and in YouTube's player)</label>
+  <label class="f" for="blocked">Not on these sites (one per line)</label>
+  <textarea id="blocked" placeholder="www.example.com"></textarea>
+  <p class="small muted">The button in the toolbar and the right-click menu work everywhere.</p>
+</div>
+
+<h2>Good to know</h2>
+<div class="card small">
+  <p>The sound reaches the zone a little after the picture (about a second on Hearth's own speakers, 2–3 seconds on Sonos): fine for music, podcasts and talks, not for lip sync.</p>
+  <p>Copy-protected video (Netflix, Disney+, Prime Video, Spotify's web player, YouTube films) can't be sent: browsers hand out only silence for it.</p>
+  <p id="browser-note"></p>
+</div>
+<script src="options.js"></script>
+</body>
+</html>
