@@ -710,6 +710,24 @@ impl Player {
                     }
                 }
             }
+            Cmd::ServiceEnded { uid } => {
+                let current = self.decode_index.and_then(|i| self.state.lock().queue.get(i).map(|q| q.uid));
+                if current == Some(uid) && self.decoder.is_some() && self.state.lock().play_state == PlayState::Playing {
+                    self.on_track_end();
+                    self.emit_zone();
+                }
+            }
+            Cmd::ServiceAdvanced { from, to } => {
+                let next = {
+                    let st = self.state.lock();
+                    self.decode_index.filter(|i| st.queue.get(*i).map(|q| q.uid) == Some(from) && st.queue.get(i + 1).map(|q| q.uid) == Some(to)).map(|i| i + 1)
+                };
+                if let Some(n) = next {
+                    // the same device's sound goes on: a new segment for the next entry
+                    self.decode_index = Some(n);
+                    self.pending_segment = Some(0.0);
+                }
+            }
             Cmd::Remove(i) => self.remove(i),
             Cmd::Move { from, to } => self.move_item(from, to),
             // by item id: the position is looked up now, so edits from several people at once
@@ -1107,6 +1125,7 @@ impl Player {
                         added_by: None,
                         added_by_name: None,
                         added_at: None,
+                        uri: None,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));
@@ -1469,6 +1488,27 @@ impl Player {
             }
             _ => secs,
         };
+        if item.spotify_uri().is_some() {
+            // a Spotify track: a Spotify device plays it, the zone plays the device's sound
+            return match crate::spotify::queue::start(&self.zone_id, &item, secs).and_then(|input| Decoder::open_capture(&input)) {
+                Ok(d) => {
+                    self.decode_info = Arc::new(TrackInfo { source: Some(d.source.clone()), user: item.added_by, ..Default::default() });
+                    self.decoder = Some(d);
+                    self.rg_gain = 1.0;
+                    self.pending_segment = Some(secs);
+                    true
+                }
+                Err(e) => {
+                    tracing::error!("zone {}: can't play {} from Spotify: {e:#}", self.zone_id, item.title);
+                    if let Some(tx) = crate::capture::events_tx() {
+                        let _ = tx.send(crate::events::Event::PluginNotice { plugin: "spotify".into(), title: "Spotify".into(), body: format!("{} can't play: {e:#}", item.title), user: None });
+                    }
+                    false
+                }
+            };
+        }
+        // anything else: a Spotify device this zone had play for it is free again
+        crate::spotify::queue::release(&self.zone_id);
         if let Some(url) = &item.stream_url {
             let opened = match url.strip_prefix("capture:") {
                 Some(id) => Decoder::open_capture(id),

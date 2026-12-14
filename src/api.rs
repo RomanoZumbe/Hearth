@@ -2640,6 +2640,7 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         added_by: None,
         added_by_name: None,
         added_at: None,
+        uri: None,
     }
 }
 
@@ -2818,6 +2819,7 @@ pub fn url_item(url: &str, title: Option<&str>, artist: Option<&str>, art_url: O
         added_by: None,
         added_by_name: None,
         added_at: None,
+        uri: None,
     })
 }
 
@@ -2915,6 +2917,7 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
         added_by: None,
         added_by_name: None,
         added_at: None,
+        uri: None,
     })
 }
 
@@ -2937,6 +2940,7 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         added_by: None,
         added_by_name: None,
         added_at: None,
+        uri: None,
     }
 }
 
@@ -3134,11 +3138,44 @@ struct QueueBody {
     tag_id: Option<i64>,
     /// Every track matching this search query (up to 5000).
     query: Option<String>,
+    /// Spotify music through Hearth's queue (Spotify library plan): `{kind: album | playlist |
+    /// track | liked, id}`.
+    spotify: Option<SpotifyRef>,
     #[serde(default)]
     mode: QueueMode,
     /// For `replace`: index within the resolved list to start from.
     #[serde(default)]
     start: usize,
+}
+
+#[derive(Deserialize)]
+struct SpotifyRef {
+    kind: String,
+    #[serde(default)]
+    id: String,
+}
+
+/// A Spotify track as an entry of Hearth's queue.
+pub fn spotify_item(t: crate::spotify::webapi::QueueTrack) -> QueueItem {
+    QueueItem {
+        track_id: 0,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        album_id: 0,
+        duration_ms: t.duration_ms as i64,
+        path: Default::default(),
+        art_url: t.cover,
+        source: Some("spotify".into()),
+        replaygain: None,
+        rg_measured: false,
+        stream_url: None,
+        uid: 0,
+        added_by: None,
+        added_by_name: None,
+        added_at: None,
+        uri: Some(t.uri),
+    }
 }
 
 /// The permissions matrix: the abilities (with their names), what users and listeners may do.
@@ -3277,10 +3314,24 @@ async fn zone_queue(
         tracks.extend(s.lib.tracks_by_ids(&s.lib.tag_track_ids(tag)?)?);
     }
     tracks.extend(s.lib.tracks_by_ids(&b.track_ids)?);
-    if tracks.is_empty() {
+    let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
+    if let Some(sp) = b.spotify {
+        if !s.spotify.account.connected() {
+            return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected (Settings → Streaming and radio → Spotify)".into()));
+        }
+        if !crate::spotify::queue::any_ready() {
+            return Err(ApiError(StatusCode::CONFLICT, "no Spotify device is ready to play it: add one in Settings → Streaming and radio → Spotify".into()));
+        }
+        let account = s.spotify.account.clone();
+        let found = tokio::task::spawn_blocking(move || crate::spotify::webapi::queue_tracks(&account, &sp.kind, &sp.id))
+            .await
+            .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("{e:#}")))?;
+        items.extend(found.into_iter().map(spotify_item));
+    }
+    if items.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "nothing to queue".into()));
     }
-    let mut items: Vec<QueueItem> = tracks.into_iter().map(Into::into).collect();
     added_by(&mut items, &who);
     // plugins (phase 5): each may stop this or keep only some items
     if crate::hooks::has("queue_add") {

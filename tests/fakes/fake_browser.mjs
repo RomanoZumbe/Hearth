@@ -44,20 +44,58 @@ const TRACKS = [
   { uri: "spotify:track:t2", name: "Bliss", artists: "Muse", album: "Origin of Symmetry", image: "https://i.example/oos-640", duration_ms: 252000 },
   { uri: "spotify:track:t3", name: "Space Dementia", artists: "Muse", album: "Origin of Symmetry", image: "https://i.example/oos-640", duration_ms: 381000 },
 ];
-const P = { idx: 0, paused: true, started: false, volume: 1, pos: 0, at: Date.now() };
+const P = { idx: 0, paused: true, started: false, volume: 1, pos: 0, at: Date.now(), list: TRACKS };
 const position = () => P.pos + (P.paused ? 0 : Date.now() - P.at);
 function sendState() {
   if (ws.readyState !== 1) return;
-  const state = P.started ? { paused: P.paused, position_ms: Math.round(position()), shuffle: false, repeat: 0, track: TRACKS[P.idx], next: TRACKS.slice(P.idx + 1) } : null;
+  const state = P.started ? { paused: P.paused, position_ms: Math.round(position()), shuffle: false, repeat: 0, track: P.list[P.idx], next: P.list.slice(P.idx + 1) } : null;
   ws.send(JSON.stringify({ type: "state", state }));
 }
+
+// ---- tracks Hearth's queue has this device play (Web API "play" with uris, through the fake
+// Web API): one track at a time for its length, then Spotify's queue (gapless) or the end
+// (paused at 0), like the SDK
+const CONTROL = process.env.HEARTH_FAKE_SPOTIFY_CONTROL || "http://127.0.0.1:18600/spotify/control/player";
+const small = (t) => ({ uri: t.uri, name: t.name, artists: (t.artists || []).map((a) => a.name).join(", "), album: t.album?.name || "", image: t.album?.images?.[0]?.url || null, duration_ms: t.duration_ms || 4000 });
+let seq = 0;
+let queueMode = false;
+let checking = false;
+setInterval(async () => {
+  if (checking) return;
+  checking = true;
+  try {
+    const st = await (await fetch(`${CONTROL}?device=fake-${device}`)).json();
+    if (st.seq && st.seq !== seq) {
+      seq = st.seq;
+      queueMode = true;
+      P.list = st.tracks.map(small); P.idx = 0; P.started = true; P.paused = false; P.pos = st.position_ms || 0; P.at = Date.now();
+      log({ event: "play", uris: st.tracks.map((t) => t.uri), position_ms: P.pos });
+      sendState();
+    }
+    const cur = P.list[P.idx];
+    if (queueMode && !P.paused && cur && position() >= cur.duration_ms) {
+      const n = await (await fetch(`${CONTROL}?device=fake-${device}&take=1`)).json();
+      if (n.next) {
+        P.list = [small(n.next)]; P.idx = 0; P.pos = 0; P.at = Date.now();
+        log({ event: "queued-next", uri: n.next.uri });
+      } else {
+        P.paused = true; P.pos = 0; P.at = Date.now();
+        log({ event: "ended", uri: cur.uri });
+      }
+      sendState();
+    }
+  } catch { /* the fake Web API isn't up */ }
+  checking = false;
+}, 100);
+// position reports while playing, as the SDK's state changes would carry them
+setInterval(() => { if (queueMode && !P.paused) sendState(); }, 1000);
 function sendVolume() { if (ws.readyState === 1) ws.send(JSON.stringify({ type: "volume", value: P.volume })); }
 function apply(action, value) {
   P.pos = position(); P.at = Date.now();
-  if (action === "play") { P.started = true; P.paused = false; }
+  if (action === "play") { P.started = true; P.paused = false; P.list = TRACKS; queueMode = false; }
   else if (action === "pause") P.paused = true;
   else if (action === "resume") { if (P.started) P.paused = false; }
-  else if (action === "next") { P.idx = Math.min(TRACKS.length - 1, P.idx + 1); P.pos = 0; }
+  else if (action === "next") { P.idx = Math.min(P.list.length - 1, P.idx + 1); P.pos = 0; }
   else if (action === "previous") { P.idx = Math.max(0, P.idx - 1); P.pos = 0; }
   else if (action === "seek") P.pos = Number(value) || 0;
   else if (action === "volume") { P.volume = Math.min(1, Math.max(0, Number(value) || 0)); sendVolume(); return; }

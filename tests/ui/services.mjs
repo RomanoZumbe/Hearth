@@ -90,9 +90,12 @@ muse.click(); await sleep(900);
 check("streaming artist page", text($(".artist-hero h1")) === "Muse" && $$(".grid .card").length === 1, w.location.hash);
 // ---- a Spotify album: plays through Hearth's Spotify devices, not Sonos
 await go("#/album/spotify:abc"); await sleep(900);
-check("Spotify album page: the hint says it plays on the zone's Spotify device", text($(".album-meta")).includes("current zone's Spotify device") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
-[...$$(".album-meta button")].find((b) => text(b) === "Play").click(); await sleep(300);
-check("…Play on a zone without a Spotify device says how to add one", toastText().includes("no Spotify device") && toastText().includes("Settings → Streaming and radio → Spotify"), toastText());
+check("Spotify album page: the hint says it plays in Hearth's queue through a Spotify device", text($(".album-meta")).includes("Hearth's queue") && text($(".album-meta")).includes("Spotify device") && !text($(".album-meta")).includes("Sonos"), text($(".album-meta")));
+[...$$(".album-meta button")].find((b) => text(b) === "Play").click();
+// (the zone's notice can come before or after the "Playing in" toast: watch every toast)
+let sawToast = "";
+for (let t = 0; t < 80 && !sawToast.includes("no Spotify device"); t++) { await sleep(50); const now = toastText(); if (!sawToast.endsWith(now)) sawToast += ` | ${now}`; }
+check("…Play without any Spotify device says how to add one", sawToast.includes("no Spotify device") && sawToast.includes("Settings → Streaming and radio → Spotify"), sawToast);
 // ---- radio
 await control2("stop");
 await pickZone("Virtual Output 1");

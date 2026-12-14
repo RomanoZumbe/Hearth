@@ -1,7 +1,17 @@
 # Plan: Spotify in the library, played from Hearth's queue
 
-Status: phase 0 done (2026-12-14, checked with your account); phase 1 built and tested (2026-12-14),
-waiting for your check on the server.
+Status: phases 0–6 done (2026-12-14): 0 checked with your account; 1 deployed (881b250); 2–5 built
+and tested against the fakes, deployed with rc.8. Still to try with your account: playing from
+the queue (phase 3) and Spotify's queue for gapless runs (`POST /me/player/queue`, phase 4).
+
+**How phases 2–5 turned out:**
+- No separate "Hearth" device: the queue uses the zone's own device, else any ready one (a
+  device's sound is a live input any zone can play).
+- `Cmd::ServiceEnded` / `Cmd::ServiceAdvanced` move the zone on; `src/spotify/queue.rs` follows
+  the SDK's reports. The device stops when the zone pauses, stops, goes past the entry or opens
+  something else (the zone opens the next entry before the current one has been heard).
+- Liked Songs: mirrored with the library, a playlist card and page (`#/spotify/liked`), in the
+  search's "In your Spotify library". The search page has the source filter too.
 
 **Phase 0 result (Check access, your account, 2026-12-14):**
 - Allowed:

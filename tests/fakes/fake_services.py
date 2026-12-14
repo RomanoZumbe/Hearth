@@ -38,8 +38,8 @@ def b64url_sha256(s):
 
 S_ALBUM = {"id": "abc", "name": "Origin of Symmetry", "album_type": "album", "release_date": "2001-06-18", "total_tracks": 2,
            "artists": [{"id": "m", "name": "Muse"}], "images": [{"url": "https://i.example/oos-640", "width": 640}]}
-S_TRACKS = [{"id": "t1", "name": "New Born", "track_number": 1, "disc_number": 1, "duration_ms": 363000, "artists": [{"id": "m", "name": "Muse"}]},
-            {"id": "t2", "name": "Bliss", "track_number": 2, "disc_number": 1, "duration_ms": 252000, "artists": [{"id": "m", "name": "Muse"}]}]
+S_TRACKS = [{"id": "t1", "uri": "spotify:track:t1", "type": "track", "name": "New Born", "track_number": 1, "disc_number": 1, "duration_ms": 363000, "artists": [{"id": "m", "name": "Muse"}]},
+            {"id": "t2", "uri": "spotify:track:t2", "type": "track", "name": "Bliss", "track_number": 2, "disc_number": 1, "duration_ms": 252000, "artists": [{"id": "m", "name": "Muse"}]}]
 
 S_PLAYLIST = {"id": "p1", "name": "Road Trip", "owner": {"display_name": "Test Listener"}, "items": {"total": 2},
               "images": [{"url": "https://i.example/road", "width": 300}]}
@@ -57,6 +57,21 @@ S_FOLLOWED = [{"id": "m", "name": "Muse", "images": []}, {"id": "rh", "name": "R
               {"id": "tb", "name": "Test Band", "images": []}]
 S_PLAYLISTS = [S_PLAYLIST, {"id": "p2", "name": "Chill", "owner": {"display_name": "Spotify Friend"}, "items": {"total": 40}, "images": []},
                {"id": "p3", "name": "Morning", "owner": {"display_name": "Test Listener"}, "tracks": {"total": 7}, "images": []}]
+# Short tracks for Hearth's queue (Spotify library plan, phases 3–4): the fake player page plays
+# each for its length (4 s) and reports the end like the SDK.
+S_SHORT_ALBUM = {"id": "shorts", "name": "Short Pieces", "album_type": "album", "release_date": "2025", "total_tracks": 3,
+                 "artists": [{"id": "sp", "name": "Short Player"}], "images": [{"url": "https://i.example/shorts", "width": 640}]}
+S_SHORTS = [{"id": f"s{i}", "uri": f"spotify:track:s{i}", "type": "track", "name": f"Short {n}", "track_number": i, "disc_number": 1, "duration_ms": 4000,
+             "artists": [{"id": "sp", "name": "Short Player"}]} for i, n in ((1, "One"), (2, "Two"), (3, "Three"))]
+S_CATALOG = {t["uri"]: dict(t, album=S_SHORT_ALBUM) for t in S_SHORTS}
+for t in S_TRACKS:
+    S_CATALOG[f"spotify:track:{t['id']}"] = dict(t, uri=f"spotify:track:{t['id']}", type="track", album=S_ALBUM)
+# Liked Songs: two of the short ones (newest first)
+S_LIKED = [{"added_at": "2026-12-12T10:00:00Z", "track": S_CATALOG["spotify:track:s2"]}, {"added_at": "2026-12-01T10:00:00Z", "track": S_CATALOG["spotify:track:s3"]}]
+# What Hearth asked each device to play: device id → {seq, uris, position_ms, queue}; the fake
+# player page polls GET /spotify/control/player?device=<id>
+PLAYER = {}
+
 # POST /spotify/control {"library": {"albums": n}} keeps only the first n saved albums (a sync then drops the rest)
 LIB = {"albums": len(S_SAVED)}
 
@@ -77,6 +92,13 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("content-length", 0)); body = self.rfile.read(n).decode()
         log(self.path, self.headers.get("authorization", ""))
+        if self.path.startswith("/spotify/v1/me/player/queue"):
+            log(self.path, self.headers.get("authorization", ""), "POST", None)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dev, uri = q.get("device_id", [""])[0], q.get("uri", [""])[0]
+            if dev in PLAYER:
+                PLAYER[dev]["queue"].append(S_CATALOG.get(uri, {"uri": uri, "name": uri, "duration_ms": 4000}))
+            self.send_response(204); self.send_header("content-length", "0"); self.end_headers(); return
         if self.path == "/spotify/control":
             c = json.loads(body or "{}")
             if c.get("expire") or c.get("revoke"):
@@ -126,6 +148,12 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/spotify/v1/"):
             if auth.removeprefix("Bearer ") not in SP["access"]:
                 return self.send_json({"error": {"status": 401, "message": "The access token expired"}}, 401)
+            if p == "/spotify/v1/me/player/play":
+                b = json.loads(body) if body.strip() else {}
+                dev = urllib.parse.parse_qs(u.query).get("device_id", [""])[0]
+                if b.get("uris"):
+                    prev = PLAYER.get(dev, {}).get("seq", 0)
+                    PLAYER[dev] = {"seq": prev + 1, "tracks": [S_CATALOG.get(x, {"uri": x, "name": x, "duration_ms": 4000}) for x in b["uris"]], "position_ms": b.get("position_ms", 0), "queue": []}
             if p in ("/spotify/v1/me/player/play", "/spotify/v1/me/player", "/spotify/v1/me/player/shuffle", "/spotify/v1/me/player/repeat"):
                 self.send_response(204); self.send_header("content-length", "0"); self.end_headers(); return
             # saving and following: the library path of 2026 works, the old ones are refused
@@ -138,7 +166,15 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query); p = u.path
         auth = self.headers.get("authorization", "")
-        log(self.path, auth)
+        if not p.startswith("/spotify/control"):
+            log(self.path, auth)
+        if p == "/spotify/control/player":  # the fake player page asks what to play
+            dev = q.get("device", [""])[0]
+            st = PLAYER.get(dev)
+            if st and st["queue"] and q.get("take") == ["1"]:
+                nxt = st["queue"].pop(0)
+                return self.send_json({"next": nxt})
+            return self.send_json(st or {})
         if p == "/stream.mp3":
             return self.stream()
         if p == "/spotify/accounts/authorize":
@@ -199,6 +235,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": [S_ALBUM], "next": None})
             # the account's library (Spotify Connect plan, phase 5)
             base = f"http://{self.headers.get('host')}/spotify/v1"
+            if path == "/albums/shorts":
+                return self.send_json(dict(S_SHORT_ALBUM, tracks={"items": S_SHORTS, "next": None}))
+            if path == "/albums/shorts/tracks":
+                return self.send_json({"items": S_SHORTS, "next": None})
+            if path.startswith("/tracks/"):
+                t = S_CATALOG.get(f"spotify:track:{path[8:]}")
+                return self.send_json(t) if t else self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
             if path == "/me/playlists":
                 return self.send_json(page(S_PLAYLISTS, q, f"{base}/me/playlists"))
             if path == "/playlists/p1":
@@ -216,15 +259,15 @@ class H(BaseHTTPRequestHandler):
                 nxt = f"{base}/me/following?type=artist&limit=2&after={chunk[-1]['id']}" if i + 2 < len(S_FOLLOWED) else None
                 return self.send_json({"artists": {"items": chunk, "next": nxt, "cursors": {"after": chunk[-1]["id"] if nxt else None}}})
             if path == "/me/tracks":
-                return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
+                return self.send_json(page(S_LIKED, q, f"{base}/me/tracks"))
             if path in ("/me/player", "/me/player/queue"):
                 self.send_response(204); self.end_headers(); return
             if path == "/me/albums/contains":
-                return self.send_json([True])
+                return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)  # refused since 2026, like Spotify
             if path == "/albums/abc/tracks":
                 return self.send_json({"items": S_TRACKS, "next": None})
             if path == "/playlists/p1/items":
-                return self.send_json({"items": [{"item": dict(t, album=S_ALBUM, type="track")} for t in S_TRACKS] + [{"item": None}, {"item": {"id": "ep1", "type": "episode", "name": "A podcast"}}], "next": None})
+                return self.send_json({"items": [{"item": dict(t, album=S_ALBUM, type="track", uri=f"spotify:track:{t['id']}")} for t in S_TRACKS] + [{"item": None}, {"item": {"id": "ep1", "type": "episode", "name": "A podcast"}}], "next": None})
             if path == "/me/library/contains":
                 return self.send_json([True])
             return self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)

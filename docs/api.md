@@ -103,7 +103,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | Method | Path | Body / query |
 |---|---|---|
 | GET | `/api/zones`, `/api/zones/{id}` | |
-| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, mode: replace\|next\|append, start?}` |
+| POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, playlist_id?, tag_id?, query?, spotify?: {kind: album\|playlist\|track\|liked, id}, mode: replace\|next\|append, start?}`; Spotify tracks become queue entries with `source: "spotify"` and a `uri`, played through a Spotify device |
 | DELETE | `/api/zones/{id}/queue[/{index}]` | clear, or remove one by position |
 | POST | `/api/zones/{id}/queue/move` | `{from, to}` |
 | DELETE | `/api/zones/{id}/queue/item/{uid}` | remove by item id (whoever added it, or those who may reorder) |

@@ -326,7 +326,7 @@ pub async fn saved(State(s): State<AppState>) -> ApiResult<Value> {
     blocking(move || crate::spotify::library::get(&lib)).await.map(Json)
 }
 
-/// Sync now (Settings → Spotify).
+/// Sync now (Settings → Streaming and radio → Spotify).
 pub async fn sync(State(s): State<AppState>) -> Result<StatusCode, ApiError> {
     if !s.spotify.account.connected() {
         return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected".into()));

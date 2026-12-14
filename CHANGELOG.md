@@ -4,6 +4,30 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.8] – 2026-12-14
+
+Two new ways to get music in. The **browser extension** for Chromium and Firefox plays a tab's
+sound (YouTube and other sites) in a zone you pick. **Spotify in your library:** your saved
+albums, followed artists, playlists and Liked Songs show up next to your own music, marked, with
+a source filter (All · Mine · Spotify) on every library page and in search, and Spotify music
+now plays through Hearth's own queue, mixed with your tracks (Play, Play next, Add to queue).
+Live inputs no longer replace the queue: what they interrupt carries on where it was.
+
+### Library and history
+- Live inputs keep the queue: they play now and the interrupted track resumes where it was (e432634)
+
+### Streaming and Spotify
+- Spotify: permissions for the library, and Check access (Spotify library plan, phase 0) (9ccec5c)
+- Spotify: playlist tracks through /items (the old path is refused since 2026); Check access tries saving (a5b37b2)
+- Spotify library in Hearth: saved albums, followed artists and playlists, with a source filter (881b250)
+- Spotify in Hearth's queue: play, play next and add Spotify music, mixed with your own (93a45ed)
+
+### Other
+- Browser extension: play a tab's sound (YouTube and other sites) in a zone (c9d24bd)
+
+### Plans
+- Spotify library plan: phase 0 results; the library mirrors Spotify read-only for now (284922e)
+
 ## [0.9.0-rc.7] – 2026-12-13
 
 The first published release candidate since rc.1: it also contains rc.2 to rc.6 below (phones

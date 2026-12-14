@@ -206,6 +206,7 @@ impl Devices {
         if self.zones.set(zones).is_err() {
             return;
         }
+        crate::spotify::queue::init(self.clone());
         let me = self.clone();
         tokio::spawn(async move {
             loop {
@@ -235,6 +236,12 @@ impl Devices {
         let input = dev.input();
         let st = state.unwrap_or_default();
         let playing = st.track.is_some() && !st.paused;
+        // playing a track for a zone's queue: that zone follows it (crate::spotify::queue)
+        if crate::spotify::queue::on_state(self, dev, &st) {
+            let mut l = dev.local.lock();
+            l.playing = playing;
+            return;
+        }
         // what the zone shows
         let track = st.track.clone().unwrap_or_default();
         crate::recognize::set(
@@ -347,8 +354,9 @@ impl Devices {
     /// someone), resume it when the zone was told to play the input again, and send Hearth's
     /// volume back to the Spotify app's slider.
     fn zone_changed(&self, zone: &ZoneSnapshot) {
+        crate::spotify::queue::zone_changed(self, zone);
         for dev in self.running_devices() {
-            if !zone.outputs.iter().any(|o| o.id == dev.conf.output) {
+            if !zone.outputs.iter().any(|o| o.id == dev.conf.output) || crate::spotify::queue::driven(&dev) {
                 continue;
             }
             let input = dev.input();

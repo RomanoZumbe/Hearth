@@ -24,6 +24,7 @@ fn request(account: &Account, method: &str, path_query: &str, body: Option<&Valu
         let mut res = match method {
             "GET" => http().get(&url).header("Authorization", &auth).header("User-Agent", &ua).call()?,
             "PUT" => http().put(&url).header("Authorization", &auth).header("User-Agent", &ua).header("Content-Type", "application/json").send(body.map(|b| b.to_string()).unwrap_or_default())?,
+            "POST" => http().post(&url).header("Authorization", &auth).header("User-Agent", &ua).header("Content-Type", "application/json").send(body.map(|b| b.to_string()).unwrap_or_default())?,
             m => bail!("unsupported method {m}"),
         };
         let status = res.status().as_u16();
@@ -71,6 +72,11 @@ pub fn play(account: &Arc<Account>, device: &str, body: &Value) -> Result<()> {
 }
 
 /// Move what plays (on the phone, elsewhere) to this device, and keep playing.
+/// Adds a track to Spotify's queue on a device (gapless changes in Hearth's queue).
+pub fn add_to_queue(account: &Arc<Account>, device: &str, uri: &str) -> Result<()> {
+    request(account, "POST", &format!("/me/player/queue?uri={}&device_id={}", enc(uri), enc(device)), None).map(|_| ())
+}
+
 pub fn transfer(account: &Arc<Account>, device: &str) -> Result<()> {
     request(account, "PUT", "/me/player", Some(&json!({ "device_ids": [device], "play": true }))).map(|_| ())
 }
@@ -154,7 +160,7 @@ pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track
         let v = request(account, "GET", &url, None)?.unwrap_or_default();
         for it in v["items"].as_array().into_iter().flatten() {
             let t = if it["item"].is_object() { &it["item"] } else { &it["track"] };
-            if t.is_null() || t["id"].as_str().is_none() || t["type"].as_str().is_some_and(|k| k != "track") {
+            if t.is_null() || t["id"].as_str().is_none() || t["type"].as_str().is_some_and(|k| k != "track") || t["is_local"].as_bool() == Some(true) {
                 continue;
             }
             tracks.push(Track {
@@ -168,6 +174,86 @@ pub fn playlist(account: &Arc<Account>, id: &str) -> Result<(Playlist, Vec<Track
         next = v["next"].as_str().map(str::to_string).filter(|_| tracks.len() < 300);
     }
     Ok((info, tracks))
+}
+
+/// A Spotify track for Hearth's queue (Spotify library plan, phase 2).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+pub struct QueueTrack {
+    pub uri: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover: Option<String>,
+    pub duration_ms: u64,
+}
+
+impl QueueTrack {
+    /// From a track object; `album` when the track has none of its own (an album's tracks).
+    fn from(t: &Value, album: Option<&Value>) -> Option<Self> {
+        let uri = t["uri"].as_str().filter(|u| u.starts_with("spotify:track:"))?.to_string();
+        if t["is_local"].as_bool() == Some(true) {
+            return None; // a file on someone's computer: Spotify can't play it here
+        }
+        let al = if t["album"].is_object() { &t["album"] } else { album.unwrap_or(&Value::Null) };
+        Some(Self {
+            uri,
+            title: t["name"].as_str().unwrap_or_default().to_string(),
+            artist: artists(t),
+            album: al["name"].as_str().unwrap_or_default().to_string(),
+            cover: image(&al["images"]),
+            duration_ms: t["duration_ms"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// How many tracks one Play takes from a playlist or Liked Songs.
+pub const QUEUE_MAX: usize = 2000;
+
+/// The tracks to queue for a Spotify album, playlist, single track or Liked Songs (`kind`:
+/// album, playlist, track, liked; `id` unused for liked).
+pub fn queue_tracks(account: &Arc<Account>, kind: &str, id: &str) -> Result<Vec<QueueTrack>> {
+    if kind != "liked" && (id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric())) {
+        bail!("not a Spotify id");
+    }
+    let mut out = Vec::new();
+    let mut page = |first: String, item_key: &'static str, album: Option<Value>| -> Result<()> {
+        let mut next = Some(first);
+        while let Some(url) = next.take() {
+            let v = request(account, "GET", &url, None)?.unwrap_or_default();
+            for it in v["items"].as_array().into_iter().flatten() {
+                let t = if item_key.is_empty() {
+                    it
+                } else if it[item_key].is_object() {
+                    &it[item_key]
+                } else {
+                    &it["track"]
+                };
+                if t["type"].as_str().is_some_and(|k| k != "track") {
+                    continue;
+                }
+                if let Some(q) = QueueTrack::from(t, album.as_ref()) {
+                    out.push(q);
+                }
+            }
+            next = v["next"].as_str().map(str::to_string).filter(|_| out.len() < QUEUE_MAX);
+        }
+        Ok(())
+    };
+    match kind {
+        "album" => {
+            let a = request(account, "GET", &format!("/albums/{id}?market=from_token"), None)?.unwrap_or_default();
+            page(format!("/albums/{id}/tracks?market=from_token&limit=50"), "", Some(a))?;
+        }
+        "playlist" => page(format!("/playlists/{id}/items?market=from_token&limit=100"), "item", None)?,
+        "liked" => page("/me/tracks?market=from_token&limit=50".into(), "track", None)?,
+        "track" => {
+            let t = request(account, "GET", &format!("/tracks/{id}?market=from_token"), None)?.unwrap_or_default();
+            out.extend(QueueTrack::from(&t, None));
+        }
+        k => bail!("can't queue a Spotify {k}"),
+    }
+    out.truncate(QUEUE_MAX);
+    Ok(out)
 }
 
 /// How many items of one kind a sync takes at most (Spotify's pages are 50).
@@ -212,6 +298,22 @@ pub fn followed_artists(account: &Arc<Account>) -> Result<Vec<crate::services::S
             }
         }
         next = page["next"].as_str().map(str::to_string).filter(|_| out.len() < MIRROR_MAX);
+    }
+    Ok(out)
+}
+
+/// All the account's Liked Songs, newest first, each with Spotify's `added_at`.
+pub fn liked_tracks_all(account: &Arc<Account>) -> Result<Vec<(QueueTrack, Value)>> {
+    let mut out = Vec::new();
+    let mut next = Some("/me/tracks?limit=50&market=from_token".to_string());
+    while let Some(url) = next.take() {
+        let v = request(account, "GET", &url, None)?.unwrap_or_default();
+        for it in v["items"].as_array().into_iter().flatten() {
+            if let Some(t) = QueueTrack::from(&it["track"], None) {
+                out.push((t, it["added_at"].clone()));
+            }
+        }
+        next = v["next"].as_str().map(str::to_string).filter(|_| out.len() < MIRROR_MAX);
     }
     Ok(out)
 }
@@ -289,7 +391,7 @@ fn probe(account: &Account, name: &'static str, path: String) -> (Probe, Option<
     }
 }
 
-/// Tries every Web API call the Spotify library plan needs, read-only (Settings → Spotify →
+/// Tries every Web API call the Spotify library plan needs, read-only (Settings → Streaming and radio → Spotify →
 /// Check access): profile, saved albums and their tracks, followed artists, playlists and their
 /// items, Liked Songs, the player and its queue.
 pub fn check(account: &Account) -> Vec<Probe> {

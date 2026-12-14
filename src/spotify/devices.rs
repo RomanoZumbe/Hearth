@@ -277,6 +277,8 @@ pub struct Device {
     pub(crate) local: Mutex<crate::spotify::playback::Local>,
     /// Gain undoing the SDK's volume in the capture (f32 bits).
     pub(crate) gain: Arc<std::sync::atomic::AtomicU32>,
+    /// Playing a track for a zone's queue (`crate::spotify::queue`).
+    pub(crate) driven: Mutex<Option<crate::spotify::queue::Driven>>,
 }
 
 impl Device {
@@ -366,6 +368,10 @@ fn random_key() -> String {
 impl Devices {
     pub fn new(settings: Arc<Settings>, account: Arc<Account>, launch: Launch) -> Arc<Self> {
         Arc::new(Self { settings, zones: std::sync::OnceLock::new(), account, launch, running: Mutex::new(HashMap::new()), cleaned: tokio::sync::OnceCell::new() })
+    }
+
+    pub(crate) fn account(&self) -> Arc<Account> {
+        self.account.clone()
     }
 
     pub fn confs(&self) -> Vec<DeviceConf> {
@@ -466,6 +472,7 @@ impl Devices {
                 finished: watch::channel(false).0,
                 page: Mutex::new(None),
                 local: Mutex::new(Default::default()),
+                driven: Mutex::new(None),
                 gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             });
             let before = stopping.remove(&id);
