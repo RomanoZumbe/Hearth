@@ -35,7 +35,11 @@ plays at once. The interrupted track remembers where it was: press **Next**, or 
 out of the queue, and it carries on from there. Playing another input while one plays swaps
 it, so inputs don't pile up. Spotify Connect taking over a zone works the same way.
 
-Expect a delay of about a second (`lead_ms` plus the speaker's own buffer, 2–3 s on Sonos).
+Expect a delay of about a second on Hearth's own speakers (`lead_ms`). Network speakers (Sonos,
+MPD, …) play a live input about 4 seconds late: a live source arrives as it happens, so Hearth
+can't send it ahead like a file, and gives such a speaker a head start of silence instead,
+which its buffer holds. That way Wi-Fi hiccups don't reach the speakers. The head start is the
+speaker's buffer setting (Settings → Speakers), at most 4 s; a speaker set to Fast gets less.
 Hearth corrects the source's clock drift by dropping or repeating a single sample now and then;
 all other samples pass bit-exact.
 

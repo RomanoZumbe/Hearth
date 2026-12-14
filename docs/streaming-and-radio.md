@@ -125,7 +125,8 @@ them, and each counts in the history for whoever queued it.
   Spotify track stops the one another zone played (it pauses and says why), and when you start
   Spotify somewhere else (the phone) the zone pauses too. A group plays to all its speakers.
 - **Delay:** like every live input, the sound reaches the speakers about a second after a
-  command (2–3 s on Sonos).
+  command, about 4 s on Sonos and other network speakers (they get a head start of silence that
+  keeps Wi-Fi hiccups away, see [live inputs](inputs.md#playing-an-input)).
 - **Spotify tracks are handled like your own:** on album, playlist and Liked Songs pages, in
   search and in your playlists, each row has the heart (a favourite in Hearth; nothing is saved
   in Spotify), **Add to playlist** (Hearth's playlists take Spotify tracks next to your own),

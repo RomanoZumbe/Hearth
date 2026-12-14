@@ -26,10 +26,15 @@ zid = next(z["id"] for z in api("/api/zones") if any(o["id"] == mpd["id"] for o 
 inputs = api("/api/inputs")
 check("local input listed", any(i["id"] == "local" for i in inputs), inputs)
 api(f"/api/zones/{zid}/input", {"id": "local"})
-st = wait(lambda: (lambda s: s if s.get("bytes", 0) > 200000 else None)(fake()["streams"][-1]), 10)
+# past the head start of silence (see below): the tone has been playing a while
+def past_head(s): return s if s.get("first_sound_s") is not None and s.get("bytes", 0) > (s["first_sound_s"] + 1) * 288000 + 200000 else None
+st = wait(lambda: past_head(fake()["streams"][-1]), 15)
 check("local capture reaches MPD zone", st, fake()["streams"][-1:])
 if st:
     check("stream 48k/24/2", st["fmt"] == [48000, 24, 2], st["fmt"])
+    # a live source can't be sent ahead: the network speaker gets 4 s of silence first, which
+    # its buffer holds (so Wi-Fi hiccups don't reach the speakers)
+    check("a head start of silence for the network speaker's buffer (4 s)", 3.9 <= st.get("first_sound_s", 0) <= 4.3, st.get("first_sound_s"))
     check("tone at 1/8 FS -3 dB pan (local source)", 0.08 * FS < st["peak"] < 0.1 * FS, st["peak"] / FS)
     b1 = st["bytes"]; time.sleep(3); b2 = fake()["streams"][-1]["bytes"]
     check("real-time rate", 0.85 < (b2 - b1) / 3 / (48000 * 6) < 1.15, (b2 - b1) / 3 / (48000 * 6))
@@ -53,7 +58,7 @@ try:
         check("loop refused (409)", e.code == 409 and "feed back" in msg, (e.code, msg))
     n = len(fake()["streams"])
     api(f"/api/zones/{zid}/input", {"id": "bi:testbox:system"})
-    st = wait(lambda: (lambda s: s if len(fake()["streams"]) > n and s.get("bytes", 0) > 200000 else None)(fake()["streams"][-1]), 10)
+    st = wait(lambda: past_head(fake()["streams"][-1]) if len(fake()["streams"]) > n else None, 15)
     check("endpoint capture reaches MPD zone", st, fake()["streams"][-1:])
     if st: check("tone at 2x local level (endpoint source)", 0.16 * FS < st["peak"] < 0.19 * FS, st["peak"] / FS)
     check("local capture stopped after switching", wait(lambda: not running("^ffmpeg .*sine=frequency=440"), 5))

@@ -61,6 +61,9 @@ struct OpenSink {
     /// frames added (negative: dropped) since to keep up with the reference device.
     base_delay: Option<i64>,
     slip: i64,
+    /// A buffering network speaker got its head start of silence for a live source in this
+    /// stream (see [`live_prefill_ns`]).
+    prefilled: bool,
     /// The announcement this output is mixing in: (clip id, its start on this output). A
     /// buffering device that got the request late starts it later than Hearth's own outputs.
     ann: Option<(u64, i64)>,
@@ -177,6 +180,14 @@ fn follow_delay<'a>(s: &mut OpenSink, desired: i64, pcm: &'a [f32], fmt: Format)
     }
     (Cow::Borrowed(pcm), eff)
 }
+
+/// How much silence a buffering network speaker gets ahead of a live source: its buffer
+/// setting (Settings → Speakers), at most 4 s, so a live source stays reasonably prompt.
+fn live_prefill_ns(o: &Output) -> i64 {
+    crate::buffering::buffer_ms(o).min(LIVE_PREFILL_MAX_MS) as i64 * 1_000_000
+}
+
+const LIVE_PREFILL_MAX_MS: u64 = 4000;
 
 /// Keep a device that isn't the reference at the group's delay: corrections go into its
 /// stream (it plays them after its buffer) and are recorded, so its readings stay mapped.
@@ -592,6 +603,7 @@ impl Player {
                     lim_stats: (0.0, 0.0, 0.0),
                     base_delay: None,
                     slip: 0,
+                    prefilled: false,
                     ann: None,
                 }),
                 Err(e) => tracing::error!("zone {}: cannot open output {}: {e:#}", self.zone_id, output.id),
@@ -1000,6 +1012,7 @@ impl Player {
             s.lim_stats = (0.0, 0.0, 0.0);
             s.base_delay = None;
             s.slip = 0;
+            s.prefilled = false;
             s.sink.flush();
         }
         self.sync_ref = None;
@@ -1799,6 +1812,18 @@ impl Player {
             if (priming && s.output.synced) || (own < horizon && (play_at + delay - now > own || !s.held.is_empty())) {
                 s.held.push_back((play_at, pcm.to_vec(), info.clone()));
                 continue;
+            }
+            // A live source (an input, Spotify, radio) can't be sent ahead like a file: a
+            // network speaker would play right at its edge and drop out at every Wi-Fi hiccup.
+            // It gets a head start of silence instead, which its own buffer then holds.
+            if !s.output.synced && !s.prefilled && info.source.as_ref().is_some_and(|x| x.capture || x.radio) {
+                s.prefilled = true;
+                let ns = live_prefill_ns(&s.output);
+                if ns > 0 {
+                    let frames = clock::ns_to_frames(ns, fmt.rate) as usize;
+                    let _ = s.sink.write(play_at, &vec![0.0; frames * fmt.channels.max(1) as usize]);
+                    tracing::info!("output {}: {} ms of silence ahead of a live source (its buffer)", s.output.id, ns / 1_000_000);
+                }
             }
             let (c, e) = match target {
                 Some(_) if s.output.synced => {

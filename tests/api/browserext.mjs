@@ -81,7 +81,7 @@ const feeder = setInterval(() => {
 hub.meta({ title: "A Talk About Rivers", artist: "Some Channel", player: "youtube.com", playing: true, art_url: "http://127.0.0.1:1/none.jpg" });
 
 const n0 = fake().streams.length;
-const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length >= n0 && s?.bytes > 200000 ? s : null; }, 12000);
+const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length >= n0 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 12000);
 check("the tab's sound reaches the speaker", st, fake().streams.slice(-1));
 if (st) check("…at the level it was sent (¼ full scale)", 0.22 * FS < st.peak && st.peak < 0.27 * FS, st.peak / FS);
 if (st) {

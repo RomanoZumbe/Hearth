@@ -193,7 +193,7 @@ try {
   await click(page.session, item.x, item.y);
   const input = await wait(async () => (await req("/api/inputs", { cookie: admin })).body.find((i) => i.kind === "browser"));
   check("the browser's input appears under its name", input?.name === name && input?.id.startsWith("ep:browser-"), input);
-  const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n0 && s?.bytes > 200000 ? s : null; }, 15000);
+  const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n0 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("the video's sound reaches the speaker", st, fake().streams.slice(-1));
   if (st) check("…at the level the page plays it (¼ full scale)", 0.2 * FS < st.peak && st.peak < 0.28 * FS, st.peak / FS);
   const z = await wait(async () => { const x = (await req(`/api/zones/${zone.id}`, { cookie: admin })).body; return x.recognized?.title ? x : null; });
@@ -227,7 +227,7 @@ try {
   await click(ytTab.session, ytItem.x, ytItem.y);
   const yz = await wait(async () => { const x = (await req(`/api/zones/${zone.id}`, { cookie: admin })).body; return x.recognized?.title === "Fake Video Title" ? x : null; }, 12000);
   check("…Now Playing shows the video's title and channel", yz?.recognized?.artist === "Fake Channel", yz?.recognized || (await req(`/api/zones/${zone.id}`, { cookie: admin })).body.recognized);
-  const st3 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n2 && s?.bytes > 200000 ? s : null; }, 15000);
+  const st3 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n2 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("…and its sound reaches the speaker", st3 && 0.2 * FS < st3.peak && st3.peak < 0.28 * FS, st3 && st3.peak / FS);
   const marked = await evaluate(ytTab.session, "document.querySelector('.hearth-yt-button').title");
   check("…the flame says where it plays", marked === `Playing in Hearth: ${zone.name}`, marked);
@@ -257,7 +257,7 @@ try {
     check("the popup offers to play the tab", /^Play in /.test(btn || ""), btn);
     await evaluate(ps, `(() => { const r = [...document.querySelectorAll('input[name=zone]')].find((x) => x.value === ${JSON.stringify(zone.id)}); r.click(); document.querySelector('#go-row .btn.primary').click(); return true; })()`);
     const n1 = fake().streams.length;
-    const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.bytes > 200000 ? s : null; }, 15000);
+    const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
     check("whole tab: its sound reaches the speaker", st2, fake().streams.slice(-1));
     let diag = null;
     if (!(st2 && 0.2 * FS < st2.peak && st2.peak < 0.28 * FS)) {
