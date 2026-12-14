@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.11] – 2026-12-14
+
+A Spotify album played from Hearth goes on to the next track again after you group a speaker in
+while it plays; and should Spotify's end report ever get lost, the zone moves on by itself 5 s
+after the track's length.
+
+### Streaming and Spotify
+- Spotify in the queue: a regroup no longer loses track of the playing entry; overrun safety net (5fc3943)
+
 ## [0.9.0-rc.10] – 2026-12-14
 
 No more dropouts with Spotify and other live sources on Sonos: they arrive as they happen, so

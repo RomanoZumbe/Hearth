@@ -189,6 +189,9 @@ fn live_prefill_ns(o: &Output) -> i64 {
 
 const LIVE_PREFILL_MAX_MS: u64 = 4000;
 
+/// How far past its length a Spotify entry may be heard before the zone goes on by itself.
+const SPOTIFY_OVERRUN_MS: i64 = 5000;
+
 /// Keep a device that isn't the reference at the group's delay: corrections go into its
 /// stream (it plays them after its buffer) and are recorded, so its readings stay mapped.
 fn follow_device<'a>(s: &mut OpenSink, target: i64, sync: &crate::devsync::DevSync, pcm: &'a [f32], fmt: Format) -> std::borrow::Cow<'a, [f32]> {
@@ -2339,6 +2342,21 @@ impl Player {
         }
         let Some(seg) = self.segments.front() else { return };
         let pos = seg.base_secs + played.saturating_sub(seg.start_frame) as f64 / fmt.rate as f64;
+        // A Spotify entry heard well past its length: its end was missed (the device's report
+        // got lost), so go on as if it had come (`crate::spotify::queue`).
+        let overrun = {
+            let st = self.state.lock();
+            self.decoder.is_some()
+                && self.segments.len() == 1
+                && self.decode_index == Some(seg.index)
+                && st.play_state == PlayState::Playing
+                && st.queue.get(seg.index).is_some_and(|q| q.spotify_uri().is_some() && q.duration_ms > 0 && pos * 1000.0 > (q.duration_ms + SPOTIFY_OVERRUN_MS) as f64)
+        };
+        if overrun {
+            tracing::info!("zone {}: a Spotify track ran past its end; going on", self.zone_id);
+            self.on_track_end();
+            return;
+        }
         let changed_track = {
             let mut st = self.state.lock();
             st.position_ms = (pos * 1000.0) as u64;

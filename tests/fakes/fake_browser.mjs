@@ -78,6 +78,11 @@ setInterval(async () => {
       if (n.next) {
         P.list = [small(n.next)]; P.idx = 0; P.pos = 0; P.at = Date.now();
         log({ event: "queued-next", uri: n.next.uri });
+      } else if (existsSync(`${dir}/noend`)) {
+        // the end's report gets lost (the test checks the zone goes on anyway): stop quietly
+        P.paused = true; P.pos = 0; P.at = Date.now();
+        log({ event: "ended-unreported", uri: cur.uri });
+        return void (checking = false);
       } else {
         P.paused = true; P.pos = 0; P.at = Date.now();
         log({ event: "ended", uri: cur.uri });
