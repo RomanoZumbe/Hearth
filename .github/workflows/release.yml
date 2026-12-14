@@ -345,7 +345,7 @@ jobs:
           node-version: 22
       - name: Unit tests and build (Chromium zip, Firefox xpi)
         run: |
-          node --test browser/test/
+          node --test browser/test/*.test.js
           python3 browser/build.py out
       - name: Sign the Firefox build (unlisted, when the AMO key is configured)
         if: env.AMO_JWT_ISSUER != '' && needs.meta.outputs.publish == 'true'

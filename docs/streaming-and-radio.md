@@ -66,7 +66,9 @@ in a hidden browser on the server (150–250 MB of memory each; on a Raspberry P
   ([install](install.md#spotify-devices)); it downloads Google Chrome from Google.
 - What a device plays arrives as a live input, "Spotify (name)". When Spotify starts playing
   on a device, the zone that holds its speaker switches to it by itself (it follows grouping).
-  When that zone plays something else, or someone pauses or stops it, Spotify is paused, so two
+  The zone's queue stays: Spotify goes in before the track that was playing, which carries on
+  where it was afterwards ([live inputs](inputs.md#playing-an-input)). When that zone plays
+  something else, or someone pauses or stops it, Spotify is paused, so two
   sources never play at once.
 - Recording this input is off by default. **Allow recording Spotify** on the same card shows
   Record on the Spotify inputs ([recording](recording-and-ripping.md)). German law allows

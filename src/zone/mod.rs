@@ -140,6 +140,11 @@ pub enum Cmd {
     },
     Append(Vec<QueueItem>),
     InsertNext(Vec<QueueItem>),
+    /// Play this now without losing the queue (a live input, Spotify taking over): it goes in
+    /// before the track being heard, which picks up where it was when it comes round again. A
+    /// live item being heard (another input, a radio station) is replaced instead. An empty
+    /// queue just gets it.
+    PlayNow(Vec<QueueItem>),
     Remove(usize),
     /// Move the item at `from` to `to` (playback goes on; audio decoded ahead is redone if the
     /// next track changed).

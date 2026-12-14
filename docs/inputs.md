@@ -30,6 +30,11 @@ grouped zones, and Hearth can recognise and record what it hears.
 On the **Inputs** page, press play on an input to play it in the current zone. It works in the
 zone panel and in alarms too.
 
+**The queue stays.** The input goes into the queue just before the track that was playing, and
+plays at once. The interrupted track remembers where it was: press **Next**, or take the input
+out of the queue, and it carries on from there. Playing another input while one plays swaps
+it, so inputs don't pile up. Spotify Connect taking over a zone works the same way.
+
 Expect a delay of about a second (`lead_ms` plus the speaker's own buffer, 2–3 s on Sonos).
 Hearth corrects the source's clock drift by dropping or repeating a single sample now and then;
 all other samples pass bit-exact.
