@@ -56,12 +56,16 @@ While a tab plays in Hearth:
   and its picture, taken from what the page tells the browser's media controls.
 - **Only one tab per browser plays at a time.** Starting another tab moves the input there.
 
+**The zone's queue stays.** The tab goes in before the track that was playing, and **Stop**
+takes it out again, so the music carries on where it was (see [live inputs](inputs.md#playing-an-input)).
+
 It stops when:
 
 - you press **Stop** (popup, the chip's menu, or the right-click menu);
 - the tab is closed;
 - the page leaves the video (the button on the video only);
-- Hearth plays something else in that zone for more than 15 seconds.
+- Hearth plays something else in that zone for more than 15 seconds (then the tab gets its
+  sound back).
 
 ## Good to know
 

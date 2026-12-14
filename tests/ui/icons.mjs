@@ -19,7 +19,7 @@ const base = new Map([...w.document.querySelectorAll("#icon-sprite symbol[id]")]
 const until = async (cond, ms = 3000) => { for (let t = 0; t < ms && !cond(); t += 50) await sleep(50); return cond(); };
 const profile = async () => (await (await nativeFetch(`${BASE}/api/appearance/profiles/default`, { headers: authHeaders })).json()).data;
 
-check("Hearth's set by default", root.dataset.iconSet === "hearth" && base.size === 74, `${root.dataset.iconSet} ${base.size}`);
+check("Hearth's set by default", root.dataset.iconSet === "hearth" && base.size === 75, `${root.dataset.iconSet} ${base.size}`);
 await go("#/settings/appearance"); await sleep(600);
 const btn = (set) => $(`.seg.icon-set button[data-set="${set}"]`);
 check("icon set picker with all sets", ["", "hearth", "hearth-bold", "hearth-thin", "lucide"].every((v) => btn(v)) && btn("").classList.contains("on"));

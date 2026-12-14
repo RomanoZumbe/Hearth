@@ -194,7 +194,7 @@ fn switch_zone(zones: &ZoneManager, zone: &str, dev: &Device) {
         item.added_by = Some(u.id);
         item.added_by_name = Some(u.name);
     }
-    if let Err(e) = zones.send(zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true }) {
+    if let Err(e) = zones.send(zone, Cmd::PlayNow(vec![item])) {
         tracing::warn!("Spotify device {}: couldn't switch its zone: {e:#}", dev.conf.name);
     }
 }

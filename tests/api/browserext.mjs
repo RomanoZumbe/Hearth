@@ -107,5 +107,45 @@ clearInterval(feeder);
 hub.close();
 check("closing removes the input", await wait(async () => !(await req("/api/inputs", { token })).body.some((i) => i.id === "ep:browser-test1")));
 
+// ---- the queue stays: an input plays now, then what it interrupted carries on where it was
+// (like the extension, it sends all the time, silence included: a live input that goes quiet
+// holds up its zone until it times out)
+const hub2 = new Hub(() => {});
+await hub2.connect(conn);
+const silence = new Int16Array(960 * 2);
+const feeder2 = setInterval(() => hub2.frame(silence), 20);
+await wait(async () => (await req("/api/inputs", { token })).body.some((i) => i.id === "ep:browser-test1"));
+const nullZone = (await req("/api/zones", { token })).body.find((z) => z.outputs.some((o) => o.kind === "null")).id;
+const album = (await req("/api/albums", { token })).body[0];
+await req(`/api/zones/${nullZone}/queue`, { method: "POST", body: { album_id: album.id, mode: "replace" }, token });
+const snap = async () => (await req(`/api/zones/${nullZone}`, { token })).body;
+await wait(async () => (await snap()).state === "playing");
+await req(`/api/zones/${nullZone}/control`, { method: "POST", body: { action: "seek", position_ms: 20000 }, token });
+await sleep(1500);
+const before = await snap();
+const was = before.queue[before.index];
+check("a track plays, 20 s in", before.state === "playing" && before.position_ms >= 20000, [before.state, before.position_ms]);
+await req(`/api/zones/${nullZone}/input`, { method: "POST", body: { id: "ep:browser-test1" }, token });
+const during = await wait(async () => { const z = await snap(); return z.input === "ep:browser-test1" ? z : null; });
+check("the input plays now", during?.state === "playing", during?.state);
+check("…the queue is kept, the input goes in before the interrupted track", during && during.queue.length === before.queue.length + 1 && during.queue[during.index + 1]?.uid === was.uid && during.queue[during.index].source === "capture", during && during.queue.map((q) => q.title));
+await req(`/api/zones/${nullZone}/input`, { method: "POST", body: { id: "ep:browser-test1" }, token });
+await sleep(500);
+check("playing an input again replaces the one being heard (no pile-up)", (await snap()).queue.length === before.queue.length + 1);
+const cur = (await snap()).queue[during.index];
+const del = await req(`/api/zones/${nullZone}/queue/item/${cur.uid}`, { method: "DELETE", token });
+check("…the input can be taken out of the queue", del.status === 204, del);
+const after = await wait(async () => { const z = await snap(); return z.queue[z.index]?.uid === was.uid && z.state === "playing" ? z : null; });
+check("taken out (the extension's Stop): the interrupted track carries on where it was", after && after.position_ms >= 20000 && after.position_ms < 40000, after && [after.position_ms, after.queue.length]);
+// and with Next instead of taking it out
+await req(`/api/zones/${nullZone}/input`, { method: "POST", body: { id: "ep:browser-test1" }, token });
+await wait(async () => (await snap()).input === "ep:browser-test1");
+await req(`/api/zones/${nullZone}/control`, { method: "POST", body: { action: "next" }, token });
+const next = await wait(async () => { const z = await snap(); return z.queue[z.index]?.uid === was.uid ? z : null; });
+check("…and after Next too", next && next.position_ms >= 20000, next && next.position_ms);
+await req(`/api/zones/${nullZone}/queue`, { method: "DELETE", token });
+clearInterval(feeder2);
+hub2.close();
+
 console.log(failures ? `${failures} FAILED` : "ALL PASSED");
 process.exit(failures ? 1 : 0);

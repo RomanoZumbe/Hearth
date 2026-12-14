@@ -204,7 +204,11 @@ async function stop({ stopZone = true, quiet = false } = {}) {
     try {
       const s = await settings();
       const z = await api(`/api/zones/${encodeURIComponent(was.zone)}`);
-      if (z?.input === inputId(s)) await api(`/api/zones/${encodeURIComponent(was.zone)}/control`, { method: "POST", body: JSON.stringify({ action: "stop" }) });
+      const item = z?.index != null ? z.queue?.[z.index] : null;
+      if (z?.input === inputId(s) && item?.uid) {
+        // take the tab out of the queue: what it interrupted carries on where it was
+        await api(`/api/zones/${encodeURIComponent(was.zone)}/queue/item/${item.uid}`, { method: "DELETE" });
+      }
     } catch (_) { /* Hearth unreachable: closing the connection ends it too */ }
   }
   tellTab({ type: "release" });

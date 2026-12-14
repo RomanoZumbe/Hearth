@@ -174,7 +174,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 |---|---|---|
 | GET | `/api/inputs` | live inputs (`kind: system\|input\|browser`, rate, bits, `active` = recording, `blocked_zones`); `?all=true` adds this server's inputs that are off |
 | POST | `/api/inputs/{id}/enabled`, `/api/inputs/{id}/name` | `{enabled}` / `{name}` (empty: the device's name) for this server's audio inputs |
-| POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone |
+| POST | `/api/zones/{id}/input` | `{id}`: play a live input in a zone now; the queue stays (it goes in before the track being heard, which resumes where it was; a live item being heard is swapped) |
 | GET | `/api/inputs/{id}/art` | the cover of what plays on an input |
 | GET / PUT | `/api/recognition` | `{key?, silence_db?, silence_ms?}`: the AcoustID key and silence detection |
 | PUT | `/api/inputs/{id}/recognition` | recognition on or off for an input |

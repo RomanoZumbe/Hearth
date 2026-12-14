@@ -369,6 +369,8 @@ struct TrackInfo {
 }
 
 pub(super) struct Player {
+    /// Where an interrupted track picks up (queue item uid → ms), see [`Cmd::PlayNow`].
+    resume: std::collections::HashMap<u64, u64>,
     zone_id: String,
     analyzer: Arc<crate::analyzer::ZoneAnalyzer>,
     state: Arc<Mutex<ZoneState>>,
@@ -448,6 +450,7 @@ const PRIME_CHUNKS_PER_S: u32 = 20;
 impl Player {
     pub(super) fn new(zone_id: String, state: Arc<Mutex<ZoneState>>, rx: Receiver<Cmd>, events: EventTx, lead_ns: i64) -> Self {
         Self {
+            resume: Default::default(),
             analyzer: crate::analyzer::for_zone(&zone_id),
             zone_id,
             state,
@@ -671,6 +674,41 @@ impl Player {
                 drop(st);
                 self.shift_indices(at, n as isize);
                 self.check_decoded_ahead();
+            }
+            Cmd::PlayNow(mut items) => {
+                stamp(&mut items);
+                if items.is_empty() {
+                    return true;
+                }
+                let (index, state) = {
+                    let st = self.state.lock();
+                    (st.index.filter(|i| *i < st.queue.len()), st.play_state)
+                };
+                match index {
+                    None => {
+                        self.state.lock().queue = items;
+                        self.start_at(0, 0.0);
+                    }
+                    Some(i) => {
+                        let live = self.state.lock().queue[i].is_live();
+                        if live {
+                            self.state.lock().queue.splice(i..=i, items);
+                        } else {
+                            if state == PlayState::Playing {
+                                self.update_position();
+                            }
+                            let (uid, pos) = {
+                                let st = self.state.lock();
+                                (st.queue[i].uid, st.position_ms)
+                            };
+                            if pos > 0 {
+                                self.resume.insert(uid, pos);
+                            }
+                            self.state.lock().queue.splice(i..i, items);
+                        }
+                        self.start_at(i, 0.0);
+                    }
+                }
             }
             Cmd::Remove(i) => self.remove(i),
             Cmd::Move { from, to } => self.move_item(from, to),
@@ -1422,6 +1460,15 @@ impl Player {
 
     fn open_decoder(&mut self, i: usize, secs: f64) -> bool {
         let Some(item) = self.state.lock().queue.get(i).cloned() else { return false };
+        // an interrupted track picks up where it was (once), unless asked for a position
+        let resume = self.resume.remove(&item.uid);
+        let secs = match resume {
+            Some(ms) if secs <= 0.0 && item.stream_url.is_none() => {
+                self.state.lock().position_ms = ms;
+                ms as f64 / 1000.0
+            }
+            _ => secs,
+        };
         if let Some(url) = &item.stream_url {
             let opened = match url.strip_prefix("capture:") {
                 Some(id) => Decoder::open_capture(id),

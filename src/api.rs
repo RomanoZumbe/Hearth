@@ -3093,20 +3093,10 @@ async fn zone_input(State(s): State<AppState>, Path(zone): Path<String>, axum::E
     let outputs: Vec<_> = snap.outputs.iter().filter_map(|o| s.zones.output(&o.id)).collect();
     crate::capture::check_outputs(&src, &outputs).map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
     crate::media::set_current(&src.id, b.medium.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
-    let item = input_item(&src);
-    s.zones.send(
-        &zone,
-        Cmd::SetQueue {
-            items: {
-                let mut v = vec![item];
-                added_by(&mut v, &who);
-                v
-            },
-            start: 0,
-            position_ms: 0,
-            play: true,
-        },
-    )?;
+    let mut items = vec![input_item(&src)];
+    added_by(&mut items, &who);
+    // the queue stays: the input plays now, and what was playing carries on after it
+    s.zones.send(&zone, Cmd::PlayNow(items))?;
     crate::sessions::auto_join(&s, &who, &zone);
     Ok(StatusCode::ACCEPTED)
 }
