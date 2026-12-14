@@ -250,6 +250,11 @@ fn queue_next(devices: &Devices, dev: &Arc<Device>, d: &mut Driven) {
 /// entry. (An entry ahead of the one heard is fine: the zone opens the next one before the
 /// current has been heard to its end.)
 pub fn zone_changed(devices: &Devices, zone: &ZoneSnapshot) {
+    // The zone as it is now, not as the event saw it: events arrive late, and one from just
+    // before the zone restarted the entry (outputs changed, a seek) mustn't stop the device the
+    // restart has just started again (the end of the track would go unnoticed).
+    let now = devices.zones.get().and_then(|z| z.snapshot(&zone.id));
+    let zone = now.as_ref().unwrap_or(zone);
     for dev in devices.running_devices() {
         let stop = {
             let g = dev.driven.lock();

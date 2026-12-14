@@ -145,6 +145,27 @@ check("…and the third", s3 and s3["now_playing"]["title"] == "Short Three")
 end = wait(lambda: (x := snap(Z)) and x["state"] == "stopped" and x, 15)
 check("the last one ends (Spotify stops after it): the queue is done", end, snap(Z)["state"])
 
+# ---- regrouping while a Spotify track plays: the zone still goes on at its end
+call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "album", "id": "shorts"}, "mode": "replace"})
+wait(lambda: snap(Z)["state"] == "playing" and snap(Z)["position_ms"] > 800)
+c, g = call("POST", f"/api/zones/{Z}/group", {"zones": [A]})
+check("grouping another speaker in while a Spotify track plays", c == 200, (c, g))
+check("…the zone still moves on to the next track", wait(lambda: snap(Z)["index"] >= 1, 15), (snap(Z)["index"], snap(Z)["state"]))
+check("…and ungrouping again", call("POST", f"/api/zones/{Z}/ungroup", {})[0] < 300 and wait(lambda: zone_of("null-1")["id"] != zone_of("null-2")["id"]))
+ctl(Z, "stop")
+wait(lambda: snap(Z)["state"] == "stopped")
+
+# ---- the device's report of the end gets lost: the zone goes on after the track's length
+open(os.path.join(SINKS, "noend"), "w").close()
+call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "track", "id": "s1"}, "mode": "replace"})
+call("POST", f"/api/zones/{Z}/queue", {"album_id": next(a["id"] for a in call("GET", "/api/albums")[1] if a["title"] == "First Light"), "mode": "append"})
+check("a Spotify track whose end isn't reported: the zone goes on by itself", wait(lambda: snap(Z)["now_playing"]["title"] == "Tone 1", 20), snap(Z)["now_playing"]["title"])
+os.remove(os.path.join(SINKS, "noend"))
+ctl(Z, "stop")
+wait(lambda: snap(Z)["state"] == "stopped")
+Z = zone_of("null-2")["id"]
+A = zone_of("null-1")["id"]
+
 # ---- the history
 pl = wait(lambda: (x := [p for p in call("GET", "/api/plays?limit=20")[1] if p.get("source") == "spotify"]) and len(x) >= 3 and x, 10)
 check("the history has each Spotify track", pl and {p["title"] for p in pl} >= {"Short One", "Short Two", "Short Three"}, [(p.get("title"), p.get("source")) for p in call("GET", "/api/plays?limit=20")[1]])
