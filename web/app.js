@@ -440,7 +440,52 @@ function urlArt(url, title, extraClass = "") {
   }
   return box;
 }
-const srcBadge = (svc) => h("span", { class: "src-badge", title: `From ${SERVICE_NAME[svc] || svc} (not stored locally)` }, SERVICE_NAME[svc] || svc);
+/// A small mark for where music comes from (Spotify: three sound arcs on green; others: their
+/// name only). Used on covers (srcBadge) and in lists (srcPill).
+function svcMark(svc) {
+  if (svc !== "spotify") return null;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "svc-mark");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = '<circle cx="8" cy="8" r="8" fill="#1db954"/><path d="M4 6.2c2.7-.9 5.6-.7 8 .6M4.6 8.6c2.2-.7 4.5-.5 6.4.5M5.2 10.8c1.7-.5 3.4-.4 4.9.4" fill="none" stroke="#111" stroke-width="1.3" stroke-linecap="round"/>';
+  return svg;
+}
+const srcBadge = (svc) => h("span", { class: `src-badge src-${svc}`, title: `From ${SERVICE_NAME[svc] || svc} (not stored locally)` }, svcMark(svc), SERVICE_NAME[svc] || svc);
+const srcPill = (svc, style) => h("span", { class: `src-pill src-${svc}`, style, title: `From ${SERVICE_NAME[svc] || svc}` }, svcMark(svc), SERVICE_NAME[svc] || svc);
+
+// ---------- where music comes from: your own, Spotify (Spotify library plan) ----------
+const SOURCE_NAME = { all: "All", mine: "Mine" };
+/// Which sources an item belongs to ("mine" for your own files; a service otherwise). An artist
+/// you have and follow on Spotify belongs to both.
+const itemSources = (x) => x.sources || [x.service || "mine"];
+/// All · Mine · Spotify … for one page, remembered per page. Shows the sources that page has;
+/// `onChange(source)` redraws.
+function sourceFilter(page, items, onChange) {
+  // "Mine" always, and each service the page has (so the choice is there as soon as streaming
+  // music shows up, even before you have anything of your own there)
+  let configured = [];
+  try { configured = configuredServices(); } catch { /* services not loaded */ }
+  const present = ["mine", ...Object.keys(SERVICE_NAME).filter((src) => configured.includes(src) || items.some((x) => itemSources(x).includes(src)))];
+  let cur = store.get(`hearth.source.${page}`, "all");
+  if (cur !== "all" && !present.includes(cur)) cur = "all";
+  const seg = h("div", { class: "seg src-filter", role: "group", "aria-label": "Source" });
+  const draw = () => seg.replaceChildren(...["all", ...present].map((v) => h("button", { type: "button", class: cur === v ? "on" : "", "data-source": v, "aria-pressed": String(cur === v),
+    onclick: () => { cur = v; store.set(`hearth.source.${page}`, v); draw(); onChange(v); } }, v === "all" || v === "mine" ? SOURCE_NAME[v] : [svcMark(v), SERVICE_NAME[v] || v])));
+  draw();
+  return { el: present.length > 1 ? seg : null, get: () => cur, keep: (x) => cur === "all" || itemSources(x).includes(cur) };
+}
+
+
+/// The Spotify account's library as Hearth mirrors it (saved albums, followed artists,
+/// playlists); empty when Spotify isn't connected.
+const SPSYNC = { draw: null }; // Settings → Spotify's library line, while it's open
+async function loadSpotifySaved(force) {
+  if (!force && S.spSaved) return S.spSaved;
+  try { S.spSaved = await api("/spotify/saved"); } catch { S.spSaved = { albums: [], artists: [], playlists: [], state: {} }; }
+  return S.spSaved;
+}
 /** Artwork for a queue/now-playing item, local or not. */
 const itemArt = (q) => (q.art_url ? urlArt(q.art_url, q.album || q.title) : art(q.album_id || null, q.album || q.title));
 const artistArt = (artistId, name, extraClass = "") => artBox("artist", artistId, name, `round ${extraClass}`);
@@ -1576,6 +1621,17 @@ function onEvent(m) {
     case "home_assistant_changed": {
       const box = document.getElementById("ha-settings");
       if (box && settingsHomeAssistant.paint) { clearTimeout(onEvent.haTimer); onEvent.haTimer = setTimeout(() => { if (!box.contains(document.activeElement)) settingsHomeAssistant.paint(); }, 300); }
+      break;
+    }
+    case "spotify_library_changed": {
+      // redraw a library page only when what Spotify holds really changed (a sync that found
+      // nothing new leaves the page, its scroll and filter alone)
+      const ids = (x) => x ? ["albums", "artists", "playlists"].map((k) => x[k].map((i) => i.id).join(",")).join("|") : "";
+      const before = ids(S.spSaved);
+      loadSpotifySaved(true).then((now) => {
+        if (ids(now) !== before && ["albums", "artists", "playlists", "artist"].includes(route().name)) render();
+        if (SPSYNC.draw) SPSYNC.draw(now.state);
+      });
       break;
     }
     case "links_changed":
@@ -3972,7 +4028,8 @@ function streamingAlbumCard(a) {
   const card = cardShell(`${a.service}:${a.id}`, a.title, href);
   const cover = urlArt(a.cover, a.title);
   const linked = isLinkedAlbum(a.service, a.id);
-  const add = h("button", { class: `add-fab${linked ? " on" : ""}`, "data-need": "library", title: linked ? "In your library (click to remove)" : "Add to library",
+  // saved in Spotify: it's in the library through Spotify (Hearth doesn't change that)
+  const add = a.saved ? null : h("button", { class: `add-fab${linked ? " on" : ""}`, "data-need": "library", title: linked ? "In your library (click to remove)" : "Add to library",
     onclick: async (e) => {
       e.stopPropagation();
       await toggleLinkAlbum(a.service, a.id, a.title);
@@ -3980,16 +4037,19 @@ function streamingAlbumCard(a) {
       add.classList.toggle("on", on);
       add.replaceChildren(icon(on ? "check" : "plus"));
     } }, icon(linked ? "check" : "plus"));
-  cover.append(srcBadge(a.service), add,
+  cover.append(srcBadge(a.service), ...(add ? [add] : []),
     h("button", { class: "play-fab", title: `Play ${a.title}`, onclick: (e) => { e.stopPropagation(); playService(a.service, "album", a.id); } }, icon("play")));
   card.append(sleeve(cover), ...cardInfo(a));
   return card;
 }
 
 async function renderAlbums(_arg, token) {
-  const [local, linked] = await Promise.all([getAlbums(true), loadLinked()]);
+  const [local, linked, sp] = await Promise.all([getAlbums(true), loadLinked(), loadSpotifySaved()]);
   if (stale(token)) return;
-  const albums = [...local, ...linked.albums];
+  // your own, the ones linked by hand, and Spotify's saved albums (each once)
+  const saved = sp.albums.map((a) => ({ ...a, saved: true }));
+  const seen = new Set(saved.map((a) => `${a.service}:${a.id}`));
+  const albums = [...local, ...linked.albums.filter((a) => !seen.has(`${a.service}:${a.id}`)), ...saved];
   if (!albums.length) {
     return show(h("div", { class: "empty" }, h("h2", {}, "Your library is empty"),
       "Add folders to music_dirs in hearth.toml, then rescan.",
@@ -3999,23 +4059,28 @@ async function renderAlbums(_arg, token) {
   const sel = h("select", { class: "select", "aria-label": "Sort albums" },
     ...[["artist", "Artist"], ["title", "Title"], ["year", "Year"], ["recent", "Recently added"]].map(([v, l]) => h("option", { value: v, selected: v === sort }, l)));
   const grid = h("div", { class: "grid" });
+  const count = h("span", { class: "muted" });
+  const src = sourceFilter("albums", albums, () => draw());
   const draw = () => {
     const by = sel.value;
     store.set("hearth.albumSort", by);
-    const list = [...albums];
+    const list = albums.filter(src.keep);
     const cmp = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base" });
     if (by === "title") list.sort((a, b) => cmp(a.title, b.title));
     else if (by === "year") list.sort((a, b) => (b.year || 0) - (a.year || 0) || cmp(a.artist, b.artist));
-    else if (by === "recent") list.sort((a, b) => (a.service ? 1e12 : b.id) - (b.service ? 1e12 : a.id));
+    // newest first: Spotify by when it was saved, your own by when it was scanned
+    else if (by === "recent") list.sort((a, b) => (b.saved ? 1 : 0) - (a.saved ? 1 : 0) || (b.added_at || 0) - (a.added_at || 0) || (a.service ? 1e12 : b.id) - (b.service ? 1e12 : a.id));
     else list.sort((a, b) => cmp(a.artist, b.artist) || (a.year || 0) - (b.year || 0) || cmp(a.title, b.title));
+    count.textContent = `${list.length}`;
     grid.replaceChildren(...list.map(albumCard));
+    if (!list.length) grid.replaceChildren(h("div", { class: "empty" }, "No albums from this source."));
   };
   sel.addEventListener("change", draw);
   draw();
   // the album suggestions are for people who are logged in; plugins' rows (mixes, smart
   // playlists) show for everyone who may use those plugins
   const forYou = h("div", { class: "for-you" });
-  show(forYou, h("div", { class: "view-head" }, h("h1", {}, "Albums"), h("span", { class: "muted" }, `${albums.length}`), h("span", { class: "spacer" }), gridSizeControl(), sel), grid);
+  show(forYou, h("div", { class: "view-head" }, h("h1", {}, "Albums"), count, h("span", { class: "spacer" }), src.el, gridSizeControl(), sel), grid);
   fillForYou(forYou);
 }
 
@@ -4165,7 +4230,7 @@ async function renderStreamingAlbum(svc, id, token) {
       headBg(album.cover, album.title),
       (() => { const c = urlArt(album.cover, album.title); c.append(srcBadge(svc)); return c; })(),
       h("div", { class: "album-meta" },
-        h("div", { class: "kicker" }, `${album.kind || "Album"}`, h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
+        h("div", { class: "kicker" }, `${album.kind || "Album"}`, srcPill(svc)),
         h("h1", {}, album.title),
         h("div", { class: "by" }, album.artist_id ? h("a", { href: `#/artist/${svc}:${encodeURIComponent(album.artist_id)}` }, album.artist) : album.artist),
         h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, totalMs ? fmtLong(totalMs) : null, `streams from ${SERVICE_NAME[svc]}`].filter(Boolean).join(" · ")),
@@ -4290,11 +4355,30 @@ function markPlayingTracks() {
 
 // ---------- artists ----------
 async function renderArtists(_arg, token) {
-  const [local, linked] = await Promise.all([api("/artists"), loadLinked()]);
+  const [local, linked, sp] = await Promise.all([api("/artists"), loadLinked(), loadSpotifySaved()]);
   if (stale(token)) return;
-  const artists = [...local, ...linked.artists.map((a) => ({ ...a, linkedService: a.service }))]
+  // followed on Spotify: an artist you also have becomes one entry with both sources
+  const key = (n) => n.toLowerCase().replace(/^the\s+/, "").trim();
+  const mine = new Map(local.map((a) => [key(a.name), { ...a, sources: ["mine"] }]));
+  const streaming = [];
+  const seen = new Set();
+  for (const a of [...sp.artists, ...linked.artists]) {
+    const id = `${a.service}:${a.id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const own = a.service === "spotify" && mine.get(key(a.name));
+    if (own) { own.sources = [...new Set([...own.sources, "spotify"])]; own.spotify = own.spotify || a.id; continue; }
+    streaming.push({ ...a, linkedService: a.service, sources: [a.service] });
+  }
+  const all = [...mine.values(), ...streaming]
     .sort((x, y) => x.name.replace(/^the\s+/i, "").localeCompare(y.name.replace(/^the\s+/i, ""), undefined, { sensitivity: "base" }));
   const list = h("div", { class: "artist-list" });
+  const count = h("span", { class: "muted" });
+  const src = sourceFilter("artists", all, () => draw());
+  const draw = () => {
+  const artists = all.filter(src.keep);
+  count.textContent = `${artists.length}`;
+  list.replaceChildren();
   let letter = null;
   for (const a of artists) {
     const first = [...a.name.replace(/^the\s+/i, "")][0]?.toUpperCase() || "#";
@@ -4304,16 +4388,18 @@ async function renderArtists(_arg, token) {
       list.append(h("a", { class: "artist-item", href: `#/artist/${a.service}:${encodeURIComponent(a.id)}` },
         urlArt(a.image, a.name, "round"),
         h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
-          h("div", { class: "small muted" }, h("span", { class: "src-pill", style: { marginLeft: 0 } }, SERVICE_NAME[a.service])))));
+          h("div", { class: "small muted" }, srcPill(a.service, { marginLeft: 0 })))));
       continue;
     }
     list.append(h("a", { class: "artist-item", href: `#/artist/${a.id}` },
       artistArt(a.id, a.name),
       h("div", { style: { minWidth: 0 } }, h("div", { class: "ellipsis", style: { fontWeight: 600 } }, a.name),
-        h("div", { class: "small muted" }, `${a.album_count} album${a.album_count === 1 ? "" : "s"}`))));
+        h("div", { class: "small muted" }, `${a.album_count} album${a.album_count === 1 ? "" : "s"}`, a.spotify ? srcPill("spotify") : null))));
   }
-  show(h("div", { class: "view-head" }, h("h1", {}, "Artists"), h("span", { class: "muted" }, `${artists.length}`)),
-    artists.length ? list : h("div", { class: "empty" }, "No artists yet."));
+  if (!artists.length) list.replaceChildren(h("div", { class: "empty" }, all.length ? "No artists from this source." : "No artists yet."));
+  };
+  draw();
+  show(h("div", { class: "view-head" }, h("h1", {}, "Artists"), count, h("span", { class: "spacer" }), src.el), list);
 }
 
 async function renderStreamingArtist(svc, id, token) {
@@ -4334,7 +4420,7 @@ async function renderStreamingArtist(svc, id, token) {
     h("div", { class: "artist-hero" },
       urlArt(artist.image, artist.name, "round"),
       h("div", { style: { minWidth: 0 } },
-        h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist", h("span", { class: "src-pill" }, SERVICE_NAME[svc])),
+        h("div", { class: "kicker muted small", style: { textTransform: "uppercase", letterSpacing: "1px", fontWeight: 700 } }, "Artist", srcPill(svc)),
         h("h1", {}, artist.name),
         h("div", { class: "muted" }, `${albums.length} releases on ${SERVICE_NAME[svc]}`),
         h("div", { class: "actions", style: { marginTop: "14px" } }, linkBtn))),
@@ -4355,6 +4441,18 @@ async function renderArtist(id, token) {
   const appearsOn = h("div", {});
   api(`/artists/${encodeURIComponent(id)}/appearances`).then((list) => {
     if (list.length) appearsOn.replaceChildren(h("div", { class: "section-title" }, "Appears on"), h("div", { class: "grid" }, list.map(albumCard)));
+  }).catch(() => {});
+  // the same artist on Spotify: your saved albums of theirs here, the rest on their Spotify page
+  const onSpotify = h("div", { class: "artist-spotify" });
+  loadSpotifySaved().then((sp) => {
+    const same = (n) => n.toLowerCase().replace(/^the\s+/, "").trim() === name.toLowerCase().replace(/^the\s+/, "").trim();
+    const followed = sp.artists.find((a) => same(a.name));
+    const saved = sp.albums.filter((a) => same(a.artist)).map((a) => ({ ...a, saved: true }));
+    if (!followed && !saved.length) return;
+    const spId = followed?.id || saved[0]?.artist_id;
+    onSpotify.replaceChildren(h("div", { class: "section-title" }, "On Spotify", srcPill("spotify"),
+      spId ? h("a", { class: "btn ghost small", style: { marginLeft: "10px" }, href: `#/artist/spotify:${encodeURIComponent(spId)}` }, "All their releases") : null),
+      saved.length ? h("div", { class: "grid" }, saved.map(albumCard)) : null);
   }).catch(() => {});
   show(
     h("div", { class: "artist-hero" },
@@ -4380,6 +4478,7 @@ async function renderArtist(id, token) {
         ))),
     h("div", { class: "section-title" }, "Albums"),
     h("div", { class: "grid" }, albums.map(albumCard)),
+    onSpotify,
     appearsOn,
   );
 }
@@ -6411,7 +6510,7 @@ async function renderSpotify(arg, token) {
     return show(pageHead(h("div", { class: "album-head" },
       urlArt(r.playlist.cover, r.playlist.name),
       h("div", { class: "album-meta" },
-        h("div", { class: "kicker" }, "Playlist", h("span", { class: "src-pill" }, "Spotify")),
+        h("div", { class: "kicker" }, "Playlist", srcPill("spotify")),
         h("h1", {}, r.playlist.name),
         h("div", { class: "facts" }, [r.playlist.owner, `${r.playlist.tracks} tracks`].filter(Boolean).join(" · ")),
         h("div", { class: "actions" }, h("button", { class: "btn primary", "data-action": "sp-play", onclick: () => playSpotify("playlist", id, 0) }, icon("play"), "Play"))))),
@@ -6431,7 +6530,7 @@ async function renderSpotify(arg, token) {
 }
 
 async function renderPlaylists(_arg, token) {
-  const [pls, favs, sp] = await Promise.all([api("/playlists"), loadFavs(), api("/spotify").catch(() => null)]);
+  const [pls, favs, sp, saved] = await Promise.all([api("/playlists"), loadFavs(), api("/spotify").catch(() => null), loadSpotifySaved()]);
   if (stale(token)) return;
   const newBtn = h("button", { class: "btn primary small", "data-need": "playlists", onclick: async () => {
     const name = window.prompt("Playlist name");
@@ -6446,10 +6545,23 @@ async function renderPlaylists(_arg, token) {
         ME.mode === "users" && p.owner_name && !p.mine ? ` · ${p.owner_name}'s` : ""),
       p.visibility !== "shared" ? h("span", { class: `badge pl-vis pl-${p.visibility}` }, VIS_NAME[p.visibility]) : null)));
   const favTracks = favs?.tracks || [];
-  show(
-    h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }),
-      sp?.account?.connected ? h("a", { class: "btn ghost small", href: "#/spotify", "data-action": "your-spotify" }, "Your Spotify") : null, newBtn),
-    pls.length ? h("div", { class: "pl-grid" }, cards) : h("p", { class: "muted" }, "No playlists yet. Create one here, add tracks from any album with the list button, or save a zone's queue."),
+  // Spotify's playlists (yours and those you follow) next to Hearth's, marked
+  const spCards = saved.playlists.map((p) => h("a", { class: "pl-card sp-pl", href: `#/spotify/playlist/${encodeURIComponent(p.id)}`, "data-source": "spotify" },
+    p.cover ? h("img", { class: "pl-icon", src: p.cover, alt: "", loading: "lazy" }) : h("div", { class: "pl-icon" }, icon("list")),
+    h("div", { class: "grow", style: { minWidth: 0 } }, h("div", { class: "ellipsis pl-name" }, p.name),
+      h("div", { class: "small muted" }, `${p.tracks} track${p.tracks === 1 ? "" : "s"}${p.owner ? ` · ${p.owner}` : ""}`, srcPill("spotify")))));
+  const items = [...pls.map(() => ({ service: null })), ...saved.playlists.map(() => ({ service: "spotify" }))];
+  const box = h("div", {});
+  const src = sourceFilter("playlists", [...items, ...(favTracks.length || favs?.albums.length ? [{ service: null }] : [])], () => draw());
+  const draw = () => {
+    const showMine = src.get() === "all" || src.get() === "mine";
+    const showSp = src.get() === "all" || src.get() === "spotify";
+    const grid = [...(showMine ? cards : []), ...(showSp ? spCards : [])];
+    fillWith(box,
+      grid.length ? h("div", { class: "pl-grid" }, grid) : h("p", { class: "muted" }, showMine && !showSp ? "No playlists yet. Create one here, add tracks from any album with the list button, or save a zone's queue." : "No playlists from this source."),
+      showMine ? favSections : null);
+  };
+  const favSections = h("div", {},
     h("div", { class: "section-title" }, "Favourite tracks"),
     favTracks.length
       ? [h("div", { class: "actions", style: { margin: "-4px 0 10px" } }, h("button", { class: "btn small", onclick: () => queue({ track_ids: favTracks.map((t) => t.id), mode: "replace" }) }, icon("play"), "Play all")),
@@ -6458,6 +6570,11 @@ async function renderPlaylists(_arg, token) {
     favs?.albums.length ? [h("div", { class: "section-title" }, "Favourite albums"), h("div", { class: "grid" }, favs.albums.map(albumCard))] : null,
     favs?.artists.length ? [h("div", { class: "section-title" }, "Favourite artists"), h("div", { class: "chips" }, favs.artists.map((a) => h("a", { class: "chip", href: `#/artist/${a.id}` }, a.name)))] : null,
   );
+  draw();
+  show(
+    h("div", { class: "view-head" }, h("h1", {}, "Playlists"), h("span", { class: "spacer" }), src.el,
+      sp?.account?.connected ? h("a", { class: "btn ghost small", href: "#/spotify", "data-action": "your-spotify" }, "Your Spotify") : null, newBtn),
+    box);
 }
 
 /// A track row with heart, playlist and details buttons (album pages, playlists, favourites).
@@ -9852,7 +9969,27 @@ async function renderSpotifySettings(card) {
       "Hearth needs more permissions from Spotify for your library (saved albums, followed artists, playlists, Liked Songs). Press Log in again.") : null,
     h("div", { class: "actions" }, save, connect, disconnect, a.connected ? checkBtn : null),
     checkOut,
+    a.connected ? spotifySyncLine() : null,
     spotifyDevicesBox(info));
+}
+
+/// Settings → Spotify: what of the account's library Hearth shows (saved albums, followed
+/// artists, playlists), when it last looked, and Sync now.
+function spotifySyncLine() {
+  const line = h("div", { class: "small sp-sync" });
+  const draw = (st) => {
+    if (!line.isConnected && SPSYNC.draw === draw && line.dataset.drawn) { SPSYNC.draw = null; return; }
+    line.dataset.drawn = "1";
+    const when = st.synced_at ? `synced ${ago(st.synced_at)}` : "not read yet";
+    line.replaceChildren(
+      h("span", {}, `In your library: ${st.albums || 0} saved albums · ${st.artists || 0} followed artists · ${st.playlists || 0} playlists · ${st.syncing ? "reading…" : when}`),
+      " ",
+      h("button", { class: "btn ghost small", "data-action": "spotify-sync", disabled: !!st.syncing, onclick: () => attempt(() => post("/spotify/sync", {}), "Reading your Spotify library…") }, "Sync now"),
+      st.error ? h("div", { style: { color: "var(--danger)" } }, `Last sync failed: ${st.error}`) : null);
+  };
+  SPSYNC.draw = draw;
+  loadSpotifySaved().then((sp) => draw(sp.state || {}));
+  return line;
 }
 
 /// Settings → Spotify → Check access: which Web API calls Spotify allows this account (and the

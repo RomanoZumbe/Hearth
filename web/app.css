@@ -357,6 +357,12 @@ select.select {
   font-size: calc(9.5px * var(--font-scale)); font-weight: 800; letter-spacing: .4px; text-transform: uppercase;
   padding: 2px calc(6px * var(--space)); border-radius: var(--radius-pill); background: rgba(0,0,0,.62); color: #fff; backdrop-filter: blur(4px);
 }
+.svc-mark { width: 1.15em; height: 1.15em; flex: none; vertical-align: -.2em; }
+.src-badge .svc-mark { margin-right: 4px; }
+.src-badge.src-spotify { display: inline-flex; align-items: center; }
+.src-pill .svc-mark { margin-right: 4px; }
+.src-pill.src-spotify { display: inline-flex; align-items: center; vertical-align: 0; }
+.src-filter button { display: inline-flex; align-items: center; gap: 5px; }
 .src-pill { font-size: calc(10px * var(--font-scale)); font-weight: 800; letter-spacing: .4px; text-transform: uppercase; padding: 1px calc(6px * var(--space)); border-radius: var(--radius-pill); background: var(--bg-hover); color: var(--text-2); margin-left: 6px; vertical-align: 2px; }
 .card .add-fab {
   position: absolute; right: 56px; bottom: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0;

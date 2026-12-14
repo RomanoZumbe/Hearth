@@ -189,7 +189,7 @@ c, r = call("POST", f"/api/zones/{other['id']}/spotify/play", {"kind": "album", 
 check("a zone without a Spotify device: says how to add one", c == 409 and "Spotify device" in (r or {}).get("error", ""), (c, r))
 c, lib = call("GET", "/api/spotify/library")
 check("the account's library: playlists and saved albums",
-      c == 200 and [p["name"] for p in lib["playlists"]] == ["Road Trip"] and lib["playlists"][0]["tracks"] == 2 and [a["title"] for a in lib["albums"]] == ["Origin of Symmetry"], (c, lib))
+      c == 200 and [p["name"] for p in lib["playlists"]] == ["Road Trip", "Chill", "Morning"] and lib["playlists"][0]["tracks"] == 2 and [a["title"] for a in lib["albums"]] == ["Origin of Symmetry", "OK Computer", "Live in Spotify"], (c, lib))
 c, pl = call("GET", "/api/spotify/playlists/p1")
 check("…a playlist with its tracks (missing ones left out)", c == 200 and pl["playlist"]["name"] == "Road Trip" and [t["title"] for t in pl["tracks"]] == ["New Born", "Bliss"], (c, pl))
 c, r = call("POST", f"/api/zones/{zid}/spotify/play", {"kind": "playlist", "id": "p1"})
@@ -206,6 +206,8 @@ check("Check access tries every call the library needs", c == 200 and {"profile"
 check("…reports what works", all(res[n]["ok"] for n in ("profile", "saved albums", "followed artists", "playlists", "player", "album tracks", "playlist items")), res)
 check("…and what Spotify refuses, with its answer", not res["Liked Songs"]["ok"] and res["Liked Songs"]["result"].startswith("403"), res.get("Liked Songs"))
 check("…and the missing permissions", "user-library-modify" in r["missing_scopes"], r.get("missing_scopes"))
-check("…without changing anything", len(api_puts()) == puts)
+check("…saving and following only what is saved and followed already", all(x["path"].split("?")[0] in ("/spotify/v1/me/albums", "/spotify/v1/me/library", "/spotify/v1/me/following") and x["body"] is None for x in api_puts()[puts:]) and len(api_puts()) - puts == 4, api_puts()[puts:])
+check("…the old save path refused, the library path allowed", not res["save album (already saved)"]["ok"] and res["save to library (already saved)"]["ok"] and res["follow via library (already followed)"]["ok"], res)
+check("…the playlist's tracks through /items (the old path is refused)", res["playlist items"]["ok"] and not res["playlist tracks (older path)"]["ok"], res)
 
 print(json.dumps({"ok": ok, "fail": fail}))

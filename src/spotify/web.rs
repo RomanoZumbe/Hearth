@@ -318,3 +318,19 @@ pub async fn check(State(s): State<AppState>, axum::Extension(who): axum::Extens
     }
     Ok(Json(json!({ "granted": granted, "missing_scopes": crate::spotify::account::missing_scopes(&granted), "checks": probes })))
 }
+
+/// The account's library as mirrored for the library pages (saved albums, followed artists,
+/// playlists) and how the sync is doing. Empty when Spotify isn't connected.
+pub async fn saved(State(s): State<AppState>) -> ApiResult<Value> {
+    let lib = s.lib.clone();
+    blocking(move || crate::spotify::library::get(&lib)).await.map(Json)
+}
+
+/// Sync now (Settings → Spotify).
+pub async fn sync(State(s): State<AppState>) -> Result<StatusCode, ApiError> {
+    if !s.spotify.account.connected() {
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected".into()));
+    }
+    crate::spotify::library::wake();
+    Ok(StatusCode::ACCEPTED)
+}

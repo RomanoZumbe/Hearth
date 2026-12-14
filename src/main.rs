@@ -382,6 +382,7 @@ async fn run(args: Args) -> Result<()> {
     let spotify = hearth::spotify::Spotify::new(settings.clone(), hearth::spotify::devices::Launch::from_config(&cfg));
     if on("core.spotify") {
         spotify.start();
+        hearth::spotify::library::start(lib.clone(), spotify.account.clone(), events.clone());
     }
     spotify.devices.attach(zones.clone(), events.subscribe());
     let services = hearth::services::Services::new(settings.clone(), spotify.account.clone());

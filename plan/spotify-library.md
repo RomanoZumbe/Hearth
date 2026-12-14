@@ -1,6 +1,24 @@
 # Plan: Spotify in the library, played from Hearth's queue
 
-Status: planned (2026-12-14), waiting for the go.
+Status: phase 0 done (2026-12-14, checked with your account); phase 1 built and tested (2026-12-14),
+waiting for your check on the server.
+
+**Phase 0 result (Check access, your account, 2026-12-14):**
+- Allowed:
+  - `/me`, `/me/albums`, `/me/following?type=artist`, `/me/playlists`, `/me/tracks`;
+  - `/albums/{id}/tracks`, `/playlists/{id}/items`, `/search`;
+  - `/me/player`, `/me/player/queue` (GET);
+  - `/me/library/contains`, `PUT /me/library` (saving and following).
+- Refused (403) since Spotify's 2026 changes:
+  - `/playlists/{id}/tracks` (fixed in a5b37b2: playlist pages use `/items`);
+  - `/me/albums/contains`;
+  - `PUT /me/albums`;
+  - `PUT /me/following`.
+- Not yet tried: `POST /me/player/queue` (adding to the queue, phase 4), which needs playback.
+
+**Your decision (2026-12-14):** saving and following in Spotify from Hearth isn't needed now.
+The library is a read-only mirror of your Spotify library. Both-way changes move to a later,
+optional phase (through `/me/library`).
 
 ## Context
 You want your Spotify music to show up in Hearth's library next to your own: albums under
@@ -81,12 +99,9 @@ want to start it from Hearth like any other music.
   - when the account connects, every 30 minutes, and on **Sync now** (Settings → Spotify);
   - paged and incremental (by `added_at`), within Spotify's rate limits (with back-off);
   - things removed in Spotify disappear from the mirror.
-- **It works both ways:**
-  - **Add to library** on a Spotify album saves it in Spotify, and removing unsaves it.
-  - **Follow** on a Spotify artist follows it in Spotify.
-  - So the Spotify app and Hearth show the same library.
-  - The albums and artists linked by hand so far are offered once to be saved in Spotify, then
-    their links are dropped. TIDAL links stay as they are.
+- **Read-only:** the mirror follows your Spotify library. Hearth doesn't save or follow
+  anything in Spotify (a later phase may, through `/me/library`). The albums and artists linked
+  by hand so far stay; a linked album that's also saved shows once.
 - **In the web app:**
   - Albums, Artists, Playlists and the track lists show Spotify items mixed in, each with the
     Spotify icon.
@@ -97,7 +112,6 @@ want to start it from Hearth like any other music.
 - **Liked Songs:**
   - a playlist "Liked Songs (Spotify)";
   - their tracks where Hearth lists tracks, with the icon;
-  - the heart on a Spotify track saves it in Spotify.
 
 ### Spotify tracks in Hearth's queue
 - **Queue entries:**
@@ -151,8 +165,7 @@ want to start it from Hearth like any other music.
 1. **Library mirror:**
    - table, sync and API;
    - Albums, Artists and Playlists with Spotify items, icon and source filter;
-   - add, remove and follow both ways;
-   - the one-time offer for the old links.
+   - old links shown once next to saved albums.
 2. **Spotify tracks in the queue:**
    - persisted `uri`;
    - resolving albums and playlists;
@@ -167,26 +180,26 @@ want to start it from Hearth like any other music.
 4. **Gapless runs** through Spotify's queue, with the correction when the queue changed.
 5. **Liked Songs and search:**
    - the Liked Songs playlist and the tracks;
-   - the heart saves in Spotify;
    - search over the mirror.
 6. **Docs, tests, rc:**
    - `docs/streaming-and-radio.md`, `docs/library.md`, `api.md`;
    - a full test run;
    - a new rc.
-7. **Later, optional:** a Spotify account per person (each person's library under "Me", the
-   device switching accounts when someone else starts).
+7. **Later, optional:**
+   - saving, following and the heart in Spotify, through `/me/library`;
+   - a Spotify account per person (each person's library under "Me", the device switching
+     accounts when someone else starts).
 
 ## Tests
 - **The fake Web API** (`tests/fakes/fake_services.py`) gets:
   - saved albums, followed artists, playlists with paging, Liked Songs;
-  - save and unsave;
   - `/me/player/queue`.
 - **The fake player page** (`tests/fakes/fake_browser.mjs`):
   - plays the URI it's given as a quiet tone of a set length (a few seconds per track);
   - reports state like the SDK (track change, end at position 0, previous tracks);
   - honours the queue added through the fake API.
 - **Suites:**
-  - sync and both-way changes;
+  - sync (additions, removals, paging);
   - library pages with the icon and the filter (jsdom);
   - mixed queue: local → Spotify → Spotify → local, with the gap, the order, the history and the
     positions;

@@ -185,7 +185,9 @@ impl Account {
         s.scopes.clear();
         *self.access.lock() = None;
         *self.error.lock() = None;
-        self.save(&s)
+        self.save(&s)?;
+        crate::spotify::library::wake(); // the mirror empties
+        Ok(())
     }
 
     /// Start a login: the address of Spotify's consent page to send the browser to.
@@ -243,6 +245,8 @@ impl Account {
         self.save(&s)?;
         *self.access.lock() = Some((access, Instant::now() + Duration::from_secs(ttl.saturating_sub(60))));
         tracing::info!("Spotify: logged in as {}", s.user.as_ref().and_then(|u| u.display_name.clone()).unwrap_or_default());
+        drop(s);
+        crate::spotify::library::wake(); // read the account's library now
         Ok(())
     }
 

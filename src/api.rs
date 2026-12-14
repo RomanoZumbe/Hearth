@@ -220,6 +220,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/spotify/options", axum::routing::put(crate::spotify::web::set_options))
         .route("/api/spotify/library", get(crate::spotify::web::library))
         .route("/api/spotify/check", get(crate::spotify::web::check))
+        .route("/api/spotify/saved", get(crate::spotify::web::saved))
+        .route("/api/spotify/sync", post(crate::spotify::web::sync))
         .route("/api/spotify/playlists/{id}", get(crate::spotify::web::playlist))
         .route("/api/zones/{id}/spotify/play", post(crate::spotify::web::zone_play))
         .route("/api/zones/{id}/spotify/transfer", post(crate::spotify::web::zone_transfer))
