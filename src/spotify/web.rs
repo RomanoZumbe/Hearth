@@ -49,8 +49,11 @@ fn redirect(to: &str) -> Response {
 
 pub async fn status(State(s): State<AppState>) -> ApiResult<Value> {
     let st = s.spotify.account.status();
+    let missing = if st.connected { crate::spotify::account::missing_scopes(&st.scopes) } else { Vec::new() };
     Ok(Json(json!({
         "account": st,
+        // permissions added since the login (log in again for them)
+        "missing_scopes": missing,
         // the page builds the address to register in the Spotify app from its own origin;
         // this tells it whether an https address exists to switch to
         "https_port": s.https_port,
@@ -296,4 +299,22 @@ pub async fn callback(State(s): State<AppState>, Query(q): Query<CallbackQuery>)
     }
     s.spotify.devices.reconcile();
     redirect(BACK)
+}
+
+/// What the account may do: each Web API call the library and queue need, tried read-only with
+/// the account's token, and the permissions it was granted (admins; nothing is changed).
+pub async fn check(State(s): State<AppState>, axum::Extension(who): axum::Extension<Who>) -> ApiResult<Value> {
+    if !who.is_admin() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "only admins can do that".into()));
+    }
+    if !s.spotify.account.connected() {
+        return Err(ApiError(StatusCode::CONFLICT, "Spotify isn't connected".into()));
+    }
+    let account = s.spotify.account.clone();
+    let granted = account.status().scopes;
+    let probes = blocking(move || Ok(crate::spotify::webapi::check(&account))).await?;
+    for p in &probes {
+        tracing::info!("spotify check: {} {} → {}", p.name, p.path, p.result);
+    }
+    Ok(Json(json!({ "granted": granted, "missing_scopes": crate::spotify::account::missing_scopes(&granted), "checks": probes })))
 }

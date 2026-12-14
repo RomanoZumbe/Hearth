@@ -198,3 +198,62 @@ mod tests {
         assert!(play_body("show", "x", 0).is_err());
     }
 }
+
+/// One read-only call tried by [`check`].
+#[derive(Debug, Serialize)]
+pub struct Probe {
+    pub name: &'static str,
+    pub path: String,
+    pub ok: bool,
+    /// "200", "204", or the status and Spotify's message.
+    pub result: String,
+}
+
+fn probe(account: &Account, name: &'static str, path: String) -> (Probe, Option<Value>) {
+    let url = format!("{}{path}", api_url());
+    let token = match account.access_token(false) {
+        Ok(t) => t,
+        Err(e) => return (Probe { name, path, ok: false, result: format!("no token: {e:#}") }, None),
+    };
+    let res = http().get(&url).header("Authorization", &format!("Bearer {token}")).header("User-Agent", &user_agent()).call();
+    match res {
+        Ok(mut r) => {
+            let status = r.status().as_u16();
+            let text = r.body_mut().read_to_string().unwrap_or_default();
+            let v: Value = serde_json::from_str(&text).unwrap_or_default();
+            let ok = (200..300).contains(&status);
+            let result = if ok { status.to_string() } else { format!("{status} {}", v["error"]["message"].as_str().unwrap_or("").trim()) };
+            (Probe { name, path, ok, result }, ok.then_some(v))
+        }
+        Err(e) => (Probe { name, path, ok: false, result: format!("{e:#}") }, None),
+    }
+}
+
+/// Tries every Web API call the Spotify library plan needs, read-only (Settings → Spotify →
+/// Check access): profile, saved albums and their tracks, followed artists, playlists and their
+/// items, Liked Songs, the player and its queue.
+pub fn check(account: &Account) -> Vec<Probe> {
+    let mut out = Vec::new();
+    let mut run = |name, path: String| {
+        let (p, v) = probe(account, name, path);
+        out.push(p);
+        v
+    };
+    run("profile", "/me".into());
+    let albums = run("saved albums", "/me/albums?limit=1".into());
+    run("followed artists", "/me/following?type=artist&limit=1".into());
+    let playlists = run("playlists", "/me/playlists?limit=1".into());
+    run("Liked Songs", "/me/tracks?limit=1".into());
+    run("player", "/me/player".into());
+    run("player queue", "/me/player/queue".into());
+    if let Some(id) = albums.as_ref().and_then(|v| v["items"][0]["album"]["id"].as_str()) {
+        run("album tracks", format!("/albums/{id}/tracks?limit=1"));
+        run("saved? (contains)", format!("/me/albums/contains?ids={id}"));
+    }
+    if let Some(id) = playlists.as_ref().and_then(|v| v["items"][0]["id"].as_str()) {
+        run("playlist items", format!("/playlists/{id}/items?limit=1"));
+        run("playlist tracks (older path)", format!("/playlists/{id}/tracks?limit=1"));
+    }
+    run("search", "/search?q=beatles&type=album&limit=1".into());
+    out
+}

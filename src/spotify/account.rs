@@ -25,7 +25,14 @@ const KV: &str = "spotify_account";
 /// What Hearth asks to be allowed: playing in the browser (Web Playback SDK), reading and
 /// controlling playback, the account's product (Premium) and country, and the library for
 /// browsing.
-pub const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read playlist-read-private";
+pub const SCOPES: &str = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state user-library-read user-library-modify user-follow-read user-follow-modify playlist-read-private playlist-read-collaborative";
+
+/// The scopes of [`SCOPES`] that a login granted earlier lacks (it predates them): logging in
+/// again adds them.
+pub fn missing_scopes(granted: &str) -> Vec<&'static str> {
+    let have: std::collections::HashSet<&str> = granted.split_whitespace().collect();
+    SCOPES.split_whitespace().filter(|s| !have.contains(s)).collect()
+}
 const LOGIN_FOR: Duration = Duration::from_secs(600);
 
 /// Where Spotify's accounts service is (`HEARTH_SPOTIFY_ACCOUNTS` for tests).

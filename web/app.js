@@ -9827,6 +9827,8 @@ async function renderSpotifySettings(card) {
   } }, "Disconnect") : null;
   const who = a.user ? (a.user.display_name || a.user.id) : "";
   const premium = a.user?.product === "premium";
+  const checkOut = h("div", { class: "sp-check-out" });
+  const checkBtn = h("button", { class: "btn ghost small", "data-action": "spotify-check", onclick: spotifyCheck(checkOut) }, "Check access");
   // (replaceChildren would print a null as the text "null")
   fillWith(card,
     h("h3", {}, "Spotify", a.connected ? h("span", { class: "badge playing" }, "connected") : h("span", { class: "badge" }, "not set up")),
@@ -9846,8 +9848,25 @@ async function renderSpotifySettings(card) {
       h("li", {}, "Copy the app's Client ID here (no secret is needed)."),
       h("li", {}, "Connect your account: you log in on Spotify's own page.")),
     h("label", {}, "Client ID", id),
-    h("div", { class: "actions" }, save, connect, disconnect),
+    a.connected && info.missing_scopes?.length ? h("div", { class: "small sp-scopes", style: { color: "var(--danger)" } },
+      "Hearth needs more permissions from Spotify for your library (saved albums, followed artists, playlists, Liked Songs). Press Log in again.") : null,
+    h("div", { class: "actions" }, save, connect, disconnect, a.connected ? checkBtn : null),
+    checkOut,
     spotifyDevicesBox(info));
+}
+
+/// Settings → Spotify → Check access: which Web API calls Spotify allows this account (and the
+/// developer app), tried read-only.
+function spotifyCheck(out) {
+  return async () => {
+    out.replaceChildren(h("div", { class: "small muted" }, "Checking…"));
+    let r;
+    try { r = await api("/spotify/check"); } catch (e) { out.replaceChildren(h("div", { class: "small", style: { color: "var(--danger)" } }, e.message)); return; }
+    out.replaceChildren(h("table", { class: "small sp-check" },
+      h("tbody", {}, r.checks.map((c) => h("tr", { "data-check": c.name },
+        h("td", {}, c.ok ? "✓" : "✗"), h("td", {}, c.name), h("td", { class: "muted" }, c.ok ? "" : c.result))))),
+      r.missing_scopes.length ? h("div", { class: "small", style: { color: "var(--danger)" } }, `Not granted yet: ${r.missing_scopes.join(", ")} (log in again)`) : h("div", { class: "small muted" }, "All permissions granted."));
+  };
 }
 
 const SP_STATE = { waiting: "Waits for the Spotify login", starting: "Starting…", running: "Starting Spotify…", ready: "In the Spotify app", restarting: "Restarting", error: "Not working" };
