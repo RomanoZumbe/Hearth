@@ -177,6 +177,20 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": [{"track": dict(t, album=S_ALBUM)} for t in S_TRACKS] + [{"track": None}], "next": None})
             if path == "/me/albums":
                 return self.send_json({"items": [{"album": S_ALBUM}], "next": None})
+            # what Settings → Spotify → Check access tries (Spotify library plan, phase 0); Liked
+            # Songs answer 403 like an endpoint a developer app may not use
+            if path == "/me/following":
+                return self.send_json({"artists": {"items": [{"id": "m", "name": "Muse", "images": []}], "next": None}})
+            if path == "/me/tracks":
+                return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
+            if path in ("/me/player", "/me/player/queue"):
+                self.send_response(204); self.end_headers(); return
+            if path == "/me/albums/contains":
+                return self.send_json([True])
+            if path == "/albums/abc/tracks":
+                return self.send_json({"items": S_TRACKS, "next": None})
+            if path == "/playlists/p1/items":
+                return self.send_json({"items": [{"item": dict(t, album=S_ALBUM)} for t in S_TRACKS], "next": None})
             return self.send_json({"error": {"status": 404, "message": "Not found"}}, 404)
         self.send_json({}, 404)
 

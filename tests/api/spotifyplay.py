@@ -196,4 +196,16 @@ c, r = call("POST", f"/api/zones/{zid}/spotify/play", {"kind": "playlist", "id":
 check("…played on the zone", c == 202 and api_puts()[-1]["body"]["context_uri"] == "spotify:playlist:p1", api_puts()[-1:])
 call("POST", f"/api/zones/{zid}/control", {"action": "stop"})
 
+# Spotify library plan, phase 0: what the account may do, tried read-only
+c, st = call("GET", "/api/spotify")
+check("a login from before the library permissions: they're listed as missing", c == 200 and "user-follow-read" in st["missing_scopes"] and "streaming" not in st["missing_scopes"], st.get("missing_scopes"))
+puts = len(api_puts())
+c, r = call("GET", "/api/spotify/check")
+res = {x["name"]: x for x in (r or {}).get("checks", [])}
+check("Check access tries every call the library needs", c == 200 and {"profile", "saved albums", "followed artists", "playlists", "Liked Songs", "player", "player queue", "album tracks", "playlist items", "search"} <= set(res), (c, r))
+check("…reports what works", all(res[n]["ok"] for n in ("profile", "saved albums", "followed artists", "playlists", "player", "album tracks", "playlist items")), res)
+check("…and what Spotify refuses, with its answer", not res["Liked Songs"]["ok"] and res["Liked Songs"]["result"].startswith("403"), res.get("Liked Songs"))
+check("…and the missing permissions", "user-library-modify" in r["missing_scopes"], r.get("missing_scopes"))
+check("…without changing anything", len(api_puts()) == puts)
+
 print(json.dumps({"ok": ok, "fail": fail}))

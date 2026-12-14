@@ -52,6 +52,9 @@ Settings → Streaming and radio. Each service needs an app of your own in its d
      your password; it keeps a login token in its database, never in `hearth.toml` or logs.
 
   The catalogue region is your account's own. **Disconnect** logs Hearth out of Spotify.
+  **Check access** tries every Spotify call Hearth uses for your library, read-only, and shows
+  what Spotify allows your developer app. When Hearth needs permissions your login doesn't have
+  yet (after an update), the card says so: press **Log in again**.
 
 ### Speakers in the Spotify app
 
