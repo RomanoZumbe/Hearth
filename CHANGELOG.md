@@ -4,6 +4,14 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.12] – 2026-12-15
+
+The Spotify track that plays is marked in colour on album, playlist and search pages, like your
+own tracks.
+
+### Streaming and Spotify
+- The playing Spotify track is marked on album, playlist and search pages, like a library track (e40d0d8)
+
 ## [0.9.0-rc.11] – 2026-12-14
 
 A Spotify album played from Hearth goes on to the next track again after you group a speaker in
