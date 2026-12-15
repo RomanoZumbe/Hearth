@@ -1705,7 +1705,7 @@ function rerenderIfZoneDependent() {
   else if (r === "queue") renderQueue(true);
   else if (r === "settings" && route().arg === "zones") renderSettings();
   else if (r === "now") npOnZoneChange();
-  else if (r === "album") markPlayingTracks();
+  else if (["album", "playlist", "playlists", "spotify", "search"].includes(r)) markPlayingTracks();
   if (r === "history") refreshSpeakerSelects();
   // the Equalizer opened before the zones were known (a reload, a bookmark): draw it now
   else if (r === "eq" && S.zones.size && !EQ.canvas?.isConnected) render();
@@ -3922,8 +3922,9 @@ async function render() {
 const stale = (token) => token !== renderToken;
 function show(...nodes) {
   const list = nodes.flat(Infinity).filter((n) => n != null && n !== false);
-  pageChange(() => view().replaceChildren(...list));
-  if (SEL.ids.size) { if (SEL.page !== pageKey()) clearSel(); else syncSel(); }
+  // what plays now is marked on every page's track rows (library and Spotify)
+  pageChange(() => { view().replaceChildren(...list); markPlayingTracks(); });
+  if (SEL.ids.size || SEL.sp.size) { if (SEL.page !== pageKey()) clearSel(); else syncSel(); }
 }
 
 // ---------- page changes ----------
@@ -4363,6 +4364,9 @@ function markPlayingTracks() {
   const z = currentZone();
   const playingId = z?.now_playing?.track_id;
   for (const tr of view().querySelectorAll("tr[data-track]")) tr.classList.toggle("playing", +tr.dataset.track === playingId);
+  // Spotify: the queue's entry (its uri), or what a Spotify device plays for the zone
+  const spUri = z?.now_playing?.uri || z?.spotify?.track_uri || null;
+  for (const tr of view().querySelectorAll("tr[data-sp]")) tr.classList.toggle("playing", !!spUri && tr.dataset.sp === spUri);
 }
 
 // ---------- artists ----------

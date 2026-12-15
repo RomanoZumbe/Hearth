@@ -101,6 +101,7 @@ $("#selbar .icon-btn").click();
 await jsend(`/zones/${zid}/control`, { action: "stop" });
 $('[data-action="sp-play"]').click();
 check("Play: the album's tracks go into Hearth's queue", await until(async () => (await api(`/zones/${zid}`)).queue.map((q) => q.title).join(",") === "Short One,Short Two,Short Three"));
+check("…the playing track is marked on the album page, like a library track", await until(() => spRow("Short One")?.classList.contains("playing") && !spRow("Short Three")?.classList.contains("playing")), $$("tr[data-sp]").map((tr) => tr.className).join(" | "));
 await go("#/queue"); await sleep(900);
 check("the queue shows them with the Spotify mark", $$(".queue-page li .src-pill.src-spotify").length === 3, text($(".queue-page")).slice(0, 200));
 await jsend(`/zones/${zid}/control`, { action: "stop" });
