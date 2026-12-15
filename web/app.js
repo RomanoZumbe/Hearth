@@ -4001,6 +4001,90 @@ function pageDemo(dir = "fwd") {
 
 // ---------- albums ----------
 let albumsCache = null;
+// ---------- one album from several sources ----------
+// An album you have and also saved on Spotify (or linked from TIDAL) shows once: your own copy
+// by default. Its page switches between the versions; the choice is remembered per album.
+/// Album titles and artists made comparable: case, accents, "The", punctuation, and edition
+/// notes ("(Remastered 2011)", "- Deluxe Edition") left out.
+function albumNorm(s) {
+  return (s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s*[([][^)\]]*\b(remaster(ed)?|deluxe|edition|expanded|anniversary|version|bonus|mono|stereo|reissue)\b[^)\]]*[)\]]/g, "")
+    .replace(/\s+-\s+[^-]*\b(remaster(ed)?|deluxe|edition|expanded|anniversary|version|reissue)\b.*$/, "")
+    .replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+/// The album's identity across sources: its (first) artist and its title.
+const albumKey = (artist, title) => `${albumNorm((artist || "").split(/,|&| feat\.? | featuring /i)[0])}|${albumNorm(title)}`;
+const ALBUM_SRC_KEY = "hearth.albumSource";
+/// Which version of an album you chose (`mine`, or `<service>:<id>`); none: your own.
+const albumPrefs = () => { try { return JSON.parse(store.get(ALBUM_SRC_KEY, "{}")) || {}; } catch { return {}; } };
+const albumPref = (key) => albumPrefs()[key] || null;
+function setAlbumPref(key, v) {
+  const all = albumPrefs();
+  if (v === "mine") delete all[key]; else all[key] = v;
+  store.set(ALBUM_SRC_KEY, JSON.stringify(all));
+}
+/// Your albums, the streaming ones you linked and Spotify's saved ones, each album once: an own
+/// copy carries the others as `alts` (and their sources), else the first streaming version does.
+function mergeAlbums(local, streaming) {
+  const out = [], byKey = new Map(), seen = new Set();
+  for (const a of local) {
+    const e = { ...a, alts: [], sources: ["mine"], key: albumKey(a.artist, a.title) };
+    if (!byKey.has(e.key)) byKey.set(e.key, e);
+    out.push(e);
+  }
+  for (const a of streaming) {
+    const id = `${a.service}:${a.id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const key = albumKey(a.artist, a.title);
+    const host = byKey.get(key);
+    if (host) {
+      host.alts.push(a);
+      if (!host.sources.includes(a.service)) host.sources.push(a.service);
+      continue;
+    }
+    const e = { ...a, alts: [], sources: [a.service], key };
+    byKey.set(key, e);
+    out.push(e);
+  }
+  return out;
+}
+/// The card for a merged album: the version you chose, marked when there are others.
+function mergedAlbumCard(e, source) {
+  // the source filter on one service shows that service's version; else the one you chose
+  const want = source && source !== "all" && source !== "mine" ? e.alts.find((a) => a.service === source) : null;
+  const pref = albumPref(e.key);
+  const alt = want || (source === "mine" ? null : pref && pref !== "mine" ? e.alts.find((a) => `${a.service}:${a.id}` === pref) : null);
+  const card = albumCard(alt ? { ...alt } : e);
+  const others = [...new Set([...(alt ? [e.service || "mine"] : []), ...e.alts.filter((a) => a !== alt).map((a) => a.service)])];
+  if (others.length) {
+    (card.querySelector(".art") || card.querySelector(".sleeve"))?.append(h("span", { class: "alt-srcs", title: `Also ${others.map((x) => (x === "mine" ? "as your own copy" : `on ${SERVICE_NAME[x] || x}`)).join(", ")}` },
+      ...others.map((x) => (x === "mine" ? icon("album") : svcMark(x) || (SERVICE_NAME[x] || x)))));
+  }
+  return card;
+}
+/// "Source: Mine · Spotify" on an album page whose album you have in several versions:
+/// switching opens that version and remembers it for this album.
+async function albumSourceSwitch(artist, title, current) {
+  const key = albumKey(artist, title);
+  const [local, linked, sp] = await Promise.all([getAlbums(), loadLinked(), loadSpotifySaved()]);
+  const opts = [];
+  const own = local.find((a) => albumKey(a.artist, a.title) === key);
+  if (own) opts.push({ v: "mine", label: "Mine", href: `#/album/${own.id}` });
+  const seen = new Set();
+  for (const a of [...sp.albums, ...linked.albums]) {
+    const v = `${a.service}:${a.id}`;
+    if (seen.has(v) || albumKey(a.artist, a.title) !== key) continue;
+    seen.add(v);
+    opts.push({ v, label: SERVICE_NAME[a.service] || a.service, svc: a.service, href: `#/album/${a.service}:${encodeURIComponent(a.id)}` });
+  }
+  if (current !== "mine" && !opts.some((o) => o.v === current)) return null; // this version isn't in your library
+  if (opts.length < 2) return null;
+  return h("div", { class: "album-source" }, h("span", { class: "small muted" }, "Source"),
+    h("div", { class: "seg src-filter", role: "group", "aria-label": "Album source" }, opts.map((o) => h("button", { type: "button", class: o.v === current ? "on" : "", "data-source": o.v, "aria-pressed": String(o.v === current),
+      onclick: () => { setAlbumPref(key, o.v); if (o.v !== current) location.hash = o.href; } }, o.svc ? [svcMark(o.svc), o.label] : o.label))));
+}
+
 async function getAlbums(force) {
   if (!albumsCache || force) albumsCache = await api("/albums");
   return albumsCache;
@@ -4054,10 +4138,9 @@ function streamingAlbumCard(a) {
 async function renderAlbums(_arg, token) {
   const [local, linked, sp] = await Promise.all([getAlbums(true), loadLinked(), loadSpotifySaved()]);
   if (stale(token)) return;
-  // your own, the ones linked by hand, and Spotify's saved albums (each once)
-  const saved = sp.albums.map((a) => ({ ...a, saved: true }));
-  const seen = new Set(saved.map((a) => `${a.service}:${a.id}`));
-  const albums = [...local, ...linked.albums.filter((a) => !seen.has(`${a.service}:${a.id}`)), ...saved];
+  // your own, Spotify's saved albums and the ones linked by hand: each album once, your own
+  // copy first (the others are its alternative sources)
+  const albums = mergeAlbums(local, [...sp.albums.map((a) => ({ ...a, saved: true })), ...linked.albums]);
   if (!albums.length) {
     return show(h("div", { class: "empty" }, h("h2", {}, "Your library is empty"),
       "Add folders to music_dirs in hearth.toml, then rescan.",
@@ -4080,7 +4163,7 @@ async function renderAlbums(_arg, token) {
     else if (by === "recent") list.sort((a, b) => (b.saved ? 1 : 0) - (a.saved ? 1 : 0) || (b.added_at || 0) - (a.added_at || 0) || (a.service ? 1e12 : b.id) - (b.service ? 1e12 : a.id));
     else list.sort((a, b) => cmp(a.artist, b.artist) || (a.year || 0) - (b.year || 0) || cmp(a.title, b.title));
     count.textContent = `${list.length}`;
-    grid.replaceChildren(...list.map(albumCard));
+    grid.replaceChildren(...list.map((e) => mergedAlbumCard(e, src.get())));
     if (!list.length) grid.replaceChildren(h("div", { class: "empty" }, "No albums from this source."));
   };
   sel.addEventListener("change", draw);
@@ -4247,6 +4330,7 @@ async function renderStreamingAlbum(svc, id, token) {
         h("h1", {}, album.title),
         h("div", { class: "by" }, album.artist_id ? h("a", { href: `#/artist/${svc}:${encodeURIComponent(album.artist_id)}` }, album.artist) : album.artist),
         h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, totalMs ? fmtLong(totalMs) : null, `streams from ${SERVICE_NAME[svc]}`].filter(Boolean).join(" · ")),
+        (() => { const box = h("div", { class: "album-source-box" }); albumSourceSwitch(album.artist, album.title, `${svc}:${album.id}`).then((el) => el && box.replaceChildren(el)).catch(() => {}); return box; })(),
         h("div", { class: "actions" },
           svc === "spotify" ? spotifyActions("album", album.id) : h("button", { class: "btn primary", onclick: () => playService(svc, "album", album.id) }, icon("play"), "Play"),
           linkBtn),
@@ -4319,6 +4403,7 @@ async function renderAlbum(id, token) {
         h("h1", {}, album.title),
         h("div", { class: "by" }, h("a", { href: `#/artist/${album.artist_id}` }, album.artist)),
         h("div", { class: "facts" }, [album.year, `${tracks.length} tracks`, fmtLong(totalMs), ...codecs, ...rates].filter(Boolean).join(" · ")),
+        (() => { const box = h("div", { class: "album-source-box" }); albumSourceSwitch(album.artist, album.title, "mine").then((el) => el && box.replaceChildren(el)).catch(() => {}); return box; })(),
         origin ? h("div", { class: "small muted album-origin", "data-origin": origin.kind, title: originTitle(origin) }, icon(ORIGIN_ICON[origin.kind] || "album"), originText(origin),
           origin.mixed?.length ? ` (${origin.mixed.map(([k, n]) => `${n} ${ORIGIN_SHORT[k] || k}`).join(", ")})` : "") : null,
         albumTags,
@@ -4463,7 +4548,9 @@ async function renderArtist(id, token) {
   loadSpotifySaved().then((sp) => {
     const same = (n) => n.toLowerCase().replace(/^the\s+/, "").trim() === name.toLowerCase().replace(/^the\s+/, "").trim();
     const followed = sp.artists.find((a) => same(a.name));
-    const saved = sp.albums.filter((a) => same(a.artist)).map((a) => ({ ...a, saved: true }));
+    const mine = new Set(albums.map((a) => albumKey(a.artist, a.title)));
+    // your own copy is above already: only the Spotify albums you don't have yourself
+    const saved = sp.albums.filter((a) => same(a.artist) && !mine.has(albumKey(a.artist, a.title))).map((a) => ({ ...a, saved: true }));
     if (!followed && !saved.length) return;
     const spId = followed?.id || saved[0]?.artist_id;
     onSpotify.replaceChildren(h("div", { class: "section-title" }, "On Spotify", srcPill("spotify"),
