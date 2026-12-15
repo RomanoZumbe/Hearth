@@ -4,6 +4,14 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.13] – 2026-12-15
+
+An album you have and also saved on Spotify shows once in Albums, as your own copy; its page
+switches between the versions (Source: Mine · Spotify), and your choice is remembered.
+
+### Library and history
+- One album from several sources shows once, your own copy first; its page switches the source (8ed2ca2)
+
 ## [0.9.0-rc.12] – 2026-12-15
 
 The Spotify track that plays is marked in colour on album, playlist and search pages, like your

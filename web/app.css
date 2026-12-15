@@ -367,6 +367,10 @@ select.select {
 .liked-art svg { width: 42%; height: 42%; }
 .pl-icon.liked-art svg { width: 55%; height: 55%; }
 .sp-row { white-space: nowrap; }
+.album-source { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.card .alt-srcs { position: absolute; right: 6px; top: 6px; z-index: 1; display: inline-flex; gap: 3px; padding: 2px 4px; border-radius: var(--radius-pill);
+  background: rgba(0,0,0,.55); color: #fff; font-size: calc(9.5px * var(--font-scale)); align-items: center; }
+.card .alt-srcs svg { width: 14px; height: 14px; }
 .sp-detail-head { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; }
 .sp-detail-head .art { width: 120px; height: 120px; flex: none; }
 .sp-detail-head h2 { margin: 4px 0; }

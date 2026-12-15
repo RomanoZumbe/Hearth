@@ -73,7 +73,11 @@ S_LIKED = [{"added_at": "2026-12-12T10:00:00Z", "track": S_CATALOG["spotify:trac
 PLAYER = {}
 
 # POST /spotify/control {"library": {"albums": n}} keeps only the first n saved albums (a sync then drops the rest)
-LIB = {"albums": len(S_SAVED)}
+LIB = {"albums": len(S_SAVED), "dup": False}
+# {"library": {"dup": true}} also saves "First Light (Remastered 2024)" by Test Band: the same
+# album as one in the test music (Hearth shows it once, your own copy first)
+S_DUP = {"added_at": "2026-12-14T10:00:00Z", "album": {"id": "flr", "name": "First Light (Remastered 2024)", "album_type": "album", "release_date": "2024", "total_tracks": 3,
+                                                     "artists": [{"id": "tb", "name": "Test Band"}], "images": [{"url": "https://i.example/flr", "width": 640}]}}
 
 def page(items, q, base):
     """Offset paging two at a time, with an absolute `next` like Spotify's."""
@@ -235,6 +239,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"items": [S_ALBUM], "next": None})
             # the account's library (Spotify Connect plan, phase 5)
             base = f"http://{self.headers.get('host')}/spotify/v1"
+            if path == "/albums/flr":
+                return self.send_json(dict(S_DUP["album"], tracks={"items": [dict(t, id=f"fl{i}", uri=f"spotify:track:fl{i}", name=f"Tone {i}") for i, t in enumerate(S_SHORTS, 1)], "next": None}))
             if path == "/albums/shorts":
                 return self.send_json(dict(S_SHORT_ALBUM, tracks={"items": S_SHORTS, "next": None}))
             if path == "/albums/shorts/tracks":
@@ -249,7 +255,7 @@ class H(BaseHTTPRequestHandler):
             if path == "/playlists/p1/tracks":  # refused to developer apps since 2026, like Spotify
                 return self.send_json({"error": {"status": 403, "message": "Forbidden"}}, 403)
             if path == "/me/albums":
-                return self.send_json(page(S_SAVED[:LIB["albums"]], q, f"{base}/me/albums"))
+                return self.send_json(page(S_SAVED[:LIB["albums"]] + ([S_DUP] if LIB["dup"] else []), q, f"{base}/me/albums"))
             # what Settings → Spotify → Check access tries (Spotify library plan, phase 0); Liked
             # Songs answer 403 like an endpoint a developer app may not use
             if path == "/me/following":  # cursor paging

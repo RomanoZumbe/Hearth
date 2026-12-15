@@ -45,6 +45,34 @@ await go("#/albums"); await sleep(800);
 check("…the choice is remembered", $('.src-filter button[data-source="mine"]').classList.contains("on") && !titles().includes("OK Computer"));
 pick("all"); await sleep(200);
 
+// ---- one album from two sources: shown once, your own copy first, switchable on its page
+await nativeFetch("http://127.0.0.1:18600/spotify/control", { method: "POST", body: JSON.stringify({ library: { dup: true } }) });
+const synced0 = (await api("/spotify/saved")).state.synced_at;
+await jsend("/spotify/sync", {});
+check("Spotify saves an album you have yourself (a remaster)", await until(async () => { const x = await api("/spotify/saved"); return x.state.synced_at > synced0 && x.albums.some((a) => a.id === "flr"); }));
+await go("#/artists"); await sleep(300);
+await go("#/albums"); await sleep(1000);
+const fl = () => $$(".grid .card").filter((c) => /First Light/.test(text(c.querySelector(".t"))));
+check("Albums: it shows once (your copy), marked as also on Spotify", fl().length === 1 && !fl()[0].querySelector(".src-badge") && !!fl()[0].querySelector(".alt-srcs .svc-mark"), fl().map((c) => text(c)));
+pick("spotify"); await sleep(300);
+check("…the Spotify filter shows its Spotify version", fl().length === 1 && !!fl()[0].querySelector(".src-badge.src-spotify"), titles());
+pick("mine"); await sleep(300);
+check("…the Mine filter your own copy", fl().length === 1 && !fl()[0].querySelector(".src-badge"), titles());
+pick("all"); await sleep(200);
+fl()[0].click(); await sleep(1200);
+check("its page: Source Mine · Spotify, Mine chosen", /Source/.test(text($(".album-source"))) && $('.album-source button[data-source="mine"]')?.classList.contains("on") && !!$('.album-source button[data-source="spotify:flr"]'), text($(".album-source")));
+$('.album-source button[data-source="spotify:flr"]').click(); await sleep(1300);
+check("…switching opens the Spotify version, Spotify chosen there", w.location.hash === "#/album/spotify:flr" && $('.album-source button[data-source="spotify:flr"]')?.classList.contains("on"), w.location.hash);
+await go("#/albums"); await sleep(1000);
+check("…and the album's card now is the Spotify version (your copy marked as the other)", fl().length === 1 && !!fl()[0].querySelector(".src-badge.src-spotify") && !!fl()[0].querySelector(".alt-srcs"), fl().map((c) => c.outerHTML.slice(0, 200)));
+fl()[0].querySelector(".t").click?.();
+await go("#/album/spotify:flr"); await sleep(1200);
+$('.album-source button[data-source="mine"]').click(); await sleep(1300);
+check("…back to Mine", /^#\/album\/\d+$/.test(w.location.hash), w.location.hash);
+await nativeFetch("http://127.0.0.1:18600/spotify/control", { method: "POST", body: JSON.stringify({ library: { dup: false } }) });
+await jsend("/spotify/sync", {});
+await until(async () => !(await api("/spotify/saved")).albums.some((a) => a.id === "flr"));
+
 // ---- Artists
 await go("#/artists"); await sleep(1000);
 const names = () => [...$$(".artist-item")].map((a) => a.querySelector(".ellipsis").textContent);

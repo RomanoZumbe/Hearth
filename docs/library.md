@@ -19,6 +19,12 @@ tags in your files and never changes them unless you ask it to
 - **Source:** All · Mine · Spotify at the top right shows everything, only your own music or
   only Spotify's. Albums, Artists and Playlists each remember their choice. It's there as soon as
   a service is connected.
+- **One album, several sources:** an album you have and also saved on Spotify (or linked from
+  TIDAL) shows once, as your own copy, with a small mark for the other sources. Editions count
+  as the same album ("Remastered", "Deluxe Edition"). On its page, **Source** (Mine · Spotify)
+  switches to the other version; the browser remembers your choice for that album, and its card
+  shows that version from then on. The Spotify filter always shows the Spotify version, Mine
+  your own.
 
 ### For you
 
