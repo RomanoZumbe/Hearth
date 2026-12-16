@@ -292,6 +292,7 @@ async function onHubEvent(e) {
           await fail(new HearthError(REFUSALS[r?.error] || r?.error || "The page didn't answer; reload it and try again."));
           return;
         }
+        session.tap = r.tap || null; // "worklet", or "script-processor" where a page refuses worklets
       }
       await saveSession();
       break;

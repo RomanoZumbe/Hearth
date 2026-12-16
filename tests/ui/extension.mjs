@@ -70,7 +70,10 @@ writeFileSync(join(work, "page.html"), `<!doctype html><meta charset="utf-8"><ti
 const site = createServer((rq, rs) => {
   const f = join(work, rq.url.split("?")[0].replace(/^\/+/, "") || "page.html");
   if (!existsSync(f) || !f.startsWith(work)) { rs.writeHead(404); rs.end(); return; }
-  rs.writeHead(200, { "content-type": f.endsWith(".wav") ? "audio/wav" : "text/html" });
+  // YouTube's own rules for its pages: scripts only by nonce, Trusted Types (the tap's worklet
+  // has to load anyway)
+  const csp = { "content-security-policy": "require-trusted-types-for 'script'; script-src 'nonce-fake' 'strict-dynamic'; object-src 'none'; base-uri 'self'" };
+  rs.writeHead(200, { "content-type": f.endsWith(".wav") ? "audio/wav" : "text/html", ...(rq.url.startsWith("/watch") ? csp : {}) });
   rs.end(readFileSync(f));
 });
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
@@ -89,7 +92,10 @@ const yt = createHttps({ key: readFileSync(join(work, "key.pem")), cert: readFil
   const name = rq.url.startsWith("/watch") ? "watch.html" : rq.url.split("?")[0].replace(/^\/+/, "");
   const f = join(work, name);
   if (!name || !existsSync(f)) { rs.writeHead(404); rs.end(); return; }
-  rs.writeHead(200, { "content-type": f.endsWith(".wav") ? "audio/wav" : "text/html" });
+  // YouTube's own rules for its pages: scripts only by nonce, Trusted Types (the tap's worklet
+  // has to load anyway)
+  const csp = { "content-security-policy": "require-trusted-types-for 'script'; script-src 'nonce-fake' 'strict-dynamic'; object-src 'none'; base-uri 'self'" };
+  rs.writeHead(200, { "content-type": f.endsWith(".wav") ? "audio/wav" : "text/html", ...(rq.url.startsWith("/watch") ? csp : {}) });
   rs.end(readFileSync(f));
 });
 await new Promise((r) => yt.listen(0, "127.0.0.1", r));
@@ -197,6 +203,8 @@ try {
   const st = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n0 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("the video's sound reaches the speaker", st, fake().streams.slice(-1));
   if (st) check("…at the level the page plays it (¼ full scale)", 0.2 * FS < st.peak && st.peak < 0.28 * FS, st.peak / FS);
+  const tap1 = (await evaluate(opt.session, "chrome.runtime.sendMessage({ type: 'popup-state' })"))?.session?.tap;
+  check("…taken on the audio thread (a worklet), not the page's", tap1 === "worklet", tap1);
   const z = await wait(async () => { const x = (await req(`/api/zones/${zone.id}`, { cookie: admin })).body; return x.recognized?.title ? x : null; });
   check("Now Playing shows the page's title and artist", z?.recognized?.title === "Test Tone" && z?.recognized?.artist === "Hearth Tests", z?.recognized);
   check("…played by the person who linked the browser", z?.now_playing?.added_by_name === "Admin", z?.now_playing);
@@ -230,11 +238,12 @@ try {
   check("…Now Playing shows the video's title and channel", yz?.recognized?.artist === "Fake Channel", yz?.recognized || (await req(`/api/zones/${zone.id}`, { cookie: admin })).body.recognized);
   const st3 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n2 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("…and its sound reaches the speaker", st3 && 0.2 * FS < st3.peak && st3.peak < 0.28 * FS, st3 && st3.peak / FS);
+  const tapKind = (await evaluate(opt.session, "chrome.runtime.sendMessage({ type: 'popup-state' })"))?.session?.tap;
+  check("…taken on the audio thread (a worklet, despite the page's script rules)", tapKind === "worklet", tapKind);
   const marked = await evaluate(ytTab.session, "document.querySelector('.hearth-yt-button').title");
   check("…the flame says where it plays", marked === `Playing in Hearth: ${zone.name}`, marked);
-  // YouTube loading the next video keeps the page's thread busy; Chromium then hands over the
-  // held-back sound all at once (stale: the extension sends it as silence). The server takes
-  // the whole burst: nothing dropped, no gap to fill (which it would do seconds later, after
+  // YouTube loading the next video keeps the page's thread busy; the worklet's blocks wait
+  // meanwhile and arrive all at once. The server takes the whole burst: nothing dropped, no gap to fill (which it would do seconds later, after
   // stuttering).
   const lostLines = () => (SERVER_LOG ? readFileSync(SERVER_LOG, "utf8").split("\n").filter((l) => l.includes("lost on the way") || l.includes("fell behind")).length : 0);
   const lost0 = lostLines();

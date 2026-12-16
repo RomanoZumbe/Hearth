@@ -228,6 +228,8 @@ try {
   const n1 = fake().streams.length;
   const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("…and the sound arrives again", st2 && 0.2 * FS < st2.peak && st2.peak < 0.28 * FS, st2 && st2.peak / FS);
+  const tapKind = (await evaluate(opt, "browser.runtime.sendMessage({ type: 'popup-state' })"))?.session?.tap;
+  check("…taken on the audio thread (a worklet)", tapKind === "worklet", tapKind);
   // the playing tab: a flame for its icon; pause and go on (its toolbar button, the tab's menu)
   const iconJs = "(() => { const l = document.querySelector('link[data-hearth-icon]'); return l ? decodeURIComponent(l.getAttribute('href')) : null; })()";
   check("…the tab's icon becomes the flame", (await wait(async () => evaluate(page, iconJs), 4000))?.includes("#e8743b"));

@@ -68,18 +68,3 @@ test("capture start and welcome decode", () => {
   assert.deepStrictEqual(Hep.decode(w.buffer), { type: "welcome", server: "Hearth" });
   assert.deepStrictEqual(Hep.decode(new Uint8Array([10]).buffer), { type: "capture-stop" });
 });
-
-test("stale blocks after a busy spell are recognised by their playback times", () => {
-  const { stale } = require("../src/capture.js");
-  const blk = 4096 / 44100;
-  // what Chromium fired around a 1.5 s stall of the page (measured)
-  const times = [1.4135, 1.5151, 1.6051, 3.1144, 3.1144, 3.1144, 3.1144, 3.184, 3.274, 3.364];
-  const out = [];
-  let last = null;
-  for (const t of times) { out.push(stale(last, t, blk)); last = t; }
-  assert.deepStrictEqual(out, [false, false, false, true, true, true, true, false, false, false]);
-  assert.strictEqual(stale(null, 1, blk), false, "the first block");
-  assert.strictEqual(stale(1, 0, blk), false, "no playback time");
-  // Firefox: queued blocks keep their own, consecutive times
-  assert.strictEqual(stale(1, 1 + blk, blk), false);
-});

@@ -41,6 +41,7 @@
 
   const routed = new WeakMap(); // element → {ctx, source}: Web Audio takes an element only once
   let live = null; // {media, tap, port, timer}
+  let captures = 0; // counts starts and releases (a tap that got ready too late is dropped)
 
   function int16ToB64(a) {
     const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
@@ -64,15 +65,23 @@
       r.source.disconnect(); // it played on the speakers since the last time
     }
     if (r.ctx.state !== "running") await r.ctx.resume().catch(() => {});
+    const gen = ++captures;
     const port = ext.runtime.connect({ name: "hearth-frames" });
-    const tap = HearthCapture.tap(r.ctx, r.source, want, (f) => port.postMessage({ f: int16ToB64(f) }));
+    const tap = await HearthCapture.tap(r.ctx, r.source, want, (f) => port.postMessage({ f: int16ToB64(f) }), ext.runtime.getURL("src/worklet.js"));
+    if (gen !== captures) {
+      // released (or started again) while the tap was getting ready
+      tap.stop();
+      try { port.disconnect(); } catch (_) { /* already closed */ }
+      return { error: "stopped" };
+    }
     live = { media, r, tap, port };
     port.onDisconnect.addListener(() => { if (live?.port === port) release(); });
-    return { ok: true, playing: !media.paused };
+    return { ok: true, playing: !media.paused, tap: tap.kind };
   }
 
   /** Gives the element back to the speakers. */
   function release() {
+    captures++;
     if (!live) return;
     const { r, tap, port } = live;
     live = null;

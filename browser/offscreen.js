@@ -7,6 +7,7 @@ const hub = new HearthHub((e) => chrome.runtime.sendMessage({ type: "hub-event",
 let tab = null; // {stream, ctx, source, tap}
 
 function stopTab() {
+  taps++;
   if (!tab) return;
   tab.tap?.stop();
   tab.stream.getTracks().forEach((t) => t.stop()); // the tab plays on its own again
@@ -14,16 +15,22 @@ function stopTab() {
   tab = null;
 }
 
-function startTap() {
+let taps = 0; // a tap that got ready after a newer start or a stop is dropped
+async function startTap() {
   if (!tab || !hub.want) return;
   tab.tap?.stop();
-  tab.tap = HearthCapture.tap(tab.ctx, tab.source, hub.want, (f) => hub.frame(f));
+  tab.tap = null;
+  const gen = ++taps;
+  const t = tab;
+  const tp = await HearthCapture.tap(t.ctx, t.source, hub.want, (f) => hub.frame(f), chrome.runtime.getURL("src/worklet.js"));
+  if (gen !== taps || tab !== t || !hub.want) return tp.stop();
+  t.tap = tp;
 }
 
 const prevEmit = hub.emit;
 hub.emit = (e) => {
   if (e.event === "capture-start") startTap();
-  if (e.event === "capture-stop" && tab?.tap) { tab.tap.stop(); tab.tap = null; }
+  if (e.event === "capture-stop") { taps++; tab?.tap?.stop(); if (tab) tab.tap = null; }
   if (e.event === "closed") stopTab();
   prevEmit(e);
 };
