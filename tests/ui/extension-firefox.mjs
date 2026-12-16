@@ -228,8 +228,21 @@ try {
   const n1 = fake().streams.length;
   const st2 = await wait(async () => { const s = fake().streams.at(-1); return fake().streams.length > n1 && s?.first_sound_s != null && s.bytes > (s.first_sound_s + 1) * 288000 + 200000 ? s : null; }, 15000);
   check("…and the sound arrives again", st2 && 0.2 * FS < st2.peak && st2.peak < 0.28 * FS, st2 && st2.peak / FS);
+  // the playing tab: a flame for its icon; pause and go on (its toolbar button, the tab's menu)
+  const iconJs = "(() => { const l = document.querySelector('link[data-hearth-icon]'); return l ? decodeURIComponent(l.getAttribute('href')) : null; })()";
+  check("…the tab's icon becomes the flame", (await wait(async () => evaluate(page, iconJs), 4000))?.includes("#e8743b"));
+  const act = await evaluate(opt, `Promise.all([browser.browserAction.getPopup({ tabId: ${tabId} }), browser.browserAction.getTitle({ tabId: ${tabId} })])`);
+  check("…its toolbar button pauses instead of opening the popup", act?.[0] === "" && /Click to pause/.test(act?.[1]), act);
+  const p1 = await evaluate(opt, "browser.runtime.sendMessage({ type: 'pause' })");
+  check("Pause: the video pauses", p1?.paused === true && (await evaluate(page, "document.getElementById('v').paused")), p1);
+  check("…and the flame goes grey", await wait(async () => (await evaluate(page, iconJs))?.includes("#8a7a6c"), 4000));
+  const p2 = await evaluate(opt, "browser.runtime.sendMessage({ type: 'pause' })");
+  check("…again: it goes on", p2?.paused === false && (await wait(async () => evaluate(page, "!document.getElementById('v').paused"), 4000)), p2);
+  const ps = await evaluate(opt, "browser.runtime.sendMessage({ type: 'popup-state' })");
+  check("the right-click menu (with the tab's own) is built", ps && ps.menuError === null, ps?.menuError);
   await evaluate(opt, "browser.runtime.sendMessage({ type: 'stop' })");
   check("Stop ends it", await wait(async () => !(await req("/api/inputs", { cookie: admin })).body.some((i) => i.kind === "browser")));
+  check("…and the tab's own icon comes back", await wait(async () => (await evaluate(page, iconJs)) === null, 4000));
 } catch (e) {
   check("no errors", false, e.stack || String(e));
 } finally {

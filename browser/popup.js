@@ -58,7 +58,9 @@ function render() {
         h("input", { type: "range", min: 0, max: 100, value: z.volume, "aria-label": `Volume of ${z.name}`,
           oninput: (e) => sendVolume(z.id, +e.target.value) })) : null,
       z && delayText(z.latency_ms) ? h("p", { class: "small muted" }, `The sound arrives ${delayText(z.latency_ms)} after the picture.`) : null,
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: stopIt }, "Stop")));
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: () => ext.runtime.sendMessage({ type: "pause" }).then(refresh) }, s.pagePaused ? "Go on" : "Pause"),
+        h("button", { class: "btn", onclick: stopIt }, "Stop")));
     main.append(box);
     if (here) {
       if (st.error) main.append(h("p", { class: "small warn err" }, st.error));
@@ -130,7 +132,7 @@ async function refresh() {
 async function tickMeter() {
   const s = await ext.runtime.sendMessage({ type: "popup-state", tabId: tab?.id, quiet: true }).catch(() => null);
   if (!s) return;
-  const changed = JSON.stringify([s.session?.state, s.session?.zone, s.error, s.linked]) !== JSON.stringify([st?.session?.state, st?.session?.zone, st?.error, st?.linked]);
+  const changed = JSON.stringify([s.session?.state, s.session?.zone, s.session?.pagePaused, s.error, s.linked]) !== JSON.stringify([st?.session?.state, st?.session?.zone, st?.session?.pagePaused, st?.error, st?.linked]);
   if (changed && !volumeBusy) {
     st = s;
     render();

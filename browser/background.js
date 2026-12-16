@@ -64,7 +64,7 @@ async function api(path, opts = {}) {
 
 // ---------- session ----------
 
-let session = null; // {zone, zoneName, tabId, frameId, method, state, capturing, error}
+let session = null; // {zone, zoneName, tabId, frameId, method, state, capturing, pagePaused}
 let lastError = null;
 let graceTimer = 0;
 let metaTimer = 0;
@@ -82,15 +82,54 @@ async function saveSession() {
   refreshMenus();
 }
 
+// The tab that plays in Hearth: its toolbar button pauses and goes on (a click on the tab's own
+// icon can't be seen by an extension) instead of opening the popup, which the right-click menu
+// still opens ("Hearth controls…"); the page shows a flame for its icon.
 async function updateBadge() {
   try {
     await action.setBadgeText({ text: "" });
     if (session) {
-      await action.setBadgeBackgroundColor({ color: session.state === "live" ? "#e8743b" : "#8a7a6c" });
-      await action.setBadgeText({ text: session.state === "live" ? "▶" : "…", tabId: session.tabId });
+      const live = session.state === "live" && !session.pagePaused;
+      await action.setBadgeBackgroundColor({ color: live ? "#e8743b" : "#8a7a6c" });
+      await action.setBadgeText({ text: session.pagePaused ? "II" : session.state === "live" ? "▶" : "…", tabId: session.tabId });
+      await action.setPopup({ tabId: session.tabId, popup: "" });
+      await action.setTitle({ tabId: session.tabId, title: session.pagePaused ? `Paused — plays in Hearth: ${session.zoneName}. Click to go on.` : `Plays in Hearth: ${session.zoneName}. Click to pause.` });
     }
   } catch (_) { /* the tab is gone */ }
 }
+
+async function resetTabUi(tabId) {
+  try {
+    await action.setPopup({ tabId, popup: "popup.html" });
+    await action.setTitle({ tabId, title: "Play in Hearth" });
+  } catch (_) { /* the tab is gone */ }
+}
+
+/** The frame whose media plays in Hearth. */
+const mediaFrame = () => (session.method === "element" ? session.frameId : bestFrame(session.tabId));
+
+/** Pauses the tab's video, or lets it go on. */
+async function togglePause() {
+  await loadSession();
+  if (!session) return { error: "Nothing plays in Hearth." };
+  const r = await ext.tabs.sendMessage(session.tabId, { type: "toggle-pause" }, { frameId: mediaFrame() }).catch(() => null);
+  if (!r || r.error) return { error: r?.error || "The page didn't answer." };
+  await setPagePaused(r.paused);
+  return r;
+}
+
+async function setPagePaused(paused) {
+  if (!session || !!session.pagePaused === !!paused) return;
+  session.pagePaused = !!paused;
+  await saveSession();
+  tellTab({ type: "live", zone: session.zoneName, paused: session.pagePaused });
+}
+
+action.onClicked.addListener(async (tab) => {
+  await loadSession();
+  if (session?.tabId === tab.id) await togglePause();
+  else await resetTabUi(tab.id); // left over from an earlier session: the popup again
+});
 
 // The hub: offscreen document (Chromium) or right here (Firefox).
 let localHub = null;
@@ -200,22 +239,43 @@ async function stop({ stopZone = true, quiet = false } = {}) {
     if (!quiet) await closeHub();
     return;
   }
-  if (stopZone) {
-    try {
-      const s = await settings();
-      const z = await api(`/api/zones/${encodeURIComponent(was.zone)}`);
-      const item = z?.index != null ? z.queue?.[z.index] : null;
-      if (z?.input === inputId(s) && item?.uid) {
-        // take the tab out of the queue: what it interrupted carries on where it was
-        await api(`/api/zones/${encodeURIComponent(was.zone)}/queue/item/${item.uid}`, { method: "DELETE" });
-      }
-    } catch (_) { /* Hearth unreachable: closing the connection ends it too */ }
-  }
+  if (stopZone) await leaveZone(was.zone);
   tellTab({ type: "release" });
   tellTab({ type: "live", zone: null });
   session = null;
   await saveSession();
+  await resetTabUi(was.tabId);
   await closeHub();
+}
+
+/** Takes the tab out of a zone's queue: what it interrupted carries on where it was. */
+async function leaveZone(zone) {
+  try {
+    const s = await settings();
+    const z = await api(`/api/zones/${encodeURIComponent(zone)}`);
+    const item = z?.index != null ? z.queue?.[z.index] : null;
+    if (z?.input === inputId(s) && item?.uid) {
+      await api(`/api/zones/${encodeURIComponent(zone)}/queue/item/${item.uid}`, { method: "DELETE" });
+    }
+  } catch (_) { /* Hearth unreachable: closing the connection ends it too */ }
+}
+
+/** The playing tab goes to another zone, without starting over: the old one goes on with
+ * what the tab interrupted. */
+async function moveTo(zone) {
+  await loadSession();
+  if (!session || session.zone === zone) return;
+  const s = await settings();
+  const z = (await api("/api/zones")).find((x) => x.id === zone);
+  if (!z) throw new HearthError("That zone is gone.");
+  await api(`/api/zones/${encodeURIComponent(zone)}/input`, { method: "POST", body: JSON.stringify({ id: inputId(s) }) });
+  const old = session.zone;
+  session.zone = zone;
+  session.zoneName = z.name;
+  await ext.storage.local.set({ lastZone: zone });
+  await saveSession();
+  await leaveZone(old);
+  tellTab({ type: "live", zone: z.name, paused: !!session.pagePaused });
 }
 
 async function onHubEvent(e) {
@@ -300,8 +360,15 @@ function mediaOf(tabId) {
 }
 
 // a new page in the tab: what the old one reported is gone
-ext.tabs.onUpdated.addListener((tabId, change) => {
+ext.tabs.onUpdated.addListener(async (tabId, change) => {
   if (change.status === "loading" && change.url) tabMedia.delete(tabId);
+  if (change.status === "complete") {
+    await loadSession();
+    if (session?.tabId === tabId) {
+      await updateBadge();
+      tellTab({ type: "live", zone: session.zoneName, paused: !!session.pagePaused });
+    }
+  }
 });
 
 ext.tabs.onRemoved.addListener(async (tabId) => {
@@ -328,8 +395,9 @@ async function zoneList() {
 // ---------- right-click menu ----------
 
 let menuBusy = Promise.resolve();
+let menuError = null; // why the right-click menu couldn't be built (shown in popup-state)
 function refreshMenus() {
-  menuBusy = menuBusy.then(buildMenus).catch(() => {});
+  menuBusy = menuBusy.then(buildMenus).then(() => { menuError = null; }, (e) => { menuError = String(e?.message || e); });
   return menuBusy;
 }
 
@@ -337,37 +405,56 @@ async function buildMenus() {
   const menus = ext.contextMenus ?? ext.menus;
   if (!menus) return;
   await menus.removeAll();
-  const contexts = ["page", "video", "audio", "frame"];
-  menus.create({ id: "hearth", title: "Play in Hearth", contexts });
+  // the tab's own menu exists on Firefox only; Chromium gets the toolbar button's menu instead
+  const contexts = ["page", "video", "audio", "frame", ...(CHROMIUM ? ["action"] : ["tab", "browser_action"])];
+  await loadSession();
+  menus.create({ id: "hearth", title: session ? `Hearth: ${session.zoneName}` : "Play in Hearth", contexts });
   const s = await settings();
   if (!linked(s)) {
     menus.create({ id: "options", parentId: "hearth", title: "Link with Hearth…", contexts });
     return;
   }
-  await loadSession();
   if (session) {
+    menus.create({ id: "pause", parentId: "hearth", title: session.pagePaused ? "Go on" : "Pause", contexts });
     menus.create({ id: "stop", parentId: "hearth", title: `Stop playing in ${session.zoneName}`, contexts });
+    if (action.openPopup) menus.create({ id: "controls", parentId: "hearth", title: "Hearth controls…", contexts });
     menus.create({ id: "sep", parentId: "hearth", type: "separator", contexts });
   }
   let zones = [];
   try { zones = await zoneList(); } catch (_) { /* offline: just the settings */ }
-  for (const z of zones) menus.create({ id: `zone:${z.id}`, parentId: "hearth", title: z.name, contexts });
+  // the zone the tab plays in is ticked; another one moves it there
+  for (const z of zones) menus.create({ id: `zone:${z.id}`, parentId: "hearth", title: z.name, type: "checkbox", checked: session?.zone === z.id, contexts });
   if (!zones.length) menus.create({ id: "options", parentId: "hearth", title: "Hearth isn't reachable — settings…", contexts });
 }
 
 (ext.contextMenus ?? ext.menus)?.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === "options") return ext.runtime.openOptionsPage();
   if (info.menuItemId === "stop") return stop({ stopZone: true });
+  if (info.menuItemId === "pause") return togglePause();
+  if (info.menuItemId === "controls") return openControls(tab);
   const id = String(info.menuItemId);
   if (!id.startsWith("zone:") || !tab) return;
   const zone = id.slice(5);
   try {
-    if (CHROMIUM) await start(zone, tab.id, "tab");
+    await loadSession();
+    if (session?.tabId === tab.id) await moveTo(zone);
+    else if (CHROMIUM) await start(zone, tab.id, "tab");
     else await start(zone, tab.id, "element", info.frameId ?? bestFrame(tab.id));
   } catch (e) {
     lastError = String(e.message || e);
   }
+  refreshMenus(); // a ticked or unticked zone shows what's true again
 });
+
+/** The popup, from the menu (the playing tab's toolbar button pauses instead). Called right
+ * from the click: Firefox opens popups only then. */
+function openControls(tab) {
+  const tabId = tab?.id;
+  if (tabId === undefined) return;
+  const p = action.setPopup({ tabId, popup: "popup.html" });
+  const open = action.openPopup().catch(() => {});
+  Promise.all([p, open]).finally(() => setTimeout(() => updateBadge(), 500));
+}
 
 ext.runtime.onInstalled?.addListener(() => refreshMenus());
 ext.runtime.onStartup?.addListener(() => refreshMenus());
@@ -432,6 +519,8 @@ async function handle(m, sender) {
       if (tabId === undefined) return null;
       if (!tabMedia.has(tabId)) tabMedia.set(tabId, new Map());
       tabMedia.get(tabId).set(sender.frameId ?? 0, { has: m.has, playing: m.playing, refusal: m.refusal, title: m.title });
+      await loadSession();
+      if (session?.tabId === tabId && (sender.frameId ?? 0) === mediaFrame() && m.has) await setPagePaused(!m.playing);
       return null;
     }
     case "zones": {
@@ -454,7 +543,7 @@ async function handle(m, sender) {
     case "popup-state": {
       const s = await settings();
       await loadSession();
-      const out = { chromium: CHROMIUM, server: s.server || "", name: s.name, user: s.user || null, linked: linked(s), session, error: lastError, media: mediaOf(m.tabId), lastZone: s.lastZone || null, zones: [] };
+      const out = { chromium: CHROMIUM, server: s.server || "", name: s.name, user: s.user || null, linked: linked(s), session, error: lastError, media: mediaOf(m.tabId), lastZone: s.lastZone || null, zones: [], menuError };
       if (out.linked) {
         try { out.zones = await zoneList(); } catch (e) { out.zonesError = String(e.message || e); }
         if (!m.quiet) refreshMenus(); // zones may have changed since: the right-click menu follows
@@ -473,6 +562,15 @@ async function handle(m, sender) {
     case "stop":
       await stop({ stopZone: true });
       return { ok: true };
+    case "pause":
+      return togglePause();
+    case "move":
+      try {
+        await moveTo(m.zone);
+        return { ok: true };
+      } catch (e) {
+        return { error: String(e.message || e) };
+      }
     case "volume":
       try {
         await api(`/api/zones/${encodeURIComponent(m.zone)}/control`, { method: "POST", body: JSON.stringify({ action: "volume", volume: m.volume }) });

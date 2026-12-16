@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const B = process.env.HEARTH_URL || "http://127.0.0.1:9350";
 const FAKE = process.argv[2];
+const SERVER_LOG = process.argv[3]; // the server's log: audio it had to fill in
 let failures = 0;
 const check = (name, cond, info = "") => { if (!cond) failures++; console.log(cond ? "PASS" : "FAIL", name, cond ? "" : typeof info === "string" ? info : JSON.stringify(info)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -231,8 +232,57 @@ try {
   check("…and its sound reaches the speaker", st3 && 0.2 * FS < st3.peak && st3.peak < 0.28 * FS, st3 && st3.peak / FS);
   const marked = await evaluate(ytTab.session, "document.querySelector('.hearth-yt-button').title");
   check("…the flame says where it plays", marked === `Playing in Hearth: ${zone.name}`, marked);
+  // YouTube loading the next video keeps the page's thread busy; Chromium then hands over the
+  // held-back sound all at once (stale: the extension sends it as silence). The server takes
+  // the whole burst: nothing dropped, no gap to fill (which it would do seconds later, after
+  // stuttering).
+  const lostLines = () => (SERVER_LOG ? readFileSync(SERVER_LOG, "utf8").split("\n").filter((l) => l.includes("lost on the way") || l.includes("fell behind")).length : 0);
+  const lost0 = lostLines();
+  await evaluate(ytTab.session, "(() => { const t = Date.now(); while (Date.now() - t < 1500); return true; })()");
+  const b0 = fake().streams.at(-1).bytes;
+  await sleep(6000);
+  check("…a busy page (the next video loading) loses no sound on the way", lostLines() === lost0, `${lostLines() - lost0} drop(s) or gap(s) in the server's log`);
+  check("…and the sound keeps coming", fake().streams.at(-1).bytes - b0 > 4 * 288000, fake().streams.at(-1).bytes - b0);
+  // ---- the playing tab: a flame for its icon; its toolbar button pauses and goes on
+  const iconJs = "(() => { const l = document.querySelector('link[data-hearth-icon]'); return l ? decodeURIComponent(l.getAttribute('href')) : null; })()";
+  const icon = await evaluate(ytTab.session, iconJs);
+  check("…the tab's icon becomes the flame", icon?.startsWith("data:image/svg+xml") && icon.includes("#e8743b"), icon);
+  const ytId = await evaluate(ext.sw, "chrome.tabs.query({ url: 'https://www.youtube.com/*' }).then((t) => t[0].id)");
+  const actionOf = (tabId) => evaluate(ext.sw, `Promise.all([chrome.action.getPopup({ tabId: ${tabId} }), chrome.action.getTitle({ tabId: ${tabId} }), chrome.action.getBadgeText({ tabId: ${tabId} })]).then(([popup, title, badge]) => ({ popup, title, badge }))`);
+  let act = await actionOf(ytId);
+  check("…its toolbar button pauses instead of opening the popup", act.popup === "" && /Click to pause/.test(act.title), act);
+  const ytTabTarget = async () => (await cdp("Target.getTargets", { filter: [{ type: "tab" }] })).targetInfos.find((t) => t.url.startsWith("https://www.youtube.com:"));
+  const press = async () => { const t = await ytTabTarget(); await cdp("Extensions.triggerAction", { id: ext.id, targetId: t?.targetId || ytTab.targetId }); };
+  let pressed = true;
+  try { await press(); } catch (e) { pressed = false; console.log(`SKIP pressing the toolbar button: ${e.message}`); }
+  if (pressed) {
+    const paused = await wait(async () => evaluate(ytTab.session, "document.querySelector('video').paused"), 5000);
+    check("…a click on it pauses the video", paused);
+    act = await wait(async () => { const a = await actionOf(ytId); return a.badge === "II" ? a : null; }, 5000) || (await actionOf(ytId));
+    check("…it says paused, and the flame goes grey", act.badge === "II" && /Click to go on/.test(act.title) && (await wait(async () => (await evaluate(ytTab.session, iconJs))?.includes("#8a7a6c"), 4000)), act);
+    await press();
+    check("…another click: it goes on", await wait(async () => evaluate(ytTab.session, "!document.querySelector('video').paused"), 5000));
+    check("…and the flame is lit again", await wait(async () => (await evaluate(ytTab.session, iconJs))?.includes("#e8743b"), 4000));
+  }
+  // ---- the right-click menu moves the tab to another zone, without starting over
+  const other = (await req("/api/zones", { cookie: admin })).body.find((x) => x.id !== zone.id && x.outputs.length);
+  if (other) {
+    const inputsBefore = (await req("/api/inputs", { cookie: admin })).body.filter((i) => i.kind === "browser").map((i) => i.id);
+    const mv = await evaluate(opt.session, `chrome.runtime.sendMessage({ type: "move", zone: ${JSON.stringify(other.id)} })`);
+    const moved = await wait(async () => { const a = (await req(`/api/zones/${other.id}`, { cookie: admin })).body; const b = (await req(`/api/zones/${zone.id}`, { cookie: admin })).body; return a.input?.startsWith("ep:browser-") && b.input !== a.input ? { a: a.input, b: b.input } : null; }, 8000);
+    check("Move: the tab plays in the other zone, and leaves the first", mv?.ok && moved, { mv, moved });
+    const inputsAfter = (await req("/api/inputs", { cookie: admin })).body.filter((i) => i.kind === "browser").map((i) => i.id);
+    check("…on the same connection (not started over)", JSON.stringify(inputsBefore) === JSON.stringify(inputsAfter), { inputsBefore, inputsAfter });
+    act = await actionOf(ytId);
+    check("…the toolbar button names the new zone", act.title.includes(other.name), act);
+    const ps = await evaluate(opt.session, "chrome.runtime.sendMessage({ type: 'popup-state' })");
+    check("…the right-click menu (with the toolbar button's own) is built", ps && ps.menuError === null, ps?.menuError);
+  } else console.log("SKIP move: no second zone");
   await evaluate(opt.session, "chrome.runtime.sendMessage({ type: 'stop' })");
   check("…Stop ends it", await wait(async () => !(await req("/api/inputs", { cookie: admin })).body.some((i) => i.kind === "browser")));
+  check("…the tab's own icon comes back", await wait(async () => (await evaluate(ytTab.session, iconJs)) === null, 4000));
+  act = await actionOf(ytId);
+  check("…and its toolbar button opens the popup again", act.popup.endsWith("popup.html") && act.title === "Play in Hearth", act);
   await cdp("Target.closeTarget", { targetId: ytTab.targetId });
 
   // ---- the toolbar popup: whole-tab capture (needs Extensions.triggerAction to press the button)
