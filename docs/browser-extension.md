@@ -96,11 +96,9 @@ site without allowing it is also refused. On Chromium, the toolbar button sends 
 
 **Only you start it.** Pages can't press the button themselves: only real clicks count.
 
-**A short gap when the next video loads.** While a page is busy, YouTube loading the next video
-for example, the browser holds back the sound the button taps. The extension sends that moment
-as silence, so you hear a brief gap and then the music goes on. Before 0.9.0-rc.14 that moment
-stuttered, and the zone took minutes to settle. The toolbar button on Chromium sends the whole
-tab from outside the page and has no gap.
+**No stutter when the page is busy.** YouTube loading the next video, for example, keeps a page
+busy. The extension takes the sound on the browser's audio thread, so a busy page only delays
+it a moment, and Hearth's buffer covers that.
 
 ## How it works
 
@@ -116,9 +114,11 @@ On Chromium, an offscreen document holds the connection and the tab's stream. On
 background page does. In both, the button on a video taps that element through Web Audio in the
 page. See [the HTTP API](api.md#browser-extension).
 
-That tap runs on the page's main thread. After a busy spell, Chromium fires the held-back
-blocks all at once, all with the same `playbackTime` and stale data. The extension sends them
-as silence of the same length, so the stream stays as long as the time that passed. Hearth
-keeps up to 5 s of a browser input's sound waiting, so a burst like that isn't dropped. If any
-live input still comes up short by more than 0.1 s, Hearth fills the gap with silence at
-once. It doesn't wait for drift correction, which adds only one frame per 20 ms.
+The tap is an AudioWorklet (`src/worklet.js`), on the audio thread. While the page's main
+thread is busy, its blocks wait as messages and arrive together afterwards, complete and in
+order. Hearth keeps up to 5 s of a browser input's sound waiting, so a burst like that isn't
+dropped. If any live input still comes up short by more than 0.1 s, Hearth fills the gap with
+silence at once. It doesn't wait for drift correction, which adds only one frame per 20 ms.
+A ScriptProcessorNode is only the fallback, for pages without worklets (not https). Its events
+run on the main thread. After a busy moment, Chromium fires them all at once with stale or torn
+blocks.

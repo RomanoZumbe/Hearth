@@ -25,6 +25,7 @@ ROOT = HERE.parent
 FILES = [
     "background.js", "content.js", "offscreen.html", "offscreen.js", "popup.html", "popup.js",
     "options.html", "options.js", "ui.css", "src/hep.js", "src/framer.js", "src/capture.js", "src/hub.js",
+    "src/worklet.js",
     "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png",
 ]
 GECKO_ID = "browser@hearth.romanozumbe.github.io"
@@ -67,6 +68,8 @@ def chromium(v, name):
         "permissions": ["tabCapture", "offscreen", "storage", "contextMenus", "activeTab"],
         "host_permissions": ["<all_urls>"],
         "content_scripts": CONTENT,
+        # the tap's worklet, loaded by pages' audio graphs (src/capture.js)
+        "web_accessible_resources": [{"resources": ["src/worklet.js"], "matches": ["<all_urls>"]}],
         "options_ui": {"page": "options.html", "open_in_tab": True},
     }
 
@@ -83,6 +86,7 @@ def firefox(v, name):
         "background": {"scripts": ["src/hep.js", "src/framer.js", "src/capture.js", "src/hub.js", "background.js"], "persistent": True},
         "permissions": ["storage", "menus", "activeTab", "<all_urls>"],
         "content_scripts": CONTENT,
+        "web_accessible_resources": ["src/worklet.js"],
         "options_ui": {"page": "options.html", "open_in_tab": True},
         "browser_specific_settings": {"gecko": {"id": GECKO_ID, "strict_min_version": "115.0"}},
     }
