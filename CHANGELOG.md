@@ -4,6 +4,20 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.14] – 2026-12-16
+
+Playing YouTube in a zone from the button on the video no longer stutters for minutes after
+the next video loads: you hear a brief gap and the music goes on. A live input that comes up
+short is filled with silence at once instead of being stretched one frame at a time.
+
+A tab playing in Hearth shows the Hearth flame as its icon. On that tab, the toolbar button
+pauses and goes on. The right-click menu shows the zone, moves the tab to another one without
+starting over, and has Pause and Stop. On Firefox that menu is on the tab itself.
+
+### Inputs and capture
+- Browser extension: a busy page's held-back sound no longer stutters the zone for minutes (71ba7a4)
+- Browser extension: flame tab icon, toolbar button pauses the playing tab, zone switch in the right-click menu (1b457cd)
+
 ## [0.9.0-rc.13] – 2026-12-15
 
 An album you have and also saved on Spotify shows once in Albums, as your own copy; its page
