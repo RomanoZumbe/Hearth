@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.15] – 2026-12-16
+
+The browser extension no longer stutters now and then while a video plays. It takes the
+sound on the browser's audio thread (an AudioWorklet), so a busy page only delays it a moment.
+rc.14's attempt to blank stale blocks also muted good ones on small hiccups.
+
+### Inputs and capture
+- Browser extension: the tap runs as an AudioWorklet; no more stale, torn or blanked blocks (259ef94)
+
 ## [0.9.0-rc.14] – 2026-12-16
 
 Playing YouTube in a zone from the button on the video no longer stutters for minutes after
