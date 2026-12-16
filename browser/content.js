@@ -81,6 +81,62 @@
     try { port.disconnect(); } catch (_) { /* already closed */ }
   }
 
+  /** Pauses what plays in Hearth, or lets it go on (the toolbar button, the right-click menu). */
+  async function togglePause() {
+    const media = live?.media || pickMedia();
+    if (!media) return { error: "There's no video or audio on this page." };
+    if (media.paused) await media.play();
+    else media.pause();
+    return { paused: media.paused };
+  }
+
+  // ---------- the tab's icon: a flame while it plays in Hearth ----------
+
+  const flameIcon = (color) => "data:image/svg+xml," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#1c1816"/><path d="M16 5c2 5 8 8 8 15a8 8 0 0 1-16 0c0-4 2-6 4-8 0 3 1 4 3 5-1-5 1-8 1-12z" fill="${color}"/></svg>`);
+  let iconOn = null; // the flame's address while shown
+  let iconSaved = []; // [link, its own href] of the page's icons
+  let iconWatch = null;
+
+  function markIcon(on, paused) {
+    if (window.top !== window) return; // the tab's icon belongs to the top page
+    if (!on) {
+      iconWatch?.disconnect();
+      iconWatch = null;
+      iconOn = null;
+      document.querySelectorAll("link[data-hearth-icon]").forEach((l) => l.remove());
+      for (const [l, href] of iconSaved) if (l.isConnected) l.setAttribute("href", href);
+      iconSaved = [];
+      return;
+    }
+    iconOn = flameIcon(paused ? "#8a7a6c" : "#e8743b");
+    applyIcon();
+    if (!iconWatch) {
+      // pages change their icon now and then (YouTube does): the flame stays on top
+      iconWatch = new MutationObserver(() => applyIcon());
+      iconWatch.observe(document.head || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "rel"] });
+    }
+  }
+
+  function applyIcon() {
+    if (!iconOn) return;
+    iconWatch?.disconnect();
+    for (const l of document.querySelectorAll('link[rel~="icon"]:not([data-hearth-icon])')) {
+      if (l.getAttribute("href") === iconOn) continue;
+      if (!iconSaved.some(([x]) => x === l)) iconSaved.push([l, l.getAttribute("href")]);
+      l.setAttribute("href", iconOn);
+    }
+    let own = document.querySelector("link[data-hearth-icon]");
+    if (!own) {
+      own = document.createElement("link");
+      own.rel = "icon";
+      own.dataset.hearthIcon = "";
+      (document.head || document.documentElement).appendChild(own);
+    }
+    if (own.getAttribute("href") !== iconOn) own.setAttribute("href", iconOn);
+    iconWatch?.observe(document.head || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["href", "rel"] });
+  }
+
   // ---------- what plays ----------
 
   function title() {
@@ -117,7 +173,11 @@
     }
     if (m.type === "release") release();
     if (m.type === "get-meta") reply(meta());
-    if (m.type === "live") setLiveMark(m.zone);
+    if (m.type === "live") setLiveMark(m.zone, m.paused);
+    if (m.type === "toggle-pause") {
+      togglePause().then(reply, (e) => reply({ error: String(e.message || e) }));
+      return true;
+    }
     return false;
   });
 
@@ -246,7 +306,8 @@
       b.onclick = async (e) => {
         if (!e.isTrusted) return; // only a person starts sending (not the page's own scripts)
         closeMenu();
-        const r = await ext.runtime.sendMessage({ type: "page-start", zone: z.id }).catch((e) => ({ error: String(e) }));
+        // this tab plays already: it moves there (without starting over)
+        const r = await ext.runtime.sendMessage(st.liveHere ? { type: "move", zone: z.id } : { type: "page-start", zone: z.id }).catch((e) => ({ error: String(e) }));
         if (r?.error) openNote(r.error, anchor);
       };
     }
@@ -267,8 +328,11 @@
     setTimeout(closeMenu, 6000);
   }
 
-  function setLiveMark(zone) {
+  let livePaused = false;
+  function setLiveMark(zone, paused = livePaused) {
     liveZone = zone || null;
+    livePaused = !!paused;
+    markIcon(!!liveZone, livePaused);
     const b = document.querySelector(".hearth-yt-button");
     if (b) {
       b.title = liveZone ? `Playing in Hearth: ${liveZone}` : "Play in Hearth";

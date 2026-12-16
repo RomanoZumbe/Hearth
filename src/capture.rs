@@ -27,6 +27,12 @@ pub use hearth_core::system_sound::{self, CHANNELS, CHUNK_SAMPLES, Capture, RATE
 /// dropped instead of letting latency grow.
 const BACKLOG: usize = 25;
 
+/// Backlog for a browser tab (~5 s). A page whose thread was busy (YouTube loading the next
+/// video) hands over the sound it held back all at once; the player takes it as fast as it
+/// can, but not within the microseconds it arrives in, and a short backlog would drop most of
+/// it (and the stream would come out that much short).
+const BROWSER_BACKLOG: usize = 250;
+
 /// Which outputs would play the captured audio back into the device it comes from.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "id", rename_all = "snake_case")]
@@ -353,7 +359,8 @@ pub fn list() -> Vec<SourceInfo> {
 /// Open a source for the player.
 pub fn open(id: &str) -> Result<(Receiver<Captured>, Arc<AtomicU64>, Arc<Source>)> {
     let src = get(id).ok_or_else(|| anyhow!("live input {id:?} is not available"))?;
-    let (rx, lost) = src.subscribe_counted(BACKLOG)?;
+    let backlog = if src.kind == SourceKind::Browser { BROWSER_BACKLOG } else { BACKLOG };
+    let (rx, lost) = src.subscribe_counted(backlog)?;
     Ok((rx, lost, src))
 }
 
@@ -369,6 +376,11 @@ pub fn open(id: &str) -> Result<(Receiver<Captured>, Arc<AtomicU64>, Arc<Source>
 /// dropped (source fast) or repeated (source slow), at most one per chunk: up to 1000 ppm,
 /// inaudible, and every other sample passes unchanged. The same technique the sound-card
 /// sink uses for its own drift.
+///
+/// A sudden step of more than [`Slip::GAP_S`] is different: audio was lost on the way (a
+/// browser tab whose page was too busy to hand over its sound, chunks dropped for a listener
+/// that fell behind). Slipping that back one frame at a time would take minutes, with every
+/// chunk late meanwhile, so the gap is filled with silence at once.
 pub struct Slip {
     rate: f64,
     channels: usize,
@@ -385,11 +397,15 @@ pub struct Slip {
     /// Frames dropped and repeated so far.
     pub dropped: u64,
     pub repeated: u64,
+    /// Frames of silence put in for lost audio.
+    pub filled: u64,
 }
 
 impl Slip {
     /// Correction starts once the source's clock has moved this far (seconds).
     pub const THRESHOLD_S: f64 = 0.0005;
+    /// A step this large (seconds) is lost audio, filled with silence at once.
+    pub const GAP_S: f64 = 0.1;
     const BUCKET_NS: i64 = 1_000_000_000;
     const WINDOW: usize = 3;
 
@@ -407,6 +423,7 @@ impl Slip {
             baseline: None,
             dropped: 0,
             repeated: 0,
+            filled: 0,
         }
     }
 
@@ -447,7 +464,13 @@ impl Slip {
         let err = want - self.slips as f64;
         let threshold = Self::THRESHOLD_S * self.rate;
         let ch = self.channels;
-        if err > threshold {
+        if err > Self::GAP_S * self.rate {
+            let n = err.round() as usize;
+            samples.splice(0..0, std::iter::repeat_n(0.0, n * ch));
+            self.slips += n as i64;
+            self.filled += n as u64;
+            tracing::info!("live input: {} ms of audio lost on the way, filled with silence", n as f64 * 1000.0 / self.rate);
+        } else if err > threshold {
             let last: Vec<f32> = samples[samples.len() - ch..].to_vec();
             samples.extend_from_slice(&last);
             self.slips += 1;
@@ -626,6 +649,33 @@ mod tests {
         // (fewer than one every 10 s).
         let (err, dropped, repeated) = simulate(0.0, 10);
         assert!(err.abs() < 48.0 * 6.0 && dropped + repeated < 60, "{err} {dropped} {repeated}");
+    }
+
+    #[test]
+    fn lost_audio_is_filled_at_once() {
+        // A steady source that loses 0.5 s of audio after 10 s (a busy browser tab).
+        let fmt = Format { rate: 48_000, channels: 2 };
+        let mut slip = Slip::new(fmt);
+        let mut out = 0u64;
+        let mut filled_at = None;
+        for k in 0..2000i64 {
+            if (500..525).contains(&k) {
+                continue; // lost
+            }
+            let mut s = vec![0.25f32; 960 * 2];
+            slip.process((k + 1) * 20_000_000, &mut s);
+            if s.len() > 2000 && filled_at.is_none() {
+                filled_at = Some(k);
+                assert!(s[..2000].iter().all(|&x| x == 0.0) && s[s.len() - 1920..].iter().all(|&x| x == 0.25), "silence first, then the chunk");
+            }
+            out += (s.len() / 2) as u64;
+        }
+        // noticed within a few seconds (the window), and whole again
+        let k = filled_at.expect("filled");
+        assert!((525..760).contains(&k), "filled at chunk {k}");
+        assert!((slip.filled as i64 - 24_000).abs() < 100, "filled {}", slip.filled);
+        assert!((out as i64 - 2000 * 960).abs() < 100, "off by {}", out as i64 - 2000 * 960);
+        assert!(slip.dropped + slip.repeated < 20, "{} {}", slip.dropped, slip.repeated);
     }
 
     #[test]

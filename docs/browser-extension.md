@@ -45,7 +45,9 @@ There are three ways:
 - **The button on the video:** move the pointer over a video and a **Play in Hearth** chip
   shows in its corner. On YouTube the flame sits in the player's own control bar. Both
   browsers send that player. Each site can be switched off in the settings, or all of them.
-- **The right-click menu:** **Play in Hearth ▸ zone**, on any page.
+- **The right-click menu:** **Play in Hearth ▸ zone**, on any page. On Firefox, it's also on
+  the tab itself (right-click the tab). On Chromium (Chrome, Vivaldi, Edge, Brave) it's also on
+  the toolbar button. Chromium doesn't let extensions add entries to a tab's own menu.
 
 While a tab plays in Hearth:
 
@@ -55,6 +57,15 @@ While a tab plays in Hearth:
 - **Now Playing shows the page.** In Hearth you see the video's title, the channel or artist
   and its picture, taken from what the page tells the browser's media controls.
 - **Only one tab per browser plays at a time.** Starting another tab moves the input there.
+- **The tab's icon becomes the Hearth flame**: lit while it plays, grey while paused. The
+  page's own icon comes back when you stop.
+- **The toolbar button pauses** the video on that tab, and a second click lets it go on. A
+  click on the tab's icon itself can't reach an extension, so this is the next best place. The
+  popup is under **Hearth: zone ▸ Hearth controls…** in the right-click menu, or on any other
+  tab.
+- **Another zone:** in the right-click menu, **Hearth: zone** ticks the zone the tab plays in.
+  Pick another one and the sound moves there without starting over. The first zone carries on
+  with what the tab interrupted. The menu also has **Pause** / **Go on** and **Stop**.
 
 **The zone's queue stays.** The tab goes in before the track that was playing, and **Stop**
 takes it out again, so the music carries on where it was (see [live inputs](inputs.md#playing-an-input)).
@@ -85,6 +96,12 @@ site without allowing it is also refused. On Chromium, the toolbar button sends 
 
 **Only you start it.** Pages can't press the button themselves: only real clicks count.
 
+**A short gap when the next video loads.** While a page is busy, YouTube loading the next video
+for example, the browser holds back the sound the button taps. The extension sends that moment
+as silence, so you hear a brief gap and then the music goes on. Before 0.9.0-rc.14 that moment
+stuttered, and the zone took minutes to settle. The toolbar button on Chromium sends the whole
+tab from outside the page and has no gap.
+
 ## How it works
 
 The extension is a capture-only [endpoint](architecture.md) that speaks Hearth's endpoint
@@ -98,3 +115,10 @@ protocol over the WebSocket `/api/endpoint`, with Hello `kind: "browser-tab"`.
 On Chromium, an offscreen document holds the connection and the tab's stream. On Firefox, the
 background page does. In both, the button on a video taps that element through Web Audio in the
 page. See [the HTTP API](api.md#browser-extension).
+
+That tap runs on the page's main thread. After a busy spell, Chromium fires the held-back
+blocks all at once, all with the same `playbackTime` and stale data. The extension sends them
+as silence of the same length, so the stream stays as long as the time that passed. Hearth
+keeps up to 5 s of a browser input's sound waiting, so a burst like that isn't dropped. If any
+live input still comes up short by more than 0.1 s, Hearth fills the gap with silence at
+once. It doesn't wait for drift correction, which adds only one frame per 20 ms.
