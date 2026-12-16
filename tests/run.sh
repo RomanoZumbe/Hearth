@@ -357,7 +357,7 @@ suite_webendpoint() { server basic 'access_key = "test-key-123"'; HEARTH_TEST_KE
 # MPD speaker and reports what plays (no browser needed; browser/test has the unit tests, and
 # extensiongui drives the real extension in Chromium)
 suite_browserext() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run sh -c 'node --test browser/test/*.test.js && node tests/api/browserext.mjs "$1"' _ "$WORK/mpd-fake.json"; }
-suite_extensiongui() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/extension.mjs "$WORK/mpd-fake.json"; }
+suite_extensiongui() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/extension.mjs "$WORK/mpd-fake.json" "$WORK/logs/$SUITE-server.log"; }
 suite_extensionfirefoxgui() { fake $MPD_FAKE; server long "null_outputs = 1" 'mpd_hosts = ["127.0.0.1:16600"]'; run node tests/ui/extension-firefox.mjs "$WORK/mpd-fake.json"; }
 suite_webplayer() { server basic "null_outputs = 1"; run node tests/ui/webplayer.mjs; }
 suite_thisbrowsergui() { server basic "null_outputs = 1" 'https_listen = "127.0.0.1:19445"'; run node tests/ui/thisbrowser.mjs web; }
