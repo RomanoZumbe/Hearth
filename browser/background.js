@@ -248,20 +248,23 @@ async function stop({ stopZone = true, quiet = false } = {}) {
   await closeHub();
 }
 
-/** Takes the tab out of a zone's queue: what it interrupted carries on where it was. */
+/** Takes the tab out of a zone's queue and stops the zone: nothing else starts by itself. The
+ * queue stays, at what the tab interrupted, for Play. */
 async function leaveZone(zone) {
   try {
     const s = await settings();
-    const z = await api(`/api/zones/${encodeURIComponent(zone)}`);
+    const path = `/api/zones/${encodeURIComponent(zone)}`;
+    const z = await api(path);
     const item = z?.index != null ? z.queue?.[z.index] : null;
     if (z?.input === inputId(s) && item?.uid) {
-      await api(`/api/zones/${encodeURIComponent(zone)}/queue/item/${item.uid}`, { method: "DELETE" });
+      // stopped first: taking out the entry that plays would start the next one
+      await api(`${path}/control`, { method: "POST", body: JSON.stringify({ action: "stop" }) });
+      await api(`${path}/queue/item/${item.uid}`, { method: "DELETE" });
     }
   } catch (_) { /* Hearth unreachable: closing the connection ends it too */ }
 }
 
-/** The playing tab goes to another zone, without starting over: the old one goes on with
- * what the tab interrupted. */
+/** The playing tab goes to another zone, without starting over: the old one stops. */
 async function moveTo(zone) {
   await loadSession();
   if (!session || session.zone === zone) return;
