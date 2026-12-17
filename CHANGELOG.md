@@ -4,6 +4,15 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.16] – 2026-12-17
+
+Playing a Spotify track after a long break no longer fails with "Device not found". Spotify
+forgets an idle Hearth device without telling it; Hearth now connects the device again and
+starts the track once more, a few seconds later than usual.
+
+### Spotify
+- Connect a device again when Spotify says "Device not found" (7b47982)
+
 ## [0.9.0-rc.15] – 2026-12-16
 
 The browser extension no longer stutters now and then while a video plays. It takes the
