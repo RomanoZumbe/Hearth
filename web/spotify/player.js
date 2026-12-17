@@ -7,7 +7,8 @@
 // the page reports ready / not_ready (with Spotify's device id) and the SDK's errors, what
 // plays ({type:"state"}, the SDK's player_state_changed made small) and the SDK's volume
 // ({type:"volume"}, what the Spotify app's slider set). Hearth's controls arrive as
-// {type:"cmd", action: pause | resume | next | previous | seek | volume, value}.
+// {type:"cmd", action: pause | resume | next | previous | seek | volume | reconnect, value};
+// reconnect comes when Spotify's Web API no longer knows the device.
 
 const q = new URLSearchParams(location.search);
 const device = q.get("device") || "";
@@ -73,6 +74,8 @@ function command(msg) {
     previous: () => player.previousTrack(),
     seek: () => player.seek(Math.max(0, Number(msg.value) || 0)),
     volume: () => { const v = Math.min(1, Math.max(0, Number(msg.value) || 0)); lastVolume = v; return player.setVolume(v); },
+    // Spotify forgot this device (it sat idle a while): register it again; "ready" follows
+    reconnect: async () => { say("Connecting to Spotify again…"); player.disconnect(); await new Promise((r) => setTimeout(r, 500)); return player.connect(); },
   }[a];
   if (run) Promise.resolve(run()).catch((e) => send({ type: "error", kind: "playback_error", message: `${a}: ${e?.message || e}` }));
 }

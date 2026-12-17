@@ -279,6 +279,8 @@ pub struct Device {
     pub(crate) gain: Arc<std::sync::atomic::AtomicU32>,
     /// Playing a track for a zone's queue (`crate::spotify::queue`).
     pub(crate) driven: Mutex<Option<crate::spotify::queue::Driven>>,
+    /// How often the SDK reported the device ready (a reconnect waits for the next one).
+    readies: std::sync::atomic::AtomicU64,
 }
 
 impl Device {
@@ -323,6 +325,9 @@ impl Device {
 
     /// The SDK made the device (`Some(id)`) or lost it (`None`).
     pub fn sdk_ready(&self, spotify_id: Option<String>) {
+        if spotify_id.is_some() {
+            self.readies.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         self.set(|s| {
             s.state = if spotify_id.is_some() { "ready" } else { "running" };
             if spotify_id.is_some() {
@@ -330,6 +335,51 @@ impl Device {
             }
             s.spotify_id = spotify_id;
         });
+    }
+
+    /// Spotify forgot the device (Web API "Device not found") while its page still thinks it is
+    /// there, which happens after it sat idle for a while: has the page connect the SDK again
+    /// and waits up to `wait` for its next "ready". Returns Spotify's id then. Blocking.
+    pub fn reconnect_sdk(&self, wait: Duration) -> Option<String> {
+        use std::sync::atomic::Ordering;
+        let before = self.readies.load(Ordering::SeqCst);
+        tracing::info!("Spotify: {} is unknown to Spotify, connecting it again", self.conf.name);
+        self.command(serde_json::json!({ "type": "cmd", "action": "reconnect" }));
+        let end = Instant::now() + wait;
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+            if self.readies.load(Ordering::SeqCst) > before
+                && let Some(id) = self.status().spotify_id
+            {
+                return Some(id);
+            }
+        }
+        tracing::warn!("Spotify: {} didn't come back within {} s", self.conf.name, wait.as_secs());
+        None
+    }
+
+    /// Runs a Web API call aimed at this device (`f` gets Spotify's id for it). When Spotify
+    /// says it doesn't know the device, it is connected again and the call made once more
+    /// (Spotify may take a moment to list it again: up to three tries a second apart).
+    pub fn call<T>(&self, sid: &str, f: impl Fn(&str) -> Result<T>) -> Result<T> {
+        let e = match f(sid) {
+            Err(e) if crate::spotify::webapi::device_missing(&e) => e,
+            r => return r,
+        };
+        let Some(new) = self.reconnect_sdk(Duration::from_secs(15)) else {
+            return Err(e.context(format!("{} didn't come back in Spotify; try again in a moment", self.conf.name)));
+        };
+        let mut last = e;
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            match f(&new) {
+                Err(e) if crate::spotify::webapi::device_missing(&e) => last = e,
+                r => return r,
+            }
+        }
+        Err(last.context(format!("Spotify still doesn't list {}; try again in a moment", self.conf.name)))
     }
 
     /// The SDK reported a problem (bad login, no Premium, playback failed).
@@ -473,6 +523,7 @@ impl Devices {
                 page: Mutex::new(None),
                 local: Mutex::new(Default::default()),
                 driven: Mutex::new(None),
+                readies: std::sync::atomic::AtomicU64::new(0),
                 gain: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
             });
             let before = stopping.remove(&id);

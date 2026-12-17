@@ -22,8 +22,8 @@ def check(name, cond, info=""):
     print("PASS" if cond else "FAIL", name, "" if cond else info, flush=True)
 
 
-def call(method, path, body=None):
-    r = urllib.request.Request(B + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"content-type": "application/json"})
+def call(method, path, body=None, base=None):
+    r = urllib.request.Request((base or B) + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"content-type": "application/json"})
     try:
         with urllib.request.urlopen(r, timeout=20) as res:
             t = res.read()
@@ -234,6 +234,17 @@ check("saving the queue as a playlist keeps its Spotify tracks, in order", c == 
 c, r = call("POST", f"/api/zones/{Z}/queue", {"spotify_items": [S1, dict(S1, uri="spotify:track:../x")], "mode": "replace"})
 check("queuing Spotify tracks the client has: only real Spotify uris", c == 200 and wait(lambda: [e.get("uri") for e in snap(Z)["queue"]] == ["spotify:track:s1"]), (c, [e.get("uri") for e in snap(Z)["queue"]]))
 ctl(Z, "stop")
+
+# ---- Spotify forgot the idle device ("Device not found"): Hearth connects it again and plays
+FAKE = "http://127.0.0.1:18600"
+call("POST", "/spotify/control", {"forget": SID}, base=FAKE)
+b3, n3 = len(blog()), len(plays_put())
+c, r = call("POST", f"/api/zones/{Z}/queue", {"spotify": {"kind": "track", "id": "s1"}, "mode": "replace"})
+check("Spotify forgot the device: Hearth has it connect again", wait(lambda: ("reconnect", None) in cmds_since(b3), 10), cmds_since(b3))
+check("…and plays the track on it after all", wait(lambda: snap(Z)["state"] == "playing" and len([p for p in plays_put()[n3:] if p[1] == ["spotify:track:s1"]]) >= 2, 15), (snap(Z)["state"], plays_put()[n3:], snap(Z).get("error")))
+check("…the device is ready again", call("GET", "/api/spotify")[1]["devices"][0]["state"] == "ready", call("GET", "/api/spotify")[1]["devices"])
+ctl(Z, "stop")
+wait(lambda: snap(Z)["state"] == "stopped")
 
 # ---- phase 5: Liked Songs
 sv = wait(lambda: (x := call("GET", "/api/spotify/saved")[1]) and len(x.get("tracks", [])) == 2 and x)

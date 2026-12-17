@@ -133,7 +133,8 @@ pub fn start(zone: &str, item: &QueueItem, secs: f64) -> Result<String> {
         l.switched = Some(Instant::now());
     }
     let body = json!({ "uris": [uri], "position_ms": (secs.max(0.0) * 1000.0) as u64 });
-    if let Err(e) = crate::spotify::webapi::play(&devices.account(), &sid, &body) {
+    let account = devices.account();
+    if let Err(e) = dev.call(&sid, |sid| crate::spotify::webapi::play(&account, sid, &body)) {
         dev.driven.lock().take();
         return Err(e);
     }
@@ -238,9 +239,9 @@ fn queue_next(devices: &Devices, dev: &Arc<Device>, d: &mut Driven) {
     let Some(uri) = next.spotify_uri() else { return };
     let Some(sid) = dev.status().spotify_id else { return };
     d.queued = Some((next.uid, uri.to_string()));
-    let (account, uri, name) = (devices.account(), uri.to_string(), dev.conf.name.clone());
+    let (account, uri, name, dev) = (devices.account(), uri.to_string(), dev.conf.name.clone(), dev.clone());
     std::thread::spawn(move || {
-        if let Err(e) = crate::spotify::webapi::add_to_queue(&account, &sid, &uri) {
+        if let Err(e) = dev.call(&sid, |sid| crate::spotify::webapi::add_to_queue(&account, sid, &uri)) {
             tracing::warn!("Spotify device {name}: couldn't queue the next track ({e:#}); it follows after a short gap");
         }
     });
