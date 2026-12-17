@@ -64,11 +64,11 @@ While a tab plays in Hearth:
   popup is under **Hearth: zone ▸ Hearth controls…** in the right-click menu, or on any other
   tab.
 - **Another zone:** in the right-click menu, **Hearth: zone** ticks the zone the tab plays in.
-  Pick another one and the sound moves there without starting over. The first zone carries on
-  with what the tab interrupted. The menu also has **Pause** / **Go on** and **Stop**.
+  Pick another one and the sound moves there without starting over. The first zone stops. The menu also has **Pause** / **Go on** and **Stop**.
 
 **The zone's queue stays.** The tab goes in before the track that was playing, and **Stop**
-takes it out again, so the music carries on where it was (see [live inputs](inputs.md#playing-an-input)).
+takes it out again and stops the zone: nothing else starts by itself, and **Play** goes on with
+the queue (see [live inputs](inputs.md#playing-an-input)).
 
 It stops when:
 

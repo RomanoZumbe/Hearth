@@ -211,7 +211,9 @@ try {
   const still = await evaluate(page.session, "(() => { const v = document.getElementById('v'); return !v.paused; })()");
   check("the video keeps playing in the page", still);
 
-  // ---- Stop from the page's menu
+  // ---- Stop from the page's menu (a track waits in the queue behind the tab: it must not start)
+  const alb = (await req("/api/albums", { cookie: admin })).body[0];
+  await req(`/api/zones/${zone.id}/queue`, { method: "POST", body: { album_id: alb.id, mode: "append" }, cookie: admin });
   await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: rect.x + rect.w / 2 + 5, y: rect.y + rect.h / 2 }, page.session);
   chip = await wait(async () => evaluate(page.session, chipJs), 4000);
   check("the chip says where it plays", chip?.text === `In Hearth: ${zone.name}`, chip);
@@ -220,6 +222,10 @@ try {
   check("its menu offers Stop", stopItem);
   await click(page.session, stopItem.x, stopItem.y);
   check("Stop: the zone stops", await wait(async () => (await req(`/api/zones/${zone.id}`, { cookie: admin })).body.state === "stopped"));
+  await sleep(1500);
+  const afterStop = (await req(`/api/zones/${zone.id}`, { cookie: admin })).body;
+  check("…and stays stopped: the queued track doesn't start", afterStop.state === "stopped" && afterStop.queue.length > 0 && !afterStop.queue.some((q) => q.source === "capture"), [afterStop.state, afterStop.queue.map((q) => q.source)]);
+  await req(`/api/zones/${zone.id}/queue`, { method: "DELETE", cookie: admin });
   check("…and the browser's input goes away", await wait(async () => !(await req("/api/inputs", { cookie: admin })).body.some((i) => i.kind === "browser")));
 
   // ---- YouTube: the flame in the player's control bar, title and channel from the page
