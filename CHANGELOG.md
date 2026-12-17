@@ -4,6 +4,14 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.17] – 2026-12-17
+
+Stopping a tab in Hearth no longer starts the song that played in the zone before: the zone
+stops, and its queue waits for Play. Moving a tab to another zone stops the old one the same way.
+
+### Inputs and capture
+- Browser extension: Stop stops the zone instead of going on with the queue (75956e9)
+
 ## [0.9.0-rc.16] – 2026-12-17
 
 Playing a Spotify track after a long break no longer fails with "Device not found". Spotify
