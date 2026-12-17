@@ -71,6 +71,15 @@ S_LIKED = [{"added_at": "2026-12-12T10:00:00Z", "track": S_CATALOG["spotify:trac
 # What Hearth asked each device to play: device id → {seq, uris, position_ms, queue}; the fake
 # player page polls GET /spotify/control/player?device=<id>
 PLAYER = {}
+# Devices Spotify has forgotten (it drops an idle Web Playback SDK device without the page
+# noticing): POST /spotify/control {"forget": id} adds one, {"register": id} (the fake page,
+# when Hearth has it connect again) takes it out. Player calls aimed at one get 404.
+FORGOTTEN = set()
+
+def device_of(path, body):
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+    ids = (body or {}).get("device_ids") if isinstance(body, dict) else None
+    return q.get("device_id", [""])[0] or (ids[0] if ids else "")
 
 # POST /spotify/control {"library": {"albums": n}} keeps only the first n saved albums (a sync then drops the rest)
 LIB = {"albums": len(S_SAVED), "dup": False}
@@ -100,6 +109,8 @@ class H(BaseHTTPRequestHandler):
             log(self.path, self.headers.get("authorization", ""), "POST", None)
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             dev, uri = q.get("device_id", [""])[0], q.get("uri", [""])[0]
+            if dev in FORGOTTEN:
+                return self.send_json({"error": {"status": 404, "message": "Device not found", "reason": "NO_ACTIVE_DEVICE"}}, 404)
             if dev in PLAYER:
                 PLAYER[dev]["queue"].append(S_CATALOG.get(uri, {"uri": uri, "name": uri, "duration_ms": 4000}))
             self.send_response(204); self.send_header("content-length", "0"); self.end_headers(); return
@@ -111,6 +122,10 @@ class H(BaseHTTPRequestHandler):
                 SP["refresh"] = None
             if "library" in c:
                 LIB.update(c["library"])
+            if c.get("forget"):
+                FORGOTTEN.add(c["forget"])
+            if c.get("register"):
+                FORGOTTEN.discard(c["register"])
             return self.send_json({"grants": SP["grants"]})
         if self.path == "/spotify/accounts/api/token":
             f = {k: v[0] for k, v in urllib.parse.parse_qs(body).items()}
@@ -152,6 +167,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/spotify/v1/"):
             if auth.removeprefix("Bearer ") not in SP["access"]:
                 return self.send_json({"error": {"status": 401, "message": "The access token expired"}}, 401)
+            if p.startswith("/spotify/v1/me/player") and device_of(self.path, json.loads(body) if body.strip() else None) in FORGOTTEN:
+                return self.send_json({"error": {"status": 404, "message": "Device not found", "reason": "NO_ACTIVE_DEVICE"}}, 404)
             if p == "/spotify/v1/me/player/play":
                 b = json.loads(body) if body.strip() else {}
                 dev = urllib.parse.parse_qs(u.query).get("device_id", [""])[0]

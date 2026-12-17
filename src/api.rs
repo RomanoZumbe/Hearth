@@ -3612,9 +3612,11 @@ async fn spotify_control(s: &AppState, zone: &str, c: &Control) -> Result<Option
                 }),
                 _ => unreachable!(),
             };
-            blocking(move || match c2 {
-                Ok(on) => crate::spotify::webapi::shuffle(&account, &sid, on),
-                Err(mode) => crate::spotify::webapi::repeat(&account, &sid, mode),
+            blocking(move || {
+                dev.call(&sid, |sid| match c2 {
+                    Ok(on) => crate::spotify::webapi::shuffle(&account, sid, on),
+                    Err(mode) => crate::spotify::webapi::repeat(&account, sid, mode),
+                })
             })
             .await?;
             return Ok(Some(StatusCode::NO_CONTENT));

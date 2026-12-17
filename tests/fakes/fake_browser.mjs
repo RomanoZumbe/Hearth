@@ -11,6 +11,7 @@
 // volume as {type:"volume"}. What the Spotify app would do comes from a control file
 // "<sinks>/app-<device>.jsonl" (JSON lines the test appends): {"do": "play" | "pause" | "next" |
 // "volume", value}. The tone is scaled by the volume and silent while paused, like the SDK.
+// {action:"reconnect"} registers the device with the fake Web API again and reports it ready.
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 const url = new URL(process.argv[2]);
@@ -31,6 +32,12 @@ ws.onmessage = (m) => {
   } else if (msg.type === "token") {
     log({ event: "token", token: msg.token });
     if (!readied) { readied = true; ws.send(JSON.stringify({ type: "ready", device_id: `fake-${device}` })); sendVolume(); }
+  } else if (msg.type === "cmd" && msg.action === "reconnect") {
+    // like the SDK's disconnect + connect: Spotify lists the device again, then "ready"
+    log({ event: "cmd", action: "reconnect", value: null });
+    ws.send(JSON.stringify({ type: "not_ready", device_id: `fake-${device}` }));
+    fetch(CONTROL.replace(/\/player$/, ""), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ register: `fake-${device}` }) })
+      .finally(() => setTimeout(() => ws.send(JSON.stringify({ type: "ready", device_id: `fake-${device}` })), 300));
   } else if (msg.type === "cmd") {
     log({ event: "cmd", action: msg.action, value: msg.value ?? null });
     apply(msg.action, msg.value);

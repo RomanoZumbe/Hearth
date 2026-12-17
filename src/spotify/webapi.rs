@@ -49,6 +49,11 @@ fn request(account: &Account, method: &str, path_query: &str, body: Option<&Valu
     bail!("Spotify authorization failed")
 }
 
+/// The error is Spotify saying it doesn't know the device (404 "Device not found").
+pub fn device_missing(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.to_string().to_ascii_lowercase().contains("device not found"))
+}
+
 fn enc(s: &str) -> String {
     crate::services::enc(s)
 }

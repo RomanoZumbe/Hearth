@@ -116,6 +116,10 @@ them, and each counts in the history for whoever queued it.
   plays that device's sound. The zone takes its own device if it has one, otherwise any ready
   one (a device's sound can play in any zone), so one device is enough for every zone. Without
   a ready Spotify device, Hearth says so instead of queuing.
+- **A device Spotify forgot:** Spotify drops a device that sat idle for a while, without telling
+  it. When Spotify answers "Device not found", Hearth connects the device again and starts the
+  track once more: the first track after a long break may start a few seconds later. If the
+  device doesn't come back within 15 s, Hearth says so; try again a moment later.
 - **Gaps:** consecutive Spotify tracks follow each other without a gap (Hearth puts the next one
   into Spotify's own queue shortly before the end). Between Spotify and your own music there is
   a short gap.

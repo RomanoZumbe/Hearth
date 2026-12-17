@@ -116,7 +116,8 @@ pub async fn zone_play(State(s): State<AppState>, Path(zone): Path<String>, axum
     let body = crate::spotify::webapi::play_body(&b.kind, &b.id, b.start).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
     let (dev, sid) = device_for(&s, &zone)?;
     let account = s.spotify.account.clone();
-    blocking(move || crate::spotify::webapi::play(&account, &sid, &body)).await?;
+    let d = dev.clone();
+    blocking(move || d.call(&sid, |sid| crate::spotify::webapi::play(&account, sid, &body))).await?;
     s.spotify.devices.started_from_hearth(&dev);
     Ok(StatusCode::ACCEPTED)
 }
@@ -126,7 +127,8 @@ pub async fn zone_transfer(State(s): State<AppState>, Path(zone): Path<String>, 
     crate::zonelimits::require_play(&s, &who, &zone)?;
     let (dev, sid) = device_for(&s, &zone)?;
     let account = s.spotify.account.clone();
-    blocking(move || crate::spotify::webapi::transfer(&account, &sid)).await?;
+    let d = dev.clone();
+    blocking(move || d.call(&sid, |sid| crate::spotify::webapi::transfer(&account, sid))).await?;
     s.spotify.devices.started_from_hearth(&dev);
     Ok(StatusCode::ACCEPTED)
 }
