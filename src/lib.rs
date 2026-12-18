@@ -38,6 +38,7 @@ pub mod homeassistant;
 pub mod hooks;
 pub mod info;
 pub mod inputs;
+pub mod ipa;
 pub mod library;
 pub mod links;
 pub mod loudness;

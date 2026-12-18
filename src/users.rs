@@ -57,6 +57,10 @@ pub struct User {
     /// Without one, initials on the colour.
     #[serde(default)]
     pub avatar: Option<i64>,
+    /// Linked to this FreeIPA user (uid): no local password, logins checked by FreeIPA
+    /// (`crate::ipa`).
+    #[serde(default)]
+    pub ipa: Option<String>,
 }
 
 /// Avatar colours, picked by id when none is chosen.
@@ -103,7 +107,15 @@ pub(crate) fn create_tables(c: &Connection) -> rusqlite::Result<()> {
              created   INTEGER NOT NULL,
              last_used INTEGER
          );",
-    )
+    )?;
+    // FreeIPA (plan/freeipa-login.md): the linked uid, and whether FreeIPA turned the account off
+    for col in ["ipa_uid TEXT", "ipa_off INTEGER NOT NULL DEFAULT 0"] {
+        let name = col.split(' ').next().unwrap_or("");
+        if !c.prepare(&format!("SELECT 1 FROM pragma_table_info('users') WHERE name = '{name}'"))?.exists([])? {
+            c.execute_batch(&format!("ALTER TABLE users ADD COLUMN {col}"))?;
+        }
+    }
+    c.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS users_ipa ON users(ipa_uid) WHERE ipa_uid IS NOT NULL")
 }
 
 fn now() -> i64 {
@@ -190,7 +202,7 @@ fn forget_any() {
 
 // ---- users
 
-const USER_COLS: &str = "id, name, role, color, pin_hash IS NOT NULL, disabled, created, last_seen, (SELECT updated FROM avatars WHERE user_id = users.id)";
+const USER_COLS: &str = "id, name, role, color, pin_hash IS NOT NULL, disabled, created, last_seen, (SELECT updated FROM avatars WHERE user_id = users.id), ipa_uid";
 
 fn row_user(r: &rusqlite::Row) -> rusqlite::Result<User> {
     let id: i64 = r.get(0)?;
@@ -205,6 +217,7 @@ fn row_user(r: &rusqlite::Row) -> rusqlite::Result<User> {
         created: r.get(6)?,
         last_seen: r.get(7)?,
         avatar: r.get(8)?,
+        ipa: r.get(9)?,
     })
 }
 
@@ -297,6 +310,22 @@ pub fn create(settings: &Settings, name: &str, role: Role, password: &str, pin: 
     get(settings, id)?.ok_or_else(|| anyhow!("no such user"))
 }
 
+/// A new account linked to a FreeIPA user (no local password; `crate::ipa`).
+pub fn create_linked(settings: &Settings, name: &str, role: Role, uid: &str) -> Result<User> {
+    let name = check_name(name)?;
+    let id = {
+        let c = settings.conn();
+        let taken: bool = c.query_row("SELECT 1 FROM users WHERE name = ?1", [&name], |_| Ok(true)).optional()?.unwrap_or(false);
+        if taken {
+            bail!("there is already someone called {name}");
+        }
+        c.execute("INSERT INTO users(name, role, pw_hash, created, ipa_uid) VALUES (?1, ?2, '', ?3, ?4)", params![name, role.as_str(), now(), uid])?;
+        c.last_insert_rowid()
+    };
+    forget_any();
+    get(settings, id)?.ok_or_else(|| anyhow!("no such user"))
+}
+
 /// What an update changes (None: unchanged). `pin: Some(None)` removes the PIN.
 #[derive(Debug, Default, Deserialize)]
 pub struct Change {
@@ -328,6 +357,9 @@ pub fn update(settings: &Settings, id: i64, ch: &Change) -> Result<User> {
     let cur = get(settings, id)?.ok_or_else(|| anyhow!("no such user"))?;
     let name = ch.name.as_deref().map(check_name).transpose()?;
     if let Some(pw) = &ch.password {
+        if cur.ipa.is_some() {
+            bail!("{} logs in with their FreeIPA password; change it in FreeIPA", cur.name);
+        }
         check_password(pw)?;
     }
     if let Some(Some(p)) = &ch.pin {
@@ -357,7 +389,7 @@ pub fn update(settings: &Settings, id: i64, ch: &Change) -> Result<User> {
         tx.execute("UPDATE users SET role = ?1 WHERE id = ?2", params![r.as_str(), id])?;
     }
     if let Some(d) = ch.disabled {
-        tx.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![d as i64, id])?;
+        tx.execute("UPDATE users SET disabled = ?1, ipa_off = 0 WHERE id = ?2", params![d as i64, id])?;
         if d {
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
         }

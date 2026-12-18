@@ -210,7 +210,7 @@ pub fn route_need(method: &axum::http::Method, path: &str) -> Need {
     use Need::{Dynamic, Open};
     let read = method == axum::http::Method::GET || method == axum::http::Method::HEAD;
     // the login page, your own account, people and devices: their handlers check
-    if matches!(path, "/api/login" | "/api/logout" | "/api/setup" | "/api/status")
+    if matches!(path, "/api/login" | "/api/login/sso" | "/api/logout" | "/api/setup" | "/api/status")
         // your own account: /api/me and below (not /api/media, which needs the library ability)
         || path == "/api/me"
         || path.starts_with("/api/me/")

@@ -320,6 +320,7 @@ pub fn router(state: AppState) -> Router {
         .route("/app/hearth.apk", get(app_apk))
         .route("/bridge/{arch}/hearth-bridge", get(bridge_build_file))
         .route("/api/login", post(crate::auth::login))
+        .route("/api/login/sso", get(crate::auth::login_sso))
         .route("/api/logout", post(crate::auth::logout))
         .route("/api/setup", post(crate::auth::setup))
         .route("/api/me", get(crate::auth::me).patch(crate::auth::me_update))

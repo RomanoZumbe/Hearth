@@ -43,6 +43,8 @@ rustls-pki-types = { version = "1", features = ["std"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 webpki-roots = "1"
 argon2 = { version = "0.5", features = ["std"] }
+# HTTP Negotiate tokens (FreeIPA single sign-on)
+base64 = "0.22"
 ring = "0.17"
 libc = "0.2"
 # WASM plugin backends (plugins plan, phase 4): Extism on wasmtime. Without Extism's filesystem

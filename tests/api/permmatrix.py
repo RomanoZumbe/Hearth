@@ -119,7 +119,7 @@ EVERYONE = {"admin", "user", "listener", "guest", "device"}
 PEOPLE = {"admin", "user", "listener"}  # logged-in people (not guests, not devices)
 
 # Reachable without any login (guests off, no cookie, no token).
-OPEN_NOBODY = {("GET", "/api/status"), ("POST", "/api/login"), ("POST", "/api/logout"), ("GET", "/api/me"), ("POST", "/api/setup"),
+OPEN_NOBODY = {("GET", "/api/status"), ("POST", "/api/login"), ("GET", "/api/login/sso"), ("POST", "/api/logout"), ("GET", "/api/me"), ("POST", "/api/setup"),
                ("GET", "/api/spotify/callback"), ("GET", "/api/spotify/devices/{id}/socket"), ("POST", "/api/links"), ("GET", "/api/links/{id}")}
 
 # Reads only some may make: {path prefix or path: who}.

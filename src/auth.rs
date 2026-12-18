@@ -39,6 +39,8 @@ use crate::users::{self, Role, User};
 pub const COOKIE: &str = "hearth_key";
 /// A person's session.
 pub const SESSION: &str = "hearth_session";
+/// Single sign-on paused on this browser (set by logging out; FreeIPA, plan/freeipa-login.md).
+pub const SSO_PAUSE: &str = "hearth_sso";
 
 /// 128 random bits as hex, for ids that only need to be unguessable (stream and alarm ids).
 pub fn random_token() -> String {
@@ -276,7 +278,7 @@ pub async fn guard(State(s): State<AppState>, mut req: Request, next: Next) -> R
     // navigation from Spotify's site), the Spotify devices' player pages (checked by each
     // device's secret key), and linked apps asking and polling before they have a token
     // (crate::links)
-    let open = matches!(path, "/api/login" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup" | "/api/spotify/callback")
+    let open = matches!(path, "/api/login" | "/api/login/sso" | "/api/logout" | "/api/status" | "/api/me" | "/api/setup" | "/api/spotify/callback")
         || (path.starts_with("/api/spotify/devices/") && path.ends_with("/socket"))
         || (path == "/api/links" && req.method() == axum::http::Method::POST)
         || (path.starts_with("/api/links/") && req.method() == axum::http::Method::GET && path.matches('/').count() == 3);
@@ -393,7 +395,128 @@ pub struct LoginBody {
 fn logged_in(user: &User, token: &str, ttl: i64) -> Response {
     let mut res = Json(json!({ "user": user })).into_response();
     res.headers_mut().insert(header::SET_COOKIE, set_cookie(SESSION, token, ttl));
+    // a login lifts the single sign-on pause of an earlier logout
+    res.headers_mut().append(header::SET_COOKIE, set_cookie(SSO_PAUSE, "", 0));
     res
+}
+
+/// How a FreeIPA password login went.
+enum IpaLogin {
+    In(User),
+    /// The right password, but FreeIPA or Hearth doesn't let them in (the message says why).
+    Refused(String),
+    /// Wrong password or unknown uid: local accounts are tried.
+    Wrong,
+    /// FreeIPA can't be reached; `linked`: the name belongs to a linked account (which then
+    /// can't log in).
+    Unavailable {
+        linked: bool,
+        why: String,
+    },
+}
+
+fn ipa_password(settings: &Settings, ipa: &crate::ipa::Ipa, uid: &str, password: &str) -> IpaLogin {
+    use crate::ipa::{Check, Person, admit};
+    let person = match ipa.dir.check_password(uid, password) {
+        Check::Ok(p) => p,
+        Check::Locked => Person { uid: uid.to_string(), groups: vec![], locked: true },
+        Check::Wrong => return IpaLogin::Wrong,
+        Check::Unavailable(why) => {
+            let linked = settings.conn().query_row("SELECT 1 FROM users WHERE ipa_uid = ?1", [uid], |_| Ok(())).is_ok();
+            return IpaLogin::Unavailable { linked, why };
+        }
+    };
+    match admit(settings, &ipa.cfg, &person) {
+        Ok(Ok(u)) => IpaLogin::In(u),
+        Ok(Err(r)) => IpaLogin::Refused(r.message(&ipa.cfg)),
+        Err(e) => IpaLogin::Unavailable { linked: true, why: format!("{e:#}") },
+    }
+}
+
+/// Single sign-on (`GET /api/login/sso`): a browser's Kerberos ticket (HTTP Negotiate) logs its
+/// person in. Without a ticket: 401 with `WWW-Authenticate: Negotiate`, which a browser allowed
+/// to use Kerberos for this host answers by itself; others hand the 401 to the page, which shows
+/// the login form.
+pub async fn login_sso(State(s): State<AppState>, ConnectInfoOpt(peer): ConnectInfoOpt, headers: HeaderMap) -> Response {
+    let Some(ipa) = crate::ipa::get().filter(|i| i.acceptor.is_some()) else {
+        return not_found_msg("single sign-on isn't set up");
+    };
+    let ip = peer.unwrap_or(IpAddr::from([0, 0, 0, 0]));
+    if let Some(secs) = locked(ip) {
+        return too_many(secs);
+    }
+    let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Negotiate ")).map(str::trim).filter(|t| !t.is_empty());
+    let Some(token) = token else {
+        let mut res = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "this browser sent no Kerberos ticket", "sso": true }))).into_response();
+        res.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Negotiate"));
+        return res;
+    };
+    use base64::Engine;
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(token) else {
+        failed(ip, 1).await;
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "that isn't a Kerberos ticket" }))).into_response();
+    };
+    let settings = s.zones.settings().clone();
+    let r = tokio::task::spawn_blocking(move || sso_admit(&settings, &ipa, &raw)).await.unwrap_or_else(|e| Sso::Unavailable(e.to_string()));
+    match r {
+        Sso::In(user, output) => {
+            fails().lock().remove(&ip);
+            match users::new_session(s.zones.settings(), user.id, "web", &label_from(&headers), Some(users::WEB_TTL)) {
+                Ok(token) => {
+                    let mut res = logged_in(&user, &token, users::WEB_TTL);
+                    if let Some(o) = output.and_then(|o| HeaderValue::from_str(&format!("Negotiate {}", base64::engine::general_purpose::STANDARD.encode(o))).ok()) {
+                        res.headers_mut().insert(header::WWW_AUTHENTICATE, o);
+                    }
+                    res
+                }
+                Err(e) => ApiError::from(e).into_response(),
+            }
+        }
+        Sso::BadTicket(why) => {
+            tracing::warn!("single sign-on: a ticket wasn't accepted: {why}");
+            failed(ip, 1).await;
+            (StatusCode::UNAUTHORIZED, Json(json!({ "error": "your Kerberos ticket wasn't accepted" }))).into_response()
+        }
+        Sso::Refused(msg) => (StatusCode::FORBIDDEN, Json(json!({ "error": msg, "ipa": true }))).into_response(),
+        Sso::Unavailable(why) => {
+            tracing::warn!("single sign-on: FreeIPA can't be reached: {why}");
+            ApiError(StatusCode::SERVICE_UNAVAILABLE, "FreeIPA can't be reached; log in with your password".into()).into_response()
+        }
+    }
+}
+
+enum Sso {
+    In(User, Option<Vec<u8>>),
+    BadTicket(String),
+    Refused(String),
+    Unavailable(String),
+}
+
+fn sso_admit(settings: &Settings, ipa: &crate::ipa::Ipa, token: &[u8]) -> Sso {
+    let Some(acceptor) = &ipa.acceptor else { return Sso::Unavailable("no acceptor".into()) };
+    let acc = match acceptor.accept(token) {
+        Ok(a) => a,
+        Err(e) => return Sso::BadTicket(format!("{e:#}")),
+    };
+    let (who, realm) = acc.principal.rsplit_once('@').unwrap_or((acc.principal.as_str(), ""));
+    if !realm.eq_ignore_ascii_case(&ipa.cfg.realm) || who.contains('/') {
+        return Sso::BadTicket(format!("{} isn't a person of {}", acc.principal, ipa.cfg.realm));
+    }
+    let Some(uid) = crate::ipa::uid_of(who, &ipa.cfg.realm) else { return Sso::BadTicket(format!("{} can't be a Hearth name", acc.principal)) };
+    let person = match ipa.dir.lookup(&uid) {
+        Ok(Some(p)) => p,
+        Ok(None) => crate::ipa::Person { uid: uid.clone(), groups: vec![], locked: true },
+        Err(e) => return Sso::Unavailable(format!("{e:#}")),
+    };
+    match crate::ipa::admit(settings, &ipa.cfg, &person) {
+        Ok(Ok(u)) => Sso::In(u, acc.output),
+        Ok(Err(r)) => Sso::Refused(r.message(&ipa.cfg)),
+        Err(e) => Sso::Unavailable(format!("{e:#}")),
+    }
+}
+
+fn not_found_msg(msg: &str) -> Response {
+    (StatusCode::NOT_FOUND, Json(json!({ "error": msg }))).into_response()
 }
 
 pub async fn login(State(s): State<AppState>, ConnectInfoOpt(peer): ConnectInfoOpt, headers: HeaderMap, Json(b): Json<LoginBody>) -> Response {
@@ -423,10 +546,37 @@ pub async fn login(State(s): State<AppState>, ConnectInfoOpt(peer): ConnectInfoO
     if b.pin.is_some() && b.password.is_none() && !home_network(peer) {
         return forbidden("the PIN only works on the home network; log in with your password").into_response();
     }
+    // FreeIPA first (plan/freeipa-login.md): a password login with a name that can be a uid
+    let mut ipa_refusal: Option<String> = None;
+    if let (Some(ipa), Some(pw)) = (crate::ipa::get(), b.password.clone())
+        && let Some(uid) = crate::ipa::uid_of(name, &ipa.cfg.realm)
+    {
+        let st = settings.clone();
+        match tokio::task::spawn_blocking(move || ipa_password(&st, &ipa, &uid, &pw)).await {
+            Ok(IpaLogin::In(user)) => {
+                fails().lock().remove(&ip);
+                return match users::new_session(settings, user.id, "web", &label_from(&headers), Some(users::WEB_TTL)) {
+                    Ok(token) => logged_in(&user, &token, users::WEB_TTL),
+                    Err(e) => ApiError::from(e).into_response(),
+                };
+            }
+            Ok(IpaLogin::Refused(msg)) => ipa_refusal = Some(msg),
+            Ok(IpaLogin::Unavailable { linked: true, why }) => {
+                tracing::warn!("FreeIPA can't be reached for a login: {why}");
+                return ApiError(StatusCode::SERVICE_UNAVAILABLE, "FreeIPA can't be reached; try again in a moment".into()).into_response();
+            }
+            Ok(IpaLogin::Unavailable { linked: false, why }) => tracing::warn!("FreeIPA can't be reached; only local accounts now: {why}"),
+            _ => {}
+        }
+    }
     let (n, pw, pin) = (name.to_string(), b.password.clone(), b.pin.clone());
     let settings2 = s.zones.settings().clone();
     let user = tokio::task::spawn_blocking(move || users::check_login(&settings2, &n, pw.as_deref(), pin.as_deref())).await.ok().flatten();
     let Some(user) = user else {
+        if let Some(msg) = ipa_refusal {
+            // the right FreeIPA password, but not let in (group, locked): no slow-down
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": msg, "ipa": true }))).into_response();
+        }
         failed(ip, if b.password.is_some() { 1 } else { 2 }).await;
         let what = if b.password.is_some() { "name or password" } else { "PIN" };
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": format!("wrong {what}") }))).into_response();
@@ -446,6 +596,10 @@ pub async fn logout(State(s): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(t) = cookie_value(&headers, SESSION) {
         users::end_session(s.zones.settings(), &t);
         res.headers_mut().insert(header::SET_COOKIE, set_cookie(SESSION, "", 0));
+        // logging out doesn't log straight back in by single sign-on (the login page offers it)
+        if crate::ipa::get().is_some_and(|i| i.acceptor.is_some()) {
+            res.headers_mut().append(header::SET_COOKIE, set_cookie(SSO_PAUSE, "off", 365 * 24 * 3600));
+        }
     } else {
         res.headers_mut().insert(header::SET_COOKIE, set_cookie(COOKIE, "", 0));
     }
@@ -490,7 +644,7 @@ pub async fn setup(State(s): State<AppState>, Extension(who): Extension<Who>, he
 
 /// Who this is, and what the login page needs: whether there are users, whether guests may
 /// come in from here, and who can switch in with a PIN here.
-pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, ConnectInfoOpt(peer): ConnectInfoOpt) -> ApiResult<Value> {
+pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, ConnectInfoOpt(peer): ConnectInfoOpt, headers: HeaderMap) -> ApiResult<Value> {
     let settings = s.zones.settings();
     let any = users::any(settings);
     let home = home_network(peer);
@@ -513,6 +667,11 @@ pub async fn me(State(s): State<AppState>, Extension(who): Extension<Who>, Conne
         "guests": any && guests_on(settings),
         "guest_here": any && guests_on(settings) && home,
         "pin_users": pin_users,
+        // FreeIPA (plan/freeipa-login.md): logins with the FreeIPA password; single sign-on on,
+        // and paused on this browser by a logout
+        "ipa": any && crate::ipa::get().is_some(),
+        "sso": any && crate::ipa::get().is_some_and(|i| i.acceptor.is_some()),
+        "sso_paused": cookie_value(&headers, SSO_PAUSE).is_some_and(|v| v == "off"),
         // zone limits that apply to this person, per speaker (multi-user phase 7)
         "limits": crate::zonelimits::for_me(settings, &who),
     })))
@@ -582,6 +741,9 @@ fn me_user(who: &Who) -> Result<&User, ApiError> {
 pub async fn me_update(State(s): State<AppState>, Extension(who): Extension<Who>, headers: HeaderMap, Json(b): Json<MeChange>) -> ApiResult<Value> {
     let u = me_user(&who)?.clone();
     let settings = s.zones.settings().clone();
+    if b.password.is_some() && u.ipa.is_some() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "your password is your FreeIPA password; change it in FreeIPA".into()));
+    }
     if b.password.is_some() {
         let (name, cur) = (u.name.clone(), b.current_password.clone().unwrap_or_default());
         let st = settings.clone();
@@ -793,7 +955,9 @@ pub async fn device_delete(State(s): State<AppState>, Extension(who): Extension<
 
 fn access_json(settings: &Settings) -> Value {
     let nets: Vec<String> = cfg().guest_nets.iter().map(|(ip, b)| format!("{ip}/{b}")).collect();
-    json!({ "guests": guests_on(settings), "guest_networks": nets, "access_key": cfg().access_key.is_some() })
+    let ipa = crate::ipa::get()
+        .map(|i| json!({ "server": i.cfg.url.host, "users_group": i.cfg.users_group, "admins_group": i.cfg.admins_group, "realm": i.cfg.realm, "sso": i.acceptor.is_some(), "check": i.can_lookup }));
+    json!({ "guests": guests_on(settings), "guest_networks": nets, "access_key": cfg().access_key.is_some(), "ipa": ipa })
 }
 
 pub async fn access_get(State(s): State<AppState>, Extension(who): Extension<Who>) -> ApiResult<Value> {

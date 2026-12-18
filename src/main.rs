@@ -162,6 +162,8 @@ async fn run() -> Result<()> {
         tracing::info!("access key required for the API and endpoints");
     }
     hearth::auth::init(access_key.as_deref(), cfg.guest_networks.as_deref())?;
+    hearth::ipa::init(&cfg)?;
+    hearth::ipa::spawn_recheck(zones.settings().clone());
     hearth::bridge::set_web(http_port, access_key.is_some());
     hearth::bridge::watch_activity(zones.clone(), events.subscribe());
     hearth::bridge::set_builds_dir(cfg.bridge_builds.clone());

@@ -411,6 +411,7 @@ impl Ctx {
                 created: 0,
                 last_seen: None,
                 avatar: None,
+                ipa: None,
             },
             session: "plugin".into(),
         }

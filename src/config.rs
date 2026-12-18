@@ -190,6 +190,43 @@ pub struct Config {
     /// The `pactl` command used to create and remove the null sinks.
     #[serde(default = "default_pactl")]
     pub spotify_pactl: String,
+    /// FreeIPA (plan/freeipa-login.md): people log in with their FreeIPA password, e.g.
+    /// "ldaps://ipa.home.lan". Unset: only Hearth's own accounts.
+    #[serde(default)]
+    pub ipa_url: Option<String>,
+    /// The directory's base ("dc=home,dc=lan"); from the url's domain when unset.
+    #[serde(default)]
+    pub ipa_base: Option<String>,
+    /// FreeIPA's CA certificate (PEM, e.g. /etc/ipa/ca.crt) for LDAPS; the public roots when unset.
+    #[serde(default)]
+    pub ipa_ca: Option<PathBuf>,
+    /// Members of this FreeIPA group may log in.
+    #[serde(default = "default_ipa_users")]
+    pub ipa_users_group: String,
+    /// Members of this FreeIPA group are admins (and may log in).
+    #[serde(default = "default_ipa_admins")]
+    pub ipa_admins_group: String,
+    /// The Kerberos realm ("HOME.LAN"); the base in capitals when unset.
+    #[serde(default)]
+    pub ipa_realm: Option<String>,
+    /// Keytab of Hearth's service principal (HTTP/<host>): single sign-on in the browser and
+    /// the hourly group check. Read-only for Hearth's user.
+    #[serde(default)]
+    pub ipa_keytab: Option<PathBuf>,
+    /// The keytab's principal Hearth binds to the directory as ("HTTP/hearth.home.lan").
+    #[serde(default)]
+    pub ipa_principal: Option<String>,
+    /// Single sign-on (HTTP Negotiate) when a keytab is set.
+    #[serde(default = "default_true")]
+    pub ipa_sso: bool,
+}
+
+fn default_ipa_users() -> String {
+    "hearth-users".into()
+}
+
+fn default_ipa_admins() -> String {
+    "hearth-admins".into()
 }
 
 fn default_spotify_audio() -> String {
@@ -321,6 +358,15 @@ pub const KEYS: &[&str] = &[
     "spotify_audio",
     "spotify_capture",
     "spotify_pactl",
+    "ipa_url",
+    "ipa_base",
+    "ipa_ca",
+    "ipa_users_group",
+    "ipa_admins_group",
+    "ipa_realm",
+    "ipa_keytab",
+    "ipa_principal",
+    "ipa_sso",
 ];
 
 /// The data folder when there is no config file and no `HEARTH_DATA`.
