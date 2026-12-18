@@ -59,13 +59,18 @@ data class QueueEntry(
  * Connection to a Hearth server: zone state over the WebSocket event stream, commands over REST.
  * All listener callbacks run on the main thread.
  */
-class HearthClient(val baseUrl: String, private val key: String? = null) {
+class HearthClient(
+    val baseUrl: String,
+    private val key: String? = null,
+    /** Routing for the connections: through the tunnel when away (AwayNet.install). */
+    routing: (OkHttpClient.Builder) -> OkHttpClient.Builder = { it },
+) {
     interface Listener {
         fun onZones(zones: Map<String, ZoneState>)
         fun onConnection(connected: Boolean) {}
     }
 
-    private val http = OkHttpClient.Builder()
+    private val http = routing(OkHttpClient.Builder())
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // WebSocket stays open
         .pingInterval(20, TimeUnit.SECONDS)
@@ -229,10 +234,16 @@ class HearthClient(val baseUrl: String, private val key: String? = null) {
     companion object {
         private const val TAG = "HearthClient"
 
-        /** Blocking check that a URL is a Hearth server (GET /api/status). */
-        fun probe(url: String): Boolean = runCatching {
-            val c = OkHttpClient.Builder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
-            c.newCall(Request.Builder().url("$url/api/status").build()).execute().use { it.isSuccessful && it.body?.string()?.contains("library") == true }
-        }.getOrDefault(false)
+        /**
+         * Blocking check that a URL is a Hearth server (GET /api/status): null if not, else the
+         * server's stable id ("" from a server too old to have one).
+         */
+        fun probe(url: String, routing: (OkHttpClient.Builder) -> OkHttpClient.Builder = { it }): String? = runCatching {
+            val c = routing(OkHttpClient.Builder()).connectTimeout(3, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build()
+            c.newCall(Request.Builder().url("$url/api/status").build()).execute().use { r ->
+                val body = r.body?.string()
+                if (r.isSuccessful && body?.contains("library") == true) runCatching { JSONObject(body).optString("id") }.getOrDefault("") else null
+            }
+        }.getOrNull()
     }
 }

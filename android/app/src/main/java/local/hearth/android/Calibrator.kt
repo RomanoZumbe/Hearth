@@ -39,7 +39,8 @@ object Calibrator {
     private fun measure(ctx: Context, outputId: String): JSONObject {
         val server = Prefs.server(ctx) ?: error("no server")
         val key = Prefs.accessKey(ctx)
-        val http = OkHttpClient.Builder().readTimeout(20, TimeUnit.SECONDS).build()
+        val away = AwayNet.get(ctx)
+        val http = away.install(OkHttpClient.Builder()).readTimeout(20, TimeUnit.SECONDS).build()
         fun post(path: String, body: JSONObject): JSONObject {
             val req = Request.Builder().url(server + path)
                 .apply { if (key != null) header("Authorization", "Bearer $key") }
@@ -55,7 +56,8 @@ object Calibrator {
         val host = Uri.parse(server).host ?: error("bad server address")
         val dummy = SyncedPlayer(ctx)
         val clock = EndpointClient(host, Prefs.endpointPort(ctx), "calibration-" + EndpointService.endpointId(ctx),
-            "calibration", key, dummy, playback = false, capture = false, onStatus = {})
+            "calibration", key, dummy, playback = false, capture = false, onStatus = {},
+            sockets = away.socketFactory, resolve = { away.dns.lookup(it).first() })
         clock.start()
         try {
             val t0 = System.currentTimeMillis()

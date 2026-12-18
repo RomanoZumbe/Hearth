@@ -9185,7 +9185,7 @@ const SETTINGS_GROUPS = [
     ["account", "Account", "password pin sessions logged in api tokens notifications"],
     ["appearance", "Appearance", "themes theme editor colours colors fonts icon set icons cards backgrounds now playing display wave bar waveform"],
     ["layout", "Layout", "sidebar phone bottom bar start page player bar now playing zone control zone panel album cards track lists columns"],
-    ["device", "This device", "this browser as a speaker speaker name secure address https phone app server calibration capture notifications up next updates"],
+    ["device", "This device", "this browser as a speaker speaker name secure address https phone app server calibration capture notifications up next updates access from away wireguard vpn"],
   ]],
   ["speakers", "Speakers", [
     ["devices", "Speakers", "devices sound cards shown hidden bridges snapcast buffer sync offset calibration network speakers upnp cast mpd endpoints virtual outputs room correction speaker setup parametric eq bands convolution filter crossover subwoofer level polarity distance test signal"],
@@ -9568,9 +9568,32 @@ function settingsApp() {
       typeof app.mediaInfoAllowed === "function" ? mediaInfoRow(app, call) : null,
       Phone.ok() ? phoneSettingsRows() : null,
       typeof app.calibrate === "function" ? calibrationRows() : null,
+      typeof app.openAway === "function" ? awayRow(app) : null,
       h("div", { class: "device-row" }, h("div", { class: "grow" }, h("div", { style: { fontWeight: 600 } }, "Server"), h("div", { class: "small muted" }, location.origin)),
         h("button", { class: "btn ghost small", onclick: () => app.changeServer() }, "Change server")),
       appVersionRow(app, call)));
+}
+
+/// Settings → This device: access from away (in-app WireGuard). The app reaches the server directly at home and
+/// through its own WireGuard connection elsewhere; its native screen imports the connection and holds the options.
+/// The app pushes route changes through `window.hearthAway`.
+function awayRow(app) {
+  const read = () => { try { return JSON.parse(app.awayStatus()); } catch { return {}; } };
+  const state = h("div", { class: "small muted away-state", role: "status" });
+  const paint = (st) => {
+    st = st || read();
+    const detail = st.configured ? [st.network, st.detail !== st.label ? st.detail : null].filter(Boolean).join(" · ") : "Not set up: away from home, the app can't reach the server.";
+    state.textContent = st.configured ? `${st.label}${detail ? ` · ${detail}` : ""}` : detail;
+  };
+  window.hearthAway = (st) => { if (state.isConnected) paint(st); };
+  paint();
+  return h("div", { class: "device-row away-row" },
+    h("div", { class: "grow" },
+      h("div", { style: { fontWeight: 600 } }, "Access from away"),
+      state,
+      h("div", { class: "small muted", style: { marginTop: "4px", maxWidth: "560px" } },
+        "On mobile data or another Wi-Fi the app reaches Hearth through a WireGuard connection of your router (e.g. the FRITZ!Box), for this app only. Everything keeps working: the web interface, playing on the phone with its read-ahead, downloads.")),
+    h("button", { class: "btn ghost small", onclick: () => app.openAway() }, "Set up…"));
 }
 
 /// Settings → This device: the app's version, and a check for a newer one on the server now (the app also looks

@@ -38,8 +38,9 @@ object PhoneCache {
     /** The cache's size limit in bytes (as opened: a new size applies after the app restarts). */
     fun limitBytes(ctx: Context): Long = Prefs.cacheMb(ctx) * MB
 
+    /** The player, read-ahead, downloads and plays: routed through the tunnel when away (AwayNet). */
     @Synchronized
-    fun http(ctx: Context): OkHttpClient = client ?: OkHttpClient.Builder()
+    fun http(ctx: Context): OkHttpClient = client ?: AwayNet.get(ctx).install(OkHttpClient.Builder())
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)

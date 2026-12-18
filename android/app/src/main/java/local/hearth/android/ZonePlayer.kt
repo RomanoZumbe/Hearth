@@ -35,7 +35,7 @@ class ZonePlayer(private val ctx: Context) : SimpleBasePlayer(Looper.getMainLoop
     private fun connect() {
         client?.stop()
         zones = emptyMap()
-        client = Prefs.server(ctx)?.let { HearthClient(it, Prefs.accessKey(ctx)).also { c -> c.start(this) } }
+        client = Prefs.server(ctx)?.let { HearthClient(it, Prefs.accessKey(ctx), AwayNet.get(ctx)::install).also { c -> c.start(this) } }
         invalidateState()
     }
 

@@ -27,7 +27,7 @@ class HearthWidget : AppWidgetProvider() {
                 try {
                     val server = Prefs.server(ctx)
                     val zone = Prefs.zone(ctx)
-                    if (server != null && zone != null) HearthClient(server, Prefs.accessKey(ctx)).controlBlocking(zone, action)
+                    if (server != null && zone != null) HearthClient(server, Prefs.accessKey(ctx), AwayNet.get(ctx)::install).controlBlocking(zone, action)
                 } finally {
                     pending.finish()
                 }

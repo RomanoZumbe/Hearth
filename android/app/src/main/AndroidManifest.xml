@@ -88,5 +88,10 @@
             android:name=".OfflineActivity"
             android:exported="false"
             android:label="Offline music" />
+        <!-- Access from away: the WireGuard connection (native, works without the server). -->
+        <activity
+            android:name=".AwayActivity"
+            android:exported="false"
+            android:label="Access from away" />
     </application>
 </manifest>

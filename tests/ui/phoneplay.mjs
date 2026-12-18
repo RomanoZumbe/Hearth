@@ -4,7 +4,8 @@
 // An album's page has "Play on phone" (while a room is picked; it then picks the phone) and
 // "Keep offline" (the button follows the download); a playlist's page has both too. The App page
 // chooses how the phone plays, as a speaker zone or with its own player, never both, and has the
-// phone player's and the offline music's settings. A fake Android bridge (HearthApp).
+// phone player's and the offline music's settings, and access from away (WireGuard: the route as
+// the app reports it, the native screen behind "Set up…"). A fake Android bridge (HearthApp).
 import "./lib.mjs";
 
 const calls = [];
@@ -47,7 +48,10 @@ w.HearthApp = {
   offlineRemoveAll: () => calls.push(["offlineRemoveAll"]),
   offlineState: () => JSON.stringify(offline),
   showOffline: () => calls.push(["showOffline"]),
+  awayStatus: () => JSON.stringify(away),
+  openAway: () => calls.push(["openAway"]),
 };
+let away = { configured: false, route: "none", label: "Not set up", detail: null, network: "Wi-Fi", mode: "auto", tunnel_up: false };
 const call = (method, path, body) => nativeFetch(`${BASE}/api${path}`, { method, headers: { "content-type": "application/json", ...authHeaders }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
 const until = async (cond, ms = 5000) => { for (let t = 0; t < ms; t += 50) { if (await cond()) return true; await sleep(50); } return !!(await cond()); };
 const btn = (label, root = w.document) => [...root.querySelectorAll("button")].find((b) => text(b).trim() === label || text(b).trim().startsWith(label));
@@ -151,6 +155,17 @@ await go("#/settings/device"); await sleep(900);
 const toPhone = $(".phone-mode input[value='phone']");
 toPhone.checked = true; toPhone.dispatchEvent(new w.Event("change")); await sleep(300);
 check("back to the own player", calls.some((c) => c[0] === "setPlaybackMode" && c[1] === "phone") && mode === "phone" && !!row());
+
+// access from away (in-app WireGuard)
+const awayRow = () => $(".away-row");
+check("access from away: a row on the App page, not set up yet", !!awayRow() && /Not set up/.test(text($(".away-state"))), text(awayRow()));
+btn("Set up…", awayRow()).click();
+check("…Set up… opens the app's own screen", calls.some((c) => c[0] === "openAway"));
+away = { configured: true, route: "tunnel", label: "Through WireGuard", detail: "Through WireGuard", network: "mobile data", mode: "auto", tunnel_up: true };
+w.hearthAway(away); await sleep(100);
+check("…the app's route change shows at once", /Through WireGuard · mobile data/.test(text($(".away-state"))), text($(".away-state")));
+w.hearthAway({ ...away, route: "direct", label: "Direct", detail: "At home", network: "Wi-Fi" }); await sleep(100);
+check("…and back home: Direct", /^Direct · Wi-Fi · At home/.test(text($(".away-state"))), text($(".away-state")));
 
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));

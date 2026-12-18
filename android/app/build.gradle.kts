@@ -76,8 +76,16 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.5.0")
     implementation("androidx.media3:media3-database:1.5.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // access from away: in-app WireGuard (homenet), the WebView's proxy, QR import without camera permission
+    implementation(project(":homenet"))
+    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Play services bring an old Fragment; activity results need 1.3 or newer
+    implementation("androidx.fragment:fragment:1.8.5")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

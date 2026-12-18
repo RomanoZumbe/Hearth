@@ -88,6 +88,8 @@ class EndpointService : Service() {
             onStatus = { s -> main.post { status = s; Prefs.setEndpointStatus(this, s); refresh() } },
             onCaptureStart = { rate, ch -> main.post { onCaptureStart(rate, ch) } },
             onCaptureStop = { main.post { onCaptureStop() } },
+            sockets = AwayNet.get(this).socketFactory,
+            resolve = { AwayNet.get(this).dns.lookup(it).first() },
         )
         player.offsetNs = { c.offsetNs.get() }
         client = c
