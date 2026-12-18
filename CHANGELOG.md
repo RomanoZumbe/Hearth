@@ -4,6 +4,14 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.19] – 2026-12-18
+
+Haven can hand the sound of a film to a Hearth zone: Haven links itself as an app (approve it in
+Settings → Users and roles → Linked apps), plays the sound on the chosen speakers and keeps the
+picture in step. Such sound never counts as a play and stays out of the history and the activity
+log (`history: false` on `POST /api/zones/{id}/url`); zone states carry `position_at_ms` for the
+sync.
+
 ## [0.9.0-rc.18] – 2026-12-18
 
 People can log in with their FreeIPA account: members of the FreeIPA group `hearth-users` may
