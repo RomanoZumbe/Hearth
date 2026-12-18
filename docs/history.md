@@ -14,6 +14,9 @@ Every play, newest first, grouped by day, with where it played and on which spea
 - A play **counts** by the Last.fm rule: at least 30 seconds, and half the track or four
   minutes. Shorter plays are kept as *skipped*.
 - Radio: one play per song when the station sends titles, otherwise one per listening session.
+- Not recorded: addresses played with `history: false` (the API's
+  [`/api/zones/{id}/url`](api.md#zones-and-playback)), e.g. the sound of a film that Haven
+  plays on a zone.
 - Delete a single play with its ×, or a whole day with **Remove day**.
 - **Record** (top right) pauses and resumes the history. **Keep** sets how long plays are kept
   (forever by default).

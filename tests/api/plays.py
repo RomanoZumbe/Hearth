@@ -2,7 +2,7 @@
 shortened by 10 for the test (a play counts after 3 s and half its length). A library album:
 plays with zone, speakers, codec and quality, counted; a skip; a pause doesn't count as heard;
 two zones at once; a group as one play with both speakers; radio with song titles from the
-stream ("Artist - Title"); pausing the history; deleting one play and a range; a restart keeps
+stream ("Artist - Title"); an address with history: false is not recorded; pausing the history; deleting one play and a range; a restart keeps
 open plays with what was heard."""
 import json, os, time, urllib.error, urllib.request
 
@@ -115,6 +115,27 @@ z1 = next(z for z in get("/api/zones") if z["outputs"][0]["id"] == outs[0]["id"]
 call("POST", f"/api/zones/{z1['id']}/radio", {"uuid": "st-1", "name": "Hearth Test FM", "url": "http://127.0.0.1:18600/stream.mp3"})
 r = wait(lambda: (x := get("/api/plays?kind=radio")) and len(x) >= 2 and x, 15)
 check("radio: a play per song from the stream, artist and title split, the station as album", r and r[0]["artist"] == "Test Artist" and r[0]["title"].startswith("Song ") and r[0]["album"] == "Hearth Test FM" and r[1].get("ended"), r)
+ctl(z1["id"], "stop")
+time.sleep(0.5)
+
+# an address played with history: false (Haven's film sound, plan/haven-audio.md) leaves no
+# play and no activity entry; the same address without the flag is recorded
+z1 = next(z for z in get("/api/zones") if z["outputs"][0]["id"] == outs[0]["id"])
+n = len(get("/api/plays?limit=500"))
+code, _ = call("POST", f"/api/zones/{z1['id']}/url", {"url": "http://127.0.0.1:18600/stream.mp3", "title": "Haven Film", "mode": "replace", "history": False})
+zs = wait(lambda: (z := get(f"/api/zones/{z1['id']}")) and z["state"] == "playing" and z["position_ms"] > 1500 and z)
+check("history: false: the address plays, flagged in the zone state", code == 200 and zs and zs["now_playing"].get("no_history") is True and zs["now_playing"]["title"] == "Haven Film", zs and zs.get("now_playing"))
+now_ms = int(time.time() * 1000)
+check("the zone state says when its position was true", zs and isinstance(zs.get("position_at_ms"), int) and abs(zs["position_at_ms"] - now_ms) < 5000, zs and zs.get("position_at_ms"))
+time.sleep(1)
+ctl(z1["id"], "stop")
+time.sleep(0.8)
+act = call("GET", "/api/activity?limit=50")[1] or {}
+check("history: false: no play recorded", len(get("/api/plays?limit=500")) == n, get("/api/plays?limit=5"))
+check("history: false: no activity entry", not any("Haven Film" in (e.get("text") or "") for e in act.get("entries", [])), act)
+call("POST", f"/api/zones/{z1['id']}/url", {"url": "http://127.0.0.1:18600/stream.mp3", "title": "Plain Address", "mode": "replace"})
+r = wait(lambda: any(e["title"] == "Plain Address" or e["album"] == "Plain Address" for e in get("/api/plays?limit=20")))
+check("without the flag the address is recorded", r, get("/api/plays?limit=5"))
 ctl(z1["id"], "stop")
 time.sleep(0.5)
 

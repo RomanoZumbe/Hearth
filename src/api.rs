@@ -2697,6 +2697,7 @@ fn streaming_item(service: &str, t: crate::services::STrack) -> QueueItem {
         added_by_name: None,
         added_at: None,
         uri: None,
+        no_history: false,
     }
 }
 
@@ -2761,6 +2762,14 @@ struct UrlBody {
     art_url: Option<String>,
     #[serde(default)]
     mode: QueueMode,
+    /// `false`: keep it out of the history (plays) and the activity feed, e.g. the soundtrack of
+    /// a film that Haven plays here while the picture runs on a TV (plan/haven-audio.md).
+    #[serde(default = "yes")]
+    history: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Play (or queue) an audio file or stream by its address, e.g. something Home Assistant's
@@ -2768,6 +2777,7 @@ struct UrlBody {
 async fn zone_url(State(s): State<AppState>, Path(zone): Path<String>, axum::Extension(who): axum::Extension<crate::auth::Who>, Json(b): Json<UrlBody>) -> ApiResult<Value> {
     may_play(&s, &who, &zone, matches!(b.mode, QueueMode::Replace))?;
     let mut item = url_item(&b.url, b.title.as_deref(), b.artist.as_deref(), b.art_url.as_deref()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    item.no_history = !b.history;
     added_by(std::slice::from_mut(&mut item), &who);
     let desc = item.title.clone();
     let replace = matches!(b.mode, QueueMode::Replace);
@@ -2777,7 +2787,9 @@ async fn zone_url(State(s): State<AppState>, Path(zone): Path<String>, axum::Ext
         QueueMode::Append => Cmd::Append(vec![item]),
     };
     s.zones.send(&zone, cmd)?;
-    crate::activity::log(&s, &who, if replace { "play" } else { "add" }, Some(&zone), None, if replace { format!("played {desc}") } else { format!("added {desc}") });
+    if b.history {
+        crate::activity::log(&s, &who, if replace { "play" } else { "add" }, Some(&zone), None, if replace { format!("played {desc}") } else { format!("added {desc}") });
+    }
     Ok(Json(json!({ "queued": 1 })))
 }
 
@@ -2876,6 +2888,7 @@ pub fn url_item(url: &str, title: Option<&str>, artist: Option<&str>, art_url: O
         added_by_name: None,
         added_at: None,
         uri: None,
+        no_history: false,
     })
 }
 
@@ -2974,6 +2987,7 @@ pub fn radio_item(st: &crate::services::radio::Station) -> anyhow::Result<QueueI
         added_by_name: None,
         added_at: None,
         uri: None,
+        no_history: false,
     })
 }
 
@@ -2997,6 +3011,7 @@ pub fn input_item(src: &crate::capture::Source) -> QueueItem {
         added_by_name: None,
         added_at: None,
         uri: None,
+        no_history: false,
     }
 }
 
@@ -3246,6 +3261,7 @@ pub fn spotify_item(t: crate::spotify::webapi::QueueTrack) -> QueueItem {
         added_by_name: None,
         added_at: None,
         uri: Some(t.uri),
+        no_history: false,
     }
 }
 
