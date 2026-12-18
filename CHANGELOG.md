@@ -4,6 +4,16 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.20] – 2026-12-18
+
+The Android app reaches Hearth from away through its own WireGuard connection (Settings → This
+device → Access from away, or the "Can't reach Hearth" page): import a FRITZ!Box (or any
+wg-quick) configuration by QR code, file or paste; the app goes direct at home and through the
+tunnel on mobile data or other Wi-Fi, switches mid-playback without stopping, and keeps
+read-ahead, the cache, offline downloads and kept plays working through it. Only the app's own
+traffic uses the tunnel (no VPN permission); the configuration stays sealed on the phone. Each
+app needs its own connection in the FRITZ!Box (see docs/android.md).
+
 ## [0.9.0-rc.19] – 2026-12-18
 
 Haven can hand the sound of a film to a Hearth zone: Haven links itself as an app (approve it in
