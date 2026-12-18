@@ -4,7 +4,7 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
-## [Unreleased]
+## [0.9.0-rc.18] – 2026-12-18
 
 People can log in with their FreeIPA account: members of the FreeIPA group `hearth-users` may
 log in, members of `hearth-admins` are admins. An account is made at the first login; an
