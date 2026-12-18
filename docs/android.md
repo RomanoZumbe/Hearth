@@ -145,6 +145,11 @@ read-ahead and cache, downloads, the history, even the phone as a speaker (with 
 own in the router: one key pair can only be in use once, so Hearth, another app with the same
 feature (e.g. Haven) and the phone's WireGuard app each get their own entry. Name them so you
 know which is which; removing one doesn't affect the others.
+What a shared connection looks like: whichever app connects last takes the session over, and
+the other one stops getting answers. Hearth may stay *Offline* while Haven is connected, or
+both apps drop out every few minutes when you use them away at the same time. It can seem to
+work while the other app is idle. Fix: create a second connection, then *Remove* the old one
+in *Access from away* and import the new one.
 
 **How it decides:** when the app starts, when the phone changes networks and when a connection
 fails, it asks the server directly (for about 1.5 s) and checks that the answer comes from *your*
