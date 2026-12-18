@@ -33,6 +33,10 @@ in [`android/`](../android/) as a standalone Gradle project.
   [playing on the phone](#playing-on-the-phone-and-offline-music).
 - **Offline music** (*Keep offline* on an album or playlist): downloaded to the phone, played
   without the server. When Hearth can't be reached, the app opens its offline list by itself.
+- **Access from away** (Settings → This device → *Access from away*): on mobile data or
+  another Wi-Fi, the app reaches your Hearth through a WireGuard connection of your router
+  (e.g. the FRITZ!Box), for the app only; at home it connects directly. See
+  [access from away](#access-from-away).
 - **Updates:** once a day the app asks the server whether a newer APK is available (from the
   server's `app_dir`) and offers to install it. Settings → This device → *Check for updates* asks right
   away.
@@ -50,7 +54,8 @@ Put the APK in the server's `app_dir` and the app's update check finds new versi
 
 ### Building it yourself
 
-Build the APK (needs the Android SDK with platform 35 and build-tools 35, and JDK 17; the
+Build the APK (needs the Android SDK with platform 35 and build-tools 35, JDK 17, and for
+the built-in WireGuard Go 1.26 or newer and an Android NDK; the
 Gradle wrapper brings its own Gradle):
 
 ```sh
@@ -114,6 +119,68 @@ Settings → This device:
 Only music from your library plays on the phone (not radio or streaming services). On a server
 with accounts the app gets a token of its own for the person logged in (listed under your
 sessions as *Hearth app on …*), so downloads keep working while the web login is far away.
+
+## Access from away
+
+The app has WireGuard built in, for its own connections only: no VPN for the whole phone (no VPN
+key in the status bar, no VPN permission), and other VPN apps keep working. At home it connects
+directly as always; elsewhere it goes through your router's WireGuard server. Everything works
+the same way through it: the web interface, the media controls, playing on the phone with its
+read-ahead and cache, downloads, the history, even the phone as a speaker (with more delay).
+
+**Set it up** (once per phone):
+
+1. In the FRITZ!Box: **Internet → Permit Access → VPN (WireGuard) → Add connection →
+   Connect a single device** (German interface: *Internet → Freigaben → VPN (WireGuard) →
+   Verbindung hinzufügen → Einzelnes Gerät verbinden*), named e.g. "Hearth phone". The FRITZ!Box
+   shows a QR code and offers the settings file (`wg_config.conf`). If it asks whether all
+   traffic should go through the tunnel, either is fine: Hearth only sends its own connections.
+   Other WireGuard servers work too (a standard `.conf` with one `[Peer]`).
+2. In the app: **Settings → This device → Access from away → Set up…** (also on the *Can't reach
+   Hearth* page and on the first-start page), then **Scan QR code** (Google's scanner opens; Hearth
+   doesn't get the camera permission), **Open a .conf file** or **Paste text**. The screen then
+   shows the server's address and the phone's tunnel address, never the keys.
+
+**Give Hearth its own connection.** Each app with built-in WireGuard needs a connection of its
+own in the router: one key pair can only be in use once, so Hearth, another app with the same
+feature (e.g. Haven) and the phone's WireGuard app each get their own entry. Name them so you
+know which is which; removing one doesn't affect the others.
+
+**How it decides:** when the app starts, when the phone changes networks and when a connection
+fails, it asks the server directly (for about 1.5 s) and checks that the answer comes from *your*
+Hearth (the server's id from `/api/status`, learned when you set up the server). If it does:
+*Direct*. If not (another network, or a different server answers at that address): it starts
+the tunnel and asks through it: *Through WireGuard*. If that fails too: *Offline*, and it tries
+again by itself (after 15 s, then less often). On mobile data the tunnel starts while the direct
+check runs. The state shows under Settings → This device and on the *Access from away* screen.
+
+**Switching paths:** when you leave home or come back while the phone plays, the player picks up
+at its position on the other path, read-ahead goes on where it stopped, downloads that stopped
+resume and plays kept while offline are sent. When the server can't be reached at all, the app
+opens the offline music as before.
+
+**Options** on the *Access from away* screen:
+
+- *Use WireGuard*: **Automatic** (direct at home, through WireGuard otherwise), **Always** (also
+  at home, for trying it out) or **Off** (direct only).
+- *Disconnect after* 2, 5, 10 or 30 minutes unused (5 by default): saves battery; the next
+  request connects again within a second or two.
+- *DNS through WireGuard*: only needed when the server's address is a name; empty uses the DNS
+  server from the configuration, or enter e.g. your Pi-hole's address.
+- *Download only on Wi-Fi* keeps judging the phone's real network: mobile data stays mobile data
+  through WireGuard.
+
+**Security:** the keys are encrypted with a key in the phone's keystore, stored where backups
+don't reach, never logged and never sent to the server. Hearth's connections enter the tunnel
+through a local door with a password that changes with every tunnel; the web interface's door
+(the WebView can't use a password) only lets connections to the Hearth server's web port
+through, nothing else at home. *Remove* deletes the keys; delete the connection in the router too.
+
+**Limits:** the app plays the original files also when away (no lower quality to choose:
+Hearth doesn't transcode for the phone); the tunnel's speed is your home upload. Installing an
+update from the server's update offer opens the browser, which doesn't use the app's tunnel: do
+that at home. The QR scanner needs Google Play services; without them use the file or paste the
+text. The app gets about 7 MB bigger (WireGuard for arm64 and x86_64).
 
 ## Limits
 

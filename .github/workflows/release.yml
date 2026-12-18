@@ -229,6 +229,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # the in-app WireGuard (android/homenet) is Go, bound with gomobile; the runner's
+      # Android SDK brings the NDK
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: android/homenet/go/go.mod
+          cache-dependency-path: android/homenet/go/go.sum
       - name: Release key (from the repository secrets)
         if: env.HAS_KEY == 'true'
         env:
