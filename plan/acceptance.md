@@ -238,6 +238,7 @@ routes in `src/api.rs` (plus the `routes()` of `plugins.rs`, `setup.rs`, `serial
 | Permission table: every route × role | users (tables), permissions plan | `permissions`, `permissionsgui`, `permmatrix` | passed after fix | M5 | aafd194 (media); permmatrix: 1665 requests + nobody |
 | Settings tabs by role | settings#who-may-change-what | `e2ecrawl`, `pluginstabsgui` | passed | | |
 | Access settings (guests on/off) | `/api/settings/access` | `users` | passed | | |
+| FreeIPA login (groups, linking by name, refusals), single sign-on (HTTP Negotiate) | users#freeipa, `/api/login`, `/api/login/sso` | `ipa`, `ipagui`, unit `ipa::` (in-process LDAPS directory), `real_kerberos_bind` (by hand, real FreeIPA) | passed | | a browser's real ticket not tried yet (keytab comes with the deployment) |
 
 ## 17. Party, sessions, activity, change log
 

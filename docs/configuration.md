@@ -176,6 +176,14 @@ Spotify image yourself ([install](install.md#spotify-devices)).
 |---|---|---|
 | `access_key` | – | A shared key for the web app, the API and devices. Browsers ask once and keep a cookie; bridges and other endpoints use `--key` or `HEARTH_KEY`. Without accounts this keeps strangers out. With accounts, the key only serves devices. |
 | `guest_networks` | private ranges and this machine | Networks guests, the PIN login and devices without a token may come from, e.g. `["192.168.178.0/24", "127.0.0.0/8"]`. See [users](users.md). |
+| `ipa_url` | – | FreeIPA: people log in with their FreeIPA password, e.g. `"ldaps://ipa.home.lan"`. See [users](users.md#freeipa). |
+| `ipa_ca` | public roots | FreeIPA's CA certificate (PEM) for LDAPS, e.g. `"/etc/ipa/ca.crt"`. |
+| `ipa_base` | from `ipa_url` | The directory's base, e.g. `"dc=home,dc=lan"`. |
+| `ipa_users_group`, `ipa_admins_group` | `hearth-users`, `hearth-admins` | FreeIPA groups: who may log in, who is an admin. |
+| `ipa_realm` | the base in capitals | The Kerberos realm (`HOME.LAN`). |
+| `ipa_keytab` | – | Keytab of Hearth's service principal: single sign-on in the browser and the hourly group check. |
+| `ipa_principal` | `HTTP/hearth.<domain>` | The keytab's principal, e.g. `"HTTP/hearth.home.lan"`. |
+| `ipa_sso` | `true` | Single sign-on when a keytab is set. |
 
 ## Environment variables
 

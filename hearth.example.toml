@@ -20,6 +20,13 @@ name = "Hearth"
 # Guests (listeners who haven't logged in), the PIN, and endpoints without a token are allowed
 # from these networks (default: the private ranges and this machine).
 # guest_networks = ["192.168.178.0/24", "127.0.0.0/8"]
+# FreeIPA (docs/users.md#freeipa): people log in with their FreeIPA password; members of
+# hearth-users may, members of hearth-admins are admins. With a keytab of HTTP/<this host>,
+# browsers on computers of the domain log in by themselves (single sign-on).
+# ipa_url = "ldaps://ipa.home.lan"
+# ipa_ca = "/etc/ipa/ca.crt"
+# ipa_keytab = "/etc/hearth/http.keytab"
+# ipa_principal = "HTTP/hearth.home.lan"
 # hearth-bridge, Android and browser endpoint connections (0 disables). Discovery answers on UDP 9332.
 endpoint_port = 9331
 # The "Balanced" buffer of each speaker kind; each speaker can choose Fast, Stable, Auto or a

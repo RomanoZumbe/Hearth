@@ -4,6 +4,18 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [Unreleased]
+
+People can log in with their FreeIPA account: members of the FreeIPA group `hearth-users` may
+log in, members of `hearth-admins` are admins. An account is made at the first login; an
+existing account with the same name is linked and keeps its history, playlists and settings.
+Hearth keeps no password for them. On computers of the domain, the browser logs in by itself
+with the Kerberos ticket (single sign-on); the login form stays for phones and other computers.
+Local accounts keep working, also while FreeIPA can't be reached.
+
+### People
+- FreeIPA login (LDAPS, groups hearth-users/hearth-admins, accounts linked by name) and single sign-on with Kerberos (HTTP Negotiate)
+
 ## [0.9.0-rc.17] – 2026-12-17
 
 Stopping a tab in Hearth no longer starts the song that played in the zone before: the zone

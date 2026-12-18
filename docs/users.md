@@ -81,6 +81,81 @@ Your picture (or initials on your colour), your colour, your password, your PIN,
 you're logged in** (with *Log out* per device), **API tokens** for scripts (e.g. Home
 Assistant), and whether Hearth tells you **when your song is up next**.
 
+## FreeIPA
+
+If your household has a [FreeIPA](https://www.freeipa.org) domain, people can log in to Hearth with
+their FreeIPA name and password, and browsers on computers of the domain log in by themselves
+(single sign-on).
+
+- **Who may log in:** members of the FreeIPA group `hearth-users`. Members of `hearth-admins`
+  are admins (and may log in too). The names are settings.
+- **Accounts are made at the first login**, linked to the FreeIPA user. Someone who already
+  has a Hearth account with the same name keeps it: it is linked instead, with its history,
+  playlists, favourites and settings.
+- **Passwords stay in FreeIPA:** Hearth keeps none for linked people and has no password
+  change for them (Settings → Account says so). Their PIN for quick switching stays Hearth's.
+- **The groups count at every login:** joining `hearth-admins` makes an admin, leaving it makes
+  an admin a user (other roles stay as set in Hearth). Someone who leaves both groups, or is
+  locked in FreeIPA, is refused; their account is disabled and their logins end. A login that
+  passes again enables it. With a keytab (below) Hearth also checks everyone linked every hour.
+- **Local accounts stay:** people who aren't in FreeIPA log in as before, also while FreeIPA
+  can't be reached. Keep one local admin for that case. Hearth never demotes or disables its
+  last admin because of FreeIPA.
+- Settings → Users and roles shows FreeIPA's settings and marks linked people **FreeIPA**.
+
+### Setting it up
+
+```toml
+ipa_url = "ldaps://ipa.home.lan"
+ipa_ca = "/etc/ipa/ca.crt"                  # FreeIPA's CA
+# ipa_base = "dc=home,dc=lan"               # from the url when unset
+# ipa_users_group = "hearth-users"
+# ipa_admins_group = "hearth-admins"
+```
+
+Create the two groups in FreeIPA and add people. Hearth binds to the directory as the person
+logging in; it needs no account or password of its own for that.
+
+### Single sign-on
+
+On a computer that is joined to the domain, with a Kerberos ticket (you logged in to the
+computer with your FreeIPA account), the browser logs you in to Hearth without the login form.
+Phones, other computers and browsers that aren't set up get the form, now with **Log in with
+this computer's account**. Logging out pauses single sign-on in that browser, so you can log in
+as someone else; the button logs you in again.
+
+What it needs:
+
+1. **A service principal and its keytab** for the name you open Hearth at, e.g.
+   `HTTP/hearth.home.lan`:
+   ```sh
+   ipa host-add hearth.home.lan --force        # a DNS A record for it, not a CNAME
+   ipa service-add HTTP/hearth.home.lan
+   ipa-getkeytab -s ipa.home.lan -p HTTP/hearth.home.lan -k /etc/hearth/http.keytab
+   ```
+   Hearth reads the keytab (make it readable for Hearth's user only):
+   ```toml
+   ipa_keytab = "/etc/hearth/http.keytab"
+   ipa_principal = "HTTP/hearth.home.lan"
+   ```
+   With the keytab Hearth also reads people's groups for single sign-on and the hourly check
+   (FreeIPA doesn't show group memberships to anonymous binds). `ipa_sso = false` keeps the
+   keytab for the check only.
+2. **The Kerberos library:** `libgssapi_krb5.so.2` (Debian `libgssapi-krb5-2`; in Hearth's
+   Docker image). Linux only.
+3. **The browser must be allowed to use Kerberos for Hearth's name:**
+   - Chromium, Chrome, Vivaldi, Edge: the policy `AuthServerAllowlist`, e.g. `*.home.lan` (on
+     Linux a JSON file in `/etc/chromium/policies/managed/`, `/etc/opt/chrome/policies/managed/`
+     or `/etc/vivaldi/policies/managed/`: `{"AuthServerAllowlist": "*.home.lan"}`), or start it
+     with `--auth-server-allowlist="*.home.lan"`. Delegating tickets isn't needed.
+   - Firefox: `about:config` → `network.negotiate-auth.trusted-uris` = `.home.lan`.
+4. **Open Hearth at that name** (`https://hearth.home.lan`). The browser asks for a ticket of
+   `HTTP/<the name in the address bar>`; if that name is a CNAME, Chromium asks for the target's
+   name instead, so give it an A record.
+
+If it doesn't work, the server's log says why ("single sign-on: a ticket wasn't accepted: …"),
+and `klist` on the computer shows whether there is a ticket for `HTTP/hearth.home.lan`.
+
 ## Devices
 
 - **Bridges, Pi screens and phones as speakers** connect without an account from the home

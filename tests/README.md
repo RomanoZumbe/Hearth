@@ -54,6 +54,11 @@ HEARTH_SKIP_BUILD=1 HEARTH_SKIP_UNIT=1 …  # use the binaries in target/release
   listener, guest, device and nobody and compares with the permission table; `upgrade` sets up a
   database with the previous release (its archive is downloaded once from GitHub and checked
   against SHA256SUMS, or `HEARTH_PREV_ARCHIVE`) and opens it with this server.
+- **FreeIPA** (`ipa`, `ipagui`): a fake directory (`fakes/fake_ldap.py`, plain LDAP) and
+  Hearth's fake Kerberos, switched on by a keytab file starting with `HEARTH-FAKE-KEYTAB` together
+  with `HEARTH_IPA_FAKE_GSS=1`. LDAPS and the BER code are covered by the unit tests (an
+  in-process directory with a generated CA). Hearth's real Kerberos bind against a real FreeIPA
+  is an ignored unit test run by hand (`real_kerberos_bind`, see `src/ipa/gss.rs`).
 - **Outside `run.sh`:** `tools/check_api_docs.py` and `tools/check_config_docs.py` (in CI's
   Checks job), `tools/check_release.sh` (a published release from the outside), `tools/soak.sh`
   (hours of busy playback watched for leaks; not in CI).

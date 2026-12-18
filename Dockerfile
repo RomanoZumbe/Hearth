@@ -85,9 +85,10 @@ ENTRYPOINT ["/usr/local/bin/bridge-entrypoint.sh"]
 
 # ---------- the server (default) ----------
 FROM runtime AS server
-# AcoustID fingerprints, CD ripping (cd-info, cd-paranoia), ejecting
+# AcoustID fingerprints, CD ripping (cd-info, cd-paranoia), ejecting; Kerberos for FreeIPA's
+# single sign-on (loaded only when a keytab is configured)
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libchromaprint-tools libcdio-utils cd-paranoia eject \
+ && apt-get install -y --no-install-recommends libchromaprint-tools libcdio-utils cd-paranoia eject libgssapi-krb5-2 \
  && rm -rf /var/lib/apt/lists/* \
  && usermod -aG cdrom hearth
 WORKDIR /opt/hearth

@@ -26,8 +26,9 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | PUT | `/api/setup/name` | `{name}`: the server's name |
 | GET / PUT / DELETE | `/api/library/folders` | music folders (PUT/DELETE `{path}`: add or remove one kept in the database) |
 | GET | `/api/library/browse` | `?path=`: the folder browser (within `HEARTH_BROWSE_ROOTS`) |
-| POST | `/api/login`, `/api/logout` | `{name, password}` or `{pin}` (home network) or `{key}`; sets the session cookie |
-| GET / PATCH | `/api/me` | who you are and what you may do (`can`); PATCH changes your colour, password, PIN, up-next switch |
+| POST | `/api/login`, `/api/logout` | `{name, password}` or `{pin}` (home network) or `{key}`; sets the session cookie. With FreeIPA the password is checked there first ([users](users.md#freeipa)); 403 with `ipa: true` when FreeIPA refuses (groups, locked), 503 when a linked person's FreeIPA can't be reached. Logging out pauses single sign-on in that browser (cookie `hearth_sso`) |
+| GET | `/api/login/sso` | single sign-on: without `Authorization: Negotiate <ticket>` 401 with `WWW-Authenticate: Negotiate`; with a Kerberos ticket logs its person in (session cookie, mutual-authentication token in `WWW-Authenticate`); 404 when not set up |
+| GET / PATCH | `/api/me` | who you are and what you may do (`can`), `ipa` / `sso` / `sso_paused` (FreeIPA logins, single sign-on, paused here); PATCH changes your colour, password (not for FreeIPA people), PIN, up-next switch |
 | GET | `/api/me/sessions` · DELETE `/api/me/sessions/{id}` | where you're logged in; log one out |
 | POST | `/api/me/tokens` | `{label}`: a new API token (shown once) |
 | POST | `/api/me/device` | `{label}`: a device token for this app (the Android app) |
@@ -38,7 +39,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | GET / DELETE | `/api/users/{id}/sessions` | someone's logins; end them all |
 | GET / POST | `/api/devices` | device tokens (admins); POST `{label}` |
 | DELETE | `/api/devices/{id}` | revoke a device token |
-| GET / PUT | `/api/settings/access` | `{guests}`: guests may listen without logging in |
+| GET / PUT | `/api/settings/access` | `{guests}`: guests may listen without logging in; GET also `ipa` (FreeIPA server, groups, realm, `sso`, hourly `check`) |
 | GET / PUT | `/api/permissions` | the ability matrix for users and listeners (admins) |
 | GET | `/api/people` | everyone with an account, for pictures and names |
 | GET / PUT | `/api/updates` | the update notice: newest release, steps for this install, bridge builds; PUT `{enabled}` (admins) |

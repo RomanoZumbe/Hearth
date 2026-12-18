@@ -1,6 +1,16 @@
 # Plan: logging in with FreeIPA, and single sign-on in the browser
 
-Status: planned (2026-12-18).
+Status: phases 1–4 built (2026-12-18), not deployed. Tested: unit tests (in-process LDAPS
+directory, fake Kerberos), suites `ipa` and `ipagui`, and Hearth's Kerberos bind (SASL GSSAPI
+through the real `libgssapi_krb5`) against the real FreeIPA with a person's ticket (read only;
+`real_kerberos_bind`, by hand). Not yet tried for real: accepting a browser's ticket (needs the
+keytab, made by homelab-ansible at deployment).
+
+**How it turned out:**
+- The hourly check runs only with a keytab; without one, FreeIPA's changes count at the next
+  login.
+- `/api/me` has `ipa`, `sso`, `sso_paused`; `/api/settings/access` has `ipa`.
+- A refused login with the right FreeIPA password isn't counted as a wrong attempt.
 
 ## Context
 You run a FreeIPA domain (realm `HOME.LAN`, server `ipa.home.lan`). The Assistant already logs
