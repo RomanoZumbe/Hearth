@@ -53,8 +53,10 @@ class HomeNetTest {
             rebinds++
         }
         override fun lastHandshake() = 1L
-        override fun rxBytes() = 10L
-        override fun txBytes() = 20L
+        var rx = 10L
+        var tx = 20L
+        override fun rxBytes() = rx
+        override fun txBytes() = tx
         override fun idleMillis() = idle
         override fun close() {
             closed = true
@@ -232,6 +234,32 @@ class HomeNetTest {
         s.net.evaluate("test")
         assertNull(s.net.router.proxyFor(InetAddress.getByName("192.168.43.72")))
         assertNull(s.net.router.lookup("server.fritz.box"))
+    }
+
+    @Test
+    fun stalledTunnelIsRecheckedAndGoesOffline() = runTest {
+        val s = Setup(this, direct = ProbeResult.UNREACHABLE)
+        s.net.setConfig(conf)
+        s.net.start()
+        runCurrent()
+        advanceTimeBy(100)
+        assertEquals(Route.TUNNEL, s.net.status.value.route)
+        val h = s.engine.handles.single()
+        // healthy: answers come back
+        repeat(6) { h.tx += 500; h.rx += 800; advanceTimeBy(5_000) }
+        // idle, nothing sent: no stall however long
+        advanceTimeBy(60_000)
+        // a slow answer (15 s) is no stall
+        h.tx += 300; advanceTimeBy(15_000); h.rx += 2_000; advanceTimeBy(10_000)
+        assertEquals(Route.TUNNEL, s.net.status.value.route)
+        assertEquals(listOf("direct", "tunnel"), s.probes)
+        // the peer is gone: a request goes in, nothing comes back, the tunnel probe fails
+        s.tunnel = ProbeResult.UNREACHABLE
+        h.tx += 148
+        advanceTimeBy(26_000)
+        assertEquals(Route.OFFLINE, s.net.status.value.route)
+        assertTrue(h.closed)
+        s.net.stop()
     }
 
     @Test

@@ -27,6 +27,9 @@ interface HomeRouter {
 
     /** A connection to [address] failed (direct or through the tunnel): re-check the route. */
     fun connectFailed(address: InetAddress) {}
+
+    /** [socket] is connected to [address], through the tunnel ([proxied]) or directly. */
+    fun connected(address: InetAddress, socket: Socket, proxied: Boolean) {}
 }
 
 /** OkHttp [Dns]: home names through the tunnel when it is in use, everything else as usual. */
@@ -80,6 +83,7 @@ internal class RoutedSocket(private val router: HomeRouter) : Socket() {
                 super.connect(InetSocketAddress(LOOPBACK, proxy.port), timeout)
                 Socks5.connect(this, proxy, ep, timeout)
             }
+            if (ip != null) router.connected(ip, this, proxy != null)
         } catch (e: IOException) {
             if (ip != null) router.connectFailed(ip)
             runCatching { close() }

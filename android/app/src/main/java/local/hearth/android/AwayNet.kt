@@ -256,7 +256,7 @@ class AwayNet private constructor(ctx: Context) {
             .put("configured", net.configured)
             .put("route", if (!net.configured) "none" else st.route.name.lowercase())
             .put("label", label(st, net.configured))
-            .put("detail", st.detail ?: JSONObject.NULL)
+            .put("detail", st.detail?.takeIf { net.configured } ?: JSONObject.NULL)
             .put("network", networkLabel(st.network))
             .put("mode", st.mode.name.lowercase())
             .put("tunnel_up", st.tunnelUp)

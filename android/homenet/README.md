@@ -4,7 +4,10 @@ Module `:homenet`. Lets an app reach its home server from anywhere through the e
 server (e.g. the FRITZ!Box) without Android's VpnService. Copied from Haven's phone app (same
 author), app-neutral; Hearth uses it for "Access from away" (`app/.../AwayNet.kt`, see
 [`docs/android.md`](../../docs/android.md#access-from-away)). Differences to Haven's copy: OkHttp 4,
-English messages, `isHomeAddress` and `ensureTunnel` public.
+English messages, `isHomeAddress` and `ensureTunnel` public; when the route leaves DIRECT, open
+direct connections to home addresses are closed (`HomeRouter.connected`), so transfers retry on
+the new route at once instead of after their read timeout; a tunnel that gets no answer for 20 s
+after sending is re-checked (stall check).
 
 - `go/`: [wireguard-go](https://git.zx2c4.com/wireguard-go) on the gVisor userspace network stack
   (`golang.zx2c4.com/wireguard/tun/netstack`), bound with gomobile (`build-go.sh`, Gradle task

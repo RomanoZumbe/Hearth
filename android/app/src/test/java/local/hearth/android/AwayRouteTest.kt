@@ -122,6 +122,9 @@ class AwayRouteTest {
 
         @Volatile var target = 0
 
+        /** The path hangs (Wi-Fi still there, home unreachable): open connections stall, nothing is closed. */
+        @Volatile var frozen = false
+
         @Volatile var up = true
             set(v) {
                 field = v
@@ -137,13 +140,32 @@ class AwayRouteTest {
                     if (u == null) { c.close(); continue }
                     open += c
                     open += u
-                    thread(isDaemon = true) { runCatching { c.getInputStream().copyTo(u.getOutputStream()) }; runCatching { u.close() } }
-                    thread(isDaemon = true) { runCatching { u.getInputStream().copyTo(c.getOutputStream()) }; runCatching { c.close() } }
+                    thread(isDaemon = true) { runCatching { pipe(c, u) }; runCatching { u.close() } }
+                    thread(isDaemon = true) { runCatching { pipe(u, c) }; runCatching { c.close() } }
                 }
             }
         }
 
+        private fun pipe(from: Socket, to: Socket) {
+            val buf = ByteArray(16 * 1024)
+            val inp = from.getInputStream()
+            val out = to.getOutputStream()
+            while (true) {
+                val n = inp.read(buf)
+                if (n < 0) break
+                while (frozen) Thread.sleep(50)
+                out.write(buf, 0, n)
+            }
+        }
+
+        /** The home path hangs: open connections stall, new ones are refused (never comes back). */
+        fun hang() {
+            frozen = true
+            ss.close()
+        }
+
         fun close() {
+            frozen = false
             up = false
             ss.close()
         }
@@ -320,6 +342,29 @@ class AwayRouteTest {
         assertEquals(Route.TUNNEL, net.status.value.route)
         assertTrue(proxied.get() > 0)
         assertTrue("direct, then through WireGuard: $routes", routes.indexOf(Route.DIRECT) < routes.indexOf(Route.TUNNEL))
+    }
+
+    @Test
+    fun aHangingHomePathIsCutWhenTheRouteChanges() {
+        throttle = true
+        net.start()
+        assertEquals(Route.DIRECT, waitRoute(Route.DIRECT))
+        // the app's client reads with a long timeout (PhoneCache: 30 s); the route change must not wait for it
+        val http = net.install(OkHttpClient.Builder()).connectTimeout(3, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        var hung = false
+        val t0 = System.currentTimeMillis()
+        val got = download(http) { n ->
+            if (!hung && n > 256 * 1024) {
+                hung = true
+                wifi.hang()
+                // something else of the app connects meanwhile (the page, the event stream) and fails
+                thread { runCatching { http.newCall(Request.Builder().url("$serverUrl/api/status").build()).execute().close() } }
+            }
+        }
+        val secs = (System.currentTimeMillis() - t0) / 1000
+        assertArrayEquals(track, got)
+        assertEquals(Route.TUNNEL, net.status.value.route)
+        assertTrue("resumed through the tunnel within seconds, not after the read timeout ($secs s)", secs < 20)
     }
 
     @Test

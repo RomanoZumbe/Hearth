@@ -110,6 +110,9 @@ class HomeNet(
     private var serverHosts: Set<String> = emptySet()
     private val tunnelIps = ConcurrentHashMap.newKeySet<InetAddress>()
 
+    /** Open direct connections to home destinations: cut when the route leaves DIRECT. */
+    private val directHome: MutableSet<java.net.Socket> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
+
     /** All clients from [install] share this pool: it is emptied when the route changes. */
     val connectionPool = ConnectionPool()
 
@@ -135,6 +138,7 @@ class HomeNet(
                 }
             }
             launch { idleLoop() }
+            launch { stallLoop() }
             var backoff = 0
             for (reason in triggers) {
                 val route = evaluate(reason)
@@ -265,6 +269,10 @@ class HomeNet(
             log("Route: $route")
             // Pooled connections belong to the old route.
             connectionPool.evictAll()
+            // Direct transfers that are still open (a download, the player, an event stream) may
+            // hang on a path that is gone until their read timeout: cut them, so they retry on the
+            // new route at once. (Tunnel connections end with the tunnel when going direct.)
+            if (route != Route.DIRECT) cutDirect()
         }
         return route
     }
@@ -298,10 +306,54 @@ class HomeNet(
         _status.update { it.copy(tunnelUp = false) }
     }
 
+    private fun cutDirect() {
+        val open = synchronized(directHome) { directHome.toList().also { directHome.clear() } }
+        if (open.isNotEmpty()) log("closing ${open.size} direct connection(s) of the old route")
+        open.forEach { runCatching { it.close() } }
+    }
+
     private suspend fun refreshEndpoint(h: TunnelHandle) {
         val cfg = config ?: return
         resolveEndpoint(cfg.endpointHost, cfg.endpointPort)?.let(h::setEndpoint)
         h.rebind()
+    }
+
+    /**
+     * A dead tunnel (the router restarted, its uplink is gone) doesn't fail connections, it lets
+     * them wait: requests go into the tunnel and nothing comes back. When something was sent
+     * after the last answer and no answer came for [STALL_MS], re-check now (the probe through
+     * the tunnel decides) instead of waiting for every connection's read timeout. The counters
+     * are the app's payload through the proxy (no keepalives or handshakes); a probe that gets
+     * through counts as an answer.
+     */
+    private suspend fun stallLoop() {
+        var lastRx = -1L
+        var txAtAnswer = -1L
+        var quietMs = 0L
+        while (true) {
+            delay(STALL_CHECK_MS)
+            val h = handle
+            if (h == null || _status.value.route != Route.TUNNEL) {
+                lastRx = -1
+                quietMs = 0
+                continue
+            }
+            val rx = h.rxBytes()
+            val tx = h.txBytes()
+            if (rx != lastRx) {
+                lastRx = rx
+                txAtAnswer = tx
+                quietMs = 0
+            } else if (tx > txAtAnswer) {
+                quietMs += STALL_CHECK_MS
+            }
+            if (quietMs >= STALL_MS) {
+                quietMs = 0
+                txAtAnswer = tx
+                log("tunnel stalled: no answer for ${STALL_MS / 1000} s")
+                recheck("tunnel stalled")
+            }
+        }
     }
 
     private suspend fun idleLoop() {
@@ -363,6 +415,10 @@ class HomeNet(
             return tunnelLookup(host)
         }
 
+        override fun connected(address: InetAddress, socket: java.net.Socket, proxied: Boolean) {
+            if (!proxied && isHomeAddress(address)) synchronized(directHome) { directHome.add(socket) }
+        }
+
         override fun connectFailed(address: InetAddress) {
             if (!isHomeAddress(address) || _status.value.route == Route.CHECKING) return
             val now = System.currentTimeMillis()
@@ -409,6 +465,8 @@ class HomeNet(
     companion object {
         private const val DECISION_WAIT_MS = 12_000L
         private const val FAILURE_DEBOUNCE_MS = 5_000L
+        private const val STALL_CHECK_MS = 5_000L
+        private const val STALL_MS = 20_000L
 
         /** Common names of home networks resolved through the tunnel's DNS. */
         val HOME_SUFFIXES = listOf("fritz.box", "home.arpa", "lan", "internal", "home")
