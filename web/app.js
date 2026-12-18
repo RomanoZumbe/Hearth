@@ -651,9 +651,32 @@ async function refreshMe() {
     return true;
   } catch { return false; }
 }
+/// Single sign-on (FreeIPA, plan/freeipa-login.md): asks the server to log this browser in with
+/// its Kerberos ticket. A browser allowed to use Kerberos for this host answers the server's
+/// "Negotiate" by itself; others get the 401. Returns true when logged in, else the reason.
+async function trySso() {
+  const r = await fetch("/api/login/sso", { credentials: "same-origin" }).catch(() => null);
+  if (r?.ok) return true;
+  let msg = "";
+  try { msg = (await r.json()).error || ""; } catch { /* not JSON */ }
+  return { status: r?.status || 0, error: msg };
+}
+/// Tried once per tab when nobody (or a guest) is logged in, unless a logout paused it here.
+async function autoSso() {
+  if (ME.mode !== "users" || !ME.sso || ME.sso_paused || KIOSK || window.HearthApp) return false;
+  if (ME.who && ME.who.kind !== "guest") return false;
+  try { if (sessionStorage.getItem("hearth.sso.tried")) return false; sessionStorage.setItem("hearth.sso.tried", "1"); } catch { /* no storage */ }
+  return (await trySso()) === true;
+}
 async function loadMe() {
   if (!(await refreshMe())) return;
-  if (ME.mode === "users" && !ME.who) showLogin();
+  if (await autoSso()) return afterLogin();
+  if (ME.mode === "users" && !ME.who) {
+    // a login page shown before /api/me answered: again, with the single sign-on button
+    const early = document.querySelector(".login-screen");
+    if (early && ME.sso && !early.querySelector('[data-action="sso"]')) early.remove();
+    showLogin();
+  }
   // this device follows whoever is logged in: their zone and appearance profile
   if (meUser() && !KIOSK && ME.prefs) {
     if (ME.prefs.zone && S.zoneId !== PHONE_ZONE && (ME.prefs.zone !== S.zoneId || store.get("hearth.zone") !== ME.prefs.zone) && (!S.zones.size || S.zones.has(ME.prefs.zone))) { S.zoneId = ME.prefs.zone; store.set("hearth.zone", ME.prefs.zone); }
@@ -745,11 +768,21 @@ function showUserLogin({ message = "", closable = false, pin = false } = {}) {
     (mode === "pin" ? pinIn : pw).select();
   };
   const close = () => screen.remove();
+  // FreeIPA single sign-on: this computer's Kerberos login (after a logout, or when it didn't work by itself)
+  const ssoBtn = ME.sso && !closable ? h("button", { type: "button", class: "btn ghost", "data-action": "sso", onclick: async () => {
+    err.textContent = "";
+    ssoBtn.disabled = true;
+    const r = await trySso();
+    ssoBtn.disabled = false;
+    if (r === true) return afterLogin();
+    const m = r.error && r.status !== 401 ? r.error : "This computer didn't log you in: it has no Kerberos ticket, or this browser isn't set up for single sign-on";
+    err.textContent = m.charAt(0).toUpperCase() + m.slice(1) + (m.endsWith(".") ? "" : ".");
+  } }, "Log in with this computer's account") : null;
   const form = h("form", { class: "login-card", onsubmit: submit },
     h("svg", { class: "login-flame" }, h("use", { href: "#i-flame" })),
     h("h1", {}, "Hearth"),
-    h("p", { class: "muted" }, closable && meUser() ? "Switch to someone else." : "Log in to Hearth."),
-    seg, body, err, submitBtn,
+    h("p", { class: "muted" }, closable && meUser() ? "Switch to someone else." : ME.ipa ? "Log in with your FreeIPA name and password." : "Log in to Hearth."),
+    seg, body, err, submitBtn, ssoBtn,
     ME.guest_here && !meUser() ? h("button", { type: "button", class: "btn ghost", "data-action": "guest", onclick: close }, "Continue as guest") : null);
   const screen = h("div", { class: "login-screen" }, form,
     closable ? h("button", { type: "button", class: "icon-btn login-close", title: "Close", "aria-label": "Close", onclick: close }, icon("x")) : null);
@@ -832,6 +865,7 @@ function settingsUsers() {
   const devToken = h("div");
   const guests = h("input", { type: "checkbox", "aria-label": "Guests can listen" });
   const nets = h("div", { class: "small muted" });
+  const ipaInfo = h("div", { class: "settings-group ipa-info", hidden: true });
   let all = [];
   const me = meUser();
   const load = async () => {
@@ -839,6 +873,12 @@ function settingsUsers() {
     all = list;
     guests.checked = acc.guests;
     nets.textContent = `Home network: ${acc.guest_networks.join(", ")}`;
+    ipaInfo.hidden = !acc.ipa;
+    ipaInfo.replaceChildren(...(acc.ipa ? [h("div", { class: "section-title" }, "FreeIPA"),
+      h("p", { class: "muted small", style: { margin: "-6px 0 0", maxWidth: "640px" } },
+        `People log in with their FreeIPA account (${acc.ipa.server}). Members of ${acc.ipa.users_group} may log in, members of ${acc.ipa.admins_group} are admins; their account here is made at the first login. `,
+        acc.ipa.sso ? `Single sign-on is on: on computers of ${acc.ipa.realm} the browser logs in by itself. ` : "Single sign-on is off (no keytab). ",
+        acc.ipa.check ? "FreeIPA is checked every hour." : "Changes in FreeIPA count from the next login.")] : []));
     people.replaceChildren(...list.map(personRow));
     const owner = (id) => list.find((u) => u.id === id)?.name;
     devices.replaceChildren(...(devs.length ? devs.map((d) => h("div", { class: "device-row", "data-device": d.id },
@@ -873,10 +913,10 @@ function settingsUsers() {
     };
     return h("div", { class: `device-row${u.disabled ? " person-off" : ""}`, "data-user": u.id },
       h("div", { class: "person-main" }, avatar(u), h("div", { style: { minWidth: 0 } },
-        h("div", { class: "ellipsis", style: { fontWeight: 600 } }, u.name, self ? h("span", { class: "muted small" }, " (you)") : null, u.disabled ? h("span", { class: "badge" }, "disabled") : null),
+        h("div", { class: "ellipsis", style: { fontWeight: 600 } }, u.name, self ? h("span", { class: "muted small" }, " (you)") : null, u.ipa ? h("span", { class: "badge ipa-badge", title: `FreeIPA account ${u.ipa}` }, "FreeIPA") : null, u.disabled ? h("span", { class: "badge" }, "disabled") : null),
         h("div", { class: "small muted" }, [`last seen ${secs(u.last_seen)}`, `${u.sessions} login${u.sessions === 1 ? "" : "s"}`, u.has_pin ? "PIN" : null].filter(Boolean).join(" · ")))),
       h("div", { class: "person-actions" }, role,
-        h("button", { class: "btn ghost small", "data-action": "password", onclick: () => openEdit("password") }, "Password"),
+        u.ipa ? null : h("button", { class: "btn ghost small", "data-action": "password", onclick: () => openEdit("password") }, "Password"),
         h("button", { class: "btn ghost small", "data-action": "pin", onclick: () => openEdit("pin") }, u.has_pin ? "PIN" : "Set PIN"),
         u.sessions ? h("button", { class: "btn ghost small", "data-action": "end", onclick: async () => {
           if (self && !window.confirm("This logs you out here too.")) return;
@@ -924,6 +964,7 @@ function settingsUsers() {
       h("label", { class: "device-row", style: { borderTop: 0, paddingLeft: 0 } }, guests, h("div", { class: "grow" },
         h("div", { style: { fontWeight: 600 } }, "Guests can listen without logging in"),
         h("div", { class: "small muted" }, "Only from your home network. Guests are listeners."), nets))),
+    ipaInfo,
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "People"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, ROLE_HELP),
@@ -1236,9 +1277,11 @@ function settingsAccount() {
         h("div", { class: "small muted" }, "When something you queued plays next in a zone you share: party mode is on, someone else added songs, or someone else is listening there. In the browser as a notification while Hearth isn't in front (if you allow it), in the Android app as a phone notification.")))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "Password"),
-      h("form", { class: "people-form change-password", onsubmit: changePw },
-        field("Current password", cur), field("New password", pw), field("New password again", pw2),
-        h("button", { class: "btn primary", type: "submit" }, "Change password"))),
+      // linked to FreeIPA: Hearth keeps no password of theirs
+      u.ipa ? h("p", { class: "muted small ipa-password", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, `You log in with your FreeIPA account (${u.ipa}). Change your password in FreeIPA.`)
+        : h("form", { class: "people-form change-password", onsubmit: changePw },
+          field("Current password", cur), field("New password", pw), field("New password again", pw2),
+          h("button", { class: "btn primary", type: "submit" }, "Change password"))),
     h("div", { class: "settings-group" },
       h("div", { class: "section-title" }, "PIN"),
       h("p", { class: "muted small", style: { margin: "-6px 0 10px", maxWidth: "640px" } }, "On shared screens (a tablet, a kiosk) you switch in with your PIN instead of your password; it works only on your home network."),
