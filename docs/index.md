@@ -69,8 +69,8 @@ It runs on your own Linux machine, with no cloud account and no subscription.</p
 
     ---
 
-    Accounts and roles, PINs for shared screens, party mode with fair requests, quiet hours
-    per speaker, listening together. [Users](users.md)
+    Accounts and roles, PINs for shared screens, FreeIPA login with single sign-on, party mode
+    with fair requests, quiet hours per speaker, listening together. [Users](users.md)
 
 -   **Make it yours**
 

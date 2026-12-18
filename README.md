@@ -45,6 +45,7 @@ subscription.
 - **Settings you can find:** six groups with a search, and a page per speaker with everything
   about it.
 - **People:** accounts with roles and permissions, guests, PIN login for shared screens,
+  login with FreeIPA accounts and single sign-on (Kerberos) on computers of the domain,
   per-person favourites, history and EQ, party mode with fair requests and votes, limits per
   speaker (highest volume, quiet hours), listening together, an activity feed and a change log
   with undo.
