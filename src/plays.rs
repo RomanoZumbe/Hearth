@@ -49,6 +49,10 @@ fn along_ids(t: &Option<String>) -> Vec<i64> {
 /// Identity and details of what a zone plays (None: nothing to record).
 fn describe(lib: &Library, z: &ZoneSnapshot) -> Option<(String, PlayStart)> {
     let np = z.now_playing.as_ref()?;
+    // sound an app plays here for something else (a film's soundtrack from Haven): never history
+    if np.no_history {
+        return None;
+    }
     // streaming on the speaker itself: Hearth shows "playing" as soon as it asked the speaker;
     // a play opens once the speaker reports progress (its own report, not Hearth's hope)
     if z.external.is_some() && z.position_ms == 0 {

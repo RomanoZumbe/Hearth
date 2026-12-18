@@ -60,6 +60,11 @@ pub struct QueueItem {
     /// sound. Kept across restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uri: Option<String>,
+    /// Never recorded in the history (plays) or the activity feed: sound an app plays on
+    /// Hearth's speakers for something else, e.g. the soundtrack of a film from Haven
+    /// (`POST /api/zones/{id}/url` with `history: false`). Kept across restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_history: bool,
 }
 
 /// A new, unique queue item id (time-seeded, so ids stay unique across restarts).
@@ -110,6 +115,7 @@ impl From<Track> for QueueItem {
             added_by_name: None,
             added_at: None,
             uri: None,
+            no_history: false,
         }
     }
 }
@@ -369,6 +375,11 @@ pub struct ZoneSnapshot {
     pub index: Option<usize>,
     pub now_playing: Option<QueueItem>,
     pub position_ms: u64,
+    /// When `position_ms` was true (Unix ms, the server's clock): while playing, the position
+    /// now is `position_ms + (now - position_at_ms)`. Apps that line other players up with a
+    /// zone (Haven's pictures to Hearth's sound) use it; the player keeps `position_ms` within
+    /// ~20 ms of the audio heard.
+    pub position_at_ms: i64,
     pub repeat: Repeat,
     pub shuffle: bool,
     pub stream: Option<StreamInfo>,
@@ -470,6 +481,7 @@ impl ZoneState {
             index: self.index,
             now_playing: self.index.and_then(|i| self.queue.get(i).cloned()),
             position_ms: self.position_ms,
+            position_at_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
             repeat: self.repeat,
             shuffle: self.shuffle,
             stream: self.stream,

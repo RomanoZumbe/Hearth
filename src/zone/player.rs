@@ -1142,6 +1142,7 @@ impl Player {
                         added_by_name: None,
                         added_at: None,
                         uri: None,
+                        no_history: false,
                     });
                 }
                 st.index = Some(i.min(st.queue.len() - 1));

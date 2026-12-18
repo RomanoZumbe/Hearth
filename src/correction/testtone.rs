@@ -204,6 +204,7 @@ fn play(zones: &ZoneManager, output_id: &str, path: PathBuf, duration_ms: i64, t
         added_at: None,
         stream_url: None,
         uri: None,
+        no_history: false,
     };
     zones.send(&zone, Cmd::SetQueue { items: vec![item], start: 0, position_ms: 0, play: true })?;
     Ok(())

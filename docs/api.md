@@ -103,7 +103,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 
 | Method | Path | Body / query |
 |---|---|---|
-| GET | `/api/zones`, `/api/zones/{id}` | |
+| GET | `/api/zones`, `/api/zones/{id}` | the zone state; `position_at_ms` (Unix ms) says when `position_ms` was true, so a playing zone's position now is `position_ms + (now − position_at_ms)` |
 | POST | `/api/zones/{id}/queue` | `{album_id?, track_ids?, playlist_id?, tag_id?, query?, spotify?: {kind: album\|playlist\|track\|liked, id}, spotify_items?, mode: replace\|next\|append, start?}`; Spotify tracks become queue entries with `source: "spotify"` and a `uri`, played through a Spotify device |
 | DELETE | `/api/zones/{id}/queue[/{index}]` | clear, or remove one by position |
 | POST | `/api/zones/{id}/queue/move` | `{from, to}` |
@@ -117,7 +117,7 @@ that table needs admin. A refusal answers 403 with `{error, need}`.
 | POST | `/api/zones/{id}/name` | `{name}`: custom zone name (`""` resets) |
 | POST | `/api/zones/{id}/icon` | `{icon}` (`null` resets) |
 | POST | `/api/zones/{id}/sleep` | `{minutes?, seconds?, end_of_track}`: the sleep timer (nothing set: off) |
-| POST | `/api/zones/{id}/url` | `{url, title?, artist?, art_url?, mode}`: play an address |
+| POST | `/api/zones/{id}/url` | `{url, title?, artist?, art_url?, mode, history?}`: play an address; `history: false` keeps it out of the history, reports and the activity feed (a film's sound from Haven; the queue item shows `no_history`) |
 | POST | `/api/zones/{id}/snapshot`, `/api/zones/{id}/restore` | save what the zone plays, and bring it back (Home Assistant's announcements) |
 | GET | `/api/zones/{id}/sync` | per output: `clock` (`hearth`, `measured`, `device`), `calibrated_ms`, and for MPD/Sonos while they play `measured` (`method`, `delay_ms`, `drift_ppm`, `accuracy_ms`, `samples`, `span_s`, `stream_start_unix_ms`) |
 | GET | `/api/zones/{id}/spectrum` | the live spectrum for the EQ page |
