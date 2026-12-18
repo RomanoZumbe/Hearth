@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == ACTION_REQUEST_CAPTURE) launchCaptureConsent()
         PhonePlayback.listeners.add(phoneListener)
         DownloadService.listeners.add(offlineListener)
+        AwayNet.get(this).listeners.add(awayListener)
     }
 
     /**
@@ -167,7 +168,7 @@ class MainActivity : ComponentActivity() {
         }
         thread(name = "update-check") {
             val info = runCatching {
-                val c = okhttp3.OkHttpClient()
+                val c = AwayNet.get(this).client()
                 val req = okhttp3.Request.Builder().url("$server/api/app").apply {
                     Prefs.accessKey(this@MainActivity)?.let { header("Authorization", "Bearer $it") }
                 }.build()
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         PhonePlayback.listeners.remove(phoneListener)
         DownloadService.listeners.remove(offlineListener)
+        AwayNet.get(this).listeners.remove(awayListener)
         web?.destroy()
         super.onDestroy()
     }
@@ -268,9 +270,11 @@ class MainActivity : ComponentActivity() {
         }
         web?.destroy()
         web = w
+        errorShown = false
         root.removeAllViews()
         root.addView(w, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        w.loadUrl("$server/")
+        // access from away: the WebView's proxy for the server is in place before the first request
+        AwayNet.get(this).whenWebReady { if (web === w) w.loadUrl("$server/") }
     }
 
     private fun sameOrigin(url: Uri, server: String): Boolean {
@@ -495,6 +499,14 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun offlineState(): String = offlineJson().toString()
 
+        /** Access from away (WireGuard): how the app reaches the server now (JSON, see AwayNet.statusJson). */
+        @JavascriptInterface
+        fun awayStatus(): String = AwayNet.get(this@MainActivity).statusJson().toString()
+
+        /** The native settings for access from away (import, mode, idle time, DNS). */
+        @JavascriptInterface
+        fun openAway() = runOnUiThread { startActivity(Intent(this@MainActivity, AwayActivity::class.java)) }
+
         /** The native list of offline music (also shown when the server can't be reached). */
         @JavascriptInterface
         fun showOffline() = runOnUiThread { startActivity(Intent(this@MainActivity, OfflineActivity::class.java)) }
@@ -534,12 +546,36 @@ class MainActivity : ComponentActivity() {
 
     private val phoneListener = { pushPhone() }
     private val offlineListener = { pushOffline() }
+    private var lastAway = ""
+
+    /** The route changed (access from away): tell the page; on the error page, try again once reachable. */
+    private val awayListener = {
+        val away = AwayNet.get(this)
+        val j = away.statusJson()
+        val s = j.toString()
+        if (s != lastAway) {
+            lastAway = s
+            web?.evaluateJavascript("window.hearthAway && window.hearthAway($s)", null)
+            errorStatus?.text = awayLine(j)
+        }
+        val route = j.optString("route")
+        val server = Prefs.server(this)
+        val became = route != lastRoute
+        if (route != "checking") lastRoute = route
+        if (became && errorShown && server != null && (route == "direct" || route == "tunnel")) showWeb(server)
+    }
+    private var lastRoute = ""
+
+    private fun awayLine(j: JSONObject): String =
+        "Access from away: ${j.optString("label")}" + (j.optString("detail").takeIf { it.isNotEmpty() && it != "null" }?.let { " · $it" } ?: "")
 
     // ---------- setup and errors ----------
 
     private fun page(build: LinearLayout.() -> Unit) {
         web?.destroy()
         web = null
+        errorShown = false
+        errorStatus = null
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(32), dp(24), dp(24))
@@ -586,6 +622,7 @@ class MainActivity : ComponentActivity() {
             input.setOnEditorActionListener { _, _, _ -> connect.performClick(); true }
             addView(connect)
             addView(status)
+            addView(button("Access from away (WireGuard)…") { startActivity(Intent(this@MainActivity, AwayActivity::class.java)) })
             thread(name = "discovery") {
                 val found = runCatching { Discovery.search() }.getOrDefault(emptyList())
                 runOnUiThread {
@@ -601,13 +638,17 @@ class MainActivity : ComponentActivity() {
         val url = Prefs.normalize(input) ?: run { status.text = "Enter an address."; return }
         status.text = "Checking $url …"
         thread(name = "probe") {
-            val ok = HearthClient.probe(url)
+            val away = AwayNet.get(this)
+            // directly, else through WireGuard when set up (setting up a server while away)
+            val id = HearthClient.probe(url) ?: away.probeThroughTunnel(url)
             runOnUiThread {
-                if (!ok) {
+                if (id == null) {
                     status.text = "No Hearth server answered at $url."
                 } else {
                     val changed = Prefs.server(this) != url
                     Prefs.setServer(this, url)
+                    if (changed || Prefs.serverId(this) == null) Prefs.setServerId(this, id.ifEmpty { null })
+                    away.sync()
                     Prefs.setEndpointPort(this, endpointPort)
                     // A running speaker connection belongs to the old server: restart it.
                     if (changed) EndpointService.sync(this)
@@ -619,6 +660,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private var offlineShown = false
+    private var errorShown = false
+    private var errorStatus: TextView? = null
 
     private fun showError(server: String, why: String) {
         // on the go without the server: straight to the offline music, once per start
@@ -631,13 +674,18 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             addView(text("Can't reach Hearth", 22f, bold = true))
             addView(text("$server\n$why", color = MUTED))
+            // access from away: how the app tries to reach the server (it reloads by itself once it can)
+            val away = AwayNet.get(this@MainActivity)
+            errorStatus = if (away.configured) text(awayLine(away.statusJson()), color = MUTED).also { addView(it) } else null
             // the music kept on the phone plays without the server (offline plan)
             if (ownPlayer && (OfflineStore.items(this@MainActivity).isNotEmpty() || PhonePlayback.active)) {
                 addView(button("Offline music") { startActivity(Intent(this@MainActivity, OfflineActivity::class.java)) })
             }
-            addView(button("Try again") { showWeb(server) })
+            addView(button("Try again") { AwayNet.get(this@MainActivity).net.recheck("try again"); showWeb(server) })
+            addView(button("Access from away (WireGuard)…") { startActivity(Intent(this@MainActivity, AwayActivity::class.java)) })
             addView(button("Change server") { showSetup() })
         }
+        errorShown = true
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

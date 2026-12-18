@@ -16,6 +16,18 @@ object Prefs {
 
     fun setServer(ctx: Context, url: String?) = of(ctx).edit().putString(KEY_SERVER, url).apply()
 
+    /**
+     * The server's stable id (`id` in `/api/status`), for the server the app uses now: access
+     * from away checks it, so a different Hearth at the same address isn't taken for ours.
+     */
+    fun serverId(ctx: Context): String? {
+        val p = of(ctx)
+        return p.getString("server_id", null)?.takeIf { p.getString("server_id_server", null) == server(ctx) }
+    }
+
+    fun setServerId(ctx: Context, id: String?) =
+        of(ctx).edit().putString("server_id", id).putString("server_id_server", if (id == null) null else server(ctx)).apply()
+
     const val KEY_ENDPOINT = "endpoint_enabled"
     const val KEY_ENDPOINT_STATUS = "endpoint_status"
 

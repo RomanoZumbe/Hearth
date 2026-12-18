@@ -160,6 +160,19 @@ object PhonePlayback {
         }
     }
 
+    /**
+     * The server can be reached again, or on another path (access from away: direct ↔ through
+     * WireGuard): a player stopped by an error tries again now, at its position, instead of at
+     * its next retry; a waiting read-ahead starts over.
+     */
+    fun retryNow() {
+        val p = exo ?: return
+        if (p.mediaItemCount == 0) return
+        // play or pause stays as it was
+        if (p.playbackState == Player.STATE_IDLE && p.playerError != null) p.prepare()
+        schedulePrefetch()
+    }
+
     /** Clear the queue: the media controls follow the zone again. */
     fun stop() {
         val p = exo ?: return

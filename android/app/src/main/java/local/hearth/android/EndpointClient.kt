@@ -35,6 +35,9 @@ class EndpointClient(
     /** The server wants the phone's audio (rate, channels) / no longer wants it. */
     private val onCaptureStart: (Int, Int) -> Unit = { _, _ -> },
     private val onCaptureStop: () -> Unit = {},
+    /** Sockets and names: through the tunnel when away (AwayNet), plain ones by default. */
+    private val sockets: javax.net.SocketFactory = javax.net.SocketFactory.getDefault(),
+    private val resolve: (String) -> java.net.InetAddress = { java.net.InetAddress.getByName(it) },
 ) {
     @Volatile private var out: OutputStream? = null
     private val sendLock = Any()
@@ -92,9 +95,9 @@ class EndpointClient(
 
     private fun session() {
         onStatus("connecting")
-        val s = Socket()
+        val s = sockets.createSocket()
         s.tcpNoDelay = true
-        s.connect(InetSocketAddress(host, port), 5000)
+        s.connect(InetSocketAddress(resolve(host), port), 5000)
         s.soTimeout = 15_000
         socket = s
         val bout = BufferedOutputStream(s.getOutputStream())
