@@ -56,7 +56,8 @@ you may want to look at now:
 The setup creates the first admin. If you skipped that, Hearth stays open to everyone on your
 network until someone creates an account in **Settings → Users and roles**. With accounts:
 
-- people log in with their own name and password;
+- people log in with their own name and password (or, with [FreeIPA](users.md#freeipa), with
+  their FreeIPA account; browsers on computers of the domain log in by themselves);
 - visitors on the home network can still listen as guests (you can switch that off);
 - bridges and the Android app keep working without logging in from the home network.
 

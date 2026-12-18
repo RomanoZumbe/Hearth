@@ -60,8 +60,8 @@
 ## Look and people
 
 - [Appearance](appearance.md): themes, the theme editor, profiles, icons, layout, wave bar.
-- [Users and roles](users.md): accounts, roles, permissions, guests, PINs, tokens, linked
-  apps, party mode, zone limits, activity and pictures, your own EQ, shared listening, the
+- [Users and roles](users.md): accounts, roles, permissions, guests, PINs, FreeIPA login and
+  single sign-on, tokens, linked apps, party mode, zone limits, activity and pictures, your own EQ, shared listening, the
   change log.
 
 ## Under the hood
