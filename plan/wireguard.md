@@ -1,8 +1,10 @@
 # Plan: access from away, in-app WireGuard in the Android app (wireguard)
 
-Status: **built, not released** (2026-12-18), branch `wireguard`: the Android app, the web app's
-row, tests and docs. Version, changelog section and release are the coordinator's (rc.20). Needs
-a test on the real phone with a real FRITZ!Box connection (checklist below).
+Status: **released in 0.9.0-rc.20** (2026-12-18, merged c9e6bba, deployed as hearth:7d802f1).
+Romano tested it on the Pixel and it works. Lesson from that test: he first shared Haven's
+FRITZ!Box connection, and Hearth stayed *Offline* while Haven held the session; each app needs
+its own connection (docs/android.md). Open: his own "Hearth Pixel" connection, and the
+checklist below away from home (foreign Wi-Fi, switching during playback).
 
 ## Context
 Romano uses the same feature in Haven's phone app ("wireguard funktioniert gut") and wants it
