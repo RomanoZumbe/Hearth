@@ -137,3 +137,52 @@ More packs are around the web.
 are MIT and come unchanged in `plugins/milkdrop/web/vendor/` with their licence files. The
 community presets were written by many Milkdrop authors; the MIT licence covers the collection.
 The three Hearth presets are Hearth's own (MIT).
+
+## Parallax
+
+Parallax turns Now Playing into a window into a 3D space behind the screen. It comes with
+Hearth, in [`plugins/parallax`](../plugins/parallax), and starts switched off.
+
+**Switching it on.**
+1. In Settings → Plugins, switch Parallax on. That approves what it asks for: the live spectrum
+   and waveform, and storage.
+2. Open Now Playing, press the Display button and pick **Parallax** as the view.
+
+It is never offered on a bridge's kiosk screen, because a Pi has neither the graphics power nor
+a camera for it. It needs WebGL 2.
+
+**What you see.** Two scenes; **S** or the scene button switches between them:
+- *Record shelf:* a room behind the glass with the cover as a sleeve and its record turning.
+  The next tracks stand on a shelf.
+- *Floating planes:* the cover floats in space, with the next tracks as cards at increasing
+  depth.
+
+In front lies the whole track's waveform as the seek bar. Behind it, the live spectrum (or
+oscilloscope) runs back into the depth as a waterfall. The colours follow the Now Playing colour
+setting (**C**): from the cover or from the theme.
+
+**Your head moves the view.** Without the camera, the view follows the mouse or drifts slowly.
+With the camera on (**K**, or the camera button) the webcam follows your head, and the scene
+stays fixed in space as if the screen were glass:
+- The camera needs Hearth's https address.
+- It runs only while the view is shown, and switches off with **K**.
+- Frames are analysed in the browser and never stored or sent.
+- The first time, a short calibration asks for the screen's diagonal and where the camera sits.
+- **Shift+C** makes your current head position the centre.
+- With several people in front of the camera, the first one tracked keeps control until they
+  leave.
+
+**Controls.**
+- **Clicks:** click play/pause, previous and next, a sleeve or card of the next tracks, the cover
+  (album details) or the waveform (seek).
+- **Keys:** ←/→ seek by 10 s, ↑/↓ change the volume. Hearth's own keys keep working: Space,
+  Shift+←/→, V, W, F, C.
+- **Hand gestures** (with the camera on). First hold an open hand towards the camera for half a
+  second; a ring shows that the hand is ready. Then:
+  - swipe left or right for the previous or next track;
+  - hold the open hand still for play/pause;
+  - pinch to grab: a sleeve pulled towards you plays, and the waveform pinched and moved seeks;
+  - pinch in empty space and move up or down for the volume.
+  
+  Admins switch each gesture off for everyone in the plugin's settings. Each device can switch
+  them off for itself under Settings → Parallax.

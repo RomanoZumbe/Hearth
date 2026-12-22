@@ -13,12 +13,16 @@ import { writeFileSync } from "node:fs";
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Browser {
-  static async start() {
+  /** opts.webgl: WebGL through SwiftShader (instead of no GPU at all); opts.fakeCamera: a
+   *  fake camera (Chromium's test pattern) that pages may use without asking. */
+  static async start(opts = {}) {
     const b = new Browser();
     b.port = 29900 + (process.pid % 90); // away from the test servers and layoutshots' range
     b.name = `hearth-e2e-${process.pid}`;
+    const gpu = opts.webgl ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : ["--disable-gpu"];
+    const cam = opts.fakeCamera ? ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] : [];
     execFileSync("docker", ["run", "-d", "--rm", "--name", b.name, "--network", "host", "hearth-shot", "chromium", "--headless=new", "--no-sandbox",
-      "--disable-gpu", "--hide-scrollbars", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
+      ...gpu, ...cam, "--hide-scrollbars", "--autoplay-policy=no-user-gesture-required", "--mute-audio",
       `--remote-debugging-port=${b.port}`, "--remote-debugging-address=127.0.0.1", "about:blank"], { stdio: "ignore" });
     process.on("exit", () => b.stop());
     for (let i = 0; i < 80; i++) {

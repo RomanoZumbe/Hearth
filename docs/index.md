@@ -47,7 +47,7 @@ It runs on your own Linux machine, with no cloud account and no subscription.</p
     ---
 
     A signal path from file to speaker, ReplayGain, parametric EQ per speaker and per album,
-    a live spectrum, VU meters, Milkdrop, and room correction with a microphone (experimental).
+    a live spectrum, VU meters, Milkdrop, a head-tracked 3D Now Playing (Parallax), and room correction with a microphone (experimental).
     [Playback](playback.md) · [EQ](eq.md)
 
 -   **Search that understands you**
