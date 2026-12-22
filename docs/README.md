@@ -11,7 +11,7 @@
   (optional), the first-run setup.
 - [Settings](settings.md): a map of the web app's settings: six groups, the search, a page per speaker.
 - [Plugins](plugins.md): installing plugins, the parts built into Hearth you can switch off,
-  Milkdrop, safe mode.
+  Milkdrop, Parallax, safe mode.
 
 ## Listening
 
