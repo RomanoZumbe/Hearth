@@ -3,6 +3,8 @@
 Status: **phases 1–6 and 8 built** (2026-12-22, branch `parallax`). Tested in a real headless
 Chromium (WebGL through SwiftShader, fake camera). Still open: acceptance with a real webcam,
 face and hands (phases 2 and 5), and phase 7 (TV), which waits on the TV setup.
+Deployed for testing on 2026-12-22 (image `hearth:f1d68a9` on the applicationserver); the plugin is
+switched off until an admin switches it on.
 
 ## Context
 You want a Now Playing view that looks like a **window into a 3D space behind the screen**. The
