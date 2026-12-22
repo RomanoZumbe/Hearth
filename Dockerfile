@@ -56,7 +56,7 @@ RUN set -e; \
     mkdir -p /out/share; \
     cp -r web themes /out/share/; \
     mkdir -p /out/share/plugins; \
-    for p in milkdrop knob roomcorrection mcp mixes; do \
+    for p in milkdrop knob roomcorrection mcp mixes parallax; do \
       mkdir -p "/out/share/plugins/$p"; \
       cp plugins/$p/plugin.toml "/out/share/plugins/$p/"; \
       for f in web plugin.wasm migrations README.md; do [ -e "plugins/$p/$f" ] && cp -r "plugins/$p/$f" "/out/share/plugins/$p/"; done; \

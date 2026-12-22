@@ -12299,7 +12299,8 @@ function npPluginView(root, viz, z, np) {
     npDropViz();
     canvas = h("canvas", { class: "np-viz-canvas", role: "img", "aria-label": `${viz.name}: ${np.title} · ${np.artist}` });
   }
-  root.append(h("div", { class: "np-viz", "data-viz": viz.id }, canvas), npPluginOverlay(z, np));
+  // (a plain append would print a null as "null" when no plugin fills the overlay slot)
+  root.append(...[h("div", { class: "np-viz", "data-viz": viz.id }, canvas), npPluginOverlay(z, np)].filter(Boolean));
   NP.ui = { root, viz: true, canvas };
   show(root);
   npConnect(z.id, !!viz.waveform && pluginMay(viz.owner, "audio.waveform"));

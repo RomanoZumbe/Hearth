@@ -1,0 +1,156 @@
+<!doctype html>
+<!-- Dev page for the parallax scenes (not shipped: outside web/). Serve the repo root with any
+     static server, e.g. `python3 -m http.server -d ~/localdev/hearth 8000`, then open
+     http://localhost:8000/plugins/parallax/dev/scenes.html
+     The mouse is the eye (wheel = distance), click = the action under the pointer (logged),
+     S = scene, Space = play/pause, N = up next count, L = light/dark colours, G = lift the hovered sleeve.
+     ?shot=1[&scene=1][&n=6][&light=1][&eye=x,y,z] renders one still (headless screenshots, e.g.
+     firefox --headless --screenshot out.png 'file://…/scenes.html?shot=1' with
+     security.fileuri.strict_origin_policy=false in the profile). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Parallax scenes (dev)</title>
+<style>
+  :root { --font: system-ui, sans-serif; --font-heading: system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 10px; bottom: 10px; color: #fff; font: 12px/1.4 monospace; background: rgba(0,0,0,.5); padding: 6px 10px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<script type="module">
+import * as THREE from "../web/vendor/three-0.188.0/three.module.js";
+import { applyOffAxis } from "../web/view/projection.js";
+import * as Wave from "../web/view/wave.js";
+import * as Shelf from "../web/view/scene-shelf.js";
+import * as Planes from "../web/view/scene-planes.js";
+
+const canvas = document.getElementById("c"), hud = document.getElementById("hud");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+const world = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera();
+// a 14" laptop: 17.4 cm high, the width follows the window's aspect ratio
+const screen = () => ({ heightCm: 17.4, widthCm: 17.4 * innerWidth / innerHeight });
+
+function cover(title, hue) {
+  const c = document.createElement("canvas"); c.width = c.height = 512;
+  const g = c.getContext("2d");
+  const gr = g.createLinearGradient(0, 0, 512, 512);
+  gr.addColorStop(0, `hsl(${hue} 70% 55%)`); gr.addColorStop(1, `hsl(${hue + 60} 60% 20%)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 512, 512);
+  g.fillStyle = "rgba(255,255,255,.9)"; g.font = "bold 64px sans-serif"; g.fillText(title, 32, 460);
+  for (let i = 0; i < 6; i++) { g.strokeStyle = `rgba(255,255,255,${0.1 + i * 0.05})`; g.lineWidth = 6; g.beginPath(); g.arc(380, 150, 30 + i * 18, 0, 7); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const item = { title: "Teardrop (Remastered 2019 edition, extended)", artist: "Massive Attack", album: "Mezzanine", album_id: 3, duration_ms: 330000 };
+const coverTex = cover("Mezzanine", 20);
+const queue = Array.from({ length: 6 }, (_, i) => ({ title: `Next track ${i + 1}`, artist: "Somebody", queueIndex: 5 + i }));
+const queueTex = queue.map((q, i) => (i % 3 === 2 ? null : cover(`#${i + 1}`, 60 * i + 100)));
+const DARK = { accent: "#e0703a", accent2: "#f2c46d", text: "#ffffff", text2: "#c8c3ba", bg: "#121212", fromCover: true };
+const LIGHT = { accent: "#2d6cdf", accent2: "#7aa2ff", text: "#111111", text2: "#555555", bg: "#f4f4f4", fromCover: false };
+
+let S = null, W = null, which = 0, playing = true, count = 3, colors = DARK, hover = null, lift = 0, liftOn = false;
+const mods = [Shelf, Planes];
+function build() {
+  if (S) { world.remove(S.group); S.dispose(); W.dispose(); }
+  const M = mods[which];
+  W = Wave.createWave(THREE, { ...M.waveSize(screen()), lines: 120 });
+  const peaks = new Float32Array(1000).map((_, i) => 0.3 + 0.6 * Math.abs(Math.sin(i / 37) * Math.cos(i / 11)));
+  W.setTrack({ peaks, bright: peaks.map((p) => 1 - p) });
+  S = M.createScene(THREE, { screen: screen(), wave: W });
+  world.add(S.group);
+  S.setColors(colors); W.setColors(colors);
+  S.setItem(item, coverTex); S.setBackground(coverTex);
+  S.setUpNext(queue.slice(0, count), queueTex.slice(0, count));
+  S.setPlaying(playing);
+}
+build();
+
+const eye = { x: 0, y: 0, z: 60 }, ndc = new THREE.Vector2(), ray = new THREE.Raycaster();
+let inside = false;
+addEventListener("pointermove", (e) => {
+  const s = screen();
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  eye.x = ndc.x * s.widthCm * 0.8; eye.y = ndc.y * s.heightCm * 0.8; inside = true;
+});
+addEventListener("wheel", (e) => { eye.z = Math.max(15, Math.min(400, eye.z * (e.deltaY > 0 ? 1.1 : 0.9))); });
+function pick() {
+  // the ray goes from the eye through the pointer's point on the glass
+  const s = screen();
+  const p = new THREE.Vector3(ndc.x * s.widthCm / 2, ndc.y * s.heightCm / 2, 0);
+  ray.set(new THREE.Vector3(eye.x, eye.y, eye.z), p.sub(new THREE.Vector3(eye.x, eye.y, eye.z)).normalize());
+  for (const h of ray.intersectObjects(S.targets(), true)) for (let o = h.object; o; o = o.parent) if (o.userData?.action != null) return o;
+  return null;
+}
+addEventListener("click", () => {
+  const o = pick();
+  const f = W.hit?.(ray);
+  console.log("action", o?.userData.action ?? null, "seek", f ?? null);
+  if (o?.userData.action === "play_pause") { playing = !playing; S.setPlaying(playing); }
+  if (o?.userData.action === "scene") { which = (which + 1) % 2; build(); }
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "s" || e.key === "S") { which = (which + 1) % 2; build(); }
+  if (e.key === " ") { playing = !playing; S.setPlaying(playing); e.preventDefault(); }
+  if (e.key === "n" || e.key === "N") { count = count % 6 + 1; S.setUpNext(queue.slice(0, count), queueTex.slice(0, count)); }
+  if (e.key === "l" || e.key === "L") { colors = colors === DARK ? LIGHT : DARK; S.setColors(colors); W.setColors(colors); }
+  if (e.key === "g" || e.key === "G") liftOn = !liftOn;
+});
+addEventListener("resize", () => { S.layout(screen()); });
+
+const live = new Float32Array(128);
+let last = performance.now(), acc = 0, t = 0, frames = 0, fpsT = 0, fps = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt;
+  renderer.setSize(innerWidth, innerHeight, false);
+  if (!inside) { eye.x = Math.sin(t * 0.4) * 8; eye.y = Math.sin(t * 0.27) * 4; }
+  applyOffAxis(camera, eye, screen(), 1, 3000);
+  acc += dt;
+  if (acc > 1 / 30 && playing) {
+    acc = 0;
+    for (let i = 0; i < 128; i++) live[i] = Math.max(0, Math.min(1, 0.5 * Math.exp(-((i - 30) ** 2) / 300) * (0.6 + 0.4 * Math.sin(t * 7 + i * 0.3)) + 0.3 * Math.random() * Math.exp(-i / 50)));
+    W.pushLive(live);
+  }
+  W.setProgress((t / 60) % 1, false);
+  const o = inside ? pick() : null;
+  if (o !== hover) { hover = o; S.hover(o); canvas.style.cursor = o ? "pointer" : "default"; }
+  lift = liftOn && hover ? Math.min(1, lift + dt * 1.5) : 0;
+  if (hover && typeof hover.userData.action === "object") S.lift(hover, lift);
+  W.update(dt, t); S.update(dt, t);
+  renderer.render(world, camera);
+  frames++; fpsT += dt; if (fpsT > 0.5) { fps = frames / fpsT; frames = 0; fpsT = 0; }
+  hud.textContent = `${mods[which].name} · eye ${eye.x.toFixed(1)} ${eye.y.toFixed(1)} ${eye.z.toFixed(0)} cm · ${fps.toFixed(0)} fps · draws ${renderer.info.render.calls} · hover ${JSON.stringify(hover?.userData.action ?? null)}`;
+  requestAnimationFrame(frame);
+}
+// ?shot=1[&scene=1][&eye=x,y,z]: render one still after 3 simulated seconds (for headless screenshots)
+const Q = new URLSearchParams(location.search);
+if (Q.has("shot")) {
+  if (Q.has("light")) colors = LIGHT;
+  if (Q.get("scene") === "1") which = 1;
+  if (Q.has("n")) count = Math.max(1, Math.min(6, +Q.get("n") || 3));
+  build();
+  const e = (Q.get("eye") || "").split(",").map(Number);
+  if (e.length === 3) Object.assign(eye, { x: e[0], y: e[1], z: e[2] });
+  inside = true;
+  if (Q.has("hover")) hover = null;
+  for (let i = 0; i < 180; i++) {
+    t += 1 / 60;
+    if (i % 2 === 0) { for (let k = 0; k < 128; k++) live[k] = Math.max(0, 0.5 * Math.exp(-((k - 30) ** 2) / 300) * (0.6 + 0.4 * Math.sin(t * 7 + k * 0.3)) + 0.25 * Math.random() * Math.exp(-k / 50)); W.pushLive(live); }
+    W.setProgress(0.35, false); W.update(1 / 60, t); S.update(1 / 60, t);
+  }
+  renderer.setSize(innerWidth, innerHeight, false);
+  applyOffAxis(camera, eye, screen(), 1, 3000);
+  renderer.render(world, camera);
+  hud.textContent = `${mods[which].name} · draws ${renderer.info.render.calls}`;
+  // headless browsers may not composite WebGL into screenshots: show a copy as an image
+  const img = new Image(); img.src = canvas.toDataURL(); img.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh";
+  document.body.insertBefore(img, hud);
+} else requestAnimationFrame(frame);
+</script>
+</body>
+</html>

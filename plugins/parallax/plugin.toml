@@ -1,0 +1,22 @@
+# Parallax: Now Playing as a window into a 3D space behind the screen. The webcam tracks the
+# viewer's head in the browser (MediaPipe, nothing leaves the browser) and an off-axis
+# projection (three.js, WebGL) keeps the scene fixed in space. Comes with Hearth and starts
+# switched off: an admin switches it on in Settings → Plugins, then "Parallax" is a Now Playing
+# view under Display. Never offered on a bridge's kiosk screen. Plan: plan/parallax.md.
+id = "parallax"
+name = "Parallax"
+version = "0.1.0"
+hearth = 1
+description = "Now Playing as a window into 3D space: follows your head through the webcam (in the browser only), with the cover, a wave waterfall, Up next and hand gestures."
+permissions = ["audio.spectrum", "audio.waveform", "storage"]
+
+[frontend]
+entry = "web/main.js"
+
+[settings]
+waterfall = { kind = "choice", label = "Waterfall lines", options = [["spectrum", "Spectrum"], ["scope", "Oscilloscope"]], default = "spectrum" }
+gesture_swipe = { kind = "bool", label = "Gesture: swipe for next/previous", default = true }
+gesture_palm = { kind = "bool", label = "Gesture: open hand for play/pause", default = true }
+gesture_pinch = { kind = "bool", label = "Gesture: pinch to grab (Up next, seek)", default = true }
+gesture_volume = { kind = "bool", label = "Gesture: pinch and move up/down for volume", default = true }
+light = { kind = "choice", label = "Light mode (fewer waterfall lines, lower resolution)", options = [["auto", "Automatic"], ["on", "Always"], ["off", "Never"]], default = "auto" }
