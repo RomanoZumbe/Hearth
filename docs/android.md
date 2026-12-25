@@ -164,10 +164,11 @@ at its position on the other path, read-ahead goes on where it stopped, download
 resume and plays kept while offline are sent. When the server can't be reached at all, the app
 opens the offline music as before.
 
-**Rooms at home:** while the app goes through WireGuard, picking a room (zone) or starting music
+**Rooms at home:** while the app goes through WireGuard (or reaches the server over mobile data
+or another VPN, e.g. the phone's own WireGuard app), picking a room (zone) or starting music
 in one first asks *You're not at home*: **Cancel**, **Play on this phone** (with the phone's own
 player) or **Play in *room***. The answer holds for that room until the phone is home again. Only
-starting asks (Play, an album, a station, moving a queue there); pausing, volume and skipping in a
+starting asks (Play, an album, a station, a mix, a plugin's radio, moving a queue there); pausing, volume and skipping in a
 room that already plays don't. *This phone*, and in speaker mode the phone's own zone, never ask.
 The app's notification, widget and Quick Settings tile don't ask either.
 

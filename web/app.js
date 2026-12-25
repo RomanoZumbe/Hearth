@@ -1483,14 +1483,18 @@ const Phone = {
 /// again; the phone itself (its own player, or its zone as a speaker) never asks.
 const AWAY = { ok: new Set(), paint: null };
 /// The app pushes every route change here (and Settings → This device shows it): home again forgets the answers.
-window.hearthAway = (st) => { if (st?.route !== "tunnel") AWAY.ok.clear(); AWAY.paint?.(st); };
+window.hearthAway = (st) => { if (!isAway(st) && st?.route !== "checking") AWAY.ok.clear(); AWAY.paint?.(st); };
+/// Away: through the app's WireGuard tunnel, or reaching the server "directly" over mobile data or another VPN
+/// (Android calls a VPN app's network "other network"), e.g. with the phone's own WireGuard app switched on.
+const isAway = (st) => st?.route === "tunnel" || (st?.route === "direct" && (st.network === "mobile data" || st.network === "other network"));
 function awayNow() {
   const app = window.HearthApp;
   if (typeof app?.awayStatus !== "function") return false;
-  let route = "";
-  try { route = JSON.parse(app.awayStatus()).route || ""; } catch { /* bridge gone */ }
-  if (route !== "tunnel") AWAY.ok.clear();
-  return route === "tunnel";
+  let st = {};
+  try { st = JSON.parse(app.awayStatus()) || {}; } catch { /* bridge gone */ }
+  const away = isAway(st);
+  if (!away) AWAY.ok.clear();
+  return away;
 }
 /// The phone's own zone: its player, or the zone of its speaker alone (speaker mode).
 function isPhoneZone(z) {
@@ -1517,6 +1521,19 @@ function awayOk(z, onPhone = null) {
         h("button", { class: "btn primary", "data-action": "away-play", onclick: () => pick(true) }, `Play in ${zoneLabel(z)}`))),
       "away-warn", () => end(false));
   });
+}
+/// Plugins' API calls: one that starts music in a zone (`body.zone`, or a zone's queue, radio, input, Sonos
+/// service, Spotify transfer, or a starting control) asks first like the app's own buttons do.
+const AWAY_STARTS = /^\/zones\/([^/?]+)\/(queue|radio|input|play_service|spotify\/transfer|control)(?:\?|$)/;
+async function pluginApi(path, opts = {}) {
+  if ((opts.method || "GET").toUpperCase() === "POST") {
+    const m = String(path).match(AWAY_STARTS);
+    const body = opts.body && typeof opts.body === "object" ? opts.body : {};
+    const id = body.zone || (m && (m[2] !== "control" || STARTS.has(body.action)) ? decodeURIComponent(m[1]) : null);
+    const z = id != null ? S.zones.get(String(id)) : null;
+    if (z && (m?.[2] !== "control" || z.state !== "playing") && !(await awayOk(z))) throw new Error("Not played: you're away from home");
+  }
+  return api(path, opts);
 }
 
 // ----- This Browser (the web app as a speaker; the rest is at the end of this file) -----
@@ -4305,7 +4322,7 @@ function pluginForYouRow(row) {
   if (!items.length) return null;
   const play = async (it, shuffle) => {
     const z = needZone();
-    if (!z) return;
+    if (!z || !(await awayOk(z))) return;
     await attempt(() => api(`/foryou/plugins/${encodeURIComponent(row.plugin)}/${encodeURIComponent(it.id)}/play`, { method: "POST", body: { zone: z.id, shuffle } }), `${it.title} plays in ${zoneLabel(z)}`);
   };
   const keep = async (it) => {
@@ -8158,7 +8175,7 @@ function recEditor(draft, onSaved) {
   audio.addEventListener("play", () => play.replaceChildren(icon("pause"), "Pause"));
   audio.addEventListener("pause", () => play.replaceChildren(icon("play"), "Listen"));
   const inZone = h("button", { class: "btn ghost small", "data-action": "play-zone", onclick: async () => {
-    const z = needZone(); if (!z) return;
+    const z = needZone(); if (!z || !(await awayOk(z))) return;
     const i = partAt(st.head), p = i == null ? null : st.parts[i];
     await attempt(() => post(`/drafts/${id}/play`, { zone: z.id, track: p?.id, position_ms: p ? Math.round(secs(st.head - p.start) * 1000) : 0 }), `Playing in ${z.name}`);
   } }, icon("speaker"), "Play in the zone");
@@ -12752,7 +12769,7 @@ function pluginsChanged() {
   if (["p", "settings", "now", "album", "artist", "queue"].includes(route().name)) { NP.key = null; render(); }
 }
 
-Plugins.setHost({ h, icon, toast, modal, menu: popover, render: () => { NP.key = null; render(); }, api, zone: () => currentZone() });
+Plugins.setHost({ h, icon, toast, modal, menu: popover, render: () => { NP.key = null; render(); }, api: pluginApi, zone: () => currentZone() });
 window.hearthPlugins = { activate: activatePlugin, deactivate: deactivatePlugin, owners: () => [...Plugins.owners()], error: Plugins.lastError };
 buildPlayer();
 wire();

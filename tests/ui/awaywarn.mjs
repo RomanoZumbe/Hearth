@@ -133,6 +133,21 @@ play().click(); await sleep(300);
 check("…another room asks, without Play on this phone", !!ask() && !btn("Play on this phone", ask()));
 btn("Cancel", ask()).click(); await sleep(200);
 
+// "direct" but not at home: the phone's own VPN app (Android: "other network") or the server answering over mobile data
+mode = "phone"; speakerOut = "";
+await call("POST", `/zones/${room.id}/control`, { action: "stop" });
+for (const network of ["mobile data", "other network"]) {
+  away = { ...away, route: "direct", label: "Direct", detail: "Reachable directly", network, tunnel_up: false }; w.hearthAway(away);
+  await panelPick("phone"); await closePanel();
+  await panelPick(room.id);
+  check(`direct over ${network}: picking a room asks too`, !!ask() && selected() === "phone");
+  btn("Cancel", ask()).click(); await sleep(200); await closePanel();
+}
+home();
+await panelPick(room.id);
+check("…direct over Wi-Fi (at home): no question", !ask() && selected() === room.id);
+await closePanel();
+
 check("no JS errors", errors.length === 0, errors.join("\n"));
 console.log(JSON.stringify({ failures }));
 process.exit(0);
