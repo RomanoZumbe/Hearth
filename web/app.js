@@ -1478,6 +1478,47 @@ const Phone = {
   ctl(action, value = 0, text = "") { try { window.HearthApp.phoneControl(action, value, text); } catch { /* bridge gone */ } Phone.st = null; },
 };
 
+/// Away from home (Android app, through its own WireGuard connection): before music starts in a room at home, the
+/// app asks, because nobody there may want it and the person can't hear it. Once per zone until the phone is home
+/// again; the phone itself (its own player, or its zone as a speaker) never asks.
+const AWAY = { ok: new Set(), paint: null };
+/// The app pushes every route change here (and Settings → This device shows it): home again forgets the answers.
+window.hearthAway = (st) => { if (st?.route !== "tunnel") AWAY.ok.clear(); AWAY.paint?.(st); };
+function awayNow() {
+  const app = window.HearthApp;
+  if (typeof app?.awayStatus !== "function") return false;
+  let route = "";
+  try { route = JSON.parse(app.awayStatus()).route || ""; } catch { /* bridge gone */ }
+  if (route !== "tunnel") AWAY.ok.clear();
+  return route === "tunnel";
+}
+/// The phone's own zone: its player, or the zone of its speaker alone (speaker mode).
+function isPhoneZone(z) {
+  if (!z || z.id === PHONE_ZONE || z.phone) return true;
+  let out = "";
+  try { out = window.HearthApp?.speakerOutputId?.() || ""; } catch { /* older app */ }
+  return !!out && z.outputs?.length === 1 && z.outputs[0].id === out;
+}
+/// Resolves to true when the room may play: at home, the phone itself, or the person said so.
+/// `onPhone` (optional) is what "Play on this phone" does instead; without it, or in speaker mode, there is no such button.
+function awayOk(z, onPhone = null) {
+  if (!z || isPhoneZone(z) || !awayNow() || AWAY.ok.has(z.id)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const end = (v) => { if (done) return; done = true; resolve(v); };
+    const pick = (v) => { if (v === true) AWAY.ok.add(z.id); end(v); closeModal(); };
+    const phone = Phone.ok() ? onPhone || (() => selectZone(PHONE_ZONE)) : null;
+    modal((m) => m.append(
+      h("h2", {}, "You're not at home"),
+      h("p", {}, "This phone reaches Hearth through WireGuard. ", h("b", {}, zoneLabel(z)), " is at home: what plays there, you won't hear, and whoever is there will."),
+      h("div", { class: "row away-ask", style: { gap: "8px", justifyContent: "flex-end", flexWrap: "wrap", marginTop: "14px" } },
+        h("button", { class: "btn ghost", "data-action": "away-cancel", onclick: () => pick(false) }, "Cancel"),
+        phone ? h("button", { class: "btn ghost", "data-action": "away-phone", onclick: () => { pick(false); phone(); } }, icon("phone"), "Play on this phone") : null,
+        h("button", { class: "btn primary", "data-action": "away-play", onclick: () => pick(true) }, `Play in ${zoneLabel(z)}`))),
+      "away-warn", () => end(false));
+  });
+}
+
 // ----- This Browser (the web app as a speaker; the rest is at the end of this file) -----
 const WEP = { ep: null, state: "off", otherTab: false, autoSelect: false };
 const myOutputId = () => {
@@ -1509,6 +1550,12 @@ function selectZone(id) {
   if (id !== PHONE_ZONE && meUser() && !KIOSK && ME.prefs?.zone !== id) { ME.prefs = { ...(ME.prefs || {}), zone: id }; api("/me/prefs", { method: "PUT", body: { zone: id } }).catch(() => {}); }
   renderPlayer();
   rerenderIfZoneDependent();
+}
+/// A zone picked by hand: away from home, ask first (see awayOk).
+async function pickZone(id) {
+  if (id !== PHONE_ZONE && !(await awayOk(S.zones.get(id)))) return false;
+  selectZone(id);
+  return true;
 }
 function sortedZones() {
   return [...S.zones.values()].sort((a, b) => mineFirst(a, b) ||
@@ -1784,15 +1831,19 @@ function needZone() {
   if (z?.phone) { toast(PHONE_ONLY, true); return null; }
   return z;
 }
-const control = (action, extra = {}) => {
+/// Actions that start a stopped or paused zone (away from home they ask first; pausing never does).
+const STARTS = new Set(["play", "play_pause", "next", "previous", "jump"]);
+const control = async (action, extra = {}) => {
   if (currentZone()?.phone) return Phone.zoneControl(action, extra);
   const z = needZone();
-  if (z) attempt(() => post(`/zones/${z.id}/control`, { action, ...extra }));
+  if (!z) return;
+  if (STARTS.has(action) && z.state !== "playing" && !(await awayOk(z))) return;
+  attempt(() => post(`/zones/${z.id}/control`, { action, ...extra }));
 };
-function queue(body, msg) {
+async function queue(body, msg) {
   if (currentZone()?.phone) return Phone.queue(body);
   const z = needZone();
-  if (!z) return;
+  if (!z || !(await awayOk(z, () => Phone.queue(body)))) return;
   const busy = z.state !== "stopped" && z.queue.length > 0;
   const said = (r, fallback) => {
     if (r?.requested) toast(r.waiting ? "Requested: it waits for approval, then takes its turn" : "Requested: it takes its turn");
@@ -1805,10 +1856,10 @@ function queue(body, msg) {
   attempt(() => post(`/zones/${z.id}/queue`, body)).then((r) => said(r, msg?.replace("%z", z.name)));
 }
 const playAlbum = (albumId, start = 0) => queue({ album_id: albumId, mode: "replace", start });
-function playService(service, kind, id, start = 0) {
+async function playService(service, kind, id, start = 0) {
   if (service === "spotify") return playSpotify(kind, id, start);
   const z = needZone();
-  if (!z) return;
+  if (!z || !(await awayOk(z))) return;
   if (!z.streaming) {
     toast(`${SERVICE_NAME[service]} plays on Sonos speakers. Pick a Sonos zone in the player bar.`, true);
     return;
@@ -1830,9 +1881,9 @@ const spotifyActions = (kind, id) => [
   h("button", { class: "btn ghost", "data-action": "sp-append", "data-need": "add", title: "Add to queue", onclick: () => playSpotify(kind, id, 0, "append") }, icon("queue"), "Add to queue"),
 ];
 /// Move what Spotify plays elsewhere (a phone) to the current zone.
-function spotifyMoveHere() {
+async function spotifyMoveHere() {
   const z = needZone();
-  if (!z) return;
+  if (!z || !(await awayOk(z))) return;
   return attempt(() => post(`/zones/${z.id}/spotify/transfer`, {}), `Spotify moves to ${z.name}`);
 }
 /// What a zone shows as playing: a live input's item, with the track its source reported
@@ -1881,7 +1932,7 @@ function mediumPicker(anchor, inputId, current, onPick) {
 function playInput(inp, anchor = null) {
   const z = needZone();
   if (!z) return;
-  const start = (m) => attempt(() => post(`/zones/${z.id}/input`, { id: inp.id, ...(m ? { medium: m.id } : {}) }), `Playing ${m ? `${m.name} on ` : ""}${inp.name} in ${z.name}`);
+  const start = async (m) => (await awayOk(z)) && attempt(() => post(`/zones/${z.id}/input`, { id: inp.id, ...(m ? { medium: m.id } : {}) }), `Playing ${m ? `${m.name} on ` : ""}${inp.name} in ${z.name}`);
   const choices = MEDIA.inputs[inp.id]?.allowed || [];
   if (choices.length > 1 && anchor) mediumPicker(anchor, inp.id, inputDefaultMedium(inp.id), start);
   else start(null);
@@ -2742,9 +2793,9 @@ async function drawHistory() {
   ].filter(Boolean));
 }
 
-function playStation(st) {
+async function playStation(st) {
   const z = needZone();
-  if (z) attempt(() => post(`/zones/${z.id}/radio`, st), `Tuning in on ${z.name}`);
+  if (z && (await awayOk(z))) attempt(() => post(`/zones/${z.id}/radio`, st), `Tuning in on ${z.name}`);
 }
 async function toggleLinkAlbum(svc, id, title) {
   if (isLinkedAlbum(svc, id)) {
@@ -3050,7 +3101,7 @@ function zpList() {
         P_.has("playing") ? (np ? [z.state === "playing" ? h("span", { class: "zp-dot", title: "Playing" }) : null, `${np.title}${np.artist ? " · " + np.artist : ""}`] : "Idle") : null,
         z.sleep ? h("span", { class: "zp-sleep", title: sleepLabel(z) }, " ", icon("moon")) : null) : null;
       return h("div", { class: `zp-zone${sel ? " sel" : ""}`, "data-zone": z.id },
-        h("button", { class: "zp-main", onclick: () => { selectZone(z.id); renderZonePanel(true); } },
+        h("button", { class: "zp-main", onclick: async () => { if (await pickZone(z.id)) renderZonePanel(true); } },
           picture,
           h("div", { class: "grow" },
             h("div", { class: "ellipsis zp-name" }, zoneLabel(z), multi ? h("span", { class: "zp-count" }, `${z.outputs.length}`) : null),
@@ -3142,6 +3193,7 @@ function zpTransfer(zone) {
     targets.map((z) => h("button", {
       class: "pi",
       onclick: async () => {
+        if (!(await awayOk(z))) return;
         const ok = await attempt(() => post(`/zones/${zone.id}/transfer`, { to: z.id }), `Moved to ${z.name}`);
         if (ok !== undefined) selectZone(z.id);
         zpMode("list");
@@ -3648,7 +3700,7 @@ function renderZoneCtl() {
       let held = false, timer = 0;
       chip.addEventListener("pointerdown", () => { held = false; timer = setTimeout(() => { held = true; openZonePanel(chip, "list", x.id); }, 550); });
       for (const ev of ["pointerup", "pointerleave", "pointercancel"]) chip.addEventListener(ev, () => clearTimeout(timer));
-      chip.addEventListener("click", () => { if (!held) selectZone(x.id); });
+      chip.addEventListener("click", () => { if (!held) pickZone(x.id); });
       return chip;
     });
     const row = h("div", { class: "zc-chips" }, chips.length ? chips : h("span", { class: "zc-empty muted small" }, "No zones"));
@@ -5818,7 +5870,7 @@ const chLabel = (n) => ({ 1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1" })[n] || `$
 
 let modalClose = null;
 /// Open a floating panel; returns its body element. Esc, the close button or a click outside close it.
-function modal(build, cls = "") {
+function modal(build, cls = "", onClose = null) {
   closeModal();
   const root = h("div", { class: "modal-root" });
   const panel = h("div", { class: `modal ${cls}`, role: "dialog", "aria-modal": "true" });
@@ -5831,7 +5883,7 @@ function modal(build, cls = "") {
   close.focus();
   const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); closeModal(); } };
   document.addEventListener("keydown", onKey, true);
-  modalClose = () => { document.removeEventListener("keydown", onKey, true); root.remove(); prevFocus?.focus?.(); };
+  modalClose = () => { document.removeEventListener("keydown", onKey, true); root.remove(); prevFocus?.focus?.(); onClose?.(); };
   return panel;
 }
 function closeModal() { const c = modalClose; modalClose = null; c?.(); }
@@ -9149,7 +9201,7 @@ function renderZones() {
       h("div", { class: "zone-actions" },
         z.id === S.zoneId
           ? h("span", { class: "btn small", style: { background: "var(--accent-soft)", color: "var(--accent)", cursor: "default" } }, "Selected")
-          : h("button", { class: "btn small", onclick: () => selectZone(z.id) }, "Select"),
+          : h("button", { class: "btn small", onclick: () => pickZone(z.id) }, "Select"),
         h("button", { class: "btn ghost small", "data-need": "zones", disabled: zones.length < 2 && z.outputs.length < 2, onclick: (e) => openZonePanel(e.currentTarget, "group", z.id) }, icon("link"), "Group"),
         z.outputs.length > 1 ? h("button", { class: "btn ghost small", "data-need": "zones", onclick: () => attempt(() => post(`/zones/${z.id}/ungroup`), "Ungrouped") }, icon("unlink"), "Ungroup") : null,
         z.queue.length && zones.length > 1 ? h("button", { class: "btn ghost small", "data-need": "zones", onclick: (e) => openZonePanel(e.currentTarget, "transfer", z.id) }, icon("move"), "Transfer") : null));
@@ -9585,7 +9637,7 @@ function awayRow(app) {
     const detail = st.configured ? [st.network, st.detail !== st.label ? st.detail : null].filter(Boolean).join(" · ") : "Not set up: away from home, the app can't reach the server.";
     state.textContent = st.configured ? `${st.label}${detail ? ` · ${detail}` : ""}` : detail;
   };
-  window.hearthAway = (st) => { if (state.isConnected) paint(st); };
+  AWAY.paint = (st) => { if (state.isConnected) paint(st); };
   paint();
   return h("div", { class: "device-row away-row" },
     h("div", { class: "grow" },
@@ -13172,7 +13224,7 @@ function settingsBrowser() {
     rows.push(h("div", { class: "device-row" },
       h("div", { class: "grow small muted" },
         [ep?.format === "flac" ? "Audio: FLAC, lossless (decoded by the browser)" : "Audio: 24-bit PCM, lossless", ep?.ctx ? `played at ${fmtRate(ep.ctx.sampleRate)} by the browser` : null, lat ? `output latency ${lat} ms` : null].filter(Boolean).join(" · ")),
-      h("button", { class: "btn ghost small", onclick: () => selectZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
+      h("button", { class: "btn ghost small", onclick: () => pickZone(zone.id) }, S.zoneId === zone.id ? "Selected" : "Select")));
   }
   if (!window.isSecureContext && S.httpsPort && location.protocol === "http:") {
     const url = `https://${location.hostname}:${S.httpsPort}/#/settings/device`;

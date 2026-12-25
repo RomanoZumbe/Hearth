@@ -503,6 +503,10 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun awayStatus(): String = AwayNet.get(this@MainActivity).statusJson().toString()
 
+        /** The phone's own speaker output (`ep:<id>`) while it is a speaker, else empty: its zone never asks "not at home". */
+        @JavascriptInterface
+        fun speakerOutputId(): String = if (Prefs.endpointEnabled(this@MainActivity)) EndpointService.outputId(this@MainActivity) else ""
+
         /** The native settings for access from away (import, mode, idle time, DNS). */
         @JavascriptInterface
         fun openAway() = runOnUiThread { startActivity(Intent(this@MainActivity, AwayActivity::class.java)) }
