@@ -4,6 +4,18 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.21] – 2026-12-31
+
+The Android app can get its own WireGuard access by itself: when the server names a pairing
+service of the home network (`away_service`), Settings → This device → Access from away offers
+*Set up*. Log in once in the browser, compare the number and allow it; no configuration to make,
+scan or paste. *Remove* gives the access back. Importing a FRITZ!Box or other configuration works
+as before (see docs/android.md).
+
+While away, the app asks before music starts in a room at home, also over mobile data or another
+VPN app. New plugin Parallax (off by default): Now Playing as a window into 3D space that follows
+your head.
+
 ## [0.9.0-rc.20] – 2026-12-18
 
 The Android app reaches Hearth from away through its own WireGuard connection (Settings → This

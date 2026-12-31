@@ -1,6 +1,6 @@
 # Plan: access from away, in-app WireGuard in the Android app (wireguard)
 
-**2026-12-31, branch `homenet-kopplung`:** the app can get its access from a pairing service
+**2026-12-31, 0.9.0-rc.21:** the app can get its access from a pairing service
 (`away_service`, docs/android.md "Own access from a pairing service"); the import stays.
 `android/homenet` is now written by `tools/vendor.sh` of the private homenet repository (version in
 `android/homenet/VERSION`): never edit it here. Its unit tests run there. Tested on the emulator with
