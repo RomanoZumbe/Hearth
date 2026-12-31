@@ -62,6 +62,9 @@ themes_dir = "themes"
 rescan_minutes = 60
 # Where the Android APK is served from for the app's update check (/api/app).
 # app_dir = "android/app/build/outputs/apk/debug"
+# A homenet pairing service (https) in your home network: the Android app gets its own WireGuard access
+# there (Settings → This device → Access from away).
+# away_service = "https://access.example.org"
 # Bridge builds offered as updates (filled from this version's release, or tools/publish_bridge.sh).
 # bridge_builds = "target/bridge-builds"
 # Look for new Hearth versions once a day (GitHub's releases; nothing else is sent) and take this

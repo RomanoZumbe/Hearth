@@ -28,6 +28,10 @@ object Prefs {
     fun setServerId(ctx: Context, id: String?) =
         of(ctx).edit().putString("server_id", id).putString("server_id_server", if (id == null) null else server(ctx)).apply()
 
+    /** The home network's pairing service, as the server last named it (access from away). */
+    fun awayService(ctx: Context): String? = of(ctx).getString("away_service", null)
+    fun setAwayService(ctx: Context, url: String?) = of(ctx).edit().putString("away_service", url).apply()
+
     const val KEY_ENDPOINT = "endpoint_enabled"
     const val KEY_ENDPOINT_STATUS = "endpoint_status"
 

@@ -103,18 +103,57 @@ class HomeNetStore(private val dir: File, private val box: SecretBox, private va
 
     fun load(): WgConfig? = loadText()?.let { runCatching { WgConfig.parse(it) }.getOrNull() }
 
-    /** Validates and stores [text]; returns the parsed configuration. */
-    fun save(text: String): WgConfig {
+    /** Validates and stores [text] (an import); returns the parsed configuration. */
+    fun save(text: String): WgConfig = store(text).also {
+        // Not from the pairing service: there is nothing to give back.
+        access = null
+    }
+
+    private fun store(text: String): WgConfig {
         val cfg = WgConfig.parse(text)
         dir.mkdirs()
         val tmp = File(dir, "wireguard.conf.tmp")
         tmp.writeBytes(box.seal(text.trim().toByteArray()))
-        if (!tmp.renameTo(file)) throw java.io.IOException("Could not save the configuration")
+        if (!tmp.renameTo(file)) throw java.io.IOException(tx("Konfiguration konnte nicht gespeichert werden", "Could not save the configuration"))
         return cfg
     }
 
     fun clear() {
         file.delete()
+        accessFile.delete()
+        pendingFile.delete()
+    }
+
+    private val accessFile = File(dir, "access.sealed")
+    private val pendingFile = File(dir, "pending.sealed")
+
+    /** The access from the pairing service, null for an imported configuration. */
+    var access: Access?
+        get() = sealed(accessFile)?.let { runCatching { Access.fromJson(it) }.getOrNull() }
+        set(v) = seal(accessFile, v?.toJson())
+
+    /** A request that waits for the approval in the browser: Android may end the app meanwhile. */
+    var pending: PendingAccess?
+        get() = sealed(pendingFile)?.let { runCatching { PendingAccess.fromJson(it) }.getOrNull() }
+        set(v) = seal(pendingFile, v?.toJson())
+
+    /** Stores what [Pairing.await] returned: the tunnel configuration and the right to give it back. */
+    fun save(paired: Paired): WgConfig = store(paired.config).also {
+        access = paired.access
+        pending = null
+    }
+
+    private fun sealed(f: File): String? = runCatching { if (f.exists()) String(box.open(f.readBytes())) else null }.getOrNull()
+
+    private fun seal(f: File, text: String?) {
+        if (text == null) {
+            f.delete()
+            return
+        }
+        dir.mkdirs()
+        val tmp = File(dir, f.name + ".tmp")
+        tmp.writeBytes(box.seal(text.toByteArray()))
+        if (!tmp.renameTo(f)) throw java.io.IOException(tx("Konfiguration konnte nicht gespeichert werden", "Could not save the configuration"))
     }
 
     var mode: TunnelMode
@@ -137,7 +176,7 @@ class HomeNetStore(private val dir: File, private val box: SecretBox, private va
         }
 
     companion object {
-        /** The store of app [name] (e.g. "hearth"). */
+        /** The store of app [name] (e.g. "haven"). */
         fun forApp(context: Context, name: String) = HomeNetStore(
             File(context.noBackupFilesDir, "homenet-$name"),
             SecretBox.keystore("homenet.$name"),
@@ -146,6 +185,6 @@ class HomeNetStore(private val dir: File, private val box: SecretBox, private va
 
         /** Parses "192.168.43.53, 192.168.43.1" (IPs only). */
         fun parseDns(text: String): List<java.net.InetAddress> =
-            text.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.map { parseIp(it) ?: throw WgConfigException("Not a DNS server address: $it") }
+            text.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }.map { parseIp(it) ?: throw WgConfigException(tx("Ungültiger DNS-Server: $it", "Not a DNS server address: $it")) }
     }
 }

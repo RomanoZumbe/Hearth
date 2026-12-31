@@ -1,6 +1,6 @@
 // testpeer runs a userspace WireGuard peer for emulator tests (no root): it plays the home
 // router, prints the client configuration to import into the app, and forwards TCP ports of its
-// tunnel address to the host (a fake app server).
+// tunnel address to the host (the fake app server).
 //
 //	go run ./cmd/testpeer -port 51999 -endpoint 10.0.2.2 -forward 8080=127.0.0.1:28911 -conf peer.conf
 //

@@ -13,7 +13,9 @@ package wgnet
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -219,6 +221,21 @@ func (t *Tunnel) serve() {
 			t.handle(c)
 		}()
 	}
+}
+
+// NewKeyPair makes a WireGuard key pair: "<private> <public>" in base64. The private key never
+// leaves the device, only the public one goes to the pairing service.
+func NewKeyPair() (string, error) {
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	b := k.Bytes()
+	// Clamped as `wg genkey` writes it.
+	b[0] &= 248
+	b[31] = b[31]&127 | 64
+	enc := base64.StdEncoding.EncodeToString
+	return enc(b) + " " + enc(k.PublicKey().Bytes()), nil
 }
 
 func parseAddrs(s string) ([]netip.Addr, error) {

@@ -12,20 +12,28 @@ import androidx.webkit.WebViewFeature
 import de.romanozumbe.homenet.GoTunnelEngine
 import de.romanozumbe.homenet.HomeNet
 import de.romanozumbe.homenet.HomeNetDns
+import de.romanozumbe.homenet.HomeNetLanguage
 import de.romanozumbe.homenet.HomeNetSocketFactory
 import de.romanozumbe.homenet.HomeNetStatus
 import de.romanozumbe.homenet.HomeNetStore
 import de.romanozumbe.homenet.NetworkKind
 import de.romanozumbe.homenet.NetworkMonitor
+import de.romanozumbe.homenet.Pairing
+import de.romanozumbe.homenet.PairingException
+import de.romanozumbe.homenet.PendingAccess
 import de.romanozumbe.homenet.Probe
 import de.romanozumbe.homenet.ProbeResult
 import de.romanozumbe.homenet.Route
 import de.romanozumbe.homenet.TunnelEngine
 import de.romanozumbe.homenet.TunnelMode
+import de.romanozumbe.homenet.Access
+import de.romanozumbe.homenet.WgConfig
 import de.romanozumbe.homenet.WgConfigException
 import de.romanozumbe.homenet.parseIp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,9 +49,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 
 /**
- * Access from away: the WireGuard connection made in the FRITZ!Box for this phone (its own one,
- * not the one of another app), imported once (QR code, .conf file or pasted text) and kept
- * sealed with an Android Keystore key. One per process: every connection the app makes to its
+ * Access from away: this phone's own WireGuard connection, either from the pairing service of the
+ * home network ([pair], when the server names one) or imported once (QR code, .conf file or
+ * pasted text), kept sealed with an Android Keystore key. One per process: every connection the app makes to its
  * Hearth server (the WebView, the zone event stream, the phone's player with its read-ahead
  * cache, downloads, plays, the speaker connection, calibration, update check) goes through
  * [HomeNet]'s routing: directly at home, through the tunnel when away. Without a configuration
@@ -104,7 +112,22 @@ class AwayNet private constructor(ctx: Context) {
     private var proxyApplying = false
     private val webWaiting = ArrayList<() -> Unit>()
 
+    /** Getting an access from the pairing service: what the screen shows. */
+    sealed interface PairState {
+        data object Idle : PairState
+        data object Asking : PairState
+
+        /** Waits for the approval at [url] in the browser, which shows the same [code]. */
+        data class Waiting(val code: String, val url: String) : PairState
+        data class Failed(val message: String) : PairState
+    }
+
+    private val _pairing = MutableStateFlow<PairState>(PairState.Idle)
+    val pairing: StateFlow<PairState> = _pairing
+    private var pairJob: Job? = null
+
     init {
+        HomeNetLanguage.english = true
         net.idleMinutes = store.idleMinutes
         net.dnsOverride = runCatching { HomeNetStore.parseDns(store.dnsOverride) }.getOrDefault(emptyList())
         net.setMode(store.mode)
@@ -196,13 +219,18 @@ class AwayNet private constructor(ctx: Context) {
         main.post { applyWebProxy() }
     }
 
-    /** Imports a wg-quick configuration (QR content, file or pasted text). Returns an error or null. */
-    fun import(text: String): String? = try {
-        val cfg = store.save(text)
+    private fun use(cfg: WgConfig) {
         _summary.value = cfg.summary
         net.setConfig(cfg)
-        Log.i(TAG, "WireGuard configuration imported (${cfg.endpointHost})")
+        Log.i(TAG, "WireGuard configuration set (${cfg.endpointHost})")
         sync()
+    }
+
+    /** Imports a wg-quick configuration (QR content, file or pasted text). Returns an error or null. */
+    fun import(text: String): String? = try {
+        val old = store.access
+        use(store.save(text))
+        giveBack(old)
         null
     } catch (e: WgConfigException) {
         e.message ?: "Not a WireGuard configuration"
@@ -210,7 +238,67 @@ class AwayNet private constructor(ctx: Context) {
         e.message ?: "Could not save the configuration"
     }
 
-    fun remove() {
+    /** The pairing service the server names, kept for later (blocking; null: none or no answer). */
+    fun findService(): String? {
+        val s = server ?: return null
+        val answer = runCatching {
+            client().newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
+                .newCall(Request.Builder().url("$s/api/status").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull() ?: return Prefs.awayService(app)
+        return serviceIn(answer).also { Prefs.setAwayService(app, it) }
+    }
+
+    /** Asks the service at [url] for an access; [pairing] tells how it goes. Only works at home. */
+    fun pair(url: String) = follow(url) {
+        _pairing.value = PairState.Asking
+        it.begin(ZONE, android.os.Build.MODEL).also { p -> store.pending = p }
+    }
+
+    /** Goes on waiting for a request from before Android ended the app. */
+    fun resumePairing() {
+        val url = Prefs.awayService(app) ?: return
+        val p = store.pending ?: return
+        if (pairJob?.isActive != true) follow(url) { p }
+    }
+
+    fun cancelPairing() {
+        pairJob?.cancel()
+        store.pending = null
+        _pairing.value = PairState.Idle
+    }
+
+    private fun follow(url: String, start: suspend (Pairing) -> PendingAccess) {
+        pairJob?.cancel()
+        pairJob = scope.launch {
+            try {
+                val service = Pairing(pairBase, url)
+                val p = start(service)
+                _pairing.value = PairState.Waiting(p.code, p.url)
+                val paired = service.await(p)
+                val old = store.access
+                use(store.save(paired))
+                _pairing.value = PairState.Idle
+                giveBack(old)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "pairing: ${e.javaClass.simpleName}")
+                store.pending = null
+                _pairing.value = PairState.Failed(e.message ?: "Setting up didn't work")
+            }
+        }
+    }
+
+    /** Deletes an access that is no longer used on the service; [failed] when that didn't work (away from home). */
+    private fun giveBack(old: Access?, failed: () -> Unit = {}) {
+        val url = Prefs.awayService(app) ?: return
+        if (old != null) scope.launch { if (!Pairing(pairBase, url).giveBack(old)) main.post(failed) }
+    }
+
+    /** Removes the connection. [stillOpen] gets the service's address when the access is still listed there. */
+    fun remove(stillOpen: (String) -> Unit = {}) {
+        val old = store.access
+        giveBack(old) { stillOpen(Prefs.awayService(app).orEmpty()) }
         store.clear()
         _summary.value = null
         net.setConfig(null)
@@ -333,6 +421,17 @@ class AwayNet private constructor(ctx: Context) {
 
     companion object {
         private const val TAG = "HearthAway"
+
+        /** Hearth's name at the pairing service. */
+        private const val ZONE = "hearth"
+
+        // direct, never through the tunnel: setting up is for home only
+        private val pairBase = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+
+        /** The pairing service in an `/api/status` answer: only https (the emulator's host excepted). */
+        fun serviceIn(status: String): String? = runCatching { JSONObject(status) }.getOrNull()
+            ?.takeUnless { it.isNull("away_service") }?.optString("away_service")?.trimEnd('/')
+            ?.takeIf { it.startsWith("https://") || it.startsWith("http://10.0.2.2:") }
 
         // holds the application context only
         @android.annotation.SuppressLint("StaticFieldLeak")

@@ -4,7 +4,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.Base64
 
-/** A parse error with a German message for the import dialog. Never contains key material. */
+/** A parse error with a message for the import dialog. Never contains key material. */
 class WgConfigException(message: String) : Exception(message)
 
 /** An IP prefix (`192.168.43.0/24`). */
@@ -33,10 +33,10 @@ data class Cidr(val address: InetAddress, val bits: Int) {
         fun parse(text: String): Cidr {
             val t = text.trim()
             val slash = t.indexOf('/')
-            val ip = parseIp(if (slash < 0) t else t.substring(0, slash)) ?: throw WgConfigException("Not an IP address: $t")
+            val ip = parseIp(if (slash < 0) t else t.substring(0, slash)) ?: throw WgConfigException(tx("Ungültige IP-Adresse: $t", "Not an IP address: $t"))
             val max = ip.address.size * 8
             val bits = if (slash < 0) max else t.substring(slash + 1).toIntOrNull() ?: -1
-            if (bits !in 0..max) throw WgConfigException("Not a network: $t")
+            if (bits !in 0..max) throw WgConfigException(tx("Ungültiges Netz: $t", "Not a network: $t"))
             return Cidr(ip, bits)
         }
     }
@@ -75,6 +75,8 @@ class WgConfig(
     val endpointHost: String,
     val endpointPort: Int,
     val keepalive: Int?,
+    /** Names and addresses behind the tunnel, from `#homenet-host = name ip[,ip]` lines (other WireGuard apps skip them). */
+    val hosts: Map<String, List<InetAddress>> = emptyMap(),
 ) {
     /** The networks reached through the tunnel (AllowedIPs without the default routes). */
     val homeRoutes: List<Cidr> get() = allowedIps.filterNot { it.isDefault }
@@ -102,13 +104,19 @@ class WgConfig(
     override fun toString() = "WgConfig($summary, allowed=${allowedIps.joinToString()}, keys=<redacted>)"
 
     companion object {
+        private val HOST_LINE = Regex("""#homenet-host\s*=\s*(\S+)\s+(\S+)""")
+
         /** Parses a wg-quick file (also as pasted text or QR content). */
         fun parse(text: String): WgConfig {
             var section = ""
             val iface = HashMap<String, MutableList<String>>()
             val peer = HashMap<String, MutableList<String>>()
             var peers = 0
+            val hosts = HashMap<String, List<InetAddress>>()
             for (raw in text.lineSequence()) {
+                HOST_LINE.matchEntire(raw.trim())?.let { m ->
+                    hosts[m.groupValues[1].lowercase().trimEnd('.')] = m.groupValues[2].split(',').map { Cidr.parse(it).address }
+                }
                 val line = raw.substringBefore('#').trim()
                 if (line.isEmpty()) continue
                 if (line.startsWith("[")) {
@@ -117,50 +125,50 @@ class WgConfig(
                     continue
                 }
                 val eq = line.indexOf('=')
-                if (eq < 0) throw WgConfigException("Unknown line in the configuration")
+                if (eq < 0) throw WgConfigException(tx("Unbekannte Zeile in der Konfiguration", "Unknown line in the configuration"))
                 val key = line.substring(0, eq).trim().lowercase()
                 val value = line.substring(eq + 1).trim()
                 val target = when (section) {
                     "[interface]" -> iface
                     "[peer]" -> peer
-                    else -> throw WgConfigException("Not a WireGuard configuration ([Interface] missing)")
+                    else -> throw WgConfigException(tx("Keine WireGuard-Konfiguration ([Interface] fehlt)", "Not a WireGuard configuration ([Interface] is missing)"))
                 }
                 target.getOrPut(key) { ArrayList() }.add(value)
             }
-            if (iface.isEmpty()) throw WgConfigException("Not a WireGuard configuration ([Interface] missing)")
-            if (peers != 1) throw WgConfigException(if (peers == 0) "[Peer] missing" else "Only one [Peer] is supported")
+            if (iface.isEmpty()) throw WgConfigException(tx("Keine WireGuard-Konfiguration ([Interface] fehlt)", "Not a WireGuard configuration ([Interface] is missing)"))
+            if (peers != 1) throw WgConfigException(if (peers == 0) tx("[Peer] fehlt", "[Peer] is missing") else tx("Nur eine Gegenstelle ([Peer]) wird unterstützt", "Only one [Peer] is supported"))
 
             fun list(map: Map<String, List<String>>, key: String) =
                 map[key].orEmpty().flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }
 
             val privateKey = key(iface["privatekey"]?.singleOrNull(), "PrivateKey")
             val addresses = list(iface, "address").map(Cidr::parse)
-            if (addresses.isEmpty()) throw WgConfigException("Address missing")
+            if (addresses.isEmpty()) throw WgConfigException(tx("Address fehlt", "Address is missing"))
             val dnsEntries = list(iface, "dns")
             val dns = dnsEntries.mapNotNull(::parseIp)
             val search = dnsEntries.filter { parseIp(it) == null }.map { it.lowercase().trimEnd('.') }
-            val mtu = iface["mtu"]?.singleOrNull()?.let { it.toIntOrNull() ?: throw WgConfigException("Invalid MTU") }
+            val mtu = iface["mtu"]?.singleOrNull()?.let { it.toIntOrNull() ?: throw WgConfigException(tx("Ungültige MTU", "Not a valid MTU")) }
 
             val pub = key(peer["publickey"]?.singleOrNull(), "PublicKey")
             val psk = peer["presharedkey"]?.singleOrNull()?.let { key(it, "PresharedKey") }
             val allowed = list(peer, "allowedips").map(Cidr::parse)
-            if (allowed.isEmpty()) throw WgConfigException("AllowedIPs missing")
-            val endpoint = peer["endpoint"]?.singleOrNull() ?: throw WgConfigException("Endpoint missing")
+            if (allowed.isEmpty()) throw WgConfigException(tx("AllowedIPs fehlt", "AllowedIPs is missing"))
+            val endpoint = peer["endpoint"]?.singleOrNull() ?: throw WgConfigException(tx("Endpoint fehlt", "Endpoint is missing"))
             val (host, port) = splitEndpoint(endpoint)
             val keepalive = peer["persistentkeepalive"]?.singleOrNull()?.let {
-                it.toIntOrNull()?.takeIf { k -> k in 0..65535 } ?: throw WgConfigException("Invalid PersistentKeepalive")
+                it.toIntOrNull()?.takeIf { k -> k in 0..65535 } ?: throw WgConfigException(tx("Ungültiges PersistentKeepalive", "Not a valid PersistentKeepalive"))
             }
-            return WgConfig(privateKey, addresses, dns, search, mtu, pub, psk, allowed, host, port, keepalive?.takeIf { it > 0 })
+            return WgConfig(privateKey, addresses, dns, search, mtu, pub, psk, allowed, host, port, keepalive?.takeIf { it > 0 }, hosts)
         }
 
         private fun key(value: String?, name: String): ByteArray {
-            if (value == null) throw WgConfigException("$name missing")
+            if (value == null) throw WgConfigException(tx("$name fehlt", "$name is missing"))
             val bytes = try {
                 Base64.getDecoder().decode(value)
             } catch (e: IllegalArgumentException) {
-                throw WgConfigException("$name is not a valid key")
+                throw WgConfigException(tx("$name ist kein gültiger Schlüssel", "$name is not a valid key"))
             }
-            if (bytes.size != 32) throw WgConfigException("$name is not a valid key")
+            if (bytes.size != 32) throw WgConfigException(tx("$name ist kein gültiger Schlüssel", "$name is not a valid key"))
             return bytes
         }
 
@@ -170,17 +178,17 @@ class WgConfig(
             val portText: String
             if (t.startsWith("[")) {
                 val end = t.indexOf("]:")
-                if (end < 0) throw WgConfigException("Invalid Endpoint")
+                if (end < 0) throw WgConfigException(tx("Ungültiger Endpoint", "Not a valid Endpoint"))
                 host = t.substring(1, end)
                 portText = t.substring(end + 2)
             } else {
                 val colon = t.lastIndexOf(':')
-                if (colon <= 0) throw WgConfigException("Endpoint without a port")
+                if (colon <= 0) throw WgConfigException(tx("Endpoint ohne Port", "Endpoint without a port"))
                 host = t.substring(0, colon)
                 portText = t.substring(colon + 1)
             }
-            val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw WgConfigException("Invalid port in the Endpoint")
-            if (host.isBlank()) throw WgConfigException("Invalid Endpoint")
+            val port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw WgConfigException(tx("Ungültiger Port im Endpoint", "Not a valid port in Endpoint"))
+            if (host.isBlank()) throw WgConfigException(tx("Ungültiger Endpoint", "Not a valid Endpoint"))
             return host to port
         }
 

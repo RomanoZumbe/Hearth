@@ -38,7 +38,7 @@ class HomeNetDns(private val router: HomeRouter, private val system: Dns = Dns.S
         parseIp(hostname)?.let { return listOf(it) }
         val viaTunnel = router.lookup(hostname)
         if (viaTunnel != null) {
-            if (viaTunnel.isEmpty()) throw UnknownHostException("$hostname (not found through WireGuard)")
+            if (viaTunnel.isEmpty()) throw UnknownHostException(tx("$hostname (über WireGuard nicht gefunden)", "$hostname (not found through WireGuard)"))
             return viaTunnel
         }
         return system.lookup(hostname)
@@ -110,7 +110,7 @@ internal object Socks5 {
             var off = 0
             while (off < n) {
                 val r = inp.read(b, off, n - off)
-                if (r < 0) throw IOException("WireGuard proxy closed the connection")
+                if (r < 0) throw IOException(tx("WireGuard-Proxy hat die Verbindung geschlossen", "WireGuard proxy closed the connection"))
                 off += r
             }
             return b
@@ -118,12 +118,12 @@ internal object Socks5 {
         out.write(byteArrayOf(5, 1, 2))
         out.flush()
         val m = read(2)
-        if (m[0].toInt() != 5 || m[1].toInt() != 2) throw IOException("WireGuard proxy: unexpected answer")
+        if (m[0].toInt() != 5 || m[1].toInt() != 2) throw IOException(tx("WireGuard-Proxy: unerwartete Antwort", "WireGuard proxy: unexpected answer"))
         val u = proxy.user.toByteArray()
         val p = proxy.password.toByteArray()
         out.write(byteArrayOf(1, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
         out.flush()
-        if (read(2)[1].toInt() != 0) throw IOException("WireGuard proxy: login refused")
+        if (read(2)[1].toInt() != 0) throw IOException(tx("WireGuard-Proxy: Anmeldung abgelehnt", "WireGuard proxy: login refused"))
         val addr = target.address
         val req = if (addr != null) {
             val raw = addr.address
@@ -135,12 +135,12 @@ internal object Socks5 {
         out.write(req + byteArrayOf((target.port shr 8).toByte(), target.port.toByte()))
         out.flush()
         val head = read(4)
-        if (head[1].toInt() != 0) throw java.net.ConnectException("Not reachable through WireGuard (${head[1]})")
+        if (head[1].toInt() != 0) throw java.net.ConnectException(tx("Über WireGuard nicht erreichbar (${head[1]})", "Not reachable through WireGuard (${head[1]})"))
         when (head[3].toInt()) {
             1 -> read(4 + 2)
             4 -> read(16 + 2)
             3 -> read((read(1)[0].toInt() and 0xff) + 2)
-            else -> throw IOException("WireGuard proxy: unexpected answer")
+            else -> throw IOException(tx("WireGuard-Proxy: unerwartete Antwort", "WireGuard proxy: unexpected answer"))
         }
         s.soTimeout = oldTimeout
     }

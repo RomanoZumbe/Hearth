@@ -159,6 +159,8 @@ class HomeNet(
         loop?.cancel()
         loop = null
         closeTunnel()
+        // An app may stop in between: the old decision must not be taken for a new one.
+        _status.update { it.copy(route = Route.CHECKING, detail = null) }
     }
 
     /** The configuration to use (null = none: direct only). Re-checks the route. */
@@ -204,16 +206,16 @@ class HomeNet(
         setRoute(Route.CHECKING, null)
         if (net == NetworkKind.NONE) {
             closeTunnel()
-            return setRoute(Route.OFFLINE, "No network")
+            return setRoute(Route.OFFLINE, tx("Kein Netzwerk", "No network"))
         }
         val useTunnel = cfg != null && mode != TunnelMode.OFF
         if (useTunnel && mode == TunnelMode.ALWAYS) return viaTunnel()
         if (!useTunnel) {
             closeTunnel()
             return when (probe.probe(directRouter, directTimeoutMs)) {
-                ProbeResult.OK -> setRoute(Route.DIRECT, "At home")
-                ProbeResult.WRONG_SERVER -> setRoute(Route.OFFLINE, "A different server answers at this address")
-                ProbeResult.UNREACHABLE -> setRoute(Route.OFFLINE, if (cfg == null) "Server not reachable (WireGuard not set up)" else "Server not reachable (WireGuard off)")
+                ProbeResult.OK -> setRoute(Route.DIRECT, tx("Im Heimnetz", "At home"))
+                ProbeResult.WRONG_SERVER -> setRoute(Route.OFFLINE, tx("Unter der Adresse antwortet ein anderer Server", "A different server answers at this address"))
+                ProbeResult.UNREACHABLE -> setRoute(Route.OFFLINE, if (cfg == null) tx("Server nicht erreichbar (kein WireGuard eingerichtet)", "Server not reachable (WireGuard not set up)") else tx("Server nicht erreichbar (WireGuard aus)", "Server not reachable (WireGuard off)"))
             }
         }
         if (net == NetworkKind.CELLULAR) {
@@ -226,13 +228,13 @@ class HomeNet(
             }
             if (direct == ProbeResult.OK) {
                 closeTunnel()
-                return setRoute(Route.DIRECT, "Reachable directly")
+                return setRoute(Route.DIRECT, tx("Direkt erreichbar", "Reachable directly"))
             }
             return viaTunnel()
         }
         if (probe.probe(directRouter, directTimeoutMs) == ProbeResult.OK) {
             closeTunnel()
-            return setRoute(Route.DIRECT, "At home")
+            return setRoute(Route.DIRECT, tx("Im Heimnetz", "At home"))
         }
         return viaTunnel()
     }
@@ -249,17 +251,17 @@ class HomeNet(
             when (probe.probe(tunnelRouter, tunnelTimeoutMs)) {
                 ProbeResult.OK -> {
                     refreshStats()
-                    return setRoute(Route.TUNNEL, "Through WireGuard")
+                    return setRoute(Route.TUNNEL, tx("Über WireGuard", "Through WireGuard"))
                 }
                 ProbeResult.WRONG_SERVER -> {
                     closeTunnel()
-                    return setRoute(Route.OFFLINE, "A different server answers through WireGuard")
+                    return setRoute(Route.OFFLINE, tx("Über WireGuard antwortet ein anderer Server", "A different server answers through WireGuard"))
                 }
                 ProbeResult.UNREACHABLE -> Unit
             }
         }
         closeTunnel()
-        return setRoute(Route.OFFLINE, "Server not reachable through WireGuard either")
+        return setRoute(Route.OFFLINE, tx("Server auch über WireGuard nicht erreichbar", "Server not reachable, not even through WireGuard"))
     }
 
     private fun setRoute(route: Route, detail: String?): Route {
@@ -285,9 +287,9 @@ class HomeNet(
         handle?.let { return it }
         synchronized(tunnelLock) {
             handle?.let { return it }
-            val cfg = config ?: throw IOException("no configuration")
+            val cfg = config ?: throw IOException(tx("keine Konfiguration", "no configuration"))
             val endpoint = runBlocking { resolveEndpoint(cfg.endpointHost, cfg.endpointPort) }
-                ?: throw IOException("${cfg.endpointHost} can't be resolved")
+                ?: throw IOException(tx("${cfg.endpointHost} nicht auflösbar", "cannot resolve ${cfg.endpointHost}"))
             val dns = dnsOverride.ifEmpty { cfg.dns }
             val h = engine.start(cfg, endpoint, dns)
             handle = h
@@ -374,13 +376,12 @@ class HomeNet(
 
     private fun isHomeName(host: String): Boolean {
         val h = host.lowercase().trimEnd('.')
-        if (h in serverHosts) return true
+        if (h in serverHosts || hostsOf(h) != null) return true
         if (!h.contains('.')) return true
         val domains = (config?.searchDomains.orEmpty() + HOME_SUFFIXES)
         return domains.any { h == it || h.endsWith(".$it") }
     }
 
-    /** Would a connection to [ip] go home (through the tunnel when it is in use)? */
     fun isHomeAddress(ip: InetAddress): Boolean {
         if (ip in tunnelIps) return true
         if (serverHosts.any { parseIp(it) == ip }) return true
@@ -428,7 +429,11 @@ class HomeNet(
         }
     }
 
+    /** Addresses the pairing service gave along: an app's zone reaches no DNS server. */
+    private fun hostsOf(host: String): List<InetAddress>? = config?.hosts?.get(host.lowercase().trimEnd('.'))
+
     private fun tunnelLookup(host: String): List<InetAddress> {
+        hostsOf(host)?.let { return it }
         val h = try {
             ensureTunnel()
         } catch (e: IOException) {

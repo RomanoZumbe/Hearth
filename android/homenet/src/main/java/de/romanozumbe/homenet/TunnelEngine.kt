@@ -35,6 +35,9 @@ fun interface TunnelEngine {
     fun start(config: WgConfig, endpoint: InetSocketAddress, dns: List<InetAddress>): TunnelHandle
 }
 
+/** A new WireGuard key pair in base64: private key, public key. */
+fun newKeyPair(): Pair<String, String> = Wgnet.newKeyPair().split(' ').let { it[0] to it[1] }
+
 /** wireguard-go + gVisor netstack through gomobile (go/, `libgojni.so`). */
 object GoTunnelEngine : TunnelEngine {
     private const val TAG = "HomeNet"
@@ -53,7 +56,7 @@ object GoTunnelEngine : TunnelEngine {
         val t = try {
             Wgnet.start(config.toUapi(endpoint), addrs, dnsText, (config.mtu ?: 1280).toLong())
         } catch (e: Exception) {
-            throw java.io.IOException(e.message ?: "WireGuard could not start")
+            throw java.io.IOException(e.message ?: tx("WireGuard konnte nicht starten", "WireGuard could not start"))
         }
         return GoHandle(t, config.peerPublicKeyHex())
     }

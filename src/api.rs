@@ -35,6 +35,8 @@ pub struct AppState {
     pub access_key: Option<Arc<str>>,
     /// Where the Android APK lives (see `Config::app_dir`).
     pub app_dir: std::path::PathBuf,
+    /// Where phones get their own WireGuard access (see `Config::away_service`).
+    pub away_service: Option<String>,
     /// Server name (Welcome message to endpoints).
     pub server_name: String,
     /// Port of the HTTPS listener, when it runs (the web app offers a link to it).
@@ -365,7 +367,7 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
     // Without the key or a login: just enough for clients to recognise the server and log in.
     if matches!(who, crate::auth::Who::Nobody) {
         return Ok(Json(
-            json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port }),
+            json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port, "away_service": s.away_service }),
         ));
     }
     Ok(Json(json!({
@@ -383,6 +385,7 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
         "library": s.lib.stats()?,
         "analysis": s.lib.analysis_progress()?,
         "https_port": s.https_port,
+        "away_service": s.away_service,
     })))
 }
 

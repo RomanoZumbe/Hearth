@@ -1,8 +1,10 @@
 package local.hearth.android
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,14 +20,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import de.romanozumbe.homenet.TunnelMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import local.hearth.android.AwayNet.PairState
 
 /**
- * Settings → This device → Access from away: the WireGuard connection for this phone (import by
- * QR code, .conf file or pasted text; remove), how the app reaches the server now, and the
+ * Settings → This device → Access from away: the WireGuard connection for this phone (from the home
+ * network's pairing service, or imported by QR code, .conf file or pasted text; remove), how the app reaches the server now, and the
  * options (mode, idle time, DNS through the tunnel). Native, so it also works while the server
  * can't be reached (the error page and the setup page open it too).
  */
@@ -37,6 +44,10 @@ class AwayActivity : ComponentActivity() {
     private var statusLine: TextView? = null
     private var statusDetail: TextView? = null
     private var stats: TextView? = null
+    private var service: String? = null
+
+    /** The browser opens by itself once per request, not again when this screen is rebuilt. */
+    private var opened: String? = null
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -55,7 +66,26 @@ class AwayActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         setContentView(scroll)
+        opened = savedInstanceState?.getString("opened")
+        service = Prefs.awayService(this)
+        away.resumePairing()
         build()
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) { away.findService() }
+            if (found != service) {
+                service = found
+                build()
+            }
+        }
+        lifecycleScope.launch {
+            var before = away.pairing.value
+            away.pairing.collect { now ->
+                if (now is PairState.Waiting && opened == null) open(now.url)
+                if (now is PairState.Idle && before is PairState.Waiting && away.configured) toast("Access from away is set up")
+                before = now
+                build()
+            }
+        }
     }
 
     override fun onStart() {
@@ -70,6 +100,16 @@ class AwayActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("opened", opened)
+    }
+
+    private fun open(url: String) {
+        opened = url
+        if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure) toast("No browser found")
+    }
+
     /** Fresh counters every 3 s while the tunnel is up. */
     private fun tick() {
         if (away.status.value.tunnelUp) away.net.refreshStats()
@@ -81,8 +121,8 @@ class AwayActivity : ComponentActivity() {
         col.removeAllViews()
         col.addView(text("Access from away", 24f, bold = true))
         col.addView(text(
-            "Reach your Hearth on mobile data or another Wi-Fi through the WireGuard VPN of your FRITZ!Box (or any WireGuard server " +
-                "at home). Only Hearth's own connections use it: no VPN for the whole phone, other VPN apps keep working. At home " +
+            "Reach your Hearth on mobile data or another Wi-Fi through a WireGuard server at home (your own or the " +
+                "FRITZ!Box). Only Hearth's own connections use it: no VPN for the whole phone, other VPN apps keep working. At home " +
                 "the app connects directly.", color = MUTED,
         ))
 
@@ -98,7 +138,10 @@ class AwayActivity : ComponentActivity() {
             col.addView(text("Set up", bold = true))
             col.addView(text(summary, color = MUTED).apply { typeface = Typeface.MONOSPACE })
             col.addView(button("Remove") { confirmRemove() })
-        } else {
+        }
+        if (service != null) pairing(summary != null)
+        if (service != null) section("Or import a connection")
+        if (summary == null || service != null) {
             col.addView(text(
                 "In the FRITZ!Box: Internet → Permit Access → VPN (WireGuard) → Add connection → \"Connect a single device\", " +
                     "named e.g. \"Hearth phone\". Then import it here. Give Hearth its own connection (not the one of another " +
@@ -120,6 +163,29 @@ class AwayActivity : ComponentActivity() {
                 "The phone's player plays the original files, also when away.", 13f, color = MUTED,
         ))
         paintStatus()
+    }
+
+    /** Getting this phone's own access from the home network's service. */
+    private fun pairing(replaces: Boolean) {
+        val link = service ?: return
+        when (val p = away.pairing.value) {
+            is PairState.Waiting -> {
+                col.addView(text("Allow it in the browser", bold = true))
+                col.addView(text("Log in there and check that it shows the same number:", color = MUTED))
+                col.addView(text(p.code.toCharArray().joinToString(" "), 34f, bold = true).apply { contentDescription = "Number ${p.code}" })
+                col.addView(button("Open the browser again") { open(p.url) })
+                col.addView(button("Cancel") { away.cancelPairing() })
+            }
+            is PairState.Asking -> col.addView(text("Asking ${Uri.parse(link).host} …", color = MUTED))
+            else -> {
+                if (p is PairState.Failed) col.addView(text(p.message, color = ACCENT))
+                col.addView(text(
+                    "Get this phone's own access from ${Uri.parse(link).host}: log in once in the browser and allow it. " +
+                        "Do this at home. It only reaches Hearth.", color = MUTED,
+                ))
+                col.addView(button(if (replaces) "Set up again" else "Set up") { opened = null; away.pair(link) })
+            }
+        }
     }
 
     private fun paintStatus() {
@@ -173,8 +239,14 @@ class AwayActivity : ComponentActivity() {
     private fun confirmRemove() {
         AlertDialog.Builder(this)
             .setTitle("Remove the WireGuard connection?")
-            .setMessage("Away from home the server can't be reached afterwards. You can delete the connection in the FRITZ!Box too.")
-            .setPositiveButton("Remove") { _, _ -> away.remove(); build() }
+            .setMessage(
+                "Away from home the server can't be reached afterwards." +
+                    if (away.store.access == null) " You can delete the connection in the FRITZ!Box too." else "",
+            )
+            .setPositiveButton("Remove") { _, _ ->
+                away.remove { url -> toast("Removed on this phone. Remove the access at $url too: it couldn't be reached.") }
+                build()
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }

@@ -135,6 +135,11 @@ pub struct Config {
     /// for updates (`/api/app`) and downloads from `/app/hearth.apk`.
     #[serde(default = "default_app_dir")]
     pub app_dir: PathBuf,
+    /// Address of a homenet pairing service in the home network, e.g. `https://access.example.org`:
+    /// the Android app offers to get its own WireGuard access there (Access from away). Unset: the
+    /// app only imports WireGuard configurations.
+    #[serde(default)]
+    pub away_service: Option<String>,
     /// Folder with bridge builds offered as updates: `hearth-bridge-<arch>` (aarch64, x86_64)
     /// and next to each `hearth-bridge-<arch>.version` (`tools/publish_bridge.sh` fills it).
     #[serde(default = "default_bridge_builds")]
@@ -344,6 +349,7 @@ pub const KEYS: &[&str] = &[
     "guest_networks",
     "rescan_minutes",
     "app_dir",
+    "away_service",
     "bridge_builds",
     "update_check",
     "release_api",

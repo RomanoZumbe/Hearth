@@ -2,14 +2,19 @@ import javax.inject.Inject
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
 }
 
-// In-app WireGuard ("Access from away"): wireguard-go on a gVisor userspace network stack,
-// built with gomobile (go/ → build/gomobile), reached through an authenticated SOCKS5 proxy on
-// 127.0.0.1. No VpnService. App-neutral (the same module as in Haven's phone app, copied):
-// config parsing, encrypted storage, reachability (direct / tunnel / offline), OkHttp
-// SocketFactory + Dns routing only the home addresses through the tunnel.
+// AGP 9 brings Kotlin along, AGP 8 (Hearth) needs the plugin of the app's build.
+if (com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.substringBefore('.').toInt() < 9) {
+    apply(plugin = "org.jetbrains.kotlin.android")
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+}
+
+// In-app WireGuard: wireguard-go on a gVisor userspace network stack, built with gomobile (go/ →
+// build/gomobile), reached through an authenticated SOCKS5 proxy on 127.0.0.1. No VpnService.
+// Nothing app-specific in here, see README.md.
 android {
     namespace = "de.romanozumbe.homenet"
     compileSdk = 35
@@ -24,10 +29,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     lint {
@@ -93,12 +94,14 @@ androidComponents {
 
 dependencies {
     api(files(layout.buildDirectory.file("gomobile/classes.jar")).builtBy(goMobile))
+    // The oldest versions in use; an app with newer ones wins. The tests run against OkHttp 5.
     api("com.squareup.okhttp3:okhttp:4.12.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
+    testImplementation("org.json:json:20250517")
 
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

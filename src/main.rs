@@ -325,6 +325,7 @@ async fn run() -> Result<()> {
         artist_news: cfg.artist_news,
         access_key: access_key.clone(),
         app_dir: cfg.app_dir.clone(),
+        away_service: cfg.away_service.as_deref().map(str::trim).filter(|a| a.starts_with("https://")).map(String::from),
         server_name: cfg.name.clone(),
         https_port,
         plugins,
