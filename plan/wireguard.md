@@ -1,5 +1,12 @@
 # Plan: access from away, in-app WireGuard in the Android app (wireguard)
 
+**2026-12-31, branch `homenet-kopplung`:** the app can get its access from a pairing service
+(`away_service`, docs/android.md "Own access from a pairing service"); the import stays.
+`android/homenet` is now written by `tools/vendor.sh` of the private homenet repository (version in
+`android/homenet/VERSION`): never edit it here. Its unit tests run there. Tested on the emulator with
+the real service and a userspace peer: allow, deny, cancel, replace, remove, app killed while
+waiting, home → away through the tunnel. Open: the test on a real phone.
+
 Status: **released in 0.9.0-rc.20** (2026-12-18, merged c9e6bba, deployed as hearth:7d802f1).
 Romano tested it on the Pixel and it works. Lesson from that test: he first shared Haven's
 FRITZ!Box connection, and Hearth stayed *Offline* while Haven held the session; each app needs

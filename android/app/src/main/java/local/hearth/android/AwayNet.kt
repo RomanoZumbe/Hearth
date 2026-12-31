@@ -145,6 +145,7 @@ class AwayNet private constructor(ctx: Context) {
             }
         }
         sync()
+        resumePairing()
     }
 
     /**
@@ -255,10 +256,10 @@ class AwayNet private constructor(ctx: Context) {
     }
 
     /** Goes on waiting for a request from before Android ended the app. */
-    fun resumePairing() {
+    private fun resumePairing() {
         val url = Prefs.awayService(app) ?: return
         val p = store.pending ?: return
-        if (pairJob?.isActive != true) follow(url) { p }
+        follow(url) { p }
     }
 
     fun cancelPairing() {

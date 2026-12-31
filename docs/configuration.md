@@ -169,6 +169,7 @@ Spotify image yourself ([install](install.md#spotify-devices)).
 | `browser_buffer_ms` | `3000` | The "Balanced" buffer of browsers, so a background tab doesn't run dry. |
 | `bridge_builds` | `"target/bridge-builds"` | Folder with bridge builds offered as updates ([bridges](bridges.md#updates)). A release server fills it from its release; otherwise `tools/publish_bridge.sh`. |
 | `app_dir` | `"android/app/build/outputs/apk/debug"` | Folder with the Android APK the app's update check offers ([Android app](android.md)). |
+| `away_service` | (none) | Address (https) of a [homenet pairing service](android.md#own-access-from-a-pairing-service) in your home network. The Android app then gets its own WireGuard access there instead of importing a configuration. |
 
 ## Access
 

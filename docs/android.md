@@ -124,7 +124,7 @@ sessions as *Hearth app on …*), so downloads keep working while the web login 
 
 The app has WireGuard built in, for its own connections only: no VPN for the whole phone (no VPN
 key in the status bar, no VPN permission), and other VPN apps keep working. At home it connects
-directly as always; elsewhere it goes through your router's WireGuard server. Everything works
+directly as always; elsewhere it goes through a WireGuard server at home, usually the router's. Everything works
 the same way through it: the web interface, the media controls, playing on the phone with its
 read-ahead and cache, downloads, the history, even the phone as a speaker (with more delay).
 
@@ -141,6 +141,31 @@ read-ahead and cache, downloads, the history, even the phone as a speaker (with 
    doesn't get the camera permission), **Open a .conf file** or **Paste text**. The screen then
    shows the server's address and the phone's tunnel address, never the keys.
 
+### Own access from a pairing service
+
+With a WireGuard server of your own and a pairing service next to it (`away_service` in the
+[configuration](configuration.md)), nothing has to be made or imported by hand:
+
+1. At home, open **Settings → This device → Access from away → Set up…** and tap **Set up**.
+2. The browser opens. Log in, check that it shows the same number as the app, and allow it.
+3. Go back to the app: the screen shows the connection. It also gets there by itself when Android
+   closed it meanwhile.
+
+The phone makes its own key and only sends the public half. *Set up again* replaces the access,
+*Remove* deletes it on the service too (at home; away from home, delete it on the service's page).
+The app talks to the address you set the server up with, so that address must be one the access
+reaches: usually `http://<server>:9330`, not the name of a reverse proxy.
+
+The service is any web server with these three calls, all JSON:
+
+| Call | Answer |
+|---|---|
+| `POST /api/v1/requests` `{"app": "hearth", "device", "public_key"}` | `id`, `secret`, `code` (the number), `url` (page to allow it) |
+| `GET /api/v1/requests/<id>` with `Authorization: Bearer <secret>` | `state`: `pending`, `denied` or `approved` with `config` (`address`, `dns`, `mtu`, `hosts`, `server_public_key`, `endpoint`, `allowed_ips`) |
+| `DELETE /api/v1/peers/<id>` with the same header | gives the access back |
+
+### One connection per app
+
 **Give Hearth its own connection.** Each app with built-in WireGuard needs a connection of its
 own in the router: one key pair can only be in use once, so Hearth, another app with the same
 feature (e.g. Haven) and the phone's WireGuard app each get their own entry. Name them so you
@@ -150,6 +175,8 @@ the other one stops getting answers. Hearth may stay *Offline* while Haven is co
 both apps drop out every few minutes when you use them away at the same time. It can seem to
 work while the other app is idle. Fix: create a second connection, then *Remove* the old one
 in *Access from away* and import the new one.
+
+### How it works
 
 **How it decides:** when the app starts, when the phone changes networks and when a connection
 fails, it asks the server directly (for about 1.5 s) and checks that the answer comes from *your*

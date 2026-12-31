@@ -46,8 +46,8 @@ class AwayActivity : ComponentActivity() {
     private var stats: TextView? = null
     private var service: String? = null
 
-    /** The browser opens by itself once per request, not again when this screen is rebuilt. */
-    private var opened: String? = null
+    /** The browser opens by itself for a request made on this screen, not for one that goes on after a restart. */
+    private var openBrowser = false
 
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -66,9 +66,7 @@ class AwayActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         setContentView(scroll)
-        opened = savedInstanceState?.getString("opened")
         service = Prefs.awayService(this)
-        away.resumePairing()
         build()
         lifecycleScope.launch {
             val found = withContext(Dispatchers.IO) { away.findService() }
@@ -80,7 +78,7 @@ class AwayActivity : ComponentActivity() {
         lifecycleScope.launch {
             var before = away.pairing.value
             away.pairing.collect { now ->
-                if (now is PairState.Waiting && opened == null) open(now.url)
+                if (now is PairState.Waiting && openBrowser) open(now.url)
                 if (now is PairState.Idle && before is PairState.Waiting && away.configured) toast("Access from away is set up")
                 before = now
                 build()
@@ -100,13 +98,8 @@ class AwayActivity : ComponentActivity() {
         super.onStop()
     }
 
-    override fun onSaveInstanceState(out: Bundle) {
-        super.onSaveInstanceState(out)
-        out.putString("opened", opened)
-    }
-
     private fun open(url: String) {
-        opened = url
+        openBrowser = false
         if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure) toast("No browser found")
     }
 
@@ -183,7 +176,7 @@ class AwayActivity : ComponentActivity() {
                     "Get this phone's own access from ${Uri.parse(link).host}: log in once in the browser and allow it. " +
                         "Do this at home. It only reaches Hearth.", color = MUTED,
                 ))
-                col.addView(button(if (replaces) "Set up again" else "Set up") { opened = null; away.pair(link) })
+                col.addView(button(if (replaces) "Set up again" else "Set up") { openBrowser = true; away.pair(link) })
             }
         }
     }
@@ -244,7 +237,7 @@ class AwayActivity : ComponentActivity() {
                     if (away.store.access == null) " You can delete the connection in the FRITZ!Box too." else "",
             )
             .setPositiveButton("Remove") { _, _ ->
-                away.remove { url -> toast("Removed on this phone. Remove the access at $url too: it couldn't be reached.") }
+                away.remove { url -> toast("Not deleted at ${Uri.parse(url).host}, delete it there too") }
                 build()
             }
             .setNegativeButton("Cancel", null)

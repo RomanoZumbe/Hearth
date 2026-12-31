@@ -101,7 +101,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(page)
         elif p == "/api/status":
             self.send_json({"name": "Hearth", "id": "fake-away-1", "server_name": "Fake", "version": "0.0.0-fake", "auth": False,
-                            "users": False, "authorized": True, "library": {"tracks": len(TRACKS)}})
+                            "users": False, "authorized": True, "library": {"tracks": len(TRACKS)},
+                            "away_service": ARGS.away_service})
         elif p == "/api/app":
             self.send_json({"version_code": 0, "version_name": "0.0.0", "url": "/app/hearth.apk"})
         elif p == "/_state":
@@ -257,6 +258,7 @@ def main():
     ap.add_argument("--home", type=int, default=28930, help="the home Wi-Fi forwarder (127.0.0.1)")
     ap.add_argument("--music", required=True, help="folder with *.wav tracks")
     ap.add_argument("--rate-kb", type=int, default=400, help="track download speed per connection (KiB/s)")
+    ap.add_argument("--away-service", help="address of a homenet pairing service the app is told about")
     ARGS = ap.parse_args()
     ARGS.music_files = sorted(os.path.join(ARGS.music, f) for f in os.listdir(ARGS.music) if f.endswith(".wav"))
     TRACKS.extend(track_json(i, p) for i, p in enumerate(ARGS.music_files))
