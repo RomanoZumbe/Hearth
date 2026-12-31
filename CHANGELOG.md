@@ -4,6 +4,13 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.22] – 2026-12-31
+
+Access from away also works when the app was set up with the name of a reverse proxy: after *Set
+up* the app changes to the server's IP address, which the access reaches, and stays logged in. The
+screen says so when an address doesn't work away from home. `/api/status` names the plain HTTP
+port (`http_port`).
+
 ## [0.9.0-rc.21] – 2026-12-31
 
 The Android app can get its own WireGuard access by itself: when the server names a pairing
