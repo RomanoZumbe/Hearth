@@ -153,8 +153,11 @@ With a WireGuard server of your own and a pairing service next to it (`away_serv
 
 The phone makes its own key and only sends the public half. *Set up again* replaces the access,
 *Remove* deletes it on the service too (at home; away from home, delete it on the service's page).
-The app talks to the address you set the server up with, so that address must be one the access
-reaches: usually `http://<server>:9330`, not the name of a reverse proxy.
+The access usually reaches only the server's IP address, not the name of a reverse proxy. If you set
+the server up with such a name, the app changes to `http://<server's IP>:9330` after *Set up* (once
+it has checked that the same Hearth answers there) and keeps you logged in. From then on it uses
+plain http at home too; away from home the tunnel encrypts it. If it can't change the address
+itself, the screen says so.
 
 The service is any web server with these three calls, all JSON:
 

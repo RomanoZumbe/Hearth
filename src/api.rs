@@ -39,6 +39,8 @@ pub struct AppState {
     pub away_service: Option<String>,
     /// Server name (Welcome message to endpoints).
     pub server_name: String,
+    /// Port of the plain HTTP listener (the Android app needs it behind a reverse proxy's name).
+    pub http_port: u16,
     /// Port of the HTTPS listener, when it runs (the web app offers a link to it).
     pub https_port: Option<u16>,
     /// Plugins (`plugins_dir`); None when they couldn't be opened.
@@ -367,7 +369,7 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
     // Without the key or a login: just enough for clients to recognise the server and log in.
     if matches!(who, crate::auth::Who::Nobody) {
         return Ok(Json(
-            json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "https_port": s.https_port, "away_service": s.away_service }),
+            json!({ "name": "Hearth", "id": crate::announce::server_id(s.zones.settings()), "server_name": s.server_name, "version": crate::version::full(), "auth": true, "users": users, "authorized": false, "library": null, "http_port": s.http_port, "https_port": s.https_port, "away_service": s.away_service }),
         ));
     }
     Ok(Json(json!({
@@ -384,6 +386,7 @@ async fn status(State(s): State<AppState>, axum::Extension(who): axum::Extension
         "scanning": s.scanning.load(std::sync::atomic::Ordering::Relaxed),
         "library": s.lib.stats()?,
         "analysis": s.lib.analysis_progress()?,
+        "http_port": s.http_port,
         "https_port": s.https_port,
         "away_service": s.away_service,
     })))

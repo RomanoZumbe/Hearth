@@ -96,13 +96,18 @@ class Handler(BaseHTTPRequestHandler):
                 {"albums": [{"id": 1, "title": "Away test", "artist": "Fake", "tracks": TRACKS}], "playlists": []})).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
+            cookie, host = self.headers.get("Cookie") or "", self.headers.get("Host") or ""
+            with LOCK:
+                STATE["pages"] = (STATE.get("pages", []) + [[host, cookie]])[-20:]
+            if "hearth_session=" not in cookie:  # a login that says where it was made
+                self.send_header("Set-Cookie", f"hearth_session=from-{host.split(':')[0]}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400")
             self.send_header("Content-Length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
         elif p == "/api/status":
             self.send_json({"name": "Hearth", "id": "fake-away-1", "server_name": "Fake", "version": "0.0.0-fake", "auth": False,
                             "users": False, "authorized": True, "library": {"tracks": len(TRACKS)},
-                            "away_service": ARGS.away_service})
+                            "http_port": ARGS.home, "away_service": ARGS.away_service})
         elif p == "/api/app":
             self.send_json({"version_code": 0, "version_name": "0.0.0", "url": "/app/hearth.apk"})
         elif p == "/_state":

@@ -327,6 +327,7 @@ async fn run() -> Result<()> {
         app_dir: cfg.app_dir.clone(),
         away_service: cfg.away_service.as_deref().map(str::trim).filter(|a| a.starts_with("https://")).map(String::from),
         server_name: cfg.name.clone(),
+        http_port,
         https_port,
         plugins,
     };

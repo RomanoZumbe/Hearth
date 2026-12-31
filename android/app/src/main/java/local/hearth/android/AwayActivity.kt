@@ -130,6 +130,12 @@ class AwayActivity : ComponentActivity() {
         if (summary != null) {
             col.addView(text("Set up", bold = true))
             col.addView(text(summary, color = MUTED).apply { typeface = Typeface.MONOSPACE })
+            away.unreachedAddress()?.let {
+                col.addView(text(
+                    "This connection doesn't reach $it. Use the server's IP address instead, e.g. http://192.168.1.10:9330 " +
+                        "(Settings → This device → Change server).", color = ACCENT,
+                ))
+            }
             col.addView(button("Remove") { confirmRemove() })
         }
         if (service != null) pairing(summary != null)

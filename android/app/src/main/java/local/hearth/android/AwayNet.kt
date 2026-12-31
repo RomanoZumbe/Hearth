@@ -277,7 +277,9 @@ class AwayNet private constructor(ctx: Context) {
                 _pairing.value = PairState.Waiting(p.code, p.url)
                 val paired = service.await(p)
                 val old = store.access
-                use(store.save(paired))
+                val cfg = store.save(paired)
+                use(cfg)
+                fitAddress(cfg)
                 _pairing.value = PairState.Idle
                 giveBack(old)
             } catch (e: CancellationException) {
@@ -288,6 +290,45 @@ class AwayNet private constructor(ctx: Context) {
                 _pairing.value = PairState.Failed(e.message ?: "Setting up didn't work")
             }
         }
+    }
+
+    /**
+     * The new access may not reach the address the app uses: a reverse proxy's name can't be looked
+     * up through it. The same Hearth then answers at the address the access is for: use that one
+     * from now on, and stay logged in.
+     */
+    private suspend fun fitAddress(cfg: WgConfig) = withContext(Dispatchers.IO) {
+        val old = server?.toString() ?: return@withContext
+        val direct = net.client(probeBase, net.directRouter).newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+        val status = runCatching {
+            direct.newCall(Request.Builder().url("$old/api/status").build()).execute().use { r -> JSONObject(r.body?.string().orEmpty()) }
+        }.getOrNull()
+        val url = AwayAddress.better(old, cfg, status?.optInt("http_port") ?: 0) ?: return@withContext
+        val id = Prefs.serverId(app) ?: status?.optString("id")?.takeIf { it.isNotEmpty() } ?: return@withContext
+        val (result, found) = ServerIdentity.probe(direct, url, id)
+        if (result != ProbeResult.OK || found != id) {
+            Log.w(TAG, "the access doesn't reach the server's address, and $url is not it ($result)")
+            return@withContext
+        }
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val jar = android.webkit.CookieManager.getInstance()
+                for (c in AwayAddress.logins(jar.getCookie(old))) jar.setCookie(url, "$c; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 86_400}")
+                jar.flush()
+            }
+            Prefs.moveServer(app, url)
+        }
+        Log.i(TAG, "server address changed to $url, the one the access reaches")
+        sync()
+        EndpointService.sync(app)
+        changed()
+    }
+
+    /** The server's address when the connection can't reach it (see [AwayAddress]), else null. */
+    fun unreachedAddress(): String? {
+        val s = server?.toString() ?: return null
+        val cfg = store.load() ?: return null
+        return s.takeUnless { net.dnsOverride.isNotEmpty() || AwayAddress.reaches(it, cfg) }
     }
 
     /** Deletes an access that is no longer used on the service; [failed] when that didn't work (away from home). */
@@ -497,6 +538,30 @@ object ServerIdentity {
             else -> ProbeResult.WRONG_SERVER to id
         }
     }
+}
+
+/** Whether the server's address works through a connection, and which one does. Pure, for tests. */
+object AwayAddress {
+    private fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")?.lowercase()
+
+    /** An IP must be in the connection's networks; a name needs a DNS server or an entry in the connection. */
+    fun reaches(url: String, cfg: WgConfig): Boolean {
+        val h = host(url) ?: return true
+        val ip = parseIp(h) ?: return cfg.dns.isNotEmpty() || h in cfg.hosts
+        return cfg.allowedIps.any { it.contains(ip) }
+    }
+
+    /** The address to use instead of [url]: the connection's only host, at Hearth's [port] (0: not announced). */
+    fun better(url: String, cfg: WgConfig, port: Int): String? {
+        if (reaches(url, cfg)) return null
+        val ip = cfg.allowedIps.singleOrNull()?.takeIf { it.bits == it.address.address.size * 8 }?.address ?: return null
+        val h = ip.hostAddress ?: return null
+        return "http://${if (ip is java.net.Inet6Address) "[$h]" else h}:${if (port in 1..65535) port else 9330}"
+    }
+
+    /** The login cookies in a `Cookie` header. */
+    fun logins(cookies: String?): List<String> =
+        cookies.orEmpty().split(';').map { it.trim() }.filter { it.startsWith("hearth_session=") || it.startsWith("hearth_key=") }.filterNot { it.endsWith("=") }
 }
 
 /** Which connections the WebView's door lets through to the home side. Pure, for tests. */

@@ -243,7 +243,10 @@ class MainActivity : ComponentActivity() {
     // ---------- web interface ----------
 
     @SuppressLint("SetJavaScriptEnabled")
+    private var shownServer: String? = null
+
     private fun showWeb(server: String) {
+        shownServer = server
         val w = WebView(this).apply {
             setBackgroundColor(BG)
             settings.javaScriptEnabled = true
@@ -566,6 +569,8 @@ class MainActivity : ComponentActivity() {
         val server = Prefs.server(this)
         val became = route != lastRoute
         if (route != "checking") lastRoute = route
+        // the app moved to the address its access reaches
+        if (server != null && web != null && shownServer != null && server != shownServer) showWeb(server)
         if (became && errorShown && server != null && (route == "direct" || route == "tunnel")) showWeb(server)
     }
     private var lastRoute = ""

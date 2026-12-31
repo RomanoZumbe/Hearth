@@ -16,6 +16,15 @@ object Prefs {
 
     fun setServer(ctx: Context, url: String?) = of(ctx).edit().putString(KEY_SERVER, url).apply()
 
+    /** The same server at another address: what belongs to it (its id, the tokens) stays valid. */
+    fun moveServer(ctx: Context, url: String) {
+        val p = of(ctx)
+        val old = server(ctx)
+        val e = p.edit().putString(KEY_SERVER, url)
+        for (k in listOf("server_id_server", KEY_DEVICE_SERVER, "user_token_server")) if (old != null && p.getString(k, null) == old) e.putString(k, url)
+        e.apply()
+    }
+
     /**
      * The server's stable id (`id` in `/api/status`), for the server the app uses now: access
      * from away checks it, so a different Hearth at the same address isn't taken for ours.

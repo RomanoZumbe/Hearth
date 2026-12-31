@@ -5,7 +5,11 @@
 `android/homenet` is now written by `tools/vendor.sh` of the private homenet repository (version in
 `android/homenet/VERSION`): never edit it here. Its unit tests run there. Tested on the emulator with
 the real service and a userspace peer: allow, deny, cancel, replace, remove, app killed while
-waiting, home → away through the tunnel. Open: the test on a real phone.
+waiting, home → away through the tunnel. Works on a real phone (Pixel 3a, 2026-12-31).
+Lesson from that test: set up with the reverse proxy's name the app stayed *Offline*, because the
+access has no DNS and doesn't reach the proxy. Since 0.9.0-rc.22 the app changes to the address the
+access reaches after pairing (`fitAddress`, port from `http_port` in `/api/status`), keeps the
+login, and warns in *Access from away* when an address doesn't fit.
 
 Status: **released in 0.9.0-rc.20** (2026-12-18, merged c9e6bba, deployed as hearth:7d802f1).
 Romano tested it on the Pixel and it works. Lesson from that test: he first shared Haven's
