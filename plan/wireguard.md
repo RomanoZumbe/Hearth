@@ -11,6 +11,15 @@ access has no DNS and doesn't reach the proxy. Since 0.9.0-rc.22 the app changes
 access reaches after pairing (`fitAddress`, port from `http_port` in `/api/status`), keeps the
 login, and warns in *Access from away* when an address doesn't fit.
 
+**2027-01-01, https:** an access that names the server (`hosts`) is used as `https://<name>` only, at home
+and away (`AwayAddress.reaches/named/better`). The direct check may take 2.5 s (a first TLS connection is slow on
+older phones). Tracks queued before the address changed follow it (`PhoneCache.follow`); before, they kept the
+old address and lost the login. An `https://` address typed without a port no longer gets `:9330`. Tried in the
+emulator with a real Hearth behind Caddy and a test certificate: update from rc.22 with the old access (works on),
+paired again, web app and WebSocket over HTTP/2, own player, speaker (9331), download and a start away from home,
+back home direct. Display settings kept in the page belong to the address and start afresh.
+
+
 Status: **released in 0.9.0-rc.20** (2026-12-18, merged c9e6bba, deployed as hearth:7d802f1).
 Romano tested it on the Pixel and it works. Lesson from that test: he first shared Haven's
 FRITZ!Box connection, and Hearth stayed *Offline* while Haven held the session; each app needs

@@ -132,7 +132,7 @@ class AwayActivity : ComponentActivity() {
             col.addView(text(summary, color = MUTED).apply { typeface = Typeface.MONOSPACE })
             away.unreachedAddress()?.let {
                 col.addView(text(
-                    "This connection doesn't reach $it. Use the server's IP address instead, e.g. http://192.168.1.10:9330 " +
+                    "This connection doesn't reach $it. Use ${away.namedServer() ?: "the server's IP address instead, e.g. http://192.168.1.10:9330"} " +
                         "(Settings → This device → Change server).", color = ACCENT,
                 ))
             }

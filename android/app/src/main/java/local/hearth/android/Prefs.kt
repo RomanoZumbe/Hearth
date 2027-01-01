@@ -14,12 +14,21 @@ object Prefs {
     /** Base URL like "http://192.168.1.10:9330", or null before setup. */
     fun server(ctx: Context): String? = of(ctx).getString(KEY_SERVER, null)
 
-    fun setServer(ctx: Context, url: String?) = of(ctx).edit().putString(KEY_SERVER, url).apply()
+    fun setServer(ctx: Context, url: String?) {
+        movedFrom = null
+        of(ctx).edit().putString(KEY_SERVER, url).apply()
+    }
+
+    /** Where the server was before [moveServer] in this run of the app: tracks queued before still name it. */
+    @Volatile
+    var movedFrom: String? = null
+        private set
 
     /** The same server at another address: what belongs to it (its id, the tokens) stays valid. */
     fun moveServer(ctx: Context, url: String) {
         val p = of(ctx)
         val old = server(ctx)
+        movedFrom = old
         val e = p.edit().putString(KEY_SERVER, url)
         for (k in listOf("server_id_server", KEY_DEVICE_SERVER, "user_token_server")) if (old != null && p.getString(k, null) == old) e.putString(k, url)
         e.apply()
@@ -144,7 +153,7 @@ object Prefs {
 
     fun setZone(ctx: Context, id: String) = of(ctx).edit().putString(KEY_ZONE, id).apply()
 
-    /** "host", "host:port" or a full URL → "http://host:port". */
+    /** "host", "host:port" or a full URL → "http://host:port" (an https address keeps https's own port). */
     fun normalize(input: String): String? {
         var s = input.trim().trimEnd('/')
         if (s.isEmpty()) return null
@@ -153,6 +162,6 @@ object Prefs {
         val hostPort = afterScheme.substringBefore('/')
         if (hostPort.isEmpty()) return null
         val hasPort = hostPort.substringAfterLast(']').contains(':')
-        return if (hasPort) s.substringBefore("://") + "://" + hostPort else s.substringBefore("://") + "://" + hostPort + ":9330"
+        return if (hasPort) s.substringBefore("://") + "://" + hostPort else s.substringBefore("://") + "://" + hostPort + if (s.startsWith("https://")) "" else ":9330"
     }
 }

@@ -14,6 +14,8 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -45,13 +47,22 @@ object PhoneCache {
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
-            val req = chain.request()
-            val server = Prefs.server(ctx)?.let(Uri::parse)
+            val now = Prefs.server(ctx)
+            val req = chain.request().let { it.newBuilder().url(follow(it.url, Prefs.movedFrom, now)).build() }
+            val server = now?.let(Uri::parse)
             val token = Prefs.userToken(ctx)
             val ours = server != null && req.url.host == server.host
             chain.proceed(if (ours && token != null) req.newBuilder().header("Authorization", "Bearer $token").build() else req)
         }
         .build().also { client = it }
+
+    /** [url] at the server's address [now] when it names the one it had [before] (queued before the change). */
+    fun follow(url: HttpUrl, before: String?, now: String?): HttpUrl {
+        val a = before?.toHttpUrlOrNull() ?: return url
+        val b = now?.toHttpUrlOrNull() ?: return url
+        if (url.scheme != a.scheme || url.host != a.host || url.port != a.port) return url
+        return url.newBuilder().scheme(b.scheme).host(b.host).port(b.port).build()
+    }
 
     private fun upstream(ctx: Context) = OkHttpDataSource.Factory(http(ctx)).setUserAgent("Hearth Android")
 

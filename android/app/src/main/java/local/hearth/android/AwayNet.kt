@@ -35,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -89,7 +90,8 @@ class AwayNet private constructor(ctx: Context) {
     /** The native library loads with the first tunnel only (not at app start). */
     private val engine = TunnelEngine { c, e, d -> GoTunnelEngine.start(c, e, d) }
 
-    val net: HomeNet = HomeNet(scope, engine, probe, monitor.state, log = { Log.i(TAG, it) })
+    // the first https connection after a start takes its time on an older phone; too short would mean WireGuard at home
+    val net: HomeNet = HomeNet(scope, engine, probe, monitor.state, directTimeoutMs = 2_500, log = { Log.i(TAG, it) })
     val status: StateFlow<HomeNetStatus> get() = net.status
 
     /** Sockets and names for connections that aren't OkHttp (the speaker connection). */
@@ -293,19 +295,32 @@ class AwayNet private constructor(ctx: Context) {
     }
 
     /**
-     * The new access may not reach the address the app uses: a reverse proxy's name can't be looked
-     * up through it. The same Hearth then answers at the address the access is for: use that one
-     * from now on, and stay logged in.
+     * The new access may not reach the address the app uses. The same Hearth then answers at
+     * `https://` the name that came with the access, or without a name (it can't be looked up
+     * then) at the plain address the access is for: use that one from now on, and stay logged in.
      */
     private suspend fun fitAddress(cfg: WgConfig) = withContext(Dispatchers.IO) {
         val old = server?.toString() ?: return@withContext
-        val direct = net.client(probeBase, net.directRouter).newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+        val direct = net.client(probeBase, net.directRouter).newBuilder().callTimeout(5, TimeUnit.SECONDS)
+            // the access's own answer for its name, also where this network's DNS does not know it
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) = cfg.hosts[hostname.lowercase()] ?: okhttp3.Dns.SYSTEM.lookup(hostname)
+            })
+            .build()
         val status = runCatching {
             direct.newCall(Request.Builder().url("$old/api/status").build()).execute().use { r -> JSONObject(r.body?.string().orEmpty()) }
         }.getOrNull()
         val url = AwayAddress.better(old, cfg, status?.optInt("http_port") ?: 0) ?: return@withContext
         val id = Prefs.serverId(app) ?: status?.optString("id")?.takeIf { it.isNotEmpty() } ?: return@withContext
-        val (result, found) = ServerIdentity.probe(direct, url, id)
+        // a single lost answer must not leave the phone at an address that fails away from home
+        var answer = ServerIdentity.probe(direct, url, id)
+        repeat(2) {
+            if (answer.first == ProbeResult.UNREACHABLE) {
+                delay(700)
+                answer = ServerIdentity.probe(direct, url, id)
+            }
+        }
+        val (result, found) = answer
         if (result != ProbeResult.OK || found != id) {
             Log.w(TAG, "the access doesn't reach the server's address, and $url is not it ($result)")
             return@withContext
@@ -313,7 +328,8 @@ class AwayNet private constructor(ctx: Context) {
         withContext(Dispatchers.Main) {
             runCatching {
                 val jar = android.webkit.CookieManager.getInstance()
-                for (c in AwayAddress.logins(jar.getCookie(old))) jar.setCookie(url, "$c; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 86_400}")
+                val secure = if (url.startsWith("https://")) "; Secure" else ""
+                for (c in AwayAddress.logins(jar.getCookie(old))) jar.setCookie(url, "$c; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 86_400}$secure")
                 jar.flush()
             }
             Prefs.moveServer(app, url)
@@ -330,6 +346,9 @@ class AwayNet private constructor(ctx: Context) {
         val cfg = store.load() ?: return null
         return s.takeUnless { net.dnsOverride.isNotEmpty() || AwayAddress.reaches(it, cfg) }
     }
+
+    /** The address the connection names for the server, null: it names none. */
+    fun namedServer(): String? = store.load()?.let(AwayAddress::named)
 
     /** Deletes an access that is no longer used on the service; [failed] when that didn't work (away from home). */
     private fun giveBack(old: Access?, failed: () -> Unit = {}) {
@@ -544,16 +563,27 @@ object ServerIdentity {
 object AwayAddress {
     private fun host(url: String) = runCatching { java.net.URI(url).host }.getOrNull()?.removePrefix("[")?.removeSuffix("]")?.lowercase()
 
-    /** An IP must be in the connection's networks; a name needs a DNS server or an entry in the connection. */
+    /**
+     * A connection that names its server reaches it by that name over https only. Without names an
+     * IP must be in the connection's networks, and a name needs a DNS server.
+     */
     fun reaches(url: String, cfg: WgConfig): Boolean {
         val h = host(url) ?: return true
-        val ip = parseIp(h) ?: return cfg.dns.isNotEmpty() || h in cfg.hosts
+        if (cfg.hosts.isNotEmpty()) {
+            val u = java.net.URI(url)
+            return u.scheme.equals("https", ignoreCase = true) && (u.port == -1 || u.port == 443) && h in cfg.hosts
+        }
+        val ip = parseIp(h) ?: return cfg.dns.isNotEmpty()
         return cfg.allowedIps.any { it.contains(ip) }
     }
 
-    /** The address to use instead of [url]: the connection's only host, at Hearth's [port] (0: not announced). */
+    /** The server's address by the name that came with the connection (the pairing service's), null: none. */
+    fun named(cfg: WgConfig): String? = cfg.hosts.keys.minOrNull()?.let { "https://$it" }
+
+    /** The address to use instead of [url]: [named], else the connection's only host at Hearth's [port] (0: not announced). */
     fun better(url: String, cfg: WgConfig, port: Int): String? {
         if (reaches(url, cfg)) return null
+        named(cfg)?.let { return it }
         val ip = cfg.allowedIps.singleOrNull()?.takeIf { it.bits == it.address.address.size * 8 }?.address ?: return null
         val h = ip.hostAddress ?: return null
         return "http://${if (ip is java.net.Inet6Address) "[$h]" else h}:${if (port in 1..65535) port else 9330}"
