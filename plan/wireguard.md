@@ -17,7 +17,7 @@ older phones). Tracks queued before the address changed follow it (`PhoneCache.f
 old address and lost the login. An `https://` address typed without a port no longer gets `:9330`. Tried in the
 emulator with a real Hearth behind Caddy and a test certificate: update from rc.22 with the old access (works on),
 paired again, web app and WebSocket over HTTP/2, own player, speaker (9331), download and a start away from home,
-back home direct. Display settings kept in the page belong to the address and start afresh.
+back home direct; works on a real phone with rc.23 (2027-01-01). Display settings kept in the page belong to the address and start afresh.
 
 
 Status: **released in 0.9.0-rc.20** (2026-12-18, merged c9e6bba, deployed as hearth:7d802f1).
