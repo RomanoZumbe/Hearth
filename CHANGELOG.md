@@ -4,6 +4,14 @@ All notable changes to Hearth. One version covers the server, the bridge, the we
 Android app and the Home Assistant integration (see [docs/releases.md](docs/releases.md)).
 Each release starts with a short summary written by hand; the list below it comes from the
 commit messages, grouped by area.
+## [0.9.0-rc.23] – 2027-01-01
+
+Access from away over https: when the access names the server (`hosts` of the pairing service), the
+Android app uses `https://<that name>` after *Set up*, at home and away, and stays logged in. The
+sound for the phone as a speaker keeps its own port. Music queued on the phone before the address
+changed plays on instead of losing its login. An https address typed without a port no longer gets
+`:9330`. An access from before keeps working as it is (see docs/android.md).
+
 ## [0.9.0-rc.22] – 2026-12-31
 
 Access from away also works when the app was set up with the name of a reverse proxy: after *Set
